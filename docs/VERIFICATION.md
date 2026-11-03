@@ -313,7 +313,14 @@ property that only reaches bounded depth is listed as bounded, not proven.
   frames, every edge judged on the pin): 1 of 1, 1.27 ms simulated, 17
   minutes; `bridge_uart_dmx`
   `test_bridge_frames_reach_the_next_packet_whole` (UART in on thread 0,
-  DMX512 out on thread 1): 1 of 1, 4.48 ms simulated, 54 minutes.
+  DMX512 out on thread 1): 1 of 1, 4.48 ms simulated, 54 minutes. Then
+  `dali_controller` with `dali_gear` `test_controller_sends_and_reads_a_gear`,
+  `ir_rc_tx` `test_tx_rc6_frame`, `dcc_station`
+  `test_dcc_station_sends_host_packets` and `hot_swap_dshot`
+  `test_swap_dshot_for_ws2812_while_three_run` (thread 3's protocol
+  replaced while threads 0 to 2 run, every edge of the three on its
+  clock): 4 of 4 passed, 11.5 ms simulated, in two parallel groups of 35
+  and 74 minutes.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
