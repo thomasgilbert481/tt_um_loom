@@ -75,6 +75,13 @@ own from the bit rate it measures on every sync byte.
 | `sent_tx.loom` | TX = OUT0 (push-pull, idle high) | 108 | 32 clocks per SENT tick (host-set through INQ; 150 for 3 us at 50 MHz) | 16 clocks (two `.bounded` POPs) | 3 us tick at 16 MHz (48 clocks) and at 50 MHz (150); 37, 39, 53 and 59 clocks (-23 % to +23 %); every pulse an exact tick count and every low time exactly 5 ticks, to the clock |
 | `sent_rx.loom` | RX = IN0 | 146 (18 past its quarter) | none: no `WAITD`; `.tick 32` records the least nominal SENT tick (header) | no deadline pairs; at most 76 slots of work per nibble | 3 us nominal at 16 MHz (measuring tick 3 clocks) from a sender at -20 %, 0, +20 %, drifting 1/100 a frame; 50 MHz (9 + 96/256) at +20 %; low times 4 to 10 ticks |
 | `bridge_uart_dmx.loom` | RX = IN0 (thread 0), TX = OUT0 (thread 1, to an RS-485 driver's DI) | 181 (thread 0: 111, thread 1: 65, 5 data) and three 106-word universe buffers | thread 0: 16 clocks per tick, eight ticks a bit; thread 1: 200, one tick a bit | thread 0: 12 clocks (one `.bounded` PUSH); thread 1: 88 clocks | UART 128 clocks a bit (TICK 16) back to back, 115200 baud (TICK 54 + 64/256) +-3 %; DMX 250 kbit/s against E1.11's transmit column, timing identical with and without UART traffic |
+| `dali_controller.loom` | TX = OUT0 (1 pulls the DALI bus low through the interface), RX = IN0 (the bus level) | 108 | 16 clocks per tick, Te/8 (host-set; 2604 + 43/256 at 50 MHz) | 104 clocks | 1200 bit/s at 50 MHz (TICK 2604 + 43/256, model): every half-bit 416.7 us to a slot; TICK 25 (Te = 200 clocks) as the test rate; gears at 333.3 and 500 us half-bits, answering 5.5 to 12 ms (13 ms: no answer) |
+| `dali_gear.loom` | TX = OUT0, RX = IN0 (as the controller); OUT1, IN1 beside it | 197 (runs 69 words into the next quarter) | 16 clocks per tick, Te/8 (host-set) | 108 clocks | a controller at 333.3, 416.7 and 500 us half-bits; answer 8.125 ms after the frame (5.5 to 10.5 allowed); 1200 bit/s (model) and TICK 25 |
+| `dcc_station.loom` | DCC = OUT0 (to the booster's direction input) | 105 | 4 clocks per tick, 1 us (host-set) | 92 clocks, the fetch and the byte path into a 1's first half (the `.bounded` POP is in a 58-tick interval) | 8 MHz (TICK 8) on the RTL and the model, 50 MHz (TICK 50) on the model; idle stream, speed, reset and 5-byte packets, preambles 14 and 20 |
+| `dcc_decoder.loom` | RX = IN0 (the track signal, logic level, either polarity) | 177 (runs 49 words into thread 2's quarter, to 0x130), with an 11-word table and a 6-word buffer | 4 clocks per tick, 0.5 us (host-set); no deadline pair (it follows the line) | none: the longest edge-to-WAITE path is 80 slots, counted by hand, inside 51 us from 6.4 MHz | 8 MHz (TICK 4) on the RTL and the model, 50 MHz (TICK 25) on the model; 1 halves of 52 and 64 us, 0 halves of 90 us, 1s 6 us asymmetric, stretched 0s to 10000 us, 10-bit preambles |
+| `ir_rc_tx.loom` | LED = OUT0 (high = on, through a transistor) | 128 | 16 clocks per tick, a third of a 36 kHz carrier period (host-set) | 4 clocks (two `.bounded` POPs, in an interval with 128) | 36 kHz carrier at 50 MHz (TICK 462 + 247/256: 35,999.85 Hz) and at a 1.728 MHz clock (TICK 16); duty 1/3; RC-5 or RC-6 mode 0 per frame |
+| `ir_rc_rx.loom` | RX = IN0 (a receiver module's output, low = carrier) | 127 | 48 clocks per tick, one carrier period (host-set); timeouts only | no deadline pairs; lengths to a tick | RC-5 and RC-6 mode 0, told apart by the first mark, at 50 MHz (TICK 1388 + 228/256) and at 1.728 MHz (TICK 48); pulses within [n - 1/2, n + 1/2) halves; glitches under 56 us ignored |
+| `hot_swap_dshot` | 3: DOUT = OUT3 | 55 (35 DShot + 20 loader), image room 108 | FIFOs, deadline latch, `ST` (data memory) | `tools/tests/test_fw_hot_swap.py` |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -171,6 +178,117 @@ pins), `i2c_master` on thread 2 (BIDIR0, BIDIR1) and `ws2812` on thread 3
 the same host transactions before RUN, every pin edge of each protocol is on
 the same clock with all four running as when it runs alone, which is the
 claim the barrel pipeline makes (SEMANTICS 2, ISO-1).
+
+## Four at once, from protocols Loom was not designed for
+
+`tools/tests/test_fw_four_at_once.py` runs UART, SPI, I2C and WS2812 side
+by side: four protocols Loom was designed for.
+`tools/tests/test_fw_four_at_once_d035.py` is the same demo built only
+from programs written after the hardware was complete (D-032), for
+protocols Loom was not designed for (D-035). All four threads
+run shipped D-035 programs, unchanged, on one 50 MHz board:
+
+| thread | program | words, base | pins | tick (50 MHz) | judged by |
+|---|---|---|---|---|---|
+| 0 | `dmx_fixture` (receiver) | 127 at 0x000, plus its 2-word window at 0x0FE | RX = IN0 | 25 (8 a bit) | `dmx.DmxTx` feeds it; window and S1/S2 words as the header gives them |
+| 1 | `dshot_tx` | 65 at 0x080 | DOUT = OUT0 | 4 + 43/256 (DShot600) | `dshot.DshotRx`: every pulse and frame start on the tick grid |
+| 2 | `ir_nec_tx` | 71 at 0x100 | LED = OUT1 (moved) | 438 + 153/256 (38 kHz), 16 on the RTL | `ir_nec.CarrierAnalysis`: carrier, duty, envelope, decoded frame |
+| 3 | `wiegand_reader` | 107 at 0x180 | D0 = BIDIR0, D1 = BIDIR1 (pull-ups) | 250 (5 us) | `wiegand.WiegandPanel`: SIA AC-01 windows, every pulse to the clock |
+
+370 of the 512 words are code. The fixture's two window words sit at the
+top of thread 1's quarter, which `dshot_tx` (last word 0x0C0) leaves free.
+Four protocols, four different pieces of borrowed hardware, one receiver.
+
+**How the programs are placed.** Each is the file in `firmware/` with only
+its `.thread 0` line changed in memory (the assembler has no thread
+option; the original demo does the same) and, for the NEC transmitter,
+its LED moved by the assembler's pin override (`pins={"LED": "OUT1"}`,
+`--pin LED=OUT1` on the command line). No wrapper source and no edit to a
+shipped program. Each assembles with `--strict` and no diagnostic, every
+deadline pair proved at its `.tick`: the fixture's 4 at 25 clocks
+(worst slack 71), `dshot_tx`'s 15 at 4 (slack 8), `ir_nec_tx`'s 19 at 16
+(slack 8), `wiegand_reader`'s 37 at 100 (slack 4). Every tick the board
+uses is at or above the program's `.tick`.
+
+**What runs.** The host loads one image, queues each thread's commands
+(the fixture's window, slots 1 and 2; a DShot600 repeat stream of throttle
+1046 every 40 bits, the telemetry bit on the first frame only; one NEC
+frame, address 0x5A, command 0xC3; for the Wiegand reader WIDTH 8 and
+PERIOD 40, 40 us pulses 200 us apart, SIA's shortest interval, and an
+8-bit frame 0xA5), writes the four ticks and `IRQ_EN`, and starts the
+threads with one `RUN` write. A model DMX controller then sends a
+three-slot packet 400 us later, and an empty one whose break ends it.
+Each device is checked by the checks its own module uses (imported from
+`test_fw_dmx`, `test_fw_dshot`, `test_fw_ir_nec`, `test_fw_wiegand`, not
+rewritten), and the four transfers overlap in time.
+
+**The claim.** Every run makes the same host transactions; only the RUN
+mask differs. So each program's pin edges with all four running must fall
+on exactly the clocks they fall on when its thread runs alone (SEMANTICS 2:
+each thread owns its slot whatever the others do). The test measures it,
+for each program over its own run: 288 DShot edges, 2,136 NEC edges, 16
+Wiegand edges, each identical clock for clock. The receiver drives no pin,
+so its timing is taken on HOST_IRQ (`uo_out[6]`, SEMANTICS 6.8) with
+`IRQ_EN` = OUTQ_NOT_EMPTY[0] alone: the pad rises on the clock the fixture
+pushes its first window slot, 13,565 clocks after the packet's break, the
+same clock alone and together. That clock follows from where the fixture
+found the break and sampled the slot's bits, so it is the receiver's input
+timing seen on a pin.
+
+**Pin timings measured** (model; the RTL body checks the same windows):
+DShot600 highs 29 or 30 clocks for a 0 bit and 58 or 59 for a 1 (7 and
+14 ticks of 4.168 clocks), bit periods 83 or 84, frame starts 3,334 or
+3,335 clocks apart (40 bits of 83.36): every edge within one clock of its
+ideal tick, as `test_fw_dshot` requires at 50 MHz. Wiegand pulses exactly
+2,000 clocks (40 us) and falls exactly 10,000 apart (200 us), inside SIA
+AC-01's 20 to 100 us and 200 us to 20 ms. NEC: the carrier within 1 % of
+38 kHz with a 1/3 duty and every burst and space within 0.5 % of
+nominal. DMX: the fixture's words are the three-slot packet's slots 1 and
+2, then S1 (start code 0, no flags) and S2 (3 slots, no framing errors).
+
+**The one compromise: NEC on the RTL.** A NEC frame is 67.5 ms, 3.4 M
+clocks at 50 MHz, about nine minutes of Icarus for each of the two runs
+that need it. So the RTL body (`test_four_d035_programs_at_once_land_on_
+the_same_clocks_as_alone`) runs `ir_nec_tx` at TICK 16, the tick its own
+module's RTL bodies use (the 1.824 MHz board of `test_fw_ir_nec.py`): the
+same program and the same waveform counted in clocks, so on this 50 MHz
+board the NEC frame goes 27.4 times fast, and the NEC model judges it as
+on a 1.824 MHz clock (carrier highs exactly 16 clocks, periods 48). The
+other three run at their real 50 MHz rates there. The model-only body
+`test_four_d035_at_50mhz_ticks` puts NEC at its real tick (438 + 153/256),
+so every tick on the board is a README row's, and judges NEC as
+`test_tx_carrier_at_50mhz` does, over the leader, its space and four bits
+(highs 438 or 439 clocks, periods 1315 or 1316, 37,999.9 Hz).
+
+**Shorter than a deployment would be, for simulation time:** the Wiegand
+frame is 8 bits, not a 26-bit card (5.4 ms at 200 us intervals); the DMX
+packet has three slots, not 512. Both programs' modules cover the long
+cases.
+
+**RTL cost:** 754 k clocks in all (15.08 ms simulated, about two minutes
+of Icarus): 450 k of run time over the five runs (together 130 k, then
+each alone for its own span: DMX 60 k, DShot 30 k, NEC 130 k, Wiegand
+100 k), the rest five image loads through the host port. The loads skip
+the read-back (`verify=False`), which would cost as much again; a bad
+word would fail the device checks anyway.
+
+**PHY-GL-SDF candidate:** this scenario itself,
+`test_four_d035_programs_at_once_land_on_the_same_clocks_as_alone`, if the
+gate-level budget allows its five runs; otherwise its together run alone,
+which still checks all four devices on one netlist with all four threads
+live.
+
+**A bench gap found on the way** (not a chip divergence): the golden
+model's `Bench` does not put HOST_IRQ on `lines.uo` (it carries
+`PIN_OUT[13:8]` only), where `RtlBench` carries all eight `uo_out` bits;
+and `IRQ_EN` written through `ModelTransport` lives in the transport's
+shim, so `Machine.host_irq` stays 0. The test takes the model's level from
+`loom.transport.irq()`, which gives the level the pad takes at the coming
+edge, and logs it one cycle later. Neither tool was changed.
+
+**Timeline (W-013):** started 2026-11-02 23:23; the four assembled clean
+together 23:29; green on the model 23:36; green on the RTL 23:54; the
+tools suite and the quick checks done 2026-11-03 00:41.
 
 ## uart_tx_fifo.loom: UART transmitter fed from INQ
 
@@ -727,7 +845,7 @@ of those ticks.
   at that moment the chain ends and the next command starts as soon as it
   arrives. A repeat word taken outside a chain is dropped: a repeat code
   with no frame before it would be wrong on the wire.
-- **Not done**: other IR protocols (RC5, Sony SIRC). The thread is busy for
+- **Not done**: Sony SIRC; RC-5 and RC-6 are `ir_rc_tx` and `ir_rc_rx`. The thread is busy for
   the whole frame: each carrier edge costs it two slots, and the rest of
   its time is idle rather than free for other work.
 
@@ -1789,12 +1907,586 @@ runs (371,000 clocks).
   with a rate error, the fast-rate tolerance, the tearing stress), and a
   build check (pytest only).
 
+## DALI (IEC 62386): dali_controller.loom and dali_gear.loom
+
+`dali_controller` fits thread 0's quarter (0x000..0x06B). `dali_gear` does
+not: alone it runs from 0x000 to 0x0C4, so thread 1 must not be started
+with its image; beside the controller (thread 1, 0x080..0x144) thread 2
+must not be started. Thread 3's quarter stays free. Neither program
+declares a `.bounded`: no `PUSH` or `POP` lies between two deadlines.
+
+
+## dali_controller.loom: DALI application controller
+
+- **Written** 2026-11-02, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): DALI (IEC 62386-101 and
+  -102), the building-lighting bus, which is in no design document.
+  Hardware reused: the M2 core (pins, deadlines, timed waits, `NOW`, the
+  FIFOs) and the bit engine's Manchester encoder (slice A, `ENC = 2`),
+  built for the Manchester loopback at 2 Mbit/s and run here at 1200
+  bit/s, eight ticks a half-bit, with `INV` for the interface's
+  polarity. No hardware knows DALI: the start bit, the 17-bit forward
+  frame split over two loads of `SR`, the stop condition, the settling
+  times, the listening window and the decoding of the backward frame are
+  firmware.
+- **Why the receive side is not `SHI`**: a DALI receiver must take
+  half-bits from 333.3 to 500 us inside one frame (-20 % to +20 %), and
+  `SHI` samples on the thread's fixed tick grid, which drifts out of a
+  17-bit frame long before that. The programs time every edge with `NOW`
+  (`WAITE RX, ANY, T` with a deadline 22 ticks on) and classify each
+  interval as the standard's receiver tables do: 5 to 10 ticks a half-bit,
+  11 to 21 a double half-bit (from the middle of a bit only), else a
+  violation; 22 ticks of high bus ends the frame. The bit is the level
+  after each mid-bit edge. This is the one place the bit engine's
+  Manchester decoder, built for a receiver on the sender's clock, does not
+  fit.
+- **Pins and polarity**: TX = OUT0 to the DALI interface's transmit input,
+  1 pulling the bus low; RX = IN0 from its receive output, the bus level
+  (1 = high, idle). TX is active high because `PIN_OUT` resets to 0: a chip
+  in reset leaves the bus free (a bus held low is a system failure to every
+  gear). An interface with other polarities changes `CFG` and a few pin
+  levels in the source.
+- **Host command** (push to thread 0), two words a frame: R (bit 0: a
+  backward frame is expected), then the forward frame (address byte in
+  15:8, data or command in 7:0).
+- **Result** (pop thread 0), two words a frame: a status (7:0 the answer
+  with bit 8 BACK; bit 9 FRAMING, something started in the window but was
+  no backward frame, which is how two gears answering at once look; bit 10
+  NONE; all 0 without R) and the settling ticks from the end of the forward
+  frame to the answer's first edge.
+- **Timing** (62386-101 ed.2.0; sources below): half-bits of 8 ticks, every
+  edge a slot after its tick (the second load of `SR` sits between the
+  halves of the 16th bit); listening from the end of the frame's last bit
+  for 238 ticks (12.4 ms); before every forward frame the bus quiet and high
+  for 260 ticks (13.54 ms, priority 1's settling time is 13.5 to 14.7 ms)
+  since the end of the last frame, its own or a gear's, so a gear that
+  answers late is waited out, never talked over.
+- **Rate**: Te/8 a tick, host-set: TICK_INT 2604, TICK_FRAC 43 at 50 MHz
+  (52.08 us). Proved for ticks of 16 clocks or more, which is also what
+  the decoding loop needs (16 slots from an edge back to its `WAITE`,
+  inside the 5 ticks of the shortest half-bit it takes).
+- **Measured** (model and RTL at TICK 25, Te = 200 clocks): every forward
+  half-bit 200 clocks and every double 400 (416.7 and 833.3 us scaled),
+  13.70 ms between frames; at 1200 bit/s (model) every half-bit within 0.2
+  us of 416.67 us; the settling ticks it reports within two ticks of the
+  bus.
+- **Weaker than a dedicated controller**: one priority and no multi-master
+  collision detection (it assumes it is the only controller); no 24-bit
+  frames (62386-103 input devices); "send twice" configuration commands
+  are two host commands, 13.5 ms apart (the standard allows 100 ms).
+
+## dali_gear.loom: DALI control gear
+
+- **Written** 2026-11-02, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the M2 core
+  and the bit engine's Manchester encoder (slice A, `ENC = 2`, `INV`),
+  built for the Manchester loopback, which sends the backward frame. The
+  edge-timed decoding of the forward frame, the stop condition, the
+  address match, the 62386-102 commands, the arc power level and the
+  settling time before the answer are firmware.
+- **What it does**: a control gear (a ballast's or LED driver's DALI side)
+  at a short address the host sets. Pins as `dali_controller`; beside it on
+  thread 1 with OUT1 and IN1, the bench wiring both TX pins into one bus.
+- **Host words** (push to the gear's thread, once): the short address
+  (0..63; 64 or more: none), then the group bits (bit g = group g).
+- **Addressing and commands** (62386-102): short address, group, broadcast,
+  and the broadcast to gear with no short address; special commands
+  ignored. Direct arc power (0 off, 1..254, 255 MASK), OFF, RECALL MAX
+  LEVEL, RECALL MIN LEVEL, QUERY STATUS (bit 2 lamp on, bit 6 no short
+  address), QUERY CONTROL GEAR PRESENT (YES = 0xFF), QUERY ACTUAL LEVEL,
+  QUERY GROUPS 0-7 and 8-15. No fading; MIN 1, MAX 254, power-on level 254.
+- **Report** (pop the gear's thread), two words for every frame it acted
+  on or could not decode: the frame, then B (7:0 the level after it; bit 8
+  REPLIED; bit 9 ERROR, with bit 8 the violation and 15:11 the bits
+  counted; bit 10 DROPPED; bit 11 UNKNOWN, a command not implemented).
+  Frames for other gears are not reported. A report goes out only if OUTQ
+  has room (the host takes whole reports), so the gear never waits for the
+  host and never misses a frame; a dropped one is flagged in the next.
+- **Timing**: decoding as the controller's, then the stop condition (the
+  bus high 46 ticks, 2.40 ms, from the end of the last bit) before the
+  frame is taken; the answer's first edge 156 ticks (8.125 ms) after the
+  end of the forward frame, inside 5.5 to 10.5 ms whichever end of the
+  stop condition the settling time is counted from; half-bits of 8 ticks.
+- **Measured** (model and RTL at TICK 25): answers 8.127 ms after the
+  frame; half-bits 196 to 200 clocks (the first is a slot short, the
+  `SETD 0` re-anchor), doubles 400; at 1200 bit/s (model) every half-bit
+  within 0.2 us of 416.67 us. Forward frames from a controller at 333.3,
+  416.7 and 500 us half-bits are taken; a half-bit of 1300 us (table 19's
+  violation range) and a frame with no stop condition are reported as
+  errors and not acted on.
+- **Weaker than a real gear**: a subset of 102 (no scenes, fade times,
+  configuration commands, memory banks or the addressing commands that
+  let a controller assign short addresses: the host sets the address);
+  QUERY STATUS does not keep resetState or powerCycleSeen; no 24-bit
+  frames (they are reported as errors); the word count spills into the
+  next quarter.
+
+**Sources for every timing** (both programs and `tools/protomodels/dali.py`):
+IEC 62386-101 ed.2.0 (2014) receiver tables 18 and 19 as reproduced in
+Renesas R01AN4653EJ0101 rev 1.01 tables 4-8 and 4-10 (half-bit 333.3 to
+500 us, double 666.7 to 1000, violation 1200 to 1400, stop 2400); the
+transmitter bit timing, the same note's table 4-18 (366.7 to 466.7 us,
+733.3 to 933.3, stop 2450); the gear's 5.5 to 10.5 ms and the
+controller's 2.4 ms from Microchip TB3200, which cites ed.2.0. Not checked
+against any public copy: the controller's 12.4 ms window and priority 1's
+13.5 to 14.7 ms. The standard itself was not at hand (spec questions,
+item 1).
+
+**PHY-GL-SDF candidates**:
+
+- `dali_controller`: `test_controller_sends_and_reads_a_gear` (a direct
+  arc power frame and a query with its answer, 70,200 clocks at TICK
+  25 with the host traffic; every half-bit, the forward-to-forward
+  settling time and the reported settling ticks checked).
+- `dali_gear`: `test_gear_follows_a_controller_at_the_receive_limits`
+  with `half_us_333_34` (two frames from a controller at the fast end of
+  the receive range, the answer's window and half-bits checked, 88,800
+  clocks).
+
+**RTL scenarios** (TICK 25; eight, 686,000 clocks in all): the two above, the controller's late answer
+(13 ms: NONE, the next frame waits it out), the controller reading a gear
+at 333.3 and 500 us, the gear at 500 us, the gear rejecting a 1300 us
+half-bit, and the two programs together on threads 0 and 1 (short, group
+and broadcast, two queries). Model only: answers at 5.5, 10.5 and 12 ms,
+two gears answering at once (FRAMING), sixteen frames of addressing and
+commands, the unaddressed broadcast, the missing stop condition (two
+cases), and both programs at 1200 bit/s (about 2.5 million clocks a
+query).
+
+## NMRA DCC: dcc_station.loom and dcc_decoder.loom
+
+## DCC: dcc_station.loom and dcc_decoder.loom
+
+Two programs written on 2026-11-02, after the hardware was complete
+(D-032), for a protocol Loom was not designed for (D-035): DCC, the NMRA's
+Digital Command Control, the signal on a model railway's track. Every figure
+comes from NMRA S-9.1 (the version posted on nmra.org, a draft dated
+2026-06-16, Table 2.1 "DCC Bit Timing" and Table 2 "One Bit Timing") and
+S-9.2 (adopted July 2004, sections A to C), cited in
+`tools/protomodels/dcc.py`. Nothing in Loom was built for DCC: there is no
+pulse-width encoder and no pulse classifier.
+
+- The **command station** (`dcc_station`, thread 0) makes every half-bit
+  with the deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10,
+  D-016), built so that WS2812 pulses land on the exact clock, on a 1 us
+  tick: a 1 is two halves of exactly 58 ticks, a 0 two of exactly 100, the
+  nominals of Table 2.1, so the halves of a bit never differ (Table 2.1
+  allows 3 us) and every edge is on the exact clock edge of its tick. It
+  keeps its packet buffer in the instruction memory (`LD`/`ST`, SEMANTICS
+  6.11, built for device emulation).
+- The **decoder** (`dcc_decoder`, thread 1) timestamps every edge of the
+  line with the timed edge wait (`WAITE RX, ANY, T`, SEMANTICS 6.4, built
+  for PS/2 and the bit-banged receivers) and `CSRR NOW`, and keeps its
+  window table, its address, its counters and the packet in the
+  instruction memory (`LD`/`ST`).
+- What the firmware does that no hardware does: the half-bit coding of 1s
+  and 0s, the preamble, start, separator and end bits, the error-detection
+  byte (both ways), the continuous idle stream, the settable preamble; and
+  on the receive side the classification against S-9.1's receive windows,
+  the 1-bit symmetry check, the preamble hunt and the bit pairing fixed by
+  the start bit, the byte framing, the address filter and the drop
+  counters.
+- **Where it is weaker than dedicated hardware.** The station sends no
+  stretched 0s (S-9.1 section 2.1 makes them optional and off by default)
+  and no RailCom cutout (S-9.3.2 is not attempted). It drives one polarity
+  pin, not a differential pair (below). The decoder reads its counters out
+  only while the threads are halted (the host's IMEM read needs it), and
+  it measures each half to within 3 clocks plus one 0.5 us tick, so it
+  widens every receive window by 1 us to be sure of accepting what S-9.1
+  says it must; a hardware capture timer would not need the margin.
+- **Booster drive: one pin.** A DCC booster's H-bridge makes the bipolar
+  track wave from one direction input (an LMD18200's DIR, and most
+  boosters take one TTL signal). A differential pair would need two pins
+  switching on one clock edge: the latch holds one pin write, and a second,
+  ordinary `SETP` lands at least a slot later, which on a two-input bridge
+  means both inputs equal for a moment. The bit engine's DIFF output
+  (SEMANTICS 6.9.1) switches two pins at one edge, but on the 4-clock slot
+  grid, not on the tick, and the bit engine is not otherwise needed. One pin
+  on the exact clock edge is the better signal; a two-input booster takes
+  OUT0 and an inverter.
+- **Together.** The station fits thread 0's quarter (0x000..0x068) and the
+  decoder runs from 0x080 to 0x130, so the two load together and leave
+  thread 3 free; thread 2 must not be started with the decoder's image.
+
+## dcc_station.loom: NMRA DCC command station
+
+- **Host command** (push to thread 0):
+  - a **packet header**, bit 15 = 0: bits 10:8 n, the bytes of the packet
+    without the error byte (1 to 5: S-9.2's baseline packets have 2,
+    RP-9.2.1's longest 5), bits 7:0 the first byte (the address); n = 0, 6
+    or 7 makes the word ignored. Then ceil((n - 1) / 2) words with the other
+    bytes, two a word, the earlier in bits 15:8. The program appends the
+    error byte, the XOR of the others (S-9.2 section B).
+  - a **preamble word**, bit 15 = 1: bits 7:0 the preamble length P in
+    bits, from the next packet on; below 14 is taken as 14 (S-9.2 section
+    A: a command station sends at least 14). The reset value is 14.
+- **Results**: none.
+- **The stream.** S-9.2 section C asks for packets as often as possible,
+  and a decoder that loses the signal falls back to analogue power, so the
+  station never stops: with INQ empty when a preamble ends it sends an idle
+  packet (FF 00 FF). During each preamble, right after a 1 has landed, it
+  takes at most one word from INQ (`WAITB INQ_NE, T` right after a
+  deadline, the ws2812 idiom; the `POP` it guards is `.bounded`), so a
+  5-byte packet is in after 3 of the 14 bits. If a packet's bytes are not
+  all in when the preamble has run, the preamble grows a bit at a time until
+  they are: a longer preamble is still a valid one. The packet end bit is
+  not counted as a preamble bit (S-9.2 note 3 allows it; not counting is
+  the safe side), so at least P full 1s separate two packets. Repetition,
+  the 5 ms between packets to one address and the 20 ms after a reset are
+  the host's (S-9.2 sections B and C).
+- **The edges.** Two subroutines, `one` and `zero`, are entered at the
+  start of a bit with its rise just landed: each stages the middle fall
+  and the next bit's rise and lands them with `WAITD 58` (or 100) twice, then
+  returns at the next bit's start. The caller has the whole first half of
+  the next bit (58 ticks) to choose it before it calls again: the tightest
+  pair is 35 slots in 58 ticks (140 of 232 clocks at the 4-clock tick).
+- **Rates.** One tick is 1 us: TICK_INT = the clock in MHz, TICK_FRAC 0
+  (50 at 50 MHz, 48 at 48 MHz). On any whole-MHz clock from 4 MHz up every
+  half is exactly 58 or 100 us; a fractional clock would put each edge
+  within one clock of the 1 us grid (TICK_FRAC), still far inside S-9.1's
+  3 us.
+- **Tests** (`tools/tests/test_fw_dcc.py`): a speed packet and a 5-byte
+  packet in order (8 MHz, RTL and model); the idle packet with INQ empty
+  and the reset packet, the preamble word (20, and 5 taken as 14), ignored
+  headers and a packet whose bytes come late, and 50 MHz (model only);
+  idle packets on the RTL in the two-thread scenario.
+  `DccRx(transmit=True)` holds every bit to the command-station rows of
+  Table 2.1 (each half of a 1 in 55..61 us and within 3 us of the other,
+  each 0 half 95 us or more, a stretched 0 under 9900 / 12000 us) and every
+  preamble to 14 full 1s, decodes the packets and checks the error bytes;
+  the test then requires every half to be exactly 58 or 100 us of clocks
+  (464 and 800 clocks at 8 MHz, 2900 and 5000 at 50 MHz).
+- **PHY-GL-SDF candidate**: `test_dcc_station_sends_host_packets` (8 MHz):
+  two packets, every half exactly 464 or 800 clocks, so a timing-annotated
+  netlist that moves one edge by a clock fails it.
+
+## dcc_decoder.loom: NMRA DCC decoder
+
+- **Host interface** (thread 1). Before RUN the host writes the decoder's
+  address into the data word `addr` (an IMEM write); the first byte of each
+  packet is compared with it (1 to 127 a baseline address, 192 to 231 the
+  first byte of a long one). Packets whose first byte is 0, broadcasts and
+  the reset packet, are delivered whatever the address.
+- **Results** (pop thread 1), per packet: a status word, bit 15 = 1, bits
+  11:8 n (the bytes without the error byte, 2 to 5), bits 7:0 the first
+  byte; then ceil((n - 1) / 2) words with the other bytes, the earlier in
+  bits 15:8. The status word is pushed only if OUTQ has room (a non-blocking
+  `WAITB OUTQ_NF, T` after `SETD 0`; the `PUSH` is `.bounded`), else the
+  packet is counted as lost; its data words, at most two, follow blocking,
+  so a host that empties OUTQ once a packet (about 5 ms) never stalls them.
+- **Counters**, data words read with the threads halted: `cok` packets
+  received whole (any address, idles included), `cxor` dropped for the
+  error byte, `cbit` for a bit outside the windows, `cfmt` for the length
+  (under 3 or over 6 bytes), `clost` for a full OUTQ.
+- **Windows** (S-9.1 Table 2.1, in 0.5 us ticks). A decoder must accept a 1
+  half of 52 to 64 us, a 0 half of 90 to 10000 us (stretched 0s included,
+  section 2.1) and a 1 whose halves differ by up to 6 us (Table 2). The
+  program accepts 51 to 65 us, 89 to 10001 us and 8 us: each widened by its
+  measurement error bound (3 clocks plus one tick: 0.56 us at 50 MHz, 0.875
+  us at 8 MHz), so it accepts everything it must and refuses everything more
+  than 2 us outside. 10001 us is 20002 ticks, the reason the tick is not
+  finer: a deadline must be under 2^15 ticks ahead (SEMANTICS 4).
+- **Framing** (S-9.2 section A). Every edge counts, so the polarity of the
+  rails does not matter (S-9.1 note 3). A preamble is 20 or more 1 halves
+  in a row, 10 complete 1s whatever the phase (a decoder must not accept
+  fewer than 10 nor require more than 12); the start bit's two 0 halves fix
+  how halves pair into bits; then bytes of 8 bits MSB first, each followed
+  by a separator (0 another byte, 1 the end bit). The end bit's two halves
+  count towards the next preamble (S-9.2 note 3). A drop goes back to the
+  hunt, as section C asks.
+- **Timing.** `WAITE` sees an edge only if it is waiting when the edge
+  comes, so the work after an edge must end before the next. The packet
+  check and the report would take 103 slots after the end bit's last edge;
+  the program splits them, making the report after the following edge, so
+  the longest path is 80 slots (the report) and 52 after the end bit. With
+  an edge seen up to 5 clocks late, 80 slots fit in 51 us from 6.4 MHz.
+  There is no `WAITD`, so the checker has no pair to prove (as for
+  `ir_nec_rx`); the paths were counted by hand from the listing.
+- **Tests**: the windows at their edges (every 1 half at 52 us; 1s with
+  halves of 58 and 64 us, tr1 max and tr1d, with 90 us 0s), both reported
+  and nothing dropped; a wrong error byte and a 75 us half, neither
+  reported, cxor and cbit one each, the good packet after them reported
+  (8 MHz, RTL and model); stretched 0s of 9900 and 10000 us, a 10-bit
+  preamble accepted and an 8-bit one not, OUTQ full (clost), packets of 2
+  and 7 bytes (cfmt) and a 6-byte one, and 50 MHz (model only). Station and
+  decoder together on two threads, the bench wiring OUT0 to IN0: a speed
+  packet for 3 and a broadcast stop, the decoder (address 5) reporting the
+  broadcast and counting every packet the station sent, idles included (RTL
+  and model); and speed packets for 3 and 5, a broadcast stop and the reset
+  packet, the three for it reported (model only).
+
+## RC-5 and RC-6 infrared: ir_rc_tx.loom and ir_rc_rx.loom
+
+## ir_rc_tx.loom: RC-5 and RC-6 mode 0 infrared transmitter
+
+Written on 2026-11-02, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). RC-5 and RC-6 are Philips's
+remote-control codes, bi-phase (Manchester) coded on a 36 kHz carrier, of
+opposite sense to each other. Loom has no PWM and no carrier generator, and
+the bit engine's Manchester encoder (SEMANTICS 6.9.1) does not help: it puts
+one bit cell per `SHO` on the pin, while every half-bit here is 16 or 32
+carrier periods. The program makes the carrier as `ir_nec_tx` does, with the
+deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10, D-016), built
+for WS2812, and the fractional tick (`TICK_FRAC`), built for UART rates.
+What the firmware does that no hardware does: the carrier, both bi-phase
+codes, the RC-6 leader and double-length trailer, the toggle bit and the
+repeat grid. One program sends both; the protocol is a bit of each frame.
+
+- **Host command** (push to thread 0): a frame is two words. Word 1: bit 15
+  = 0, bit 14 RC6, bits 7:0 the command (RC-5 sends bits 5:0 and, as the
+  inverted second start bit, bit 6: extended RC-5). Word 2: the address
+  (RC-5 bits 4:0, RC-6 bits 7:0). A repeat is one word with bit 15 set: the
+  last frame again.
+- **Toggle**: the program owns it. It flips with every frame and stays
+  with every repeat word, so a host pushes one frame per key press and one
+  repeat word per period while the key is held. The first frame after reset
+  has T = 0.
+- **Results**: none.
+- **Rate**: TICK = a third of a carrier period, f_clk / 108 kHz, set by the
+  host: 462 + 247/256 at 50 MHz (35,999.85 Hz, -4.1 ppm), 16 at a 1.728 MHz
+  clock. The schedule is proved for 16 clocks or more.
+- **The carrier**: as `ir_nec_tx`, each period `SETP LED, 1, D; WAITD 2;
+  SETP LED, 0, D; WAITD 1`, duty 1/3 (SB-Projects gives 1/3 or 1/4 for
+  RC-5, 25 to 50 % for RC-6). At 50 MHz a high lasts 462 or 463 clocks and a
+  period 1388 or 1389. The loops test their count between the two edges of
+  a period, so a half's last fall leads straight on to the next half.
+- **The envelope**: one unit is 16 carrier periods (444.4 us, 48 ticks):
+  exact, unlike NEC's unit. An RC-5 half-bit is 2 units; an RC-6 half-bit is
+  1, the trailer's 2. A lit unit is 16 rises; a dark unit 16 `WAITD 3`.
+  Throughout, TD is held two ticks before the next half's start, so lit
+  halves that follow each other make one unbroken burst. The tightest path,
+  a half's last fall to the next half's first rise, is 7 slots in 2 ticks:
+  4 clocks of slack at 16 clocks a tick, the program's worst.
+- **Frames**: RC-5 is 14 half-bit pairs from a word built at the slot (S1,
+  S2 = the inverse of command bit 6, T, 5 address bits, 6 command bits,
+  inverted for RC-5's sense). RC-6 is the leader (96 periods, then 2 dark
+  units), then 12 one-unit levels for the start bit, the mode bits and the
+  trailer (`1001 0101` then `TT~T~T`), then 16 address and command bits.
+- **Repeats**: a frame that starts at S is followed by the next at S + 256
+  units (113.78 ms, 64 bit times; SB-Projects gives 114 ms) for RC-5, or
+  S + 240 units (106.7 ms; UNCHECKED, `QUESTIONS.md` 1) for RC-6, if a word
+  is queued 20 ticks (185 us at 50 MHz) before then. The test is `WAITB
+  INQ_NE, T` right after a deadline, and the two `POP`s it guards carry
+  `.bounded` declarations, as in `ir_nec_tx`. With INQ empty then the chain
+  ends; a repeat word outside a chain is dropped; a frame whose address
+  word is late starts when it arrives. The period follows the frame just
+  sent, so an RC-6 frame can follow an RC-5 one on its slot.
+- **Size**: 128 words, the whole of thread 0's quarter.
+- **Not done**: RC-6 modes other than 0 (mode 6A, the 32-bit "MCE" frames,
+  would need a longer bit word and a different leader rule); RC-MM. The
+  thread is busy for the whole frame, as in `ir_nec_tx`.
+
+## ir_rc_rx.loom: RC-5 and RC-6 mode 0 infrared receiver
+
+Written on 2026-11-02, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The bit engine's Manchester
+decoder samples fixed bit cells and cannot follow RC-6's leader and
+double-length trailer, so the receiver decodes bi-phase from pulse lengths
+in firmware. It times every mark and space of a receiver module's output
+with the edge wait (`WAITE RX, ANY, T` against a `SETD` deadline,
+SEMANTICS 6.4), built for the PS/2 and I2C timeouts, and reads its tick
+counter (`CSRR NOW`) at each confirmed edge. What the firmware does that no
+hardware does: telling RC-5 from RC-6 by the first mark, the windows, the
+glitch filter, bi-phase decoding in both senses, the RC-6 leader, start,
+mode and trailer checks, and the report. It needs the FIFOs and nothing
+else: no bit engine, no latch.
+
+- **Input**: RX = IN0, the output of a demodulating receiver module (a
+  Vishay TSOP38236, which its datasheet names "best choice" for RC-5 and
+  RC-6: low while it sees a 36 kHz burst), idle high.
+- **Results** (pop thread 0), bits 15:14 the kind. A frame is two words: a
+  status word (01, bit 13 RC-6, bit 12 the toggle T) and the bits as
+  received (RC-6: address in 15:8, command in 7:0; RC-5: S1 S2 T A4..A0
+  C5..C0 in 13:0, extended RC-5's command bit 6 being the inverse of S2).
+  An error is one word, 0xC000 | h << 8 | RC-6 << 6 | fault: h the halves
+  taken (RC-5 half-bits from S1's first, RC-6 units from the leader space;
+  for a bi-phase fault, up to the half that broke the pair), fault 1 a
+  pulse outside every window, 2 a timeout (the line stopped changing, or a
+  first mark of 3.1 ms or more), 3 a bi-phase violation (a bit's halves
+  equal, or an RC-6 leader space or trailer half not two equal units), 4
+  RC-6 start and mode bits other than 1 000. The program blocks on a full
+  OUTQ. The host tells a held key from a new press by the toggle, as the
+  protocols intend; the receiver keeps no last frame.
+- **Rate**: TICK = one carrier period, 27.78 us, set by the host: 1388 +
+  228/256 at 50 MHz (+1.1 ppm), 48 at 1.728 MHz (exact); 16 clocks or more.
+  The program reads TICK_INT once at start for the glitch filter.
+- **Protocol**: the first mark after an idle line is 16 .. 79 ticks for
+  RC-5 (S1's lit half, or with S2's when S2 = 0: 889 or 1778 us), 80 .. 111
+  for the RC-6 leader (2.667 ms); shorter is noise and ignored, longer an
+  error.
+- **Windows**: every later mark and space is n = 1, 2 or 3 halves (RC-5 half
+  889 us = 32 ticks, RC-6 unit 444 us = 16 ticks), accepted in
+  [n - 1/2, n + 1/2) halves: RC-6 222 .. 667, 667 .. 1111, 1111 .. 1556 us;
+  RC-5 444 .. 1333, 1333 .. 2222 us (3 halves is a violation). The decision
+  points are midway between legal lengths, the widest a pulse-length
+  decoder can have. The TSOP38236's output-pulse error, -5/f0 .. +5/f0
+  (139 us; Vishay document 82491 rev. 2.1, figure 1 note 3) and the one-tick
+  count take most of RC-6's half-unit: +-55 us (12 % of a unit) is left for
+  the sender's own error, which the tests take as a 3 % clock error on top
+  of the module at its limits; RC-5 has +-277 us (31 %), tested with 10 %.
+  RC-6 is the tighter protocol by design: its unit is half RC-5's half-bit.
+- **How**: each pulse adds n halves of its level to a pair; two halves
+  make a bit, which must change in the middle (RC-5: dark-lit is 1, RC-6:
+  lit-dark is 1). The length is turned into half-halves with one `SHR` by a
+  shift kept in r1 (3 for RC-6, 4 for RC-5), so one
+  classifier serves both. RC-6 halves are numbered from the leader space,
+  whose two units must be equal like the trailer's; the start and mode bits
+  are checked at half 10, the trailer at 12 and 14. RC-5 halves are numbered
+  from 19 (S1's dark first half, which the idle line hides) to 46, so the
+  RC-6 positions are never met and one end test serves both. A last half
+  that is dark is taken when the line has been high 80 ticks (2.22 ms).
+- **Glitch filter**: an edge counts only if the new level is still there 2
+  ticks (55.6 us, two carrier periods) later, confirmed with `IN`; a shorter
+  pulse of either level is ignored and the wait goes on against the same
+  deadline. The module needs bursts of 10 cycles (278 us) and its shortest
+  output pulse in a frame is 305 us.
+- **Dead time** (a finding): `WAITE` sees only edges that come while it
+  waits, and after each confirmed edge the program works for up to 81 slots
+  before it waits again. With the filter, an edge within 62 us (50 MHz) or
+  243 us (the 1.728 MHz test board) of the last is not seen, and the pulse
+  acts as a glitch. Both are under the shortest valid pulse, so no frame is
+  lost, but a too-short pulse is reported as fault 1 only when it outlasts
+  the dead time: the tests check that at 50 MHz. Level waits (`WAITP`) have
+  no dead time but need one copy of the wait per level, which did not fit
+  beside the rest in 128 words.
+- **Size**: 127 words. Both programs run together: the transmitter on
+  thread 0 (0x000..0x07F), the receiver moved to thread 1 (0x080..0x0FE) by
+  changing its `.thread` line.
+- **Not done**: RC-6 modes other than 0; no remembered last frame (the host
+  compares toggles); RC-5's 14 bits are reported as received rather than
+  split into fields (the split did not fit).
+
+**Tests.** `tools/tests/test_fw_ir_rc.py`, with `tools.protomodels.ir_rc`
+(an encoder giving every burst's start and length in carrier periods, a
+full-carrier encoder, a decoder with stated windows, and fault injection: a
+pulse out of tolerance, a missing bit, glitches), reusing `ir_nec`'s carrier
+analyser, receiver-module model (at 36 kHz) and demodulated source. On the
+RTL (the default set, on a board clocked at 1.728 MHz, where both ticks are
+whole numbers of clocks, 16 and 48, and the waveform in microseconds is that
+of 50 MHz in 29 times fewer clocks): an RC-5 frame and its repeat from
+thread 0 through the receiver-module model to thread 1, with the pin judged
+as in the transmitter tests, and the two PHY-GL-SDF candidates, about 507,000
+clocks in all. On the model only, with the reason in each mark: RC-5
+repeats and the toggle, the RC-6 repeat, the chain rules, the 50 MHz
+carrier, both protocols back to back, every window edge, the module's
+limits with a sender clock off, nine faults and recovery, too-short pulses
+at 50 MHz, and the two programs together at the receiver module's td and
+pulse limits.
+
+**PHY-GL-SDF candidates** (both run on the RTL):
+
+- transmitter: `test_tx_rc6_frame`, one RC-6 frame (23 ms, about 48,000
+  clocks at 1.728 MHz), judged on the pin only: 16 clocks high, 48 a period,
+  every burst its length and on its place within 2 us;
+- receiver: `test_rx_rc6_glitches_are_rejected`, one RC-6 frame with five
+  45 us glitches and one on the idle line (about 55,000 clocks), which must
+  give exactly one frame report.
+
+## Live reprogramming: hot_swap_dshot.loom
+
+## hot_swap_dshot: one thread's protocol replaced while three keep running
+
+Written on 2026-11-03, after the hardware was complete (D-032), in answer
+to a judge: loading a program through the host port stops all four threads
+(`docs/HOST_PROTOCOL.md` SPACE 1; `docs/SEMANTICS.md` 7, host IMEM writes
+are valid only while `RUN == 0`), so is Loom flexible only at load time?
+
+It is not, and no hardware change was needed. Loom was never built for
+live reprogramming; two pieces of hardware built for other jobs do it.
+`ST` (SEMANTICS 6.11, D-027) was built so that a device emulator (a 24C02)
+keeps its data in the instruction memory, and the FIFOs (6.7) to feed
+protocol data. Since "data memory is the instruction memory" and "a word
+written by ST is an instruction word like any other", a thread can write
+code that it then runs. Everything else is firmware: the swap command, the
+handover point, the image format and a 20-word resident loader.
+
+The demo (50 MHz board, everything started by one `RUN` write and nothing
+halted afterwards):
+
+| Thread | Program | Pins | Tick |
+|---|---|---|---|
+| 0 | `uart_tx_fifo`, as shipped | TX = OUT0 | TICK_INT 868 (57,600 baud) |
+| 1 | `dmx_controller`, as shipped | TX = OUT1 | TICK_INT 200 (250 kbit/s) |
+| 2 | `i2c_master`, as shipped | BIDIR0, BIDIR1 | TICK_INT 64 |
+| 3 | `hot_swap_dshot`, then `ws2812` | OUT3 | 4 + 43/256, then 1 |
+
+Thread 3 starts as protocol A, one-shot DShot600 (`dshot_tx.loom` reduced:
+the same frame, checksum, 20/7/14-tick bit cells and deadline-latched
+edges; the repeat stream is left out and its bit-15 word is the swap word
+here). The host pushes into INQ[3] the swap word 0x8000, then the image
+header (TICK_INT, TICK_FRAC, n) and n code words. The image the test sends
+is the shipped `ws2812.loom`, unchanged except `.thread 3` and DOUT on
+OUT3: 52 words, assembled for 384 .. 435. After the last word the loader
+sets the tick and jumps to 384, and the WS2812 program drives an LED frame
+on the same pin.
+
+**The handover.** The swap is cooperative, because it has to be: a thread
+cannot stop, start or redirect another (the only `RUN` write is `HALT`, of
+its own thread, 6.2; no CSR holds `RUN`, `RESET` or `PC`), and the host
+cannot write the memory while any thread runs (7). So:
+
+1. Protocol A takes a swap word only at the `POP` that waits for its next
+   command, which is reached only between frames. A swap pushed mid-frame
+   waits in INQ until the frame's last bit cell has ended (the test pushes
+   it during the first of two queued frames; both go out intact first).
+2. The loader lives at 492 .. 511, outside the image area 384 .. 491, so it
+   never writes a word it executes. An image of n = 0 or n > 108 words is
+   refused: its words are taken and dropped, nothing is written, and DShot
+   carries on with its code and tick untouched.
+3. Each `ST` is complete before the loader's next instruction issues: the
+   store is made in the F cycle of the ST's second slot and is visible to
+   fetches from the next cycle (6.11), four cycles before the thread's next
+   F. In that cycle the single memory port carries the store and no thread
+   fetches (SEMANTICS 2: one slot per stage per cycle), so no fetch can see
+   a word as it is written.
+4. The jump to 384 is the loader's last instruction, after the last `ST`.
+   Only thread 3 executes thread 3's quarter, and it is in the loader while
+   the quarter is written, so no thread ever runs a half-written program.
+
+**The other three lose nothing.** An `LD`/`ST` pair takes "no cycle of any
+other thread's" (6.11) and each thread owns its slot whatever the others do
+(2). The test measures it as `test_fw_four_at_once.py` does: two runs load
+the same image and queue the same data before `RUN`, one swaps and one does
+not, and every pin edge of threads 0..2 falls on exactly the same clock in
+both (UART 25 edges, DMX 21, I2C 98, each active while the image is being
+written). Protocol A's edges are identical too until the swap takes over.
+
+**Timings measured on the pins.** DShot: `DshotRx` windows (Betaflight
+dshot_dpwm.h and the sources `tools/protomodels/dshot.py` cites) and every
+edge within one clock of k x 4.168 clocks for its tick count k (SEMANTICS 4,
+6.10 rule 1). WS2812: `Ws2812Rx` checks every high and low pulse and every
+period against the WS2812B datasheet (+-0.15 us pulses, 1.25 +-0.6 us
+period, reset > 50 us); the line is low more than 50 us (asserted) between A's last fall
+and B's first rise. UART, DMX (E1.11 transmit column) and I2C are checked by
+their models as in their own tests.
+
+**Honest limits.**
+
+- Cooperative only: the program being replaced needs a handover point. A
+  shipped program swapped in (here `ws2812`) has none, so it cannot be
+  swapped out again without halting the chip and loading through the host
+  port; to make B swappable it needs the hook A has: a two-instruction test of bit 15 after its command POP, and the loader beside it.
+- The image is one block at the quarter's base, at most 108 words, and B
+  starts at its first word. Images over 108 words (a `usb_ls_device`) do not
+  fit beside the loader.
+- The transfer runs at the host's FIFO speed: on the test bench the 55-word
+  packet took about 16,500 clocks (330 us at 50 MHz) through INQ's four
+  entries. The other threads do not notice; thread 3's pin is idle low
+  during it.
+- No checksum on the image: a word lost on the host link (BADOP[14], host
+  FIFO error) would leave the loader waiting for one more word, and a word
+  corrupted on the wire would be run. A host should read BADOP after the
+  swap.
+
+**PHY-GL-SDF candidate:** `test_swap_dshot_for_ws2812_while_three_run`
+(RTL; both runs together about 250,000 clocks).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
