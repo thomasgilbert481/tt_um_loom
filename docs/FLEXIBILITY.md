@@ -1,0 +1,57 @@
+# Flexibility evidence: time from a blank file to green
+
+The judges' first question is whether Loom can be reprogrammed for
+protocols it was not designed for. The hardware was declared complete on
+2026-09-27 (D-032); the freeze candidate fdd16ef is from 2026-10-06. Every program below was written after that, for a
+protocol named in no design document (D-035), with no change to `src/`.
+This table records how long each took, from the first line of the
+`.loom` file to its test module passing on both the golden model and the
+RTL.
+
+Source: the agents' `PROGRESS.md` logs (Eastern time) in
+`.loom_agent_scratch/fw6_*` and `fw7_*`, which record the wall-clock
+times as they happened. Each batch was written by AI agents under the
+rules of `fw6_common`/`fw7_common/COMMON.md` (METH-1: the reference model
+is written from the protocol's specification, never from the firmware),
+then reviewed, integrated and re-verified in `main` by the director.
+
+| Program | Date | First line | `--strict` clean | Green on model and RTL | First line to green | Words | Commit |
+|---|---|---|---|---|---|---|---|
+| `ir_nec_tx` | 2026-10-11 | 11:58 | 12:04 | 13:02 | 64 min | 71 | 7daa439 |
+| `ir_nec_rx` | 2026-10-11 | 12:06 | 12:12 | 13:02 | 56 min | 112 | 7daa439 |
+| `onewire_master` | 2026-10-11 | 11:47 | 11:53 | 12:55 | 68 min | 157 | fd74668 |
+| `onewire_device` | 2026-10-11 | 12:11 | 12:13 | 12:55 | 44 min | 157 | fd74668 |
+| `lin_master` | 2026-10-11 | 11:59 | 12:28 | 13:09 | 70 min | 128, and an 11-word buffer | d38284c |
+| `lin_slave` | 2026-10-11 | 12:40 | 12:44 | 13:09 | 29 min | 218 | d38284c |
+| `hdlc_loopback` (TX and RX threads) | 2026-10-11 | 12:16 | 12:35 (TX thread) | 13:09 | 53 min | 279 | 2c09f1a |
+| `wiegand_reader` | 2026-10-28 | 23:15 | 23:18 | 23:34 | 19 min | 107 | 589cc04 |
+| `wiegand_panel` | 2026-10-28 | 23:19 | 23:21 | 23:34 | 15 min | 109 | 589cc04 |
+| `dmx_controller` | 2026-10-28 | 23:19 | 23:23 | 23:40 | 21 min | 60 | 1357da1 |
+| `dmx_fixture` | 2026-10-28 | 23:24 | 23:28 | 23:40 | 16 min | 127 | 1357da1 |
+| `dshot_tx` | 2026-10-28 | 23:22 | 23:24 | 23:45 | 23 min | 65 | e1bc73e |
+| `dshot_bidir` | 2026-10-28 | 23:25 | 23:27 | 23:45 | 20 min | 154 | e1bc73e |
+
+Reading the table:
+
+- "Green" is the program's own test module passing on both backends.
+  The whole tools suite and `scripts/check_all.sh quick` ran after it,
+  and the director re-ran assembly, the module on both backends and
+  `check_all.sh quick` in `main` before each commit
+  (`director/verify_d035.sh`).
+- The first batch (2026-10-11) took about an hour per program; the
+  second (2026-10-28) about twenty minutes. The second batch reused the
+  first batch's patterns (break detection from LIN, edge measurement from
+  NEC and the Wiegand panel), and the agents were told up front to plan
+  the 128-word budget and to keep RTL scenarios short.
+- Three first-batch programs (1-Wire, LIN, HDLC) were touched after
+  their first green run in the same session and re-verified green in a
+  later session on unchanged sources; the table gives the first green
+  time on the final sources' day. The logs record the re-runs.
+- Each session also included reading the repo before the first line
+  (11:11 and 23:12/23:13 session starts), so a protocol from nothing to
+  green, reading included, took between about 20 minutes and two hours.
+- Times are the time to a first working, fully tested program, not the
+  time to the README text, the PHY-GL-SDF run or integration.
+
+Programs written in later win-routine nights are added here as they
+are integrated.
