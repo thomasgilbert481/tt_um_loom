@@ -1016,8 +1016,8 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   director: ranked backlog (`.loom_agent_scratch/win/BACKLOG.md`) and a
   fresh-agent judge pass (31 of 40: flexibility 8, protocols 8,
   architecture 7, verification 8; the AI-use account "required but not
-  met"). Fourteen agents, at most six at once, each green on both
-  backends; integrated in main one commit per item, each verified there
+  met"). Fifteen agents (fourteen firmware, one audit) and the judge, at
+  most six at once, every firmware item green on both backends; integrated in main one commit per item, each verified there
   (--strict, the module on the model and the RTL, check_all quick all
   passed, batched where the commits say): SENT 36f7dea, UART-to-DMX512
   bridge 92caf2d, four at once from D-035 programs only 37e3e96, live
