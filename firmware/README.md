@@ -74,6 +74,7 @@ own from the bit rate it measures on every sync byte.
 | `dshot_bidir.loom` | DLINE = BIDIR0 (push-pull while sending, released for the reply; board pull-up) | 154 (runs 26 words into thread 1's quarter, to 0x099), with a 23-word GCR table at 0x001 | 4 clocks per tick, 1/20 of a frame bit, 16 per reply bit (host-set) | 8 clocks, the reply loop and the 0 bit (`.bounded` POP and PUSH, neither in a tight interval) | bidirectional DShot600 at 50 and 48 MHz and DShot300 at 50 MHz; replies 20 to 40 us after the frame (5 to 58 us decode); ESC clock -1 % and +2 % (-1.5 % to +2.5 % decode at DShot600) |
 | `sent_tx.loom` | TX = OUT0 (push-pull, idle high) | 108 | 32 clocks per SENT tick (host-set through INQ; 150 for 3 us at 50 MHz) | 16 clocks (two `.bounded` POPs) | 3 us tick at 16 MHz (48 clocks) and at 50 MHz (150); 37, 39, 53 and 59 clocks (-23 % to +23 %); every pulse an exact tick count and every low time exactly 5 ticks, to the clock |
 | `sent_rx.loom` | RX = IN0 | 146 (18 past its quarter) | none: no `WAITD`; `.tick 32` records the least nominal SENT tick (header) | no deadline pairs; at most 76 slots of work per nibble | 3 us nominal at 16 MHz (measuring tick 3 clocks) from a sender at -20 %, 0, +20 %, drifting 1/100 a frame; 50 MHz (9 + 96/256) at +20 %; low times 4 to 10 ticks |
+| `bridge_uart_dmx.loom` | RX = IN0 (thread 0), TX = OUT0 (thread 1, to an RS-485 driver's DI) | 181 (thread 0: 111, thread 1: 65, 5 data) and three 106-word universe buffers | thread 0: 16 clocks per tick, eight ticks a bit; thread 1: 200, one tick a bit | thread 0: 12 clocks (one `.bounded` PUSH); thread 1: 88 clocks | UART 128 clocks a bit (TICK 16) back to back, 115200 baud (TICK 54 + 64/256) +-3 %; DMX 250 kbit/s against E1.11's transmit column, timing identical with and without UART traffic |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -1669,12 +1670,131 @@ tick is 48 clocks; the 50 MHz bodies are `model_only`.
 frames, about 33,000 clocks at the 16 MHz board): judged on the pin only,
 every edge on its clock.
 
+## UART to DMX512 bridge: bridge_uart_dmx.loom
+
+## bridge_uart_dmx.loom: a UART-to-DMX512 bridge on two threads
+
+- **Written** 2026-11-02, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035), and as the first program in
+  which two hardware threads run two different protocols and hand data to
+  each other inside the chip with no host in the loop. Hardware reused:
+  the M2 core (pins, deadlines, one FIFO for an optional status word),
+  each thread's own bit engine in manual mode (`SHI` shifts the UART bits
+  in, `SHO` the DMX slots out; built for the synchronous serial programs)
+  and `LD`/`ST` to data memory (slice B, built so device emulators can
+  keep a register file). No hardware knows either protocol or the bridge:
+  the UART framing, the frame parser, the triple-buffered hand-off and all
+  of DMX's framing and timing are firmware. Thread 1 is `dmx_controller`
+  with its INQ replaced by the buffers; thread 0's receiver is `uart_rx`'s
+  (its slow entry), with `SHI`.
+- **What it does**: thread 0 receives 8N1 on RX = IN0 and parses the DMX
+  USB Pro framing (Enttec's API, label 6, "Output Only Send DMX Packet
+  Request", which PC lighting software already emits): `0x7E, label,
+  LEN lo, LEN hi, LEN data bytes (start code, slot 1, ...), 0xE7`. A
+  label-6 message whose end byte is 0xE7 and whose every byte had a good
+  stop bit replaces the whole universe. Thread 1 sends DMX512 on TX = OUT0
+  continuously from the newest complete frame: break, MAB, start code and
+  n slots, 8N2 LSB first, slots back to back. Until the first frame it
+  sends the start code 0 alone.
+- **Host**: loads the image, sets thread 0's tick to one eighth of a UART
+  bit and thread 1's to 200, runs both. Afterwards nothing goes through
+  INQ; OUTQ[0] gets, after each published frame, the count of frames
+  published so far (mod 2^16) if it has room (a non-blocking test before
+  the stop bit, a `.bounded` PUSH after it); a word that finds OUTQ full is
+  dropped and the next carries the count.
+- **The hand-off**, `LD`/`ST` only (SEMANTICS 6.11): no shared flag, no
+  FIFO between the threads. Three buffers and two shared words, each with
+  one writer: `LATEST` (thread 0: the newest complete frame) and `READING`
+  (thread 1: the buffer the packet in flight comes from). Thread 0 parses
+  into its back buffer W, which is never LATEST or READING; at a frame's
+  end `L = LD LATEST; ST LATEST = W; rd = LD READING`, and the next W is
+  L if rd == W, else the buffer that is neither W nor rd. Thread 1, once a
+  packet inside the break's 44 bit times, does `R = LD LATEST; ST READING
+  = R; R = LD LATEST; ST READING = R` and sends the whole packet from R.
+- **Why nothing tears**: thread 0 stores only into W and W is never thread
+  1's R, for all 420 interleavings of the two access sequences from every
+  reachable state (checked exhaustively, `check_triple.py` in the W-009
+  notes; the one assumption, at most one publish during thread 1's ten
+  slots, holds because frames are at least six bytes apart). One `LD` or
+  `ST` is one access at one edge, so no word is half written, and R changes
+  only between packets, so every packet is one frame whole. Frames that
+  arrive faster than packets are coalesced: the newest wins. Neither
+  thread ever waits for the other.
+- **Why the DMX timing cannot move**: thread 1 waits on nothing thread 0
+  does; `LD`/`ST` take exactly two of its own slots whatever the other
+  threads do (6.11) and the barrel gives it every fourth clock (SEMANTICS
+  2). Measured: every OUT0 edge on the same clock with UART frames being
+  parsed, stored and published and the buffers changing, as with the line
+  idle (`test_bridge_dmx_timing_is_the_same_with_and_without_uart_traffic`,
+  model and RTL).
+- **Universe: 209 slots, not 512.** Buffers hold the count and the bytes
+  packed two a word, so 1 + N bytes take 1 + (N + 1) / 2 words: with
+  N = 209, three buffers of 106 words fill 194 .. 511, the rest of the
+  memory after the two threads' code. A full 512 would need
+  three buffers of 257 words, more than the whole memory, and two buffers
+  cannot be both tear-free and lossless without the UART thread waiting.
+  A frame with more data (PC software sends 513 bytes) is taken and the
+  packet carries its first 209 slots; a fixture patched above 209 gets
+  nothing from the bridge. A 209-slot packet repeats every 9.4 ms (106
+  Hz); 512 would take 22.8 ms.
+- **Timing**: DMX as `dmx_controller` (break 44 bits, MAB 4, slots back to
+  back, break to break at least 302 bits), every edge on the 200-clock
+  grid. UART: samples within -P+12 .. +12 clocks of mid-bit (P the tick);
+  each byte is parsed during its own stop bit and nothing is published
+  until that stop bit is sampled high; the start-bit wait is back at most
+  12 slots after the stop sample.
+- **Rates**: DMX 250 kbit/s (TICK 200). UART any rate with a tick of 16
+  clocks or more: 115200 baud is TICK 54 + 64/256; the fastest, TICK 16,
+  is 390.6 kbaud. Back to back, a sender 2 % fast to 3 % slow at TICK 16
+  and +-3 % at 115200 loses nothing (model; 3 % fast at TICK 16 drops a
+  frame).
+- **Memory**: all 512 words. Thread 0 111 words (0 .. 110), LATEST,
+  READING, COUNT at 125 .. 127, thread 1 65 words (128 .. 192), buffers at
+  194, 300, 406. Threads 2 and 3 cannot run beside it.
+- **Measured** (model and RTL): break 8800 clocks, MAB 800, every slot
+  edge on the 200-clock grid of its start edge, mark between slots 0,
+  break to break 60400 clocks for short packets; frame A (16 slots, bytes
+  back to back at 128 clocks a bit) on the wire in the first packet whose
+  break follows its end byte; frame B ending mid-packet left that packet A
+  whole and the next B whole; three back-to-back frames all published
+  (status 1, 2, 3); every OUT0 edge on the same clock with and without
+  UART traffic. Model only: a 513-byte frame (LEN 0x201) gives a packet of
+  its first 209 slots, all timed; well-formed label-6 frames only (other
+  labels skipped by length even when their data look like a frame; a bad
+  end byte, LEN 0 and a framing error each drop the frame); 115200 baud
+  +-3 %; eight frames back to back never tear a packet (a naive ping-pong
+  hand-off that ignores READING fails this with a packet of fifteen 1s and
+  nine 3s), and a full OUTQ drops status words as the header says.
+- **Time**: first line written 2026-11-02 about 23:27, assembled clean
+  23:29, green on the model 23:40 and on the RTL 23:50 (Eastern).
+- **Weaker than a dedicated bridge**: 209 slots; the framing is label 6
+  only (other labels are skipped, nothing is answered: there is no serial
+  number or widget-parameter reply, so software that insists on querying
+  the widget first will not find one); no checksum beyond the end byte and
+  the length; no RDM; at the fastest UART rate the sender's clock must be
+  within 2 % fast.
+
+**PHY-GL-SDF candidate**: `test_bridge_frames_reach_the_next_packet_whole`
+(4.48 ms of simulated time, 224,000 clocks with the host traffic, 127 s
+under Icarus at RTL: both threads active, UART bytes sampled on IN0 back
+to back, LD/ST on both sides of the hand-off, three DMX packets with every
+edge on its exact clock). The other RTL scenario,
+`test_bridge_dmx_timing_is_the_same_with_and_without_uart_traffic`, is two
+runs (371,000 clocks).
+
+## RTL scenarios (for the Tests section)
+
+- `test_fw_bridge_uart_dmx`: 2 on the RTL (595,000 clocks, 288 s), 8
+  model-only scenarios from 5 bodies (the full universe, the parser's rejections, 115200 baud
+  with a rate error, the fast-rate tolerance, the tearing stress), and a
+  build check (pytest only).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
