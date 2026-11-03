@@ -308,6 +308,10 @@ property that only reaches bounded depth is listed as bounded, not proven.
   thread 0 wired to the panel on thread 1, as the LIN slave ran with its
   master): 1 of 1, 2.8 ms simulated, 19 minutes. 22 of 22 for D-035 in
   all.
+  Extended 2026-11-03 for the programs written after D-035, same netlist
+  and SDF: `sent_tx` `test_tx_frames_and_repeat` (three 6-nibble SENT
+  frames, every edge judged on the pin): 1 of 1, 1.27 ms simulated, 17
+  minutes.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
