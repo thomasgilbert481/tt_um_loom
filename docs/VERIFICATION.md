@@ -311,7 +311,9 @@ property that only reaches bounded depth is listed as bounded, not proven.
   Extended 2026-11-03 for the programs written after D-035, same netlist
   and SDF: `sent_tx` `test_tx_frames_and_repeat` (three 6-nibble SENT
   frames, every edge judged on the pin): 1 of 1, 1.27 ms simulated, 17
-  minutes.
+  minutes; `bridge_uart_dmx`
+  `test_bridge_frames_reach_the_next_packet_whole` (UART in on thread 0,
+  DMX512 out on thread 1): 1 of 1, 4.48 ms simulated, 54 minutes.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
