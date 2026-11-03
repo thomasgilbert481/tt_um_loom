@@ -320,7 +320,12 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `test_swap_dshot_for_ws2812_while_three_run` (thread 3's protocol
   replaced while threads 0 to 2 run, every edge of the three on its
   clock): 4 of 4 passed, 11.5 ms simulated, in two parallel groups of 35
-  and 74 minutes.
+  and 74 minutes. Then `modbus_client` with `modbus_server`
+  `test_client_and_server_on_one_bus`, `quad_generator`
+  `test_generator_edges_are_exact`, `sdi12_recorder` with `sdi12_sensor`
+  `test_recorder_and_sensor_together` and `mdio_manager` with `mdio_phy`
+  `test_manager_and_phy_together`: 4 of 4 passed, 9.2 ms simulated, two
+  parallel groups of 50 and 51 minutes.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
