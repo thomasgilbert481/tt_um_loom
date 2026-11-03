@@ -48,6 +48,9 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `quad_generator` | 2026-11-03 | 01:14 | 01:16 | 01:43 | 29 min | 106 | 31bb5e4 |
 | `mdio_manager` | 2026-11-03 | 01:10 | 01:12 | 01:42 | 32 min | 66 | bf0f641 |
 | `mdio_phy` | 2026-11-03 | 01:16 | 01:22 | 01:42 | 26 min | 155 (123 and 32 registers) | bf0f641 |
+| `i2s_tx` | 2026-11-03 | 02:39 | 02:41 | 02:55 (rewritten 02:57 for data-change margin) | 16 min | 103 | 4490aa5 |
+| `pdm_rx` | 2026-11-03 | 02:42 | 02:44 | 02:55 | 13 min | 113 | 4490aa5 |
+| `bridge_wiegand_uart` (two threads) | 2026-11-03 | 02:37 | 02:43 | 02:54 | 17 min | 253 | cba30db |
 
 Reading the table:
 
