@@ -30,6 +30,24 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `dmx_fixture` | 2026-10-28 | 23:24 | 23:28 | 23:40 | 16 min | 127 | 1357da1 |
 | `dshot_tx` | 2026-10-28 | 23:22 | 23:24 | 23:45 | 23 min | 65 | e1bc73e |
 | `dshot_bidir` | 2026-10-28 | 23:25 | 23:27 | 23:45 | 20 min | 154 | e1bc73e |
+| `sent_tx` | 2026-11-02 | 23:20 | 23:26 | 23:46 | 26 min | 108 | 36f7dea |
+| `sent_rx` | 2026-11-02 | 23:29 | 23:33 | 23:46 | 17 min | 146 | 36f7dea |
+| `bridge_uart_dmx` (two threads) | 2026-11-02 | about 23:27 | 23:29 | 23:50 | 23 min | 181 | 92caf2d |
+| `dali_controller` | 2026-11-02 | 23:25 | 23:27 | 23:45 | 20 min | 108 | 38ac581 |
+| `dali_gear` | 2026-11-02 | 23:28 | 23:29 | 23:45 | 17 min | 197 | 38ac581 |
+| `dcc_station` | 2026-11-02 | 23:23 | 23:24 | 00:10 | 47 min | 105 | b741d74 |
+| `dcc_decoder` | 2026-11-02 | 23:25 | 23:28 | 00:10 | 45 min | 177 | b741d74 |
+| `ir_rc_tx` (RC-5 and RC-6) | 2026-11-02 | 23:20 | 23:24 | 00:02 | 42 min | 128 | 5d9cf41 |
+| `ir_rc_rx` | 2026-11-02 | 23:27 | 23:34 | 00:02 | 35 min | 127 | 5d9cf41 |
+| `hot_swap_dshot` (live reprogramming) | 2026-11-03 | 00:47 | 00:48 | 01:00 | 13 min | 55 | f96733c |
+| `modbus_server` | 2026-11-03 | 00:47 | 00:55 | 01:27 | 40 min | 271 | 16b1b77 |
+| `modbus_client` | 2026-11-03 | 00:58 | 01:00 | 01:27 | 29 min | 127 | 16b1b77 |
+| `sdi12_recorder` | 2026-11-03 | 00:45 | 00:54 | 01:52 | 67 min | 208 | c198b58 |
+| `sdi12_sensor` | 2026-11-03 | 00:55 | 00:57 | 01:52 | 57 min | 175 | c198b58 |
+| `quad_decoder` | 2026-11-03 | 01:08 | 01:12 | 01:43 | 35 min | 126 | 31bb5e4 |
+| `quad_generator` | 2026-11-03 | 01:14 | 01:16 | 01:43 | 29 min | 106 | 31bb5e4 |
+| `mdio_manager` | 2026-11-03 | 01:10 | 01:12 | 01:42 | 32 min | 66 | bf0f641 |
+| `mdio_phy` | 2026-11-03 | 01:16 | 01:22 | 01:42 | 26 min | 155 (123 and 32 registers) | bf0f641 |
 
 Reading the table:
 
@@ -53,5 +71,9 @@ Reading the table:
 - Times are the time to a first working, fully tested program, not the
   time to the README text, the PHY-GL-SDF run or integration.
 
-Programs written in later win-routine nights are added here as they
-are integrated.
+- The third batch (2026-11-02 to 11-03, one night, up to six agents at
+  once) took 13 to 67 minutes a program; the slower ones ran their RTL
+  beside other agents' tools suites, which slowed Icarus about threefold.
+  Times for this batch are from `.loom_agent_scratch/win/W-*/PROGRESS.md`.
+
+Programs written in later nights are added here as they are integrated.
