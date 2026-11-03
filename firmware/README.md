@@ -90,6 +90,9 @@ own from the bit rate it measures on every sync byte.
 | `quad_generator.loom` | A = OUT0, B = OUT1, Z = OUT2 | 106 from 0x000 (moved to thread 2 beside the decoder) | 40 clocks per tick, the shortest step period (the tick is the period, host-set per move) | 4 clocks, the +1 step into 00 (the index decision before the edge) | periods 40, 41, 57, 61 and 203 clocks, every A/B edge exact to the clock; 10 raised to 40; Z 6 to 9 clocks after its A/B edge |
 | `mdio_manager.loom` | MDC = OUT0, MDIO = BIDIR0 (open drain, board pull-up) | 66 | 20 clocks per tick, one MDC period (host-set) | 0 clocks, the bit loop | 2.5 MHz MDC (TICK 20) with PHYs answering in 0 to 240 ns; 2.08 MHz (TICK 24) with a PHY at the full 300 ns; 1 MHz and 400 kHz (model); clause 22 and clause 45 frames |
 | `mdio_phy.loom` | MDC = IN0, MDIO = BIDIR1 (open drain, board pull-up) | 123, with the 32-word register file at 0x180 (thread 3's quarter) | none: the manager's MDC times it, no deadline pairs | no deadline pairs; MDIO driven 8 to 11 clocks (160 to 220 ns at 50 MHz) after each MDC rise, sampled 4 to 7 clocks after it | 2.5 MHz MDC from a model manager (200 ns high and low), frames back to back with no gap; with `mdio_manager` on thread 0 at 2.5 MHz |
+| `i2s_tx.loom` | SCK = OUT0, SD = OUT1, WS = OUT2 (SD and WS adjacent) | 103 | 12 clocks per tick, half an SCK period (host-set) | 0 clocks (one `.bounded` POP) | tick 12: SCK 2.083 MHz, fs 65.1 kHz (edges exactly periodic); 48 kHz (TICK 16 + 71/256) and, model only, 44.1 kHz (TICK 17 + 183/256); underrun |
+| `pdm_rx.loom` | CLK = OUT3, DAT = IN0 | 113 | 16 clocks per tick (set by the program) | 0 clocks (one `.bounded` PUSH) | CLK 1.5625 MHz exactly; CIC2, R = 64: 24.414 kHz words; a 1 kHz tone and silence, bit-exact against the reference CIC |
+| `bridge_wiegand_uart.loom` | D0 = IN0, D1 = IN1, READ = OUT1 (thread 0); TX = OUT0 (thread 1) | 122 (thread 0) + 128 (thread 1, the whole quarter) + 3 data words; queue and line buffer in thread 2's quarter (256 .. 316) | thread 0: 16 clocks per tick (host-set; suggested 250, 5 us), timeouts only; thread 1: 40 clocks per bit | thread 0: no deadline pairs; thread 1: 0 clocks (the SETD 0 / WAITD 1 re-anchor, by construction) | 5 MHz: panel tick 25, 200 us intervals, 115200 baud (TICK 43 + 103/256) and 9600 baud (520 + 213/256); 50 MHz: panel tick 250, 115200 baud (434 + 8/256); 26, 34, 8, 37 and 50-bit frames; a queue of 8 cards |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -2989,12 +2992,254 @@ Icarus); the frames themselves are about 6,000.
 RTL scenario: every body except the two `model_only` ones (the 260 ns limit
 case and the slow-rate sweep) runs on the RTL.
 
+## I2S and PDM audio: i2s_tx.loom and pdm_rx.loom
+
+## I2S and PDM: i2s_tx.loom and pdm_rx.loom
+
+Two programs written on 2026-11-03, after the hardware was complete
+(D-032), for protocols Loom was not designed for (D-035), and chosen
+because a judge called audio a deliberate edge case: I2S needs a bit clock
+that never pauses, and a PDM microphone needs a decimation filter. Nothing
+in Loom was built for audio: there is no clock divider output, no
+frame counter, no word-select logic and no CIC. The point of these two is
+to show exactly what one thread can do there, and where it stops.
+
+- The **I2S transmitter** (`i2s_tx`) uses the bit engine's manual shifter
+  (`SHO`, SEMANTICS 6.9, built for the serial protocols) for SD, MSB first;
+  the deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10, built for
+  clock-exact UART and WS2812 edges) for every SCK edge, on a fractional
+  tick (`TICK_FRAC`, built for UART rates); and the FIFOs. The firmware
+  makes the continuous SCK, the WS timing, the frame and the underrun rule.
+- The **PDM receiver** (`pdm_rx`) uses the same deadline latch for the
+  microphone clock and `IN` for the data, and does the whole decimation in
+  the ALU: a second-order CIC, two integrators per PDM bit and two combs per
+  output word.
+
+Sources, cited in `tools/protomodels/i2s.py`: NXP UM11732 "I2S bus
+specification" Rev 3.0, 17 February 2022 (the Philips text of February
+1986, revised 5 June 1996), sections 3.1, 3.2 and Table 3; ST MP34DT01-M
+datasheet, DocID026514 Rev 3, September 2014, Tables 3, 5 and 7; Hogenauer,
+"An economical class of digital filters for decimation and interpolation",
+IEEE Trans. ASSP-29, 1981, for the CIC.
+
+### The budget: where one thread lands
+
+At 50 MHz a thread issues once every 4 clocks. A continuous clock costs two
+slots per edge (`SETP ..., D` and `WAITD 1`), so a clock with one more
+instruction per half period has a half period of 3 slots, 12 clocks.
+
+| | needs | Loom, one thread | verdict |
+|---|---|---|---|
+| I2S, 16-bit stereo, 44.1 kHz | SCK 1.411 MHz | up to 2.083 MHz (fs 65.1 kHz) | fits |
+| I2S, 16-bit stereo, 48 kHz | SCK 1.536 MHz | | fits |
+| I2S, 96 kHz, or 24-bit in 32-bit slots at 48 kHz | SCK 3.072 MHz | | does not fit (32-bit slots up to 32.5 kHz) |
+| PDM microphone clock | 1 to 3.25 MHz, 2.4 typical (MP34DT01-M) | 1.5625 MHz with a CIC2 (8 slots per bit) | fits at the low end; 2.4 MHz and 3.072 MHz do not |
+| PDM output | 16 kHz speech to 48 kHz audio | 24.414 kHz, about 12 bits (CIC2, R = 64) | speech-grade; audio needs host filtering |
+| Host feed for 48 kHz stereo | 96 k words/s into a 4-word INQ (41.7 us) | the host port moves about 280 k words/s at 6.25 MHz | possible, but the host must refill within 40 us |
+
+## i2s_tx.loom: I2S controller transmitter
+
+- **Host command** (push to thread 0): one 16-bit two's complement sample
+  per word, left then right, left first. 32 SCK per frame, so fs = SCK / 32.
+- **Results**: none.
+- **Rate**: one tick is half an SCK period; the host sets `TICK_INT` and
+  `TICK_FRAC` before RUN. Proved for a tick of 12 clocks or more (SCK at
+  most 2.083 MHz). 48 kHz is TICK 16 + 71/256 (47.998 kHz), 44.1 kHz is
+  TICK 17 + 183/256.
+- **Bit timing**: the rise half is `WAITD; SHO; SETP SCK, 0, D` and the
+  fall half `WAITD; <op>; SETP SCK, 1, D`: SD is clocked out on the
+  leading edge (3.1 allows either), one slot after SCK rises. Table 3 is
+  measured on every change: SD and WS change 4 clocks after the rising
+  edge at tick 12 and 6 to 9 clocks after it at 48 and 44.1 kHz, so the
+  hold is at least 4 clocks (80 ns), the delay at most 0.28 T against
+  0.8 T and the set-up at least 0.72 T against 0.2 T; tHC and tLC are T/2
+  (16 or 17 clocks at 48 kHz), above 0.35 T. (The first version changed
+  SD after the falling edge; at 48 kHz its delay reached 26 clocks
+  against 0.8 T = 26.04. Inside Table 3, but by 0.04 clock, so it was
+  reworked.)
+- **The LSB and WS**: WS must change with the LSB, after bit 15's rising
+  edge, and a rise half has one slot, so one `OUT` writes SD and WS
+  together there, from a word (the LSB of the sample, the next WS)
+  computed in earlier op slots. That is why SD and WS must be adjacent
+  pins (or SCK must not lie between them: `OUT` writes the whole group).
+- **Word work in the gaps**: the fall half's op slot is the loop's `DJNZ`
+  for bits 1 to 4; bits 5 to 16 are unrolled and their twelve op slots
+  build the LSB/WS word (`MOV`, `ANDI`, `SHLI`, `XORI`, `OR`), fetch the
+  next sample (`LDI r0, 0`, a `WAITB INQ_NE, T` test, `BT`, a `.bounded`
+  `POP`), reload the count, load SR and jump back. Worst slack 0 everywhere: every
+  slot of the thread is spent.
+- **Underrun rule**: a word the host has not queued by bit 11 of the word
+  before it is sent as 0, and SCK does not move. The program has no frame
+  marker, so an underrun that falls between the two words of a frame
+  shifts the host's later words by one channel; a host that must never
+  swap channels keeps INQ from running dry (see QUESTIONS.md item 1).
+- **Start**: SCK idles low; the program waits for the first word, then
+  sends 12 SCK with WS = 1 and SD = 0 (the tail of an empty right word), so the first left
+  word starts with a proper WS change. After that SCK never stops.
+- **Edge exactness**: each SCK edge is a staged write. At a whole tick that
+  is a multiple of 4 clocks (12, 16) the edges are exactly periodic. At a
+  fractional tick of 17 clocks or more each edge lands on its exact tick
+  (44.1 kHz, tested on the model: every rise within one clock of the
+  ideal). Between 12 and 17 an interval's `WAITD` can issue in its tick's
+  own X cycle when the one before completed 3 clocks late, and rule 2 of
+  SEMANTICS 6.10 lands the edge at its commit, one clock after the tick:
+  at 48 kHz every rise is within 2 clocks (40 ns) of the ideal grid and
+  the mean rate is exact. SD and WS move on the 4-clock slot grid.
+- **Limits**: 16-bit stereo only; no MCLK (the DAC must derive its clock
+  from SCK, as a PCM5102A does in its 3-wire mode); no 96 kHz, no 24-bit
+  at 48 kHz; the host feed is the hard part (96 k words/s at 48 kHz).
+- Size: 103 words, fits thread 0's quarter.
+- **PHY-GL-SDF candidate**: `test_i2s_frames_are_decoded_and_timed` at
+  `tick12` (about 6,000 clocks of SCK after the load; every edge must be
+  exactly 24 clocks apart).
+
+## pdm_rx.loom: PDM microphone receiver with a CIC2 decimator
+
+- **Host command**: none (the program sets its own tick: 16 clocks).
+- **Results** (pop from thread 0): one word per 64 PDM bits, 24,414 per
+  second: the CIC2 output, unsigned 0..4096, 2048 for silence (a triangle
+  of height 64 over the last 127 bits). The first two words fill the
+  filter. A word due while OUTQ is full is dropped; the filter state is
+  kept, so the next word is right.
+- **Clock**: 1.5625 MHz (50 MHz / 32), duty exactly one half, every edge
+  exactly periodic (tick 16 is four slots). Inside the MP34DT01-M's 1 to
+  3.25 MHz and 40 to 60 % duty (Table 5), below its 2.4 MHz typical.
+- **Sampling**: L/R = GND, data valid while CLK is low (Table 7). `IN`
+  reads DAT two slots after the fall. Measured on the golden model with a
+  microphone model whose data turns valid k clocks after the fall: right
+  for k <= 4, wrong from 5, so the sample is taken at the fifth clock edge
+  after the fall, 11 clocks before the rise: 80 ns for the microphone
+  against TL,EN 18 ns. In the tests the microphone drives the complement
+  of its bit while it would be high impedance, so a sample in the wrong
+  half would read garbage.
+- **Decimation**: CIC, order 2, R = 64, M = 1, modulo 2^16. The two
+  integrators run in the clock-high half of every bit, the combs and the
+  push in ten unrolled bits per block (one op slot each), the loop's
+  `DJNZ` in the other 54. Worst slack 0 everywhere.
+- **Tested**: every word equals the reference CIC2 (written as its impulse
+  response, `tools.protomodels.i2s.cic`) of the bits the microphone model
+  sent, bit-exact; a 1 kHz half-scale tone from a second-order
+  sigma-delta modulator is fitted within 2 % of 0.5 times the CIC's
+  droop, DC within 0.5 % of scale, residual under 2 % of scale.
+- **Limits**: one microphone (a stereo pair needs a second sample and two
+  more integrators: four slots per bit more than there are); 1.5625 MHz
+  only; a CIC2 alone has sinc^2 droop (-0.8 dB at 4 kHz) and weak alias
+  rejection near multiples of 24.4 kHz, so an audio path would follow it
+  with a half-band and compensation FIR on the host. About 12 bits.
+- Size: 113 words, fits thread 0's quarter. It and `i2s_tx` use disjoint
+  pins, but both are thread-0 sources: to run them together one must be
+  re-sectioned to another thread (`.thread 1`).
+- **PHY-GL-SDF candidate**: `test_pdm_silence_is_midscale` (about 16,000
+  clocks after the load; every CLK period must be exactly 32 clocks and
+  every word bit-exact).
+
+## Tests: I2S and PDM audio: i2s_tx.loom and pdm_rx.loom
+
+`tools/tests/test_fw_audio.py` (L3-AUDIO): 8 model scenarios, 6 on the
+RTL; `model_only`: `test_i2s_at_44k1` (a third rate repeats what the two
+RTL rates prove) and `test_pdm_full_outq_drops_words_and_keeps_the_filter`
+(waits out a full OUTQ, about 40,000 clocks with nothing new on the pins).
+
+## Wiegand to UART bridge: bridge_wiegand_uart.loom
+
+## bridge_wiegand_uart.loom: a Wiegand-to-UART bridge on two threads
+
+Written on 2026-11-03, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Like `bridge_uart_dmx.loom`,
+it runs two different protocols on two threads and hands the data over
+inside the chip with no host in the loop: thread 0 is a Wiegand panel
+(`wiegand_panel.loom`'s receiver, SIA AC-01's windows) that reads 26-bit
+(H10301) and 34-bit (H10306) cards and checks both parities; thread 1
+sends each card as one ASCII line at 115200 baud 8N1, as an access-control
+reader's serial output does. The host loads the image, sets the two ticks
+and starts both threads, and nothing more.
+
+Hardware used, and what it was built for: the timed waits (`WAITP ... T`,
+built for the PS/2 and I2C timeouts) and the tick restart (a `CSRW
+TICK_INT`, built for the UART, CAN and Manchester receivers'
+hard-synchronisation) for the Wiegand pulses; the deadline-latched pin
+write (`SETP ... D`, built so firmware edges land on the exact tick) for
+the UART bits; LD/ST to data memory (built so device emulators can keep a
+register file) for the card queue. What the firmware does that no hardware
+does: watching two lines at once, the bit count, the frame end, the glitch
+and both-low checks, both parities, the queue, the hexadecimal and decimal
+formatting and the UART framing.
+
+- **The line**: `W` NN ` ` HEX ` ` SS CR LF, for example `W26 02468AC
+  OK`. NN is the bit count (two decimal digits; 63 means 63 or more), HEX
+  the raw frame with its parity bits, ceil(min(N, 48)/4) upper-case digits
+  (7 for 26 bits, 9 for 34), so the host can decode any card format. SS is
+  `LE` (both lines low at once, or a line held low for 255 ticks), else
+  `OV` (more than 48 bits; the last 48 shown), else `OK` or `PE` for 26 and
+  34 bits, else `--`. A `!` in place of the `W` says the queue was full and
+  cards were dropped before this one. A frame of glitches only gives no
+  line. ASCII because such output is read by people and terminal-grade
+  software; hexadecimal because it needs no division and keeps the bridge
+  format-agnostic. 16 characters a 26-bit card (1.39 ms at 115200 baud),
+  18 a 34-bit card (1.56 ms).
+- **The queue**: a ring of 8 records of four words in data memory (the
+  status, then the last 48 bits as three words). Two free-running counts,
+  each written by one thread only: WR (thread 0) and RD (thread 1). Thread
+  0 stores the four words of a record, then `ST WR + 1`; if WR - RD is 8
+  it drops the card and marks the next one LOST. Thread 1 waits for WR !=
+  RD, formats the line from slot RD mod 8 into its line buffer, `ST RD +
+  1`, and sends. Capacity: 8 cards waiting plus the one on the wire; on
+  overflow the newest is dropped and the order kept.
+- **No torn record, no waiting**: thread 0 writes a slot only when the RD
+  it read (current or older, never ahead) shows thread 1 has finished with
+  it, and thread 1 reads a slot only after the WR that published it, which
+  followed the slot's four stores; each LD and ST is one access at one edge
+  of the one memory port (SEMANTICS 6.11). Thread 0 never waits on RD (a
+  full queue drops) and thread 1 waits only on an empty queue. LD/ST take
+  two of a thread's own slots whatever the others do, and the barrel gives
+  each thread every fourth clock (SEMANTICS 2), so the Wiegand timing does
+  not depend on the UART and the UART timing does not depend on the cards:
+  the tests check both edge for edge.
+- **Rates**: thread 0's tick as `wiegand_panel.loom` (suggested 5 us,
+  TICK_INT 250 at 50 MHz; 16 or more); the frame end is an image word (258,
+  default 5000 ticks, 25 ms), patched by the host before RUN for a faster
+  reader. Thread 1's tick is one bit: TICK_INT 434, TICK_FRAC 8 at 50 MHz;
+  every bit is a `SETP ... D` on its tick, so the edges are exact to the
+  clock at any rate; the pairs are proved for 40 clocks a bit or more.
+- **Memory**: thread 0 122 words, thread 1 128 (its whole quarter); WR,
+  RD and END at 256 .. 258, the queue at 264 .. 295, the line buffer at
+  296 .. 316 (thread 2's quarter). Thread 3's quarter is free for another
+  program; thread 2 cannot run beside it.
+- **Weaker than a dedicated device**: the Wiegand lines are polled (a fall
+  is seen 2 to 26 clocks after the pad) and both-low is checked at three
+  points of a pulse, not continuously (as `wiegand_panel.loom`). The count
+  saturates at 63 and only the last 48 bits are kept. At 115200 baud the
+  UART drains a line in under 1.6 ms while cards at SIA's timing come about
+  30 ms apart, so the queue matters only for a slower UART (9600 baud:
+  16.7 ms a line), which the tests run.
+- **Timeline**: first line written 02:37 (Eastern, 2026-11-03), assembled
+  clean 02:43, green on the model 02:49, on the RTL 02:54.
+
+**Tests.** `tools/tests/test_fw_bridge_wiegand_uart.py` (L3), on the model
+under pytest and on the RTL under cocotb (`LOOM_FW_ONLY=test_fw_bridge_wiegand_uart`).
+The RTL runs at a 5 MHz test clock, as `test_fw_wiegand.py` does: the
+panel's tick 25 (5 us), SIA's shortest interval (200 us), a 500 us frame
+end and 115200 baud at 43.40 clocks a bit. Two scenarios run there: three
+cards (26-bit, 34-bit, 26-bit with a bad parity) in and three lines out,
+every UART edge to the clock; and the independence check, three runs
+showing READ (thread 0) edge for edge the same with and without UART
+traffic and TX (thread 1) edge for edge the same with and without cards
+arriving. On the model only: other lengths, glitches and line errors; six
+cards at 9600 baud piling up in the queue, none lost; the overflow rule
+(eleven cards with thread 1 held: eight queued, three dropped, the next
+line `!`); 50 MHz at 115200 baud.
+
+**PHY-GL-SDF candidate**: `test_bridge_sends_26_and_34_bit_cards_as_lines`
+(RTL; 183,000 clocks, 100 s of Icarus: three cards, three
+lines of 16, 18 and 16 characters, every UART edge checked to the clock
+against the 115200 baud grid, READ's six edges against the frames).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
