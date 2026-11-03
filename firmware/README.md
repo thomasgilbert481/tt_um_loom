@@ -72,6 +72,8 @@ own from the bit rate it measures on every sync byte.
 | `dmx_fixture.loom` | RX = IN0 (from an RS-485 receiver's RO) | 127, and the window in 2 words at 0x0FE | 25 clocks per tick, 8 ticks per bit | 71 clocks (three `.bounded` PUSHes) | 250 kbit/s (TICK 25); a sender at 3.92 and 4.08 us a bit (+-2 %), break 88 us, MAB 8 us, marks 0 to 1 ms; short breaks (84, 60 us), MAB 6 us, framing errors |
 | `dshot_tx.loom` | DOUT = OUT0 (to the ESC's signal input) | 65 | 4 clocks per tick, 1/20 of a bit (host-set) | 8 clocks, the rise to the fall of a 0 bit (the `.bounded` POP is in an interval with 40) | DShot600, 300 and 150 at 50 MHz (TICK 4 + 43/256, 8 + 85/256, 16 + 171/256) and DShot600 and 300 at 48 MHz (TICK 4, 8: exact); repeat stream at 19, 30 and 40 bits |
 | `dshot_bidir.loom` | DLINE = BIDIR0 (push-pull while sending, released for the reply; board pull-up) | 154 (runs 26 words into thread 1's quarter, to 0x099), with a 23-word GCR table at 0x001 | 4 clocks per tick, 1/20 of a frame bit, 16 per reply bit (host-set) | 8 clocks, the reply loop and the 0 bit (`.bounded` POP and PUSH, neither in a tight interval) | bidirectional DShot600 at 50 and 48 MHz and DShot300 at 50 MHz; replies 20 to 40 us after the frame (5 to 58 us decode); ESC clock -1 % and +2 % (-1.5 % to +2.5 % decode at DShot600) |
+| `sent_tx.loom` | TX = OUT0 (push-pull, idle high) | 108 | 32 clocks per SENT tick (host-set through INQ; 150 for 3 us at 50 MHz) | 16 clocks (two `.bounded` POPs) | 3 us tick at 16 MHz (48 clocks) and at 50 MHz (150); 37, 39, 53 and 59 clocks (-23 % to +23 %); every pulse an exact tick count and every low time exactly 5 ticks, to the clock |
+| `sent_rx.loom` | RX = IN0 | 146 (18 past its quarter) | none: no `WAITD`; `.tick 32` records the least nominal SENT tick (header) | no deadline pairs; at most 76 slots of work per nibble | 3 us nominal at 16 MHz (measuring tick 3 clocks) from a sender at -20 %, 0, +20 %, drifting 1/100 a frame; 50 MHz (9 + 96/256) at +20 %; low times 4 to 10 ticks |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -1548,12 +1550,131 @@ no PWM, no pulse-width encoder and no GCR decoder.
   five frames on a 48 MHz board (exact edges), the turnaround, four
   replies and a timeout: 68 k clocks with the program load, 14 s of RTL.
 
+## SENT (SAE J2716): sent_tx.loom and sent_rx.loom
+
+The two run together, transmitter on thread 0 (0x000..0x06B) and receiver
+on thread 1 (0x080..0x111). The receiver's 18 extra words take thread 2's
+reset vector, so thread 2 stays idle; thread 3 keeps its quarter.
+
+## sent_tx.loom: a SENT sensor transmitter
+
+Written on 2026-11-02, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). SENT (Single Edge Nibble
+Transmission, SAE J2716) is the one-wire link from automotive sensors to
+their ECU: a frame is a 56-tick sync pulse, a status nibble, 1 to 6 data
+nibbles, a CRC nibble and an optional pause pulse, each pulse the time
+between two falling edges, a nibble 12 + value ticks, every pulse low for
+at least 4 ticks first. The tick is 3 to 90 us. (The figures are J2716's
+as the public descriptions give them; the standard itself was not
+available, so every one is marked unchecked in
+`tools/protomodels/sent.py`.)
+
+Nothing in Loom was built for SENT. The transmitter uses the
+deadline-latched `SETP ... D` built for ws2812's clock-exact edges (every
+falling and rising edge lands on the exact clock edge of its tick), the
+fractional tick divider built for UART rates (any SENT tick at any clock),
+and the bit engine's CRC unit built for USB, CAN and HDLC, fed by `SHO`
+with its output on a pin index no write reaches, so it computes the 4-bit
+CRC and moves no pad. What the firmware does that no hardware does: the
+pulse train, the nibble packing, the two CRC variants, the pause pulse and
+the frame stream.
+
+- **Host words** (push to thread 0): TICK_INT of one SENT tick; the layout
+  (bits 2:0 the data nibbles N, bit 3 a pause pulse, bit 4 the legacy CRC,
+  bits 15:8 TICK_FRAC); the pause length in ticks if bit 3. Then frames,
+  nibbles in wire order four to a word: `0xSDDD` and, for N > 3, `0xDDD0`.
+- **The stream.** Frames go back to back, as a sensor sends them. At each
+  frame's end the next queued frame is taken; with INQ empty the last
+  frame goes again, so the line never stops. A two-word frame whose second
+  word is late is held while the old frame repeats.
+- **The CRC.** J2716 writes it in table form, `c = T[c] ^ d` from seed
+  0101; the engine adds the data before the shift. They agree when the
+  engine starts from `5 * x^4 mod P = 3` (CRC_INIT 0x3000): after every data
+  nibble the engine holds the recommended CRC (the data and one zero
+  nibble), and the legacy CRC is the engine after N - 1 nibbles plus the
+  last nibble, written back with `CSRW CRC`. The model computes both from
+  the table, and a check over 36,000 random frames found them equal.
+- **Timing.** One subroutine makes every pulse: rise L = 5 ticks after the
+  fall, the next fall 12 + r4 ticks after it. All work between pulses runs
+  in those 5 ticks, proved at 32 clocks a tick with 16 clocks to spare.
+- **Weaker than a peripheral:** the low time is fixed at 5 ticks; the slow
+  serial channel (bits 2 and 3 of the status nibble across 16 or 18
+  frames) is left to the host, which writes the status nibble of every
+  frame; a host that wants the short serial message pushes the 16 frames
+  with those bits set. There is no constant-frame-length pause mode: the
+  pause is the host's fixed length.
+- **Wall clock:** first line 23:20, assembled clean 23:26, green on both
+  backends 23:46 (model 23:41), on 2026-11-02.
+
+## sent_rx.loom: a SENT receiver
+
+Written on 2026-11-02 under the same terms. A SENT receiver cannot know the
+tick in advance: J2716 lets the transmitter's clock be off by +-20 %, and
+the receiver learns the tick from each sync pulse, rejecting a frame whose
+sync differs from the one before by more than 1/64.
+
+Nothing in Loom was built for SENT. The receiver time-stamps every falling
+edge with `WAITE` (built for the I2C and PS/2 clock edges) and a read of
+the `NOW` tick counter (built as the deadline timebase) running at 1/16 of
+the nominal tick, and checks the CRC with the bit engine's CRC unit, as the
+transmitter does. What the firmware does that no hardware does: the sync
+search, the tick learnt from each sync, the division of every nibble by it
+(Loom has no divider: a 4-step restoring division, `v = floor((56 P -
+11.5 S) / S)`, about 32 slots), the nibble range, the 1/64 rule and both
+CRC variants.
+
+- **Host words** (push to thread 0): TICK_INT of 1/16 of the nominal SENT
+  tick; the layout as for the transmitter (TICK_FRAC in bits 15:8).
+- **Results:** per frame its nibbles as the transmitter takes them
+  (`0xSDDD`, and `0xDDD0` for N > 3), then a status word: bit 0 CRC error,
+  bit 1 a nibble out of range, bit 2 sync ratio error (1/64), bit 3 no
+  previous sync (first frame, or first after a lost one), bits 8:4 the
+  layout, bits 15:12 the CRC nibble received. A flagged frame is reported,
+  not dropped. Word A goes out as soon as it is full: the host must keep
+  OUTQ from filling (a full OUTQ stalls the receiver and loses a frame).
+- **Syncs.** 699 to 1093 measuring units (56 ticks at +-22 %). A pulse that
+  should be a sync and is not loses the stream; the receiver hunts pulse by
+  pulse and flags the next frame bit 3.
+- **Timing.** No deadline pairs: the program waits for edges. Its longest
+  path between two falling edges is 76 slots (304 clocks), which must fit
+  in 12 ticks of a 20 % fast sender, so the nominal tick must be 32 clocks
+  or more (3 us is 150 at 50 MHz).
+- **Weaker than a peripheral:** 146 words, 18 past its quarter. The pause
+  pulse is not checked (any length is taken), and with a pause pulse as long
+  as a sync the hunt can lock onto it once (the next frame then fails and
+  the hunt goes on). The slow serial channel is left to the host: every
+  status nibble is reported, so a host assembles the 16- or 18-frame
+  serial messages from them; the program itself does not (no words left).
+- **Wall clock:** first line 23:29, assembled clean 23:33, green on both
+  backends 23:46 (model 23:41), on 2026-11-02.
+
+## Tests: SENT (SAE J2716): sent_tx.loom and sent_rx.loom
+
+`tools/tests/test_fw_sent.py`, on the golden model under pytest and on the
+RTL under cocotb (`test/test_fw.py`, MODULES). Board: 16 MHz, so the 3 us
+tick is 48 clocks; the 50 MHz bodies are `model_only`.
+
+- On the RTL: `test_tx_frames_and_repeat`, `test_tx_pause_and_legacy_crc`,
+  `test_rx_follows_the_tick` at 0.8, 1.0 and 1.2 times the tick,
+  `test_rx_errors` (a bad CRC, nibbles of 28 and 11 ticks, a sync 1/32
+  long and the one after it), `test_rx_pause_and_legacy_crc`,
+  `test_together_frames` (TX at a 10 % slow tick, RX on thread 1, the pins
+  wired by the bench).
+- Model only, with the reason in each: the held half frame, 50 MHz TX and
+  RX, -23 % and +23 % TX ticks, drift and the 1/64 rule, a lost sync, low
+  times of 4 and 10 ticks, the legacy CRC with a pause at a 19 % fast tick
+  through both programs.
+
+**PHY-GL-SDF candidate:** `test_tx_frames_and_repeat` (three 6-nibble
+frames, about 33,000 clocks at the 16 MHz board): judged on the pin only,
+every edge on its clock.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
