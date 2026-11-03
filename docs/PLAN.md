@@ -1030,7 +1030,8 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   phases (BUGS 14), fixed in firmware (676f641); and that the deadline checker's
   grace is one clock short for staged `SETP ... D` edges (ir_rc_tx
   measured a clock late at one phase), left for Thomas. PHY-GL-SDF on
-  the 8x4 netlist of run 37547764383: 13 of 13 for tonight's programs.
+  the 8x4 netlist of run 37547764383: 13 of 13 (the IR-to-WS2812 bridge
+  and four at once from D-035 programs not yet run).
   On this branch only: FLEXIBILITY.md, the AI-use draft, the firmware
   README text, the GL records. Next: a regression test for the race;
   the AI-use section into README and VERIFICATION_REPORT 8; the

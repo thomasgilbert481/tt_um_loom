@@ -329,8 +329,9 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `test_bridge_sends_26_and_34_bit_cards_as_lines` (3.66 ms, 34 minutes)
   and `i2s_tx` `test_i2s_frames_are_decoded_and_timed_board_tick12` (SCK
   at its fastest tick, 0.73 ms, 8 minutes): 2 of 2. 13 of 13 for the
-  programs of 2026-11-02/03 (`test_fw_four_at_once_d035`, 754 k clocks on
-  the RTL, is not yet run at gate level).
+  programs of 2026-11-02/03 that ran (`bridge_ir_ws2812` and
+  `test_fw_four_at_once_d035`, 754 k clocks on
+  the RTL, are not yet run at gate level).
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
