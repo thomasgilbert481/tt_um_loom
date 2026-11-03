@@ -82,6 +82,14 @@ own from the bit rate it measures on every sync byte.
 | `ir_rc_tx.loom` | LED = OUT0 (high = on, through a transistor) | 128 | 16 clocks per tick, a third of a 36 kHz carrier period (host-set) | 4 clocks (two `.bounded` POPs, in an interval with 128) | 36 kHz carrier at 50 MHz (TICK 462 + 247/256: 35,999.85 Hz) and at a 1.728 MHz clock (TICK 16); duty 1/3; RC-5 or RC-6 mode 0 per frame |
 | `ir_rc_rx.loom` | RX = IN0 (a receiver module's output, low = carrier) | 127 | 48 clocks per tick, one carrier period (host-set); timeouts only | no deadline pairs; lengths to a tick | RC-5 and RC-6 mode 0, told apart by the first mark, at 50 MHz (TICK 1388 + 228/256) and at 1.728 MHz (TICK 48); pulses within [n - 1/2, n + 1/2) halves; glitches under 56 us ignored |
 | `hot_swap_dshot` | 3: DOUT = OUT3 | 55 (35 DShot + 20 loader), image room 108 | FIFOs, deadline latch, `ST` (data memory) | `tools/tests/test_fw_hot_swap.py` |
+| `modbus_server.loom` | RX = IN0, TX = OUT0, DE = OUT1 (an RS-485 transceiver's RO, DI and DE) | 271 (0x000..0x10E, over thread 1's quarter into thread 2's), and 61 words of data at 0x118..0x154 | one eighth of a bit per tick, proved from 8 clocks | 0 clocks (one `.bounded` PUSH) | 64 clocks a bit (RTL and model), 9600 and 19200 baud with even, odd and no parity (model); 03, 06, 16, exceptions 01/02/03, broadcast, other addresses; a gap over t1.5, the t1.5 boundary to two ticks, bad CRC, bad parity; a client 3 % fast or slow |
+| `modbus_client.loom` | RX = IN1, TX = OUT2, DE = OUT3 | 127 (thread 3's quarter, 0x180..0x1FE), and 43 words of data at 0x155..0x17F | as the server | 0 clocks (one `.bounded` PUSH) | 64 clocks a bit; 03 and 16 through a model server, a timeout, a bad CRC, a broadcast, a gap in the response, a response with a wrong parity bit; with `modbus_server` on one RS-485 bus |
+| `sdi12_recorder.loom` | TX = OUT0 (to a 5 V three-state driver, wire polarity: 1 = spacing), DIR = OUT1 (its enable), RX = IN0 (the line through a receiver) | 208: 126 at 0x000, 76 at 0x100 (thread 2's quarter) and 6 of variables at 0x150; a 16-word command buffer at 0x158 | 16 clocks per tick, 8 ticks per bit (host-set) | 44 clocks (one `.bounded` PUSH) | 1200 baud on a 230.4 kHz test clock (TICK 24) and a 2 MHz one (TICK 208 + 85/256, the fraction of 50 MHz's 5208 + 85/256); every figure of SDI-12 7.0 measured on the line; retries to nine tries |
+| `sdi12_sensor.loom` | TX = OUT0, DIR = OUT1, RX = IN0 (the same driver and receiver); OUT2, OUT3, IN1 beside the recorder | 175: 126 in its thread's quarter, 44 at 0x1D0 and 5 of data at 0x180; strings at 0x185..0x1CF | 24 clocks per tick, 8 ticks per bit (host-set) | 12 clocks | 1200 baud at 230.4 kHz and 2 MHz; breaks of 6 and 12 ms, marking after them of 5 and 8.5 ms, standby after a wrong address and after 100 ms |
+| `quad_decoder.loom` | A = IN0, B = IN1, Z = IN2 (optional) | 126: thread 0 76 from 0x000, three data words at 0x07D, thread 1 47 from 0x080 | none: no deadline pair (the decoder keeps no schedule; thread 1's deadline is a timeout) | no deadline pairs; an edge is found 1 to 8 clocks after it is visible (1 to 12 in state 00) | every edge counted at 32 clocks per edge in both directions, index every 8 counts, all four grid offsets; -1 steps fail at 31, +1 steps hold to 25; a 500-line HEDS-5540 at 100 kHz on 50 MHz with 45 to 135 degE states |
+| `quad_generator.loom` | A = OUT0, B = OUT1, Z = OUT2 | 106 from 0x000 (moved to thread 2 beside the decoder) | 40 clocks per tick, the shortest step period (the tick is the period, host-set per move) | 4 clocks, the +1 step into 00 (the index decision before the edge) | periods 40, 41, 57, 61 and 203 clocks, every A/B edge exact to the clock; 10 raised to 40; Z 6 to 9 clocks after its A/B edge |
+| `mdio_manager.loom` | MDC = OUT0, MDIO = BIDIR0 (open drain, board pull-up) | 66 | 20 clocks per tick, one MDC period (host-set) | 0 clocks, the bit loop | 2.5 MHz MDC (TICK 20) with PHYs answering in 0 to 240 ns; 2.08 MHz (TICK 24) with a PHY at the full 300 ns; 1 MHz and 400 kHz (model); clause 22 and clause 45 frames |
+| `mdio_phy.loom` | MDC = IN0, MDIO = BIDIR1 (open drain, board pull-up) | 123, with the 32-word register file at 0x180 (thread 3's quarter) | none: the manager's MDC times it, no deadline pairs | no deadline pairs; MDIO driven 8 to 11 clocks (160 to 220 ns at 50 MHz) after each MDC rise, sampled 4 to 7 clocks after it | 2.5 MHz MDC from a model manager (200 ns high and low), frames back to back with no gap; with `mdio_manager` on thread 0 at 2.5 MHz |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -2481,12 +2489,512 @@ their models as in their own tests.
 **PHY-GL-SDF candidate:** `test_swap_dshot_for_ws2812_while_three_run`
 (RTL; both runs together about 250,000 clocks).
 
+## Modbus RTU: modbus_server.loom and modbus_client.loom
+
+(The "worst slack" column is from `--strict` at `.tick 8`, the fastest
+tick; it grows with the tick.)
+
+## modbus_server.loom: Modbus RTU server (slave)
+
+- **Written** 2026-11-03, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): Modbus RTU, from "MODBUS over
+  Serial Line Specification and Implementation Guide V1.02" (SL) and the
+  "MODBUS Application Protocol Specification V1.1b3" (AP). Hardware
+  reused: the M2 core (pins, deadlines, timed waits, the FIFOs), `LD`/`ST`
+  of slice B (built for the I2C EEPROM's array) for the register table and
+  the frame buffer, and the bit engine in manual mode: `SHI` samples each
+  data bit and `SHO` sends it, and the CRC unit, on the preset built for
+  USB's data CRC16 (`usb16`: poly 0x8005, init 0xFFFF), computes Modbus's
+  CRC-16 on the bits as they cross the pin. Because the bits go LSB first,
+  the left-aligned MSB-first register holds the bit-reversal of the
+  reflected CRC Modbus defines (0xA001 reflected, init 0xFFFF): `REV`
+  turns it into the Modbus CRC, and unlike USB Modbus does not invert it.
+  A received frame that ends with its own CRC leaves the register 0, so
+  the check is one `STCRC` and a `TEST`. No hardware knows Modbus, nor a
+  UART: the 11-bit characters and their parity, the 1.5- and
+  3.5-character silences, the frame buffer, the address and function
+  checks, the table, the exceptions and the DE turn-around are firmware.
+- **What it does**: a server at a host-set address on a half-duplex
+  RS-485 bus. It waits for t3.5 of idle after power-up (SL figure 14),
+  takes characters until a silence of t3.5, drops a frame with a silence
+  over t1.5 inside it, a bad character (parity or stop bit), fewer than 4
+  bytes or a bad CRC, ignores other servers' frames, executes broadcasts
+  (address 0) without answering, and answers 03 (read holding registers),
+  06 (write single register) and 16 (write multiple registers) from a
+  16-register table, with exception 01 for any other function, 03 for a
+  bad quantity (03: 1..125, 16: 1..123), byte count or length, and 02 for
+  a register outside the table (AP 6.3, 6.6, 6.12, 7).
+- **Settings**: four words of data memory loaded with the image before RUN
+  (0x151 the parity mask, 0x0FF even, 0x1FF odd, 0x100 none with two stop
+  bits; 0x152 T15 and 0x153 T35 in ticks, 132 and 308 at 19200 baud or
+  slower, 750 us and 1750 us in ticks above; 0x154 the address). The table
+  is 0x118..0x127, loaded with the image and read back through IMEM.
+- **Result** (pop thread 0): one report per frame seen: bits 7:0 the
+  function code, 10:8 the exception code, bit 11 broadcast, 12 CRC error,
+  13 parity or framing error, 14 a silence over t1.5, 15 another address.
+  Dropped, not waited for, if OUTQ is full.
+- **Parity in one mask**: the parity bit is `PAR((byte & m) ^ m)` with
+  m = 0x0FF (even), 0x1FF (odd) or 0x100 (none: the bit is 1, the first of
+  two stop bits), so the three formats are one code path, on transmit and
+  on receive.
+- **Timing**: eight ticks a bit (TICK 325 + 133/256 for 19200 baud at
+  50 MHz). Samples are 4 ticks into each bit; each stop bit's own
+  deadline anchors the silence timer, so t1.5 is right to within a tick
+  (two ticks either side tested) and the frame ends T35 ticks after the
+  last stop bit. The response starts after that, so never under t3.5
+  after the request; DE rises on a tick one bit before the first start
+  bit, 300 to 1,200 clocks after the frame end (06 the shortest, 16
+  registers of 03 or 16 the longest), and falls at the end of the last
+  stop bit. The characters of a response go back to back.
+- **Memory**: 271 words of code from 0x000, which runs over thread 1's
+  quarter into thread 2's (only thread 0, and `modbus_client` on thread 3,
+  may be started), and data 0x118..0x154: the table (16), the buffer (41:
+  the longest request the table can take, 16 with 16 registers) and the
+  settings (4). Sixteen registers, because all four quarters are shared
+  with the code: the server with the client and their data take 502 of
+  the 512 words.
+- **Measured** (model and RTL, 64 clocks a bit): every response what the
+  reference server gives, every edge of it on its bit boundary to the
+  slot grid, no silence between characters, DE one bit (64 clocks) ahead
+  of the first start bit and off at the end of the last stop bit; the
+  table read back after 06 and 16. Model: 9600 and 19200 baud, even, odd
+  and none; a client 3 % fast or slow at 19200 understood (from about 4 %
+  some frames fail, depending on where the start edges fall in a tick).
+- **Weaker than a dedicated Modbus UART**: the checks after the frame end
+  (up to 1,200 clocks) are made while the line is not watched, so a frame
+  that started within that time would lose its first character (SL lets a
+  client send only after a response, or a turn-around delay after a
+  broadcast, so a lone client never does it); a low line over 2^15 ticks
+  wraps `NOW` in the silence timer; the table is 16 registers.
+
+## modbus_client.loom: Modbus RTU client (master)
+
+- **Written** 2026-11-03, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035), the partner of
+  `modbus_server`: the same reuse (the M2 core, `LD`/`ST` for the request
+  buffer, `SHO`/`SHI` with the CRC unit on the `usb16` preset). The
+  characters, parity, the CRC's byte order, the response timeout, the
+  silences and DE are firmware.
+- **What it does**: sends each request the host gives it with its CRC
+  appended (low byte first, SL 2.5.1.2), DE on one bit ahead and off at
+  the end of the last stop bit; for a broadcast it reports at once (SL 2.1:
+  no response); otherwise it waits up to the timeout for a start bit,
+  receives the response until a silence of t3.5, and hands every byte to
+  the host as it arrives, then a status word.
+- **Settings**: four words loaded with the image (0x155 the parity mask,
+  0x156 T15, 0x157 T35, 0x158 the response timeout in ticks, 1 to 32767,
+  from the request's last stop bit to the response's first start bit; SL
+  2.4.1 leaves its value to the system).
+- **Host command** (push to thread 3): n, 2 to 39, then n bytes, one per
+  word (address, function, data).
+- **Result** (pop thread 3): the response's bytes, CRC included, one per
+  word in 7:0 as they arrive (a byte that finds OUTQ full is dropped but
+  counted), then a status word: bit 15 set, 7:0 the bytes received, bit 8
+  timeout, 9 CRC error (or under 4 bytes), 10 framing error, 11 a silence
+  over t1.5, 13 broadcast. Good when bits 14:8 are zero.
+- **Why live pushes**: the client's code fills its quarter, and the data
+  left beside the server's holds the request buffer only.
+- **The host's part**: matching the response to the request, the
+  turn-around delay after a broadcast (SL 2.4.1), and t3.5 of silence
+  before a request that follows a timeout (after a response, the silence
+  that ended it already is).
+- **Memory**: 127 words, thread 3's quarter (0x180..0x1FE), and data
+  0x155..0x17F (the settings, then 39 bytes: the longest request the
+  server's table takes). TX and DE must be OUT pins: there was no room
+  for the two `OEP`s a BIDIR pin would need (the host can set its OE).
+- **Measured** (model and RTL, 64 clocks a bit): every request framed with
+  its CRC, every edge on its bit boundary, back to back, DE one bit ahead
+  and off at the last stop bit's end; responses handed over intact with a
+  good status; the timeout status no sooner than the timeout; a bad CRC
+  flagged with the bytes still counted; a broadcast not waited for and
+  executed by the server. Model: a gap in the response flagged.
+- **Weaker than the server**: the parity bit of a response is not checked
+  (its stop bit is). A CRC-16 catches every wrong data bit, and a wrong
+  parity bit alone leaves the data right, so this loses nothing a host
+  needs; it saved the 8 words that let the client fit its quarter.
+
+## PHY-GL-SDF candidate
+
+- `modbus_server` and `modbus_client` together: `test_client_and_server_on_one_bus`
+  (three transactions over the RS-485 bus model, both programs on their
+  threads, 181,000 clocks with the host traffic, 3.6 ms).
+- Server alone, shorter: `test_server_drops_a_frame_with_a_gap_inside`
+  (two requests, 113,000 clocks, 2.3 ms).
+
+## RTL scenarios (`LOOM_FW_ONLY=test_fw_modbus`)
+
+Six run on the RTL (run 2026-11-03 01:20, all pass; simulated time and
+Icarus wall time): `test_server_answers_read_write_and_write_multiple`
+(3.47 ms, 96 s), `test_server_drops_a_frame_with_a_gap_inside` (2.26 ms,
+39 s), `test_server_drops_crc_and_parity_errors` (2.46 ms, 44 s),
+`test_client_reads_and_writes_through_a_model_server` (2.09 ms, 41 s),
+`test_client_timeout_crc_error_and_broadcast` (1.73 ms, 37 s),
+`test_client_and_server_on_one_bus` (3.62 ms, 90 s): 15.6 ms, about
+780,000 clocks, 347 s. `test_server_exceptions_broadcast_and_other_addresses`
+also passed on the RTL in that run (3.78 ms, 76 s) and is now `model_only`
+to keep the module near the budget. The other eight scenarios are
+`model_only` (9600 and 19200 baud, rate error, limits, the t1.5 boundary,
+the client's gap and parity faults).
+
+## A finding: the memory is the limit, not the timing
+
+Every deadline pair holds at the fastest tick (8 clocks, 64 clocks a bit,
+781250 baud) with slack to spare in most, so Modbus's timing is easy for
+Loom. What is tight is the 512 words: a server with three functions, the
+exceptions, the silences, the buffer and a table is 271 words, and with a
+client beside it the two programs and their data take 502. The client lost
+its two `OEP`s and its parity check to fit thread 3's quarter, and the
+table is 16 registers. A Modbus server alone could have about 60: the
+buffer must grow by two bytes for every register a request can carry.
+
+## SDI-12: sdi12_recorder.loom and sdi12_sensor.loom
+
+Placement: the two run together, recorder on thread 0 and sensor on thread 1
+(0x080). The recorder's overflow code and variables are in thread 2's
+quarter, the sensor's strings and set-up code in thread 3's: threads 2 and 3
+must not be started with that image (the listing says so).
+
+## sdi12_recorder.loom: SDI-12 data recorder
+
+Written on 2026-11-03, after the hardware was complete (D-032), as a protocol
+Loom was not designed for (D-035): SDI-12 (SDI-12 version 1.4, 2021-01-30,
+sdi-12.org), the 1200-baud bus of environmental sensors, is in no Loom design
+document. It reuses the bit engine's shift register in manual mode (SHO and
+SHI), built for the synchronous serial programs and USB's and CAN's
+encoders, whose `INV` bit does SDI-12's negative logic; `PAR`, for the even
+parity of the 7E1 frame; and `LD`/`ST` of slice B, built for the I2C
+EEPROM's array, which keep the command for the retries. Firmware does
+everything SDI-12 is: the frame, the break and marking, the decision when a
+break is due, the turn-around of the line, the response window, the
+seven-character validity check and the nine-try retry sequence of 7.2.
+
+The board. SDI-12 is one wire in negative logic (3.1, Table 1: marking,
+logical 1, -0.5 to 1.0 V; spacing, logical 0, 3.5 to 5.5 V), so the chip
+needs a 5 V three-state driver and a receiver: TX (OUT0) drives the
+driver's input in wire polarity, DIR (OUT1) its enable, RX (IN0) reads the
+line through a divider or a 5 V tolerant buffer whether or not the chip
+drives it. With `BE_CFG.INV = 1` SHO puts `~bit` on TX and SHI takes `~RX`,
+so the program's bits are SDI-12's logical bits.
+
+Host interface: the command's characters, one per INQ word, ending with
+`!` (bit 8 of the first forces a break). OUTQ gets every response
+character as it arrives (pushed during its stop bit), then an end-of-try
+word: bit 15 set, bit 14 for the last word of the command, flags in 12:8
+(timeout, parity, framing, format, overrun), the try in 3:0.
+
+Timing (7.0, Figure 3; the tick is an eighth of a bit, 1200 baud is TICK 5208
++ 85/256 at 50 MHz):
+
+| Figure | Standard | Recorder |
+|---|---|---|
+| break | at least 12 ms | 15 bits, 12.5 ms (measured 12.45 to 12.54) |
+| marking after the break | at least 8.33 ms | 11 bits, 9.17 ms (measured 9.17) |
+| break due | new sensor, or 87 ms of marking | the first command, a new address, host bit 8, 80 ms of marking |
+| gap between characters | at most 1.66 ms | 0 |
+| release after the command | within 7.5 ms (+0.40) | at the end of the last stop bit (measured 0.00) |
+| first response start bit | the sensor's: within 15 ms (+0.40) | waits 17.5 ms (16.67 ms is 7.2's least wait before a retry) |
+| marking inside a response | 8.33 ms means retry (7.2) | 8.33 ms timeout after each stop bit |
+| retry without break | 16.67 to 87 ms after the command | 17.5 ms after it (its start bit 19.1 ms after, measured), or at the end of an invalid response |
+| tries | the command and at least two retries, one over 100 ms after the break (its "end" in one sentence of 7.2, its "falling edge" in the next); the sequence twice more | three tries a sequence, the third not before 114.2 ms after the break's fall, 101.7 ms after its end (measured 115.1 ms after the fall, 41.0 ms after the try before it); three sequences, nine tries |
+
+Limits, honestly: no service request (4.4.6) and no CRC check (aMC!,
+4.4.12); a response of more characters than the host takes out of OUTQ in
+time is reported with the overrun flag; a host that leaves a result unread
+for more than 2^15 ticks (3.4 s) before the next command can cost the
+first sequence's break (the second sequence has one, as 7.2 says). A
+dedicated SDI-12 interface chip would do the same with less of the host's
+attention, not better on the wire.
+
+## sdi12_sensor.loom: an SDI-12 sensor
+
+Written on 2026-11-03, after the hardware was complete (D-032), as a protocol
+Loom was not designed for (D-035). The same hardware as the recorder: the
+bit engine's SHO and SHI with `INV` for the negative logic, `PAR` for the
+parity, `LD`/`ST` for the address and the three response strings the host
+loads. Firmware does the break detection, the 8.33 ms marking rule, the
+command parser, the turn-around and the response window, and the standby
+rules.
+
+Host set-up, once, after RUN: the address, then the strings that follow it
+in the responses to aI! (4.4.2, Table 7), aM! (4.4.5, Table 9, `tttn`) and
+aD0! (4.4.8, Table 11), each ending with a 0 word, 72 characters in all.
+
+| Figure | Standard | Sensor |
+|---|---|---|
+| break | never under 6.5 ms, always over 12 ms | spacing of 10 bits, 8.33 ms (a character's longest spacing run is 9 bits) |
+| marking before the address | 8.33 ms | 10 bits, 8.33 ms; a start bit sooner sends it back to standby |
+| addresses | its own; `?` with `!` (4.4.3) | the same; another address is standby |
+| its marking before the response | 8.33 ms (-0.40) | driver on 1.67 ms after the command, 8.33 ms before its start bit (measured 8.33) |
+| first start bit | within 15 ms (+0.40) of the command | 10.0 ms (12 bits; measured 10.0) |
+| gap | at most 1.66 ms | 0 |
+| release | within 7.5 ms (+0.40) of its last character | at the end of the `<LF>`'s stop bit |
+| standby | after 100 ms of marking (+0.40) or a wrong address | 120 bits, 100 ms; a framing error (it may be a break) waits for the end of the spacing and 8.33 ms of marking |
+
+Commands: a!, ?!, aI!, aM!, aD0!. A parity error, aD1! to aD9!, aAb!, aC!,
+aV!, CRC and extended commands are ignored up to their `!`, with no response,
+and the sensor stays awake. No service request: the host's `ttt` is a
+string, so give 000 or have the recorder wait ttt seconds (it then sends a
+break, which the sensor takes).
+
+## Tests: SDI-12: sdi12_recorder.loom and sdi12_sensor.loom
+
+`tools/protomodels/sdi12.py` is written from the standard: the 7E1 frame in
+negative logic, the line (`Sdi12Line`: each chip port drives it while its
+DIR pin is 1, model devices too, every RX pin sees it, contentions are
+recorded), a model sensor and a model recorder with error injection (a
+short break, little marking, a parity error, a late, silent or wrongly
+addressed response, a sensor that needs 100 ms to wake), and
+`check_transaction`, which measures one command and its response on the
+line against every figure of 7.0. The chip runs on a 230.4 kHz test clock,
+where a tick of 24 clocks is an eighth of a 1200-baud bit and every
+millisecond is the standard's, so the RTL can run real SDI-12 timing; one
+scenario uses a 2 MHz clock and the fractional tick of the 50 MHz setting.
+
+22 bodies (23 cases): 2 build checks, 9 for the recorder against the model
+sensor, 8 for the sensor against the model recorder, 2 with both programs on
+one line. All pass on the model (71 s). RTL scenarios (6, all pass; 698,000
+clocks, 314 s): recorder acknowledge, recorder aI!/aM!/aD0!, retry after a
+parity error, the 100 ms wake (two retries without a break, the third over
+100 ms after the break), sensor acknowledge, and recorder and sensor
+together. The other 16 are `model_only` with the reason (a first RTL run
+of 11 scenarios passed too, but took 1.2 million clocks).
+
+PHY-GL-SDF candidate: `test_recorder_and_sensor_together` (both programs,
+both directions of the line, 4! after a break and 4D0! without one, every
+section 7 figure checked on the pins; 164,000 clocks on the RTL).
+
+## Quadrature encoder: quad_decoder.loom and quad_generator.loom
+
+## quad_decoder.loom: quadrature encoder interface
+
+Written on 2026-11-03, after the hardware was complete (D-032), as an
+interface Loom was not designed for (D-035). A quadrature encoder is not a
+serial protocol: no frame, no bit, no clock, only two levels whose order of
+change is the information, so this program shows Loom as a general timing
+engine. Loom has no counter, no two-pin edge detector and no direction
+logic in hardware. The decoder uses `JP` on input pins, built for the
+bit-banged receivers, to make the program counter the decoder's state: one
+two-instruction poll loop per quadrature state, so a transition costs no
+table lookup. It keeps the count in a data-memory word with `ST`, built
+for device emulation (the 24C02), and the direction and a sticky "index
+seen" in the shared flags, built for thread-to-thread signalling, so the
+decoder thread never touches a FIFO and never blocks. A second thread
+answers the host with the timed `WAITB INQ_NE, T` (a command or the next
+report deadline, whichever comes first) and takes the index flag with the
+atomic test-and-clear of `WAITS`. What the firmware does that no hardware
+does: the x4 decode, the count, the direction, the invalid-transition
+check, the index latch and the report.
+
+- **Counting** (x4, the STM32 encoder-mode and dsPIC QEI rules cited in
+  `tools/protomodels/quadrature.py`): every edge of A and B counts, +1
+  along AB = 00, 10, 11, 01 (A leads B), -1 the other way; a change of both
+  channels at once is invalid: no count, the error count goes up, the
+  decoder takes the new state. Z is gated with A = B = 0, as the
+  HEDS-5540's index is: in state 00 with Z high the count is latched once
+  per visit.
+- **Commands** (push thread 1): `0x0000` READ; `0x4000` ZERO (an offset,
+  the count reads 0 from there); `0x8000 | P` a report every P ticks of
+  thread 1, P = 0 stops.
+- **Report** (pop thread 1, three words): COUNT (signed, minus the
+  offset); STATUS, bit 0 DIR (1: the last count was -1), bit 1 IDX (an
+  index since the previous report), bits 15:2 the invalid-transition count
+  mod 2^14; INDEX, the count at the latest index (minus the offset).
+- **Edge rate, from the slots**: each channel is sampled every 8 clocks
+  (12 in state 00, whose loop also samples Z). From the X cycle that finds
+  an edge, a step costs the check of the other channel, the count, a
+  two-slot `ST`, the `SIG`/`CLR` of DIR and, for -1 steps and 01 -> 00, a
+  `JMP`; the next channel is sampled 24 clocks later for three of the +1
+  steps, 28 for 01 -> 00 and 32 for every -1 step. So the decoder follows
+  every edge if each comes at least 32 clocks (8 slots) after the last:
+  640 ns at 50 MHz, 1.56 M counts/s, 390 kHz on each channel. **Measured**:
+  at 32 clocks every edge is counted in both directions with an index every
+  8 counts, at all four offsets against the slot grid; at 31, -1 steps fall
+  behind and are reported as invalid transitions; +1 steps alone hold down
+  to 25 clocks (the average of 24, 24, 24, 28) and fail at 24. A HEDS-5540
+  at its 100 kHz limit with its 45 degE worst state is 62.5 clocks per edge
+  at 50 MHz, inside the limit by a factor of two.
+- **Weaker than a peripheral** (an STM32 timer in encoder mode counts on
+  any edge of the timer clock): polled, so the 32-clock limit; no input
+  filter; "both changed at once" means "both found changed when the decoder
+  next looks", so two legal edges closer than the sampling interval count
+  as one error, not as two counts; the three report words are read one
+  after the other while the decoder runs, so a report's COUNT and INDEX may
+  be a few clocks apart.
+
+**Tests.** `tools/tests/test_fw_quadrature.py` (L3), on the model under
+pytest and on the RTL under cocotb (`LOOM_FW_ONLY=test_fw_quadrature`).
+The encoder is `QuadSource`, scheduled from `steps()` (spacing, jitter,
+invalid transitions, index), and every report is compared with
+`QuadDecoder`, the clock-exact reference watching the same pads. The rate
+sweep and the HEDS-5540 turn (250,000 clocks) are `model_only`.
+
+## quad_generator.loom: incremental-encoder simulator
+
+Written on 2026-11-03, after the hardware was complete (D-032), as an
+interface Loom was not designed for (D-035); a test source for a
+motor-control board's encoder input, and for `quad_decoder.loom`. Loom has
+no step or quadrature generator. The program sets the tick to the step
+period with `CSRW TICK_INT` (built for baud rates; the write restarts the
+grid), and stages every A or B edge with the deadline-latched
+`SETP ... D` (built for clock-exact serial bit edges) before one `WAITD 1`
+per step, so every edge lands on the exact clock for any whole-clock
+period. Z is written with `OUT` through a one-pin `OUTGRP` (built for
+parallel buses), so the index decision is a register value made before the
+edge. What the firmware does that no hardware does: the Gray sequence both
+ways, the step count, the index position and the report.
+
+- **Commands** (push thread 0): a move is two words, P (1 to 0x7FFF, the
+  step period in clocks, below 40 raised to 40) then S (signed steps);
+  the first edge comes three periods after the command is taken (SETD 2: with SETD 1 the staged first edge could land on the SETD's own deadline, one period early, found by the tests), then one
+  every P clocks; at the end the program pushes its position (signed, 0 at
+  start). `0x8000 | N` puts Z every N steps (N a multiple of 4, 0: off), at
+  phase 0 of the cycle the generator is in.
+- **Sequence**: AB = 00, 10, 11, 01 for +1 (A leads), the reverse for -1,
+  one channel per step; Z high while in 00 at the index position, as the
+  HEDS-5540's index is.
+- **Proved**: every pair at `.tick 40`, 16 pairs, worst slack 4 clocks (the
+  +1 step into 00: 9 slots); a longer period only adds slack.
+- **Weaker than a peripheral**: the latch holds one pin write, so Z is an
+  ordinary write in the slot after its A/B edge and lags it by 6 to 9
+  clocks (asserted by the tests); the period is a whole number of clocks
+  (`TICK_FRAC` 0); a move runs to its end, INQ is read only between moves.
+
+**Tests.** The same module: A/B edges exactly P apart at 40, 41, 57, 203
+clocks, 10 raised to 40, a second move resuming from the phase the first
+ended in, the index both ways; and the generator on thread 2 driving the
+decoder on threads 0 and 1 through three bench wires (OUT0..2 to IN0..2),
+the decoder's count equal to the generator's position after each of three
+moves at 40 and 61 clocks per edge.
+
+**PHY-GL-SDF candidate**: `test_generator_edges_are_exact` (RTL; the
+40-clock period, 24 steps out and 24 back over the index every 8 steps,
+every A/B edge checked to the clock and every Z edge to its 6-to-9-clock
+window; about 2,200 clocks of edges in a 37,500-clock run, most of it the
+host loading the image).
+
+## An RTL scenario
+
+`LOOM_FW_ONLY=test_fw_quadrature make COCOTB_TEST_MODULES=test_fw` from
+`test/` runs the module's nine RTL scenarios in 154 s of Icarus (10.6 ms simulated, about 528,000 clocks).
+`test_generator_and_decoder_together` is the one to show: three threads of
+one chip, a generator on thread 2 and a decoder with its host side on
+threads 0 and 1, through three board wires.
+
+## MDIO: mdio_manager.loom and mdio_phy.loom
+
+Memory: `mdio_manager` fits thread 0's quarter (0x000..0x041); `mdio_phy`
+fits a quarter (0x000..0x07A at thread 0, 0x080..0x0FA moved to thread 1)
+and keeps its register file in thread 3's quarter, 0x180..0x19F, so the two
+run together on threads 0 and 1 with threads 2 and 3 free to run code below
+0x180 (thread 3 must not be started: its reset vector holds register 0).
+
+## mdio_manager.loom: an MDIO (IEEE 802.3 clause 22 and 45) manager
+
+Written on 2026-11-03, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): MDIO, the Ethernet PHY
+management bus, is in no design document. It uses the bit engine's manual
+mode (`SHO`/`SHI`, built for the shift registers of SPI, UART and CAN), an
+open-drain BIDIR pin (built for I2C) and the deadline schedule. What the
+firmware does that no hardware does: the whole frame (32-bit preamble, ST,
+OP, the two addresses, the turnaround, the data), who drives MDIO in each
+part of it, MDC itself, and the turnaround check.
+
+The host sends one word per frame, bits 15:2 being ST, OP, PHYAD and REGAD
+as they go on the wire, plus a data word when OP[1] is 0. The program looks
+at nothing but OP[1], which says who drives the data in clause 22 (10 read,
+01 write) and in clause 45 alike (00 address, 01 write, 11 read, 10
+read-increment): so clause 45 costs no words. A read returns the data and a
+status (bit 0: no PHY pulled TA[0] low; bit 1: something pulled TA[1] low);
+a write returns a status of 0.
+
+One MDC period is one tick; each bit is the same five-slot loop
+(`SHx; SETP MDC 1; WAITD 1; SETP MDC 0; DJNZ`), proved at 20 clocks, 2.5 MHz
+at 50 MHz, the fastest MDC 802.3 allows. MDC is high 8 clocks (160 ns, the
+minimum, met exactly at the fastest rate) and low 12; a slower tick
+lengthens the high phase. MDIO changes 4 clocks before the rise (set-up 80
+ns, minimum 10). Between the parts of a frame MDC pauses low, which clause
+22.2.2.13 allows (MDC is aperiodic).
+
+**Weaker than a dedicated manager:** the read sample is the pad 8 clocks
+before the MDC rise (`SHI` sees the pad two cycles late through the
+synchroniser and the next slot raises MDC), so a read needs the PHY's bit
+valid P - 8 clocks after the previous rise. At 2.5 MHz that is 240 ns, not
+802.3's 300; the full 300 ns needs TICK_INT 24 (2.08 MHz). A tick that is
+not a multiple of 4 dithers (SEMANTICS 2): TICK_INT 23 has 20-clock periods
+and reads like 20. The tests sweep it: 240 ns passes at TICK 20, 260 ns
+fails there (model only), 300 ns passes at TICK 24.
+
+## mdio_phy.loom: an MDIO PHY with 32 registers
+
+Written on 2026-11-03 under D-035 as well. It uses the bit engine's manual
+mode, an open-drain BIDIR pin, `WAITE` on the MDC input, and the data
+memory (`LD`/`ST`, built for device emulation: the 24C02 of
+`i2c_slave_eeprom`) for the register file, which the host loads and dumps
+over IMEM. What the firmware does: preamble and start detection, the
+address match, the turnaround, the register file and the write reports.
+
+The host gives the PHY address (one word) after RUN. The PHY needs 32 ones
+with their rises before ST (22.2.4.5.1; no preamble suppression, so status
+bit 6 of its reset image is 0), ignores clause 45 frames, other addresses
+and bad op codes, answers reads and stores writes, and reports each write to
+OUTQ (register, data) as soon as its last bit is in. The store itself lands
+at the next MDC rise, while the PHY counts the next preamble, which is what
+lets frames follow with no gap.
+
+At 2.5 MHz there are 20 clocks, five slots, per bit, and a `WAITE` must be
+issued before the rise it waits for has been seen; so between one rise and
+the next `WAITE` there are at most three slots of other work. Each receive
+loop's last bit is unrolled to make room: the address match and, on a read,
+the register's word are three slots each, and the read's `LD` runs between
+the turnaround rise and the first data rise. The `JP` reach (31 words)
+needed trampolines on the abort paths only.
+
+**Weaker than a dedicated PHY:** it samples MDIO 4 to 7 clocks after the
+rise it detects, so it needs the manager to hold MDIO 160 ns (8 clocks at
+50 MHz); 802.3 asks only 10 ns. Managers that change MDIO at the fall of
+MDC, as most do and as `mdio_manager` does (it holds P - 4 clocks), are
+fine at every rate. Its outputs change 160 to 220 ns after the rise, inside
+the 300 ns window (measured on the pins in the tests). A full OUTQ stalls
+the report and the PHY misses the next frame. A frame for another PHY is
+hunted through, so a 1 at its end counts towards the next preamble (they
+are contiguous ones on the wire, which 22.2.4.5.1 does not forbid).
+
+**A finding for the two-thread programs:** the first version of both
+programs set OD_MASK with a plain read-modify-write. Started together, the
+two threads did theirs in step, and the later write erased the other
+thread's bit (the PHY's MDIO became push-pull and never drove). Both now
+read OD_MASK back three slots after writing it, when any concurrent
+read-modify-write has landed, and retry if their bit is gone. The other
+shipped programs keep the plain read-modify-write; a pair whose set-up code
+is aligned the same way would meet the same race.
+
+## Tests: MDIO: mdio_manager.loom and mdio_phy.loom
+
+Assembly (L2-DEADLINE); the manager against the model PHY (clause 22
+write and read with every edge checked against 22.3.4, the 240 / 260 / 300
+ns sweep, no PHY, a PHY driving TA[1], clause 45 address, write, read and
+read-increment, 1 MHz and 400 kHz); the PHY against the model manager
+(reads of the reset image, a write reported and read back, output delay
+measured on the pins, frames with no gap, other addresses, 31-bit
+preambles, clause 45 ignored, a write with TA 00 stored); the two programs
+together on threads 0 and 1 with the bench wiring MDC and one open-drain
+MDIO line; and the reference model alone.
+
+PHY-GL-SDF candidate: `test_manager_and_phy_together`: two threads, one
+open-drain line between two pads, a write and three reads at 2.5 MHz, the
+manager's set-up and the PHY's clock-to-output both inside 22.3.4; about
+77,000 core clocks with the host transfers (1.54 ms of RTL time, 23 s of
+Icarus); the frames themselves are about 6,000.
+
+RTL scenario: every body except the two `model_only` ones (the 260 ns limit
+case and the slow-rate sweep) runs on the RTL.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
