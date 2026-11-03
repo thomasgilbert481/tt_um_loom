@@ -1012,3 +1012,26 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   branches removed; the second-batch M4 item is checked, so every D-035
   item is. Next: the freeze run on 2026-11-08 as planned; the optional M5
   video.
+- 2026-11-02 to 2026-11-03 (first nightly win-routine run), Opus 5.5 as
+  director: ranked backlog (`.loom_agent_scratch/win/BACKLOG.md`) and a
+  fresh-agent judge pass (31 of 40: flexibility 8, protocols 8,
+  architecture 7, verification 8; the AI-use account "required but not
+  met"). Fourteen agents, at most six at once, each green on both
+  backends; integrated in main one commit per item, each verified there
+  (--strict, the module on the model and the RTL, check_all quick all
+  passed, batched where the commits say): SENT 36f7dea, UART-to-DMX512
+  bridge 92caf2d, four at once from D-035 programs only 37e3e96, live
+  reprogramming (thread 3 swapped from DShot to WS2812 while threads 0
+  to 2 keep every edge) f96733c, DALI 38ac581, RC-5/RC-6 5d9cf41, NMRA
+  DCC b741d74, Modbus RTU 16b1b77, SDI-12 c198b58, quadrature 31bb5e4,
+  MDIO bf0f641, I2S and PDM with their limits 4490aa5, Wiegand-to-UART
+  bridge cba30db, IR remote to WS2812 bridge 6479523. An audit agent (W-037) found the onewire master and
+  device under one RUN losing an OD_MASK bit in three of four start
+  phases (BUGS 14), fixed in firmware (676f641); and that the deadline checker's
+  grace is one clock short for staged `SETP ... D` edges (ir_rc_tx
+  measured a clock late at one phase), left for Thomas. PHY-GL-SDF on
+  the 8x4 netlist of run 37547764383: 13 of 13 for tonight's programs.
+  On this branch only: FLEXIBILITY.md, the AI-use draft, the firmware
+  README text, the GL records. Next: a regression test for the race;
+  the AI-use section into README and VERIFICATION_REPORT 8; the
+  capability table; reconcile the counts; judge pass 2026-11-07.

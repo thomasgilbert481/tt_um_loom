@@ -51,6 +51,7 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `i2s_tx` | 2026-11-03 | 02:39 | 02:41 | 02:55 (rewritten 02:57 for data-change margin) | 16 min | 103 | 4490aa5 |
 | `pdm_rx` | 2026-11-03 | 02:42 | 02:44 | 02:55 | 13 min | 113 | 4490aa5 |
 | `bridge_wiegand_uart` (two threads) | 2026-11-03 | 02:37 | 02:43 | 02:54 | 17 min | 253 | cba30db |
+| `bridge_ir_ws2812` (two threads) | 2026-11-03 | 03:54 | 03:56 | 04:15 | 21 min | 339 | 6479523 |
 
 Reading the table:
 

@@ -93,6 +93,7 @@ own from the bit rate it measures on every sync byte.
 | `i2s_tx.loom` | SCK = OUT0, SD = OUT1, WS = OUT2 (SD and WS adjacent) | 103 | 12 clocks per tick, half an SCK period (host-set) | 0 clocks (one `.bounded` POP) | tick 12: SCK 2.083 MHz, fs 65.1 kHz (edges exactly periodic); 48 kHz (TICK 16 + 71/256) and, model only, 44.1 kHz (TICK 17 + 183/256); underrun |
 | `pdm_rx.loom` | CLK = OUT3, DAT = IN0 | 113 | 16 clocks per tick (set by the program) | 0 clocks (one `.bounded` PUSH) | CLK 1.5625 MHz exactly; CIC2, R = 64: 24.414 kHz words; a 1 kHz tone and silence, bit-exact against the reference CIC |
 | `bridge_wiegand_uart.loom` | D0 = IN0, D1 = IN1, READ = OUT1 (thread 0); TX = OUT0 (thread 1) | 122 (thread 0) + 128 (thread 1, the whole quarter) + 3 data words; queue and line buffer in thread 2's quarter (256 .. 316) | thread 0: 16 clocks per tick (host-set; suggested 250, 5 us), timeouts only; thread 1: 40 clocks per bit | thread 0: no deadline pairs; thread 1: 0 clocks (the SETD 0 / WAITD 1 re-anchor, by construction) | 5 MHz: panel tick 25, 200 us intervals, 115200 baud (TICK 43 + 103/256) and 9600 baud (520 + 213/256); 50 MHz: panel tick 250, 115200 baud (434 + 8/256); 26, 34, 8, 37 and 50-bit frames; a queue of 8 cards |
+| `bridge_ir_ws2812.loom` | RX = IN0 (thread 0), DOUT = OUT0 (thread 1) | 339 (t0 151, t1 142, data 46) | t0 64 clocks (no WAITD pair, as `ir_nec_rx`); t1 1 clock | 8 clocks (t1, 49 pairs) | NEC at 1757 + 208/256 (50 MHz) and 64 + 32/256 (1.824 MHz board); WS2812B 800 kHz, 4 to 150 LEDs |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -3234,12 +3235,111 @@ line `!`); 50 MHz at 115200 baud.
 lines of 16, 18 and 16 characters, every UART edge checked to the clock
 against the 115200 baud grid, READ's six edges against the frames).
 
+## NEC infrared to WS2812 bridge: bridge_ir_ws2812.loom
+
+## bridge_ir_ws2812.loom: an infrared remote drives a WS2812B strip
+
+Written on 2026-11-03, after the hardware was complete (D-032), as a
+protocol pair Loom was not designed for (D-035). Two threads, two
+protocols, no host in the loop: thread 0 decodes NEC frames and repeat
+codes from a receiver module (a TSOP38238 or alike) on IN0 and turns each
+key into a strip state; thread 1 drives a WS2812B strip on OUT0 and
+refreshes it when that state changes. The host loads the image, sets
+thread 0's tick and starts both threads; nothing passes through the FIFOs
+afterwards.
+
+Hardware used, and what it was built for: the timed waits (`WAITP ... T`
+against `SETD`, SEMANTICS 6.4, built for PS/2 and I2C timeouts) and the
+tick restart on an edge (`CSRW TICK_INT`, SEMANTICS 4, built for the UART,
+CAN and Manchester receivers) in thread 0, which is `ir_nec_rx.loom`'s
+receiver; the deadline-latched pin write (`SETP pin, v, D`, 6.10, built for
+clock-exact edges) in thread 1, which is `ws2812.loom`'s transmitter; and
+one word of data memory (`LD`/`ST`, 6.11, built so device emulators can
+keep a register file) between them. What the firmware does that no
+hardware does: NEC's pulse-distance decoding, windows, glitch filter and
+inverse checks, the address filter, the command map with its held-key
+repeat, brightness scaling, the WS2812 bit timing and the hand-off.
+
+**Command map.** Standard NEC frames to address 0x00 only, with the key
+codes of the common 21-key NEC remote: digits 0..9 (0x16 0x0C 0x18 0x5E
+0x08 0x1C 0x5A 0x42 0x52 0x4A) pick colours 0..9 and turn the strip on;
+VOL+ (0x15) and VOL- (0x07) step the level up and down (0..7, nothing when
+off or at the end); PLAY (0x43) toggles on and off, keeping colour and
+level. A repeat code re-applies the last frame's key if it was VOL+ or
+VOL-, so a held key ramps one level every 108 ms. Anything else ends the
+hold and changes nothing: another address, an extended address, a wrong
+inverse, an unmapped key, a mark or space out of its window. Each byte of
+the colour is `c >> (7 - L)`, so a step halves or doubles the light. The
+key codes come from the widely published key table of that remote, not
+from a manufacturer's document (QUESTIONS 1).
+
+**The strip.** Every LED shows the same colour, so no frame buffer: thread
+1 holds G, R and B in three registers and sends them NLEDS times. NLEDS is
+a data word the host may patch before RUN (1 .. 65535; 60 in the image,
+1.84 ms a frame), bounded by refresh time and the supply, not by memory.
+The timing is `ws2812.loom`'s: T0H 20 clocks, T1H 40, period 64 (1.28 us)
+for both values, every edge on its exact clock, 55 us low between frames.
+`ws2812.loom`'s byte fetch from INQ is five slots; rotating three
+registers through the shifter would be seven, two more than a 0 bit's low
+phase has. So the bit loop is written three times, one copy per byte of an
+LED, and each copy loads the next byte in two or three slots and jumps into
+the next copy. No POP is left to declare bounded, and all 49 pairs of
+thread 1 are proved with 8 clocks of worst slack.
+
+**The hand-off.** One word, STATE (colour, level, on), written by thread 0
+only with one `ST` and read by thread 1 only with one `LD`: one access at
+one edge, never half written (6.11). Thread 1 reads it once, computes G, R
+and B into registers before the first rise, and reads it again only after
+the frame and its reset gap, so every frame shows one state and is never
+cut short. It starts a frame only when STATE differs from the state it
+last sent: a key that changes nothing (a digit already shown, VOL+ at 7)
+sends nothing. Changes that come faster than frames coalesce, and the strip
+always ends on the last state. Thread 1 never waits on thread 0, `LD`
+takes two of its own slots whatever the others do, and the barrel gives it
+every fourth clock, so its edges do not depend on the IR traffic; the RTL
+test compares them clock for clock. No shared pin register is
+read-modify-written (thread 0 only reads IN0, thread 1 only `SETP`s OUT0,
+and pin commits are bit-masked), so the start-up race of W-037's hazard 2
+(two threads each setting a bit of `OD_MASK`) cannot happen.
+
+**Memory.** 339 of 512 words. Neither thread fits its quarter (the
+receiver alone is 112 words, the three bit loops 75), so both spill into
+thread 2's quarter after the data: thread 0 0 .. 120 and 302 .. 331,
+thread 1 128 .. 240 and 332 .. 360, data 256 .. 301. Thread 2 cannot run
+beside the bridge; thread 3's quarter is free.
+
+**Weaker than a dedicated controller.** One colour for the whole strip (no
+per-LED patterns: there is no room for a frame buffer and a pattern
+engine beside the receiver); one fixed remote address and key table in the
+image; no first-repeat delay (a held VOL key steps on the first repeat,
+108 ms after the frame).
+
+**Tests** (`tools/tests/test_fw_bridge_ir_ws2812.py`). On the RTL, on the
+1.824 MHz board of `test_fw_ir_nec` (thread 0's tick 64 + 32/256: the
+same waveform in microseconds, 27 times fewer clocks; thread 1's timing is
+in clocks and is checked as at 50 MHz): a VOL+ frame and its repeat step
+the level twice, one strip frame each, each after its burst; and the strip
+edges are identical clock for clock with and without an NEC frame arriving
+mid-frame. On the model only (cost): every key of the map, six kinds of bad
+frame ignored and a bad frame ending a hold, a 150-LED strip that never
+tears while a held key ramps faster than frames go out, and the image's 60
+LEDs at the 50 MHz tick. Every pulse is checked against the datasheet
+windows by `Ws2812Rx` and against the header's exact figures.
+
+**PHY-GL-SDF candidate:**
+`test_bridge_a_frame_and_its_repeat_change_the_strip_as_mapped` (RTL,
+about 230 k clocks): both threads, every WS2812 edge latched on its exact
+clock, LD/ST across threads.
+
+Wall clock (2026-11-03, Eastern): first line 03:54, assembled clean
+`--strict` 03:56, green on the model 04:09, green on the RTL 04:15, whole tools suite and `check_all.sh quick` green (but the expected `test_mutate_rekey` worktree failure) 05:26.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
