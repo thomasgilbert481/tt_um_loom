@@ -128,7 +128,9 @@ by one agent in its own worktree, all four started at 11:11 EDT on
 at 23:12 EDT on 2026-10-28. Each meets the
 shipped programs' bar: `--strict` assembly (every deadline proved), a
 reference model written from the specification rather than from the
-firmware, the same test bodies on the golden model and on the RTL through
+firmware (where the standard is paid or there is none, from cited
+secondary sources, every untraced figure marked: see
+[docs/SOURCES.md](docs/SOURCES.md)), the same test bodies on the golden model and on the RTL through
 the SPI pads, a timing-annotated gate-level scenario (PHY-GL-SDF) and a
 header saying what hardware it reuses.
 
