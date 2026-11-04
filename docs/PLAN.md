@@ -1036,3 +1036,19 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   README text, the GL records. Next: a regression test for the race;
   the AI-use section into README and VERIFICATION_REPORT 8; the
   capability table; reconcile the counts; judge pass 2026-11-07.
+- 2026-11-03 to 2026-11-04 (second nightly win-routine run), Opus 5.5 as
+  director: six firmware agents launched at 00:46 for protocols in no
+  design document (ARINC 429, MIL-STD-1553B, BiSS-C and SSI, S.BUS with a
+  bridge to 14 servo outputs, DHT22) and the DShot-telemetry-to-UART
+  bridge. The laptop slept from about 01:12 to 05:09, and after it woke
+  WSL refused new sessions, so no item could be verified in main and
+  nothing was pushed. Green on both backends before the sleep, waiting
+  for the whole-suite checks: the DShot-to-UART bridge (model 7, RTL 3),
+  ARINC 429 (model 26, RTL 8), DHT22 (model 51, RTL 3). On this branch:
+  SOURCES.md (what each model's figures rest on) and CAPABILITY.md (the
+  slot envelope and what is out of reach). Found: two open-drain programs
+  that both set their OD_MASK bit first still race at every start phase
+  (DHT22), so BUGS 14's fix pattern needs a read-back; dshot_bidir's
+  shortest frame interval is 59 bit periods, not 54. A regression test
+  for BUGS 14 (fails at three phases on the old device) waits for
+  check_all.
