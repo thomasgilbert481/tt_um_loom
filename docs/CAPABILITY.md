@@ -1,0 +1,62 @@
+# What Loom can and cannot reach
+
+Loom has no autonomous bit engine (D-032): every bit, and every pin edge,
+is a firmware instruction in the thread's slot. This page states the
+envelope that follows, from the rates the shipped programs were tested
+at (`firmware/README.md`, the "Rates tested" column) and from arithmetic
+on `docs/SEMANTICS.md` section 2. It is the table a reader needs to judge
+whether a protocol not listed here is in reach.
+
+## The envelope in clocks
+
+- Each of the four threads owns one slot in every four clocks
+  (SEMANTICS 2): at 50 MHz a thread retires at most 12.5 M instructions a
+  second, whatever the other threads do.
+- A pin edge can be placed on an exact clock with the deadline latch
+  (`SETP ... D`, SEMANTICS 6.10), so edge *precision* is one clock (20 ns at
+  50 MHz) even though edge *rate* is at most one per slot. WS2812's 20- and
+  40-clock highs and the 38 kHz NEC carrier rely on this.
+- The fastest shipped bit loops spend 12 clocks a half bit (three slots:
+  `manchester_loopback`, `i2s_tx`). Nothing shipped runs a bit in fewer.
+
+## Measured ceilings (50 MHz unless stated)
+
+| Class | Program | Fastest tested | Clocks |
+|---|---|---|---|
+| Manchester line | `manchester_loopback` | 2.083 Mbit/s | 12 a half bit |
+| Synchronous audio | `i2s_tx` | SCK 2.083 MHz | 12 a half SCK |
+| Management bus | `mdio_manager` | MDC 2.5 MHz | 20 a period |
+| UART transmit | `uart_tx_fifo` | 1.5625 Mbaud | 32 a bit |
+| UART receive | `uart_rx` | 781 kbaud | 64 a bit (8x oversampled) |
+| USB | `usb_ls_device` | low speed, 1.5 Mbit/s | 33 + 85/256 a bit |
+| PDM microphone | `pdm_rx` | CLK 1.5625 MHz | 32 a period |
+| Quadrature | `quad_decoder` | an edge every 32 clocks, both directions | 32 an edge |
+| SPI master, JTAG, SWD | `spi_master`, `jtag_master`, `swd_master` | 781 kHz | 32 a half clock |
+| SPI target | `spi_slave` | 390 kHz | 64 a half clock |
+| DShot | `dshot_tx`, `dshot_bidir` | DShot600 | 4 + 43/256 a twentieth of a bit |
+| CAN | `can_loopback` | 500 kbit/s | 100 a bit |
+| I2C | `i2c_master`, `i2c_slave_eeprom` | 390.6 kHz and 400 kHz | |
+
+## Out of reach, and why
+
+| Protocol | Needs | Why not |
+|---|---|---|
+| 10BASE-T Ethernet | 20 M half bits a second | 2.5 clocks a half bit, under one slot round (D-029: cut as a target) |
+| USB full speed | 12 Mbit/s with NRZI and stuffing | about 4.2 clocks a bit: one slot per bit at best, no time to stuff or check |
+| SPI flash at 10 MHz and up | a half clock of 2.5 clocks | as 10BASE-T |
+| MII, RMII | a nibble or two bits on every 25 or 50 MHz clock | more than one bit per clock, against one slot in four |
+
+Arithmetic, not attempts: none of these was tried, because the slot rate
+rules them out before any firmware is written. The lines between "tested"
+and "out of reach" (for example SPI at 2 to 5 MHz) are untested; the
+measured table above is the claim.
+
+## Reprogramming
+
+The host writes instruction memory only while `RUN` is 0
+(`docs/HOST_PROTOCOL.md`, space 1). `hot_swap_dshot` shows the way around
+it in firmware: thread 3 receives a new program through its INQ and writes
+it over itself with `ST` (data memory is the instruction memory,
+SEMANTICS 6.11) while threads 0 to 2 keep running. The swap is
+cooperative: no thread can stop, start or redirect another, so the program
+being replaced must have a hand-over point.
