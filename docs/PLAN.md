@@ -1064,8 +1064,8 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   a KNX TP1 device 6e6edde (its specification not read, every figure
   marked unchecked) and IO-Link COM2 6e230f7 (checked against the v1.1.3
   specification). Tools suite 2341 tests at the end. PHY-GL-SDF on
-  the 8x4 netlist: 12 of 12 run tonight (the 2026-11-04 programs 7,
-  HX711 and TM1637 2, SIRC 1, KNX 1, the IR-to-WS2812 bridge 1). Found: BUGS
+  the 8x4 netlist: 13 of 13 run tonight (the 2026-11-04 programs 7,
+  HX711 and TM1637 2, SIRC 1, KNX 1, IO-Link 1, the IR-to-WS2812 bridge 1). Found: BUGS
   14's set-first pattern fails when both programs use it, so the DHT22
   and TM1637 pairs read their bit back; an agent's `pkill` and the UTC
   `date` cost an hour, and serial check_all under six agents ran three

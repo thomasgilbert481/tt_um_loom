@@ -359,7 +359,10 @@ property that only reaches bounded depth is listed as bounded, not proven.
   minutes beside other groups.
   Then `knx_device` `test_nak_on_a_bad_check_byte` (a telegram in, the
   NAK out 15 bit times after it on its tick): 1 of 1, 3.14 ms simulated,
-  33 minutes. 12 of 12 run on 2026-11-05.
+  33 minutes. Then `iolink_master` with `iolink_device`
+  `test_iolink_master_wakes_and_reads_the_page_fast` (the wake-up, then
+  TYPE_0 reads of Direct Parameter page 1 at the scaled test rate): 1 of
+  1, 2.23 ms simulated, 20 minutes. 13 of 13 run on 2026-11-05.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
