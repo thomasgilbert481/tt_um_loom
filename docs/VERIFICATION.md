@@ -332,6 +332,21 @@ property that only reaches bounded depth is listed as bounded, not proven.
   programs of 2026-11-02/03 that ran (`bridge_ir_ws2812` and
   `test_fw_four_at_once_d035`, 754 k clocks on
   the RTL, are not yet run at gate level).
+  Extended 2026-11-05 for the fourth batch, same netlist and SDF:
+  `sbus_rx` `test_sbus_rx_takes_frames_and_counts_frame_lost` and
+  `dht22_host` with `dht22_sensor` `test_host_and_sensor_together` (the
+  shared open-drain line, both programs started under one RUN): 2 of 2,
+  5.01 ms simulated, 89 minutes beside three other groups.
+  Then `bridge_dshot_uart` `test_bridge_prints_one_line_per_reply`
+  (bidirectional DShot600 on thread 0, the UART lines on thread 2) and
+  `arinc429_tx` with `arinc429_rx` `test_arinc_tx_and_rx_on_two_threads`
+  (exact 250-clock pulses, the receiver stamping the same edges): 2 of 2,
+  4.83 ms simulated, 95 minutes beside three other groups.
+  Then `mil1553_bc` with `mil1553_rt` `test_bc_and_rt_on_one_bus` (1 Mbit/s
+  Manchester at TICK 24, the RT answering on time) and `biss_master` with
+  `biss_slave` `test_master_reads_slave` in BiSS-C and in SSI with Gray
+  code: 3 of 3, 7.05 ms simulated, 101 minutes beside three other groups.
+  7 of 7 for the programs written on 2026-11-04.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
