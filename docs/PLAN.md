@@ -1062,11 +1062,13 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   S.BUS with a bridge to 14 servos e931303, DHT22 b2c39f6, then the
   night's new ones: HX711 eadfcdd, TM1637 3043da6, Sony SIRC 4c8c9a0 and
   a KNX TP1 device 6e6edde (its specification not read, every figure
-  marked unchecked). Tools suite 2330 tests at the end. PHY-GL-SDF on
-  the 8x4 netlist: 11 of 11 run tonight (the 2026-11-04 programs 7,
-  HX711 and TM1637 2, SIRC 1, the IR-to-WS2812 bridge 1). Found: BUGS
+  marked unchecked) and IO-Link COM2 6e230f7 (checked against the v1.1.3
+  specification). Tools suite 2341 tests at the end. PHY-GL-SDF on
+  the 8x4 netlist: 12 of 12 run tonight (the 2026-11-04 programs 7,
+  HX711 and TM1637 2, SIRC 1, KNX 1, the IR-to-WS2812 bridge 1). Found: BUGS
   14's set-first pattern fails when both programs use it, so the DHT22
   and TM1637 pairs read their bit back; an agent's `pkill` and the UTC
   `date` cost an hour, and serial check_all under six agents ran three
-  times slower, so the tools suite now runs in eight shards. Next: IO-Link
-  (W-044, running), the judge pass 2026-11-07, then the write-up items.
+  times slower, so the tools suite now runs in eight shards. Next: four at
+  once from D-035 programs at gate level, the judge pass 2026-11-07, then
+  the write-up items.
