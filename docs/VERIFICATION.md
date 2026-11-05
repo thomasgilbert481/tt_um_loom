@@ -357,7 +357,9 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `test_bridge_a_frame_and_its_repeat_change_the_strip_as_mapped` (NEC in
   on thread 0, WS2812 out on thread 1): 1 of 1, 7.24 ms simulated, 131
   minutes beside other groups.
-Then `knx_device` `test_nak_on_a_bad_check_byte` (a telegram in, the  NAK out 15 bit times after it on its tick): 1 of 1, 3.14 ms simulated,  33 minutes. 15 of 15 run tonight.
+  Then `knx_device` `test_nak_on_a_bad_check_byte` (a telegram in, the
+  NAK out 15 bit times after it on its tick): 1 of 1, 3.14 ms simulated,
+  33 minutes. 12 of 12 run on 2026-11-05.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
