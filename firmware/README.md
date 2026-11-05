@@ -113,6 +113,8 @@ own from the bit rate it measures on every sync byte.
 | `ir_sirc_tx.loom` | LED = OUT0 (high = on, through a transistor) | 76 | 16 clocks per tick, a third of a carrier period (host-set) | 8 clocks (two `.bounded` POPs) | 40 kHz carrier at 50 MHz (TICK 416 + 171/256: 39,999.9 Hz) and at a 1.92 MHz clock (TICK 16); duty 1/3; 12, 15 and 20 bit |
 | `ir_sirc_rx.loom` | RX = IN0 (a receiver module's output, low = carrier) | 109 | 64 clocks per tick, T/16 = 37.5 us (host-set); timeouts only | no deadline pairs; pulses measured to about 30 clocks | SIRC at 50 MHz (TICK 1875) and at 1.92 MHz (TICK 72); 0/1 threshold 1.5 T; length found from the frame end; glitches under 75 us ignored |
 | `knx_device.loom` | TX = OUT0 (to a KNX TP1 transceiver's transmit input, 1 = active pulse), RX = IN0 (its receive output, 0 = pulse); thread 1: OUT1, IN1 | 282: 0x000 to 0x11B (thread 1's vector 0x080 is a JMP to the shared code; runs through thread 2's vector), and 2 x 64 words of data at 0x180 | 16 clocks per tick, 32 ticks per bit (host-set) | 4 clocks (the idle looks) | 9600 bit/s at 50 MHz (TICK 162 + 195/256); a 512-clock bit (TICK 16) as the test rate; a sender 2 % slow and 0.5 % fast; a 10 us transceiver delay |
+| `iolink_master.loom` | TX = OUT0, TXEN = OUT1, RX = IN0 (an IO-Link PHY's TXD, TXEN, RXD at the logic level) | 223: 212 at 0x000 (runs 84 words into thread 1's quarter, to 0x0D3), an 11-word buffer at 0x1F5 | 10 clocks per tick, 16 ticks per bit (host-set) | 16 clocks | COM2 (TICK 81 + 97/256: 38,401 bit/s, -0.002 %) and 312.5 kbit/s (TICK 10) as the test rate; PHY delay 0, 3 clocks and 1 us each way; a device at tA 2 to 12 and t2 0 to 5 bit times |
+| `iolink_device.loom` | TX = OUT2, TXEN = OUT3, RX = IN1 (thread 2, beside the master) | 276: 244 at 0x100 (runs 116 words into thread 3's quarter, to 0x1F3), a 16-word block at 0x0E0 and Direct Parameter page 1 at 0x0F0 | 10 clocks per tick, 16 ticks per bit (host-set) | 56 clocks (one `.bounded` POP) | COM2 and 312.5 kbit/s; a wake-up of 49 ticks (79 us at COM2) taken, 36 and 72 ignored; tA 5.5 bit times, t2 0 |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -4755,12 +4757,124 @@ arbitrating and acknowledging each other, NAK, BUSY and no answer to an own
 telegram, a 10 us transceiver delay, a sender 0.5 % fast and 2 % slow, the
 standard rate, and the build.
 
+## IO-Link COM2
+
+## Memory note (for the paragraph under the table)
+
+`iolink_master` and `iolink_device` load and run together, the master on
+thread 0 and the device on thread 2: the master's code fills 0x000..0x0D3,
+the device keeps its data block and page in the rest of thread 1's quarter
+(0x0E0..0x0FF) and its code at 0x100..0x1F3, and the master's buffer is the
+last 11 words (0x1F5..0x1FF). Threads 1 and 3 must not be started with
+them; `test_fw_iolink.py` asserts the two images do not overlap. Neither
+fits one quarter: the 8E1 character, the checksum compression and the
+M-sequence layout are about 90 words in each, before the protocol logic.
+
+## Section: IO-Link (iolink_master, iolink_device)
+
+IO-Link (IEC 61131-9; the IO-Link Interface and System Specification
+v1.1.3, which both programs and `tools/protomodels/iolink.py` cite by
+section and table) is the point-to-point link between a factory
+automation master port and one sensor or actuator over the three-wire C/Q
+line. It is in no Loom design document. Both programs were written on
+2026-11-05, after the hardware was complete (D-032), as protocols Loom was
+not designed for (D-035), and both work at the logic level behind an
+IO-Link PHY (MAX14827A, TIOL111 and the like): TX to the PHY's transmit
+input, TXEN to its driver enable, RX from its receiver, UART levels, the
+PHY doing the 24 V drive and the inversion. The PHY's delay is a parameter
+of the bench (`IoLinkLine(phy_delay=...)`): 0, 3 clocks and 1 us each way
+are tested.
+
+What IO-Link adds to a UART, and who does it here:
+
+| Part | Specification | Done by |
+|---|---|---|
+| 8E1 character, LSB first, even parity | 5.3.3.1, Figure 21 | firmware: the master shifts with `SETP`, the device with the bit engine's manual mode (6.9, built as the generic shift register), both compute and check the parity with `PAR` |
+| wake-up request: the line driven opposite for TWU 75 to 85 us | 5.3.3.3, Table 10 | master firmware (49 ticks: 79.0 us measured at COM2); the device measures the 0 against a host-set window |
+| TDMT 27 to 37 bit times before the first message, TREN 500 us | Table 42, Table 10 | master firmware: 512 ticks, 33.2 bit times (864 us) measured |
+| M-sequence layout: MC, CKT, PD out, OD; OD, PD in, CKS | A.1, A.2, Figures A.5, A.9 to A.14 | firmware, LD/ST of slice B (6.11, built for the EEPROM and USB) holding the octets |
+| checksum: XOR with the seed 0x52, compressed 8 to 6 bits | A.1.6, equation (A.1) | firmware: 22 words, the even and odd bits split with one mask, their parities by `PAR`, the pair XORs gathered by two shift-and-mask steps |
+| tA 1 to 10, t1 0 to 1, t2 0 to 3 bit times | A.3.3 to A.3.5 | firmware deadlines; the master's response window is 11 bit times (10 and one for the PHYs), the next device octet within 4.5 bit times of the previous stop bit's middle |
+| the cycle time, Tinitcyc 100 bit times in STARTUP | A.3.7, Table A.7 | master firmware: a CYC M-sequence starts one cycle after the previous start, on the tick (2.29978 ms measured for 2.3 ms at COM2, the 1.6 us tick's quantisation) |
+| Direct Parameter page 1 | B.1.1, Table B.1 | device data memory, set by the host in the image |
+
+Where it is weaker than a dedicated IO-Link master or device chip:
+
+- Only COM2 is a rate either program is meant for (the tick is the host's,
+  so COM1 works by the same arithmetic; COM3, 13.6 clocks a tick, is
+  inside the deadline proofs' 10 but untested). The startup search over COM3,
+  COM2 and COM1 is the host's: it sets the tick and repeats the wake-up.
+- The device has no wake-up input: it takes a 0 of the right length on RX
+  as the request before it is woken, and once woken never falls back to
+  SIO or looks for a new request. A PHY's wake-up
+  output pin would make this one more `WAITP`.
+- No ISDU, Events or SIO mode; the device answers ISDU and diagnosis
+  reads with 0, as A.1.2 says for what a device does not implement.
+- The device's octets are sampled at their middle plus the latency of its
+  start-bit detection, which is longest for the octet after CKT (the
+  M-sequence type is worked out between the two): 47 clocks measured when
+  the master sends with t1 = 0. That is 0.04 of a bit at COM2, but 0.29 at
+  the 312.5 kbit/s test rate, where those samples fall at 0.79 of the bit,
+  at the edge of Table 9's window (s = 0.22). The test rate's wire is
+  clean; at COM2 the samples are well inside the window.
+- Its tA is 5.5 bit times, fixed by the code it must run between the end
+  of the message and the reply at the fastest proved tick (two windows of
+  40 ticks, `TW1` and `TW2`): inside 1 to 10, but a dedicated device
+  answers in one or two.
+
+### iolink_master
+
+Thread 0. The host sets the rate (16 ticks a bit) and sends commands:
+a wake-up (W ticks), the cycle time, and M-sequences with MC, the type,
+the PD lengths and a CYC bit. Each M-sequence result is a status word
+(tA as measured in ticks, octets received, checksum, no-response, parity
+and framing errors) and the reply's octets. Measured at COM2 with a 1 us
+PHY delay each way: the wake-up 78.96 us, TDMT 33.19 bit times, every bit
+edge within 3.5 clocks of its grid, t1 within 0.002 bit times of 0, and
+the cycle 2.29978 ms for 2.3 ms. A command that reaches INQ after its
+cycle was due starts late and the grid restarts from it, so the host
+queues the next command a cycle ahead (INQ holds four words).
+
+### iolink_device
+
+Thread 2. The host gives n_in and n_out, the wake-up window, and then PD
+in words, one used per TYPE_2 reply (the last repeats when none is
+queued); the page is 16 words of the image. It reports the wake-up, each
+message's MC and errors, and the PD out and OD the master sent. Measured
+at COM2: tA 5.55 bit times, t2 within 0.002 bit times of 0, bit edges
+within 3.4 clocks of the grid. Messages with a parity, framing or
+checksum error, cut short, or of type 1 or 3 get no reply and are
+reported.
+
+### Tests (`tools/tests/test_fw_iolink.py`, L3-IOLINK)
+
+Eleven bodies on the golden model; four on the RTL, at the 312.5 kbit/s
+test rate (TICK 10), where TWU, TDMT, Tinitcyc and the device's wake-up
+window are the same number of bit times as at COM2:
+
+| RTL scenario | What it shows | Simulated |
+|---|---|---|
+| `test_iolink_master_wakes_and_reads_the_page_fast` | wake-up against TWU, TDMT, the A2 00 startup read of MinCycleTime, VendorID at Tinitcyc, tA as reported | 2.23 ms (112 k clocks) |
+| `test_iolink_device_wakes_and_serves_the_page_fast` | the device woken, page 1 reads, a MasterCycleTime write read back, page 2 read as 0, every reply's tA and t2 on the line | 3.17 ms (158 k clocks) |
+| `test_iolink_device_type_2_5_process_data_fast` | PD out to OUTQ, PD in from INQ, the last repeated | 2.46 ms (123 k clocks) |
+| `test_iolink_master_and_device_together_fast` | both programs in one image, threads 0 and 2, a 3-clock PHY delay: startup, then TYPE_2_5 cycles of 80 bit times | 3.99 ms (200 k clocks) |
+
+Model only: the cyclic TYPE_2_1 timing test, PD out and write forms, the
+master's error reports (bad CKS, silence, tA of 12, a parity error, t2 of
+5 and of 3), the device's rejections (bad checksum, parity, cut short,
+type 1, wake-ups too short and too long), two-octet PD both ways, and the
+master at COM2 with PHY delays of 0 and 1 us.
+
+**PHY-GL-SDF candidate:** `test_iolink_master_wakes_and_reads_the_page_fast`,
+the shortest RTL scenario (112 k clocks): it drives the wake-up pulse,
+TXEN and every character of the master's messages, and samples the reply.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks

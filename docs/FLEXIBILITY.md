@@ -71,6 +71,8 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `ir_sirc_tx` | 2026-11-05 | 01:21 | 01:25 | 01:37 | 16 min | 76 | 4c8c9a0 |
 | `ir_sirc_rx` | 2026-11-05 | 01:26 | 01:28 | 01:37 | 11 min | 109 | 4c8c9a0 |
 | `knx_device` (two devices, one program) | 2026-11-05 | 01:21 | 01:32 (final form 02:02) | 02:11 | 50 min | 282 | 6e6edde |
+| `iolink_master` | 2026-11-05 | 02:49 | 02:51 | 03:27 | 38 min | 223 | 6e230f7 |
+| `iolink_device` | 2026-11-05 | 02:54 | 02:59 | 03:27 | 33 min | 276 | 6e230f7 |
 
 Reading the table:
 
@@ -109,4 +111,5 @@ Programs written in later nights are added here as they are integrated.
   Where nothing was interrupted (the DShot bridge, DHT22) a program took
   15 to 19 minutes from its first line to green on both backends. HX711
   and TM1637 (2026-11-05, written beside five other agents) took 26 to
-  32 minutes, Sony SIRC 11 to 16, the KNX TP1 device 50.
+  32 minutes, Sony SIRC 11 to 16, the KNX TP1 device 50, IO-Link 33
+  and 38 (its specification read in full).
