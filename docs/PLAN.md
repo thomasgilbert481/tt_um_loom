@@ -1052,3 +1052,21 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   shortest frame interval is 59 bit periods, not 54. A regression test
   for BUGS 14 (fails at three phases on the old device) waits for
   check_all.
+- 2026-11-04 to 2026-11-05 (third nightly win-routine run), Opus 5.5 as
+  director: the six items left by the sleep finished green and nine
+  protocols went to main, each verified again in main before its commit:
+  the BUGS 14 four-phase regression test 22569f5, dshot_bidir's shortest
+  interval corrected to 59 bit periods 20c30b0, DShot telemetry to UART
+  6603564, ARINC 429 3230174, MIL-STD-1553B db19f7e (at 50 MHz the zero
+  crossings miss +-25 ns; 48 MHz is exact), BiSS-C and SSI 10540a5,
+  S.BUS with a bridge to 14 servos e931303, DHT22 b2c39f6, then the
+  night's new ones: HX711 eadfcdd, TM1637 3043da6, Sony SIRC 4c8c9a0 and
+  a KNX TP1 device 6e6edde (its specification not read, every figure
+  marked unchecked). Tools suite 2330 tests at the end. PHY-GL-SDF on
+  the 8x4 netlist: 11 of 11 run tonight (the 2026-11-04 programs 7,
+  HX711 and TM1637 2, SIRC 1, the IR-to-WS2812 bridge 1). Found: BUGS
+  14's set-first pattern fails when both programs use it, so the DHT22
+  and TM1637 pairs read their bit back; an agent's `pkill` and the UTC
+  `date` cost an hour, and serial check_all under six agents ran three
+  times slower, so the tools suite now runs in eight shards. Next: IO-Link
+  (W-044, running), the judge pass 2026-11-07, then the write-up items.
