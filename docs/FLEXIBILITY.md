@@ -52,6 +52,22 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `pdm_rx` | 2026-11-03 | 02:42 | 02:44 | 02:55 | 13 min | 113 | 4490aa5 |
 | `bridge_wiegand_uart` (two threads) | 2026-11-03 | 02:37 | 02:43 | 02:54 | 17 min | 253 | cba30db |
 | `bridge_ir_ws2812` (two threads) | 2026-11-03 | 03:54 | 03:56 | 04:15 | 21 min | 339 | 6479523 |
+| `bridge_dshot_uart` (two threads) | 2026-11-04 | 00:47 | 00:50 | 01:06 | 19 min | 287 | 6603564 |
+| `arinc429_tx` | 2026-11-04 | 00:51 | 00:53 | model 01:07; RTL 05:10 (after the sleep) | 16 min to the model | 67 | 3230174 |
+| `arinc429_rx` | 2026-11-04 | 00:55 | 00:55 | model 01:07; RTL 05:10 (after the sleep) | 12 min to the model | 121 | 3230174 |
+| `mil1553_bc` | 2026-11-04 | 01:01 | 01:03 | model 23:25; RTL 11-05 00:28 (WSL down from 01:20) | not measured | 217 | db19f7e |
+| `mil1553_rt` | 2026-11-04 | 01:04 | 01:06 | model 23:25; RTL 11-05 00:28 (WSL down from 01:20) | not measured | 287 | db19f7e |
+| `biss_master` | 2026-11-04 | 00:57 | 01:00 | model 23:14; RTL 23:24 (WSL down) | not measured | 187 | 10540a5 |
+| `biss_slave` | 2026-11-04 | 01:01 | 01:04 | model 23:14; RTL 23:24 (WSL down) | not measured | 158 | 10540a5 |
+| `sbus_rx` | 2026-11-04 | 00:57 | 00:59 | model 01:12; RTL 23:23 (WSL down) | 15 min to the model | 163 | e931303 |
+| `sbus_tx` | 2026-11-04 | 00:59 | 01:00 | model 01:12; RTL 23:23 (WSL down) | 13 min to the model | 111 | e931303 |
+| `bridge_sbus_servo` (three threads) | 2026-11-04 | 01:01 | 01:03 | model 01:12; RTL 23:23 (WSL down) | 11 min to the model | 247 | e931303 |
+| `dht22_host` | 2026-11-04 | 00:52 | 00:53 | 01:11 | 19 min | 117 | b2c39f6 |
+| `dht22_sensor` | 2026-11-04 | 00:53 | 00:54 | 01:08 | 15 min | 73 | b2c39f6 |
+| `hx711_host` | 2026-11-05 | 01:27 | 01:28 | 01:59 | 32 min | 91 | eadfcdd |
+| `hx711_device` | 2026-11-05 | 01:28 | 01:29 (read tail rewritten 01:45) | 01:59 | 31 min | 124 | eadfcdd |
+| `tm1637_controller` | 2026-11-05 | 01:22 | 01:27 | 01:54 | 32 min | 172 | 3043da6 |
+| `tm1637_device` | 2026-11-05 | 01:28 | 01:31 (report reworked 01:47) | 01:54 | 26 min | 137 | 3043da6 |
 
 Reading the table:
 
@@ -81,3 +97,11 @@ Reading the table:
   Times for this batch are from `.loom_agent_scratch/win/W-*/PROGRESS.md`.
 
 Programs written in later nights are added here as they are integrated.
+
+- The fourth batch (2026-11-04, six agents at once) was cut by the
+  laptop sleeping from about 01:12 to 05:09 and by WSL refusing new
+  commands from about 01:20 until 23:20. Where that happened the table
+  gives the time to green on the model, and "not measured" where the
+  model run itself fell in the outage; the outage is not work time.
+  Where nothing was interrupted (the DShot bridge, DHT22) a program took
+  15 to 19 minutes from its first line to green on both backends.

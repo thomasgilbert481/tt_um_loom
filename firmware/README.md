@@ -106,6 +106,10 @@ own from the bit rate it measures on every sync byte.
 | `bridge_sbus_servo.loom` | RX = IN0; servos BIDIR0 .. 7 (channels 1 .. 8) and OUT0 .. 5 (9 .. 14), push-pull | 247: 94 at 0x000, 72 at 0x080, 4 at 0x100, 77 at 0x180 (data, thread 0's frame code, the servo words) | thread 0: 16 clocks per tick, 8 per bit; threads 1 and 2: 16 clocks per tick, 1 us (host-set, 50 at 50 MHz) | 36 clocks (thread 0), 0 clocks (thread 1, which thread 2 shares) | S.BUS at 100000 baud with 1 us servo ticks and the 20 ms frame; 390.6 kbaud with 16-clock ticks; 14 pulses 988 .. 2012 us each |
 | `dht22_host.loom` | OW = BIDIR0 (open drain, board pull-up, 1 kOhm in the datasheet) | 117 (thread 0's quarter) | 50 clocks per tick, 1 us (set by the program); also proved at 10 | 46 clocks (6 at a tick of 10) | AM2302 at 50 MHz: start low K x 100 us to the clock (1.0 to 25.5 ms), bits by the high width at 49 us; errors, window edges and the start-phase sweep on a build with a 10-clock tick |
 | `dht22_sensor.loom` | OW = BIDIR1 (open drain) | 73 (thread 1's quarter) | 50 clocks per tick, 1 us (set by the program); also proved at 10 | 1338 clocks (258 at 10) | answers a 1 ms start 29.4 us after the release; 80/80 us response, 50 us lows, 27 / 70 us highs, 50 us end low, all to the clock; with the host on one RUN at every phase |
+| `hx711_host.loom` | PD_SCK = OUT0, DOUT = IN0 | 91 | 24 clocks per tick, one tick high and one low (host-set; suggested 50, 1 us at 50 MHz) | 4 clocks | TICK 25 (0.5 us high and low) on both backends; 24 and 50 on the model, and T3's 50 us (TICK 250 at a 5 MHz clock); every high and low exact to the clock; a chip with T2 at its 0.1 us limit |
+| `hx711_device.loom` | PD_SCK = IN1, DOUT = OUT1 | 124: 118 at 0x080, 6 reading words at 0x0FA | none: the host's PD_SCK times the bits; tick 50 (1 us, host-set) for the conversion and the 60 us power-down | no deadline pairs; DOUT 9 to 16 clocks after each rise | a host at 1 us / 1 us, at T3 min (0.2 us high, 24-clock period) and T4 min (0.2 us low), sampling 16 clocks after the rise; T3 max (50 us high, at a 5 MHz clock) on the model; 62 us high powers it down |
+| `tm1637_controller.loom` | CLK = BIDIR0, DIO = BIDIR1 (open drain, board pull-ups) | 172: 101 in thread 0's quarter, 71 at 0x180 (thread 3's quarter) | 50 clocks per tick, 1 us (set by the program); proved down to 22 | 34 clocks | 200 kHz (3 us low, 2 us high) against a model TM1637: auto-increment and fixed-address writes, display control, key scan, a missing ACK at any byte |
+| `tm1637_device.loom` | CLK = BIDIR2 (input only), DIO = BIDIR3 (open drain) | 137: 110 at 0x080, 27 at 0x100 (thread 2's quarter), 7 data words at 0x179 | none (follows CLK; no deadline pair by design) | n/a | model controllers at 200, 250 and 500 kHz, the datasheet's limits; answers a CLK fall in at most 440 ns; with the controller on one RUN at every phase |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -4201,12 +4205,276 @@ of the sensor, measured on the pads against the windows.
 sensor with the datasheet's example frame (65.2 %RH, 35.1 C, checksum 0xEE),
 about 265000 clocks; the start low must measure 1000.0 us on the pad.
 
+## HX711
+
+`hx711_host` and `hx711_device` run together, host on thread 0 (0x000,
+91 words) and device on thread 1 (0x080, 118 words and the readings at
+0x0FA), each in its own quarter, the bench wiring OUT0 to IN1 and OUT1 to
+IN0. Threads 2 and 3 stay free.
+
+## hx711_host.loom: HX711 load-cell ADC host
+
+Written on 2026-11-05, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The HX711's two-wire interface
+(Avia Semiconductor datasheet, "Serial Interface", Table 3, Fig. 2 and the
+timing table under it, "Reset and Power-Down" and Fig. 3) looks like half
+an SPI port and is not one: there is no chip select and no command, the
+device says it has data by pulling DOUT low, the count of clock pulses
+after the 24 data bits (25, 26 or 27) chooses the input and gain of the
+*next* conversion (A/128, B/32, A/64), and a clock held high for more
+than 60 us powers the chip down.
+
+It reuses three things built for other protocols: the deadline-latched pin
+write (SEMANTICS 6.10, built for the clock-exact bit edges of the UART,
+CAN and DShot transmitters), so every PD_SCK edge lands on the exact clock
+of its tick and the high and low times are exactly one tick each; the bit
+engine's shift register in manual mode (SHI, 6.9, built for SPI, JTAG and
+SWD), whose CNT counts the 24 bits; and the timed `WAITP`, for the ready
+timeout. The firmware does the rest: the ready wait, the 24-bit frame
+across two registers (SR is 16 bits: `STSR` after bit 16 and after bit
+0), the gain pulses, the check that the 25th pulse pulled DOUT high, the
+sign extension to 32 bits, power-down and wake, and the reply.
+
+Host interface (INQ[0]): `S` (0..2) reads and selects the next input;
+`0x4000 | N` sets the ready timeout in units of 128 ticks; `0x8000`
+holds PD_SCK high (power down), `0x8001` lets it go (wake, input back to
+A/128). Each read replies with three words: a status (error 0 none, 1
+timeout, 2 powered down, 3 DOUT still low after the 25th pulse; bits 9:8
+the input the reading was converted with) and the reading as a 32-bit
+two's-complement number, high word first.
+
+Timing. One tick is the high time and also the low time; the host sets it
+(the M2 convention). The datasheet's T3 is 0.2 to 50 us, so at 50 MHz the
+tick may be 10 to 2500 clocks; the deadline schedule is proved from 24
+clocks (0.48 us), so the shortest high time is above the datasheet's
+minimum, a limit of the slot budget (5 slots in the longest interval: the
+last bit of a loop, the branch out, the `STSR`, the staged rise and its
+`WAITD`). DOUT is sampled by the `SHI` one slot after the falling edge,
+the end of the high time, which leaves the device the whole high time
+for T2. The first rise comes three ticks after DOUT is seen low (T1 is 0.1
+us). Measured on the pins (`exact_pulses`): every high and every low
+exactly one tick, at ticks of 24, 25 and 50 clocks at 50 MHz and of
+250 clocks (50 us) at 5 MHz.
+
+Weaker than a dedicated peripheral: high and low are always equal; the
+host must keep a power-down high for more than 60 us before it sends the
+wake, as the firmware does not time it; settling after a wake or a change
+of input (Table 2: 400 ms at 10 samples/s) is the host software's job.
+
+## hx711_device.loom: an HX711 emulation
+
+Written on 2026-11-05, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). A device on the same two
+wires, for testing HX711 host firmware: it answers with three readings the
+host sets (one per input: A/128, B/32, A/64), serves the one the previous
+read's pulse count selected, reports which input each reading was, and
+powers down on a long PD_SCK high, in a read or not.
+
+It reuses the bit engine's shift register (SHO, 6.9, built for the
+synchronous serial programs) to put each bit on DOUT and count the 24;
+LD/ST of slice B (6.11, built for the I2C EEPROM's array) for the reading
+table; the timed waits; and a `CSRW TD` that puts a saved deadline back,
+so the one deadline register times both the conversion and the 60 us
+watchdog of every high. Firmware does the busy/ready line, the 24-bit
+frame across two loads of SR, the pulse count and the input it selects,
+the conversion time, the power-down detection and the reset after it.
+
+Host interface: readings through INQ[1] (`0x8000 | I << 12 | H`, then `L`)
+or written into the image's six words at 0x0FA before RUN; the conversion
+time as `0x4000 | N` ticks. Commands are taken at the end of each
+conversion. Reports in OUTQ[1], one per reading made ready: bits 1:0 its
+input, bits 12:8 the pulse count of the read that chose it, bit 15 a
+count outside 25..27 (A/128 taken, the reset input); `0x4000` alone when
+it powers down. After start or a wake the count reads 25, the count that
+selects A/128 (the code presets it to save words).
+
+Weaker than the chip, and measured: DOUT changes 9 to 16 clocks after
+each PD_SCK rise (the pad synchroniser, the slot grid, one `SHO`, the pad
+register; 16 for the bit after the shift register is reloaded), where the
+datasheet's T2 is at most 0.1 us, 5 clocks at 50 MHz. A host must sample
+at least 16 clocks (0.32 us at 50 MHz) after the rise; hosts that sample
+at the end of the high time or after the fall, `hx711_host` among them,
+are fine. Each bit is six slots, so PD_SCK needs a period of at least 24
+clocks (0.48 us; the datasheet allows 0.4 us); the high and the low may
+each be as short as T3 and T4 allow (0.2 us, 10 clocks). The conversion
+time is a host-set number of ticks from the end of the read to DOUT low,
+not the chip's free-running 10 or 80 samples/s, which the RTL budget
+cannot hold, and there is no settling. Pulses 26 and 27 are caught
+at the bit loop's pace only within GAP = 64 ticks of the fall before
+them; a later pulse, or a 28th, is counted by the slower conversion loop,
+which needs a PD_SCK period of about 60 clocks. The first version took
+pulse 25 and then went straight to that loop, and missed pulse 26 at a
+24-clock period (found by the T3-minimum test).
+
+## PHY-GL-SDF candidate
+
+`test_hx711_host_reads_each_gain`: `hx711_host` at TICK 25 against the
+reference chip, three reads (26, 27 and 25 pulses), every PD_SCK edge
+checked to the clock against the tick and against T3 and T4, and the
+readings checked: positive, negative and full scale.
+
+## RTL scenario
+
+`test_hx711_host_and_device_on_two_threads`: both programs on the RTL,
+threads 0 and 1 wired together, the host at its fastest proved tick (24
+clocks) reading each gain in turn, then a power-down and wake through the
+host, the device's reports agreeing with the host's replies.
+
+## Tests: HX711
+
+`tools/tests/test_fw_hx711.py` (L3), against `tools/protomodels/hx711.py`
+(the chip and a host written from the datasheet, and `check_pd_sck`, the
+T3/T4 windows): 17 bodies on the golden model (21.7 s), 12 of them on the
+RTL (636 k clocks, 220 s of Icarus). The four `model_only` ones are the
+host's tick sweep at 24 and 50 clocks (the 25-clock case runs on the RTL)
+and the two T3-maximum cases, run on a 5 MHz bench clock so that a 50 us
+high is 250 clocks.
+
+## Wall-clock record (America/New_York, 2026-11-05)
+
+| Program | First line | Assembled clean | Green on both backends |
+|---|---|---|---|
+| `hx711_host` | 01:27 | 01:28 | 01:59 |
+| `hx711_device` | 01:28 | 01:29 (pulse tail rewritten 01:45) | 01:59 |
+
+## TM1637
+
+## tm1637_controller.loom: TM1637 LED display driver, controller side
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). The TM1637 (Titan Micro) is
+  the LED driver on most four-digit 7-segment modules. Its two-wire bus
+  looks like I2C and is not: the datasheet (V2.4, p.3) says so, as it has
+  no slave address; bytes go LSB first; every transaction is one command
+  byte and its data. So `i2c_master.loom` cannot drive it as it is.
+  Hardware reused: two open-drain BIDIR pins (built for I2C), the deadline
+  schedule on a 1 us tick (SETD, WAITD) for the clock and the START and
+  STOP conditions, and `REV` (built for the bit engine's MSB/LSB
+  conversions) to turn the key bits, sampled first-bit-first, into the
+  LSB-first byte. What only the firmware does: the conditions, the LSB-first
+  shifting, the ACK check, the chip's command sequences (p.4's figures) and
+  the error report.
+- **Pins**: CLK = BIDIR0, DIO = BIDIR1, open drain (board pull-ups, 10 kOhm
+  in the datasheet's drawing). The chip never pulls CLK, so there is no
+  clock stretching to honour.
+- **Host words** (thread 0), bits 15:12 the operation: `0x10na` writes n
+  display bytes (0..6) from register a (C0H + a) in auto-increment mode,
+  followed by ceil(n/2) data words, two bytes each, low byte first (S 40 P,
+  S C0+a d.. P); `0x2add` writes byte dd to register a in fixed-address mode
+  (S 44 P, S C0+a dd P); `0x300c` is display control, c = on (bit 3) and the
+  pulse width 0..7 (1/16 .. 14/16) (S 80+c P); `0x4000` reads the key scan
+  (S 42, the chip's byte, P). One result word per operation: bits 14:12 the
+  operation, bits 7:0 the key byte (0xFF no key) or 0. Bit 15 set means a
+  byte was not acknowledged: bits 11:8 its number in the operation (1 = 40H
+  of a write) and bits 7:0 the byte; the STOP follows at once and the data
+  words still in INQ are dropped. An unknown operation reports 0xF in bits
+  11:8.
+- **Timing**: a bit is 3 us low and 2 us high, 200 kHz, under p.3's
+  "less than 250K" for key reads and p.10's 500 kHz maximum, and over its
+  400 ns clock pulse width; DIO changes a few slots after CLK falls (tHOLD
+  >= 100 ns) and 3 us before it rises (tSETUP >= 100 ns); it is sampled
+  1 us after the rise. START and STOP are held 2 us each side and 2 us
+  separate a STOP from the next START (the datasheet gives no figure). The
+  schedule is proved for ticks of 22 clocks or more (455 kHz at 50 MHz).
+  Measured on the pins at 50 MHz: periods 4960 and 5040 ns (50 clocks a tick
+  is not a multiple of the 4-clock slot, so edges dither by 2 clocks), lows
+  2960/3040 ns in a byte, highs 2000 ns, every hold, set-up and tWAIT inside
+  p.10.
+- **Memory**: 172 words, too many for one quarter: the main loop is in
+  thread 0's quarter, and from the error path on the subroutines are at
+  0x180 (thread 3's quarter), so thread 3 must not be started with this
+  image. With `tm1637_device.loom` the two load together.
+- **OD_MASK** (BUGS 14): set first and read back three slots later, set
+  again if a bit is missing, as `dht22_host.loom` does; the device does the
+  same, so the two start under one RUN at any phase.
+- **Weaker than a peripheral**: one clock edge per slot of the thread, so
+  the rate is set by the tick; CLK waits low while the program waits for
+  the host's next data word (the TM1637 is static, so that is harmless).
+
+## tm1637_device.loom: a TM1637 on Loom's pins
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): the chip's side of the same
+  bus. Hardware reused: an open-drain BIDIR pin for DIO (built for I2C);
+  `IN` on a two-pin group (built for parallel inputs) to see CLK and DIO
+  from one synchroniser edge while waiting for a START, and `JP`/`WAITP` on
+  single pins inside a byte, the scheme of `i2c_slave_eeprom.loom`;
+  `WAITB INQ_NE, T` after `SETD 0` (built for FIFO flow control) as a
+  non-blocking test of INQ, so a key scan takes the host's newest key byte
+  without waiting for one; `LD`/`ST` (slice B) for the six display
+  registers and the control byte. What only the firmware does: START and
+  STOP detection, LSB-first shifting, the ACKs, the command decoding (p.4),
+  the address counter in both modes with p.5's "C6H or higher is ignored",
+  p.4's rule that a STOP in mid-byte drops that byte only, and the key byte.
+- **Pins**: CLK = BIDIR2, only read (its PIN_OE stays 0); DIO = BIDIR3,
+  open drain. With the controller the bench joins BIDIR0-BIDIR2 and
+  BIDIR1-BIDIR3: two threads never share a pin.
+- **Host words** (thread 1): INQ, the key byte to answer with (0xFF, no
+  key, at start; p.2's table, read bit 0 first: SG1 with K1 is 0xF7), the
+  newest winning at each key scan. OUTQ, four words after every STOP:
+  registers C0H/C1H, C2H/C3H, C4H/C5H (the lower address in bits 7:0), then
+  the display control byte (80H, off, at start: the datasheet gives no
+  power-on value) with the address counter in bits 13:8. A full OUTQ blocks
+  the device and it misses the bus: the host pops.
+- **Rate**: no tick; every CLK edge is seen within a slot plus the
+  synchroniser. CLK fall to the ACK on the pad was at most 440 ns on the
+  model at every rate tested (200, 250 and 500 kHz), against the real
+  chip's tPLZ <= 300 ns (p.10): slower than the chip, well inside any
+  controller's low phase at the datasheet's rates.
+- **A finding the tests made**: the device needs about 2.6 us from a STOP
+  to the first CLK rise after the next START, for its four-word report; the
+  datasheet asks no bus-free time at all. The first version reported in a
+  loop and then waited for both lines high, needed 3.2 us of bus-free time
+  and lost the next START at 333 kHz and faster against a controller that
+  leaves only one half period between STOP and START (the 500 kHz test).
+  The report is now unrolled (30 slots) and followed by one look at the
+  bus, which takes a START already under way or just past.
+- **Weaker than the real chip**: no LED drive and no key matrix (the
+  registers go to the host, the key byte comes from it); answers slower
+  than tPLZ, as above; test mode (data command B3) is ignored.
+- **Memory**: 137 words, 110 in thread 1's quarter and the report at 0x100
+  (thread 2's quarter), the registers at 0x179..0x17F. Threads 2 and 3 must
+  not be started with the pair loaded.
+
+## Tests: TM1637
+
+`tools/tests/test_fw_tm1637.py` (L3-TM1637), 33 bodies on the model, 10 of
+them on the RTL. Expected values from the datasheet through
+`tools/protomodels/tm1637.py` (a bus model with a board wire between the
+two Loom pad pairs, a chip, a controller with stray STOP/START injection,
+and a checker for p.3's rules and p.10's limits). Controller: the three
+programs of p.4 (auto and fixed writes, display control, key scan), odd
+and empty writes, a missing ACK at the first byte and at a data byte (the
+INQ drained), an unknown operation. Device: the same three programs from a
+model controller, fixed mode and invalid addresses, a byte cut by a stray
+STOP and by a stray START, the newest key byte, controllers at 250 and
+500 kHz (model only). Together: one RUN, then twelve starts (four phases,
+three orders, model only), and the race without the OD_MASK read-back
+(model only: the controller's write drops the device's bit at every phase,
+and the controller reports byte 1 not acknowledged).
+
+## PHY-GL-SDF candidate
+
+`test_controller_and_device_together`: both programs under one RUN, the
+controller writes four digits, turns the display on and reads the device's
+key byte, 114000 clocks on the RTL (2.28 ms simulated, 37 s in Icarus,
+host transfers included); every byte crosses the board wire in both
+directions and the checker holds every edge to p.3 and p.10.
+
+## RTL scenarios
+
+Not `model_only` (10): the four controller bodies, the device's main body,
+fixed mode and invalid addresses, the two stray-condition bodies, the
+newest key byte, and the together body.
+All ten pass on the RTL (2026-11-05): 13.96 ms simulated, 698000 clocks,
+211 s in Icarus.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
