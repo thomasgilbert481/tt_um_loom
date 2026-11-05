@@ -1053,8 +1053,8 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   for BUGS 14 (fails at three phases on the old device) waits for
   check_all.
 - 2026-11-04 to 2026-11-05 (third nightly win-routine run), Opus 5.5 as
-  director: the six items left by the sleep finished green and nine
-  protocols went to main, each verified again in main before its commit:
+  director: the six items left by the sleep finished green and eleven
+  protocol items went to main, each verified again in main before its commit:
   the BUGS 14 four-phase regression test 22569f5, dshot_bidir's shortest
   interval corrected to 59 bit periods 20c30b0, DShot telemetry to UART
   6603564, ARINC 429 3230174, MIL-STD-1553B db19f7e (at 50 MHz the zero
