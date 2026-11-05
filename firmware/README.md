@@ -112,6 +112,7 @@ own from the bit rate it measures on every sync byte.
 | `tm1637_device.loom` | CLK = BIDIR2 (input only), DIO = BIDIR3 (open drain) | 137: 110 at 0x080, 27 at 0x100 (thread 2's quarter), 7 data words at 0x179 | none (follows CLK; no deadline pair by design) | n/a | model controllers at 200, 250 and 500 kHz, the datasheet's limits; answers a CLK fall in at most 440 ns; with the controller on one RUN at every phase |
 | `ir_sirc_tx.loom` | LED = OUT0 (high = on, through a transistor) | 76 | 16 clocks per tick, a third of a carrier period (host-set) | 8 clocks (two `.bounded` POPs) | 40 kHz carrier at 50 MHz (TICK 416 + 171/256: 39,999.9 Hz) and at a 1.92 MHz clock (TICK 16); duty 1/3; 12, 15 and 20 bit |
 | `ir_sirc_rx.loom` | RX = IN0 (a receiver module's output, low = carrier) | 109 | 64 clocks per tick, T/16 = 37.5 us (host-set); timeouts only | no deadline pairs; pulses measured to about 30 clocks | SIRC at 50 MHz (TICK 1875) and at 1.92 MHz (TICK 72); 0/1 threshold 1.5 T; length found from the frame end; glitches under 75 us ignored |
+| `knx_device.loom` | TX = OUT0 (to a KNX TP1 transceiver's transmit input, 1 = active pulse), RX = IN0 (its receive output, 0 = pulse); thread 1: OUT1, IN1 | 282: 0x000 to 0x11B (thread 1's vector 0x080 is a JMP to the shared code; runs through thread 2's vector), and 2 x 64 words of data at 0x180 | 16 clocks per tick, 32 ticks per bit (host-set) | 4 clocks (the idle looks) | 9600 bit/s at 50 MHz (TICK 162 + 195/256); a 512-clock bit (TICK 16) as the test rate; a sender 2 % slow and 0.5 % fast; a 10 us transceiver delay |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -4636,12 +4637,130 @@ pins.
 
 **Wall-clock**: first line to green on both backends 16 minutes (`ir_sirc_tx`, 01:21 to 01:37) and 11 minutes (`ir_sirc_rx`, 01:26 to 01:37) on 2026-11-05 (`docs/FLEXIBILITY.md`).
 
+## KNX TP1
+
+## knx_device.loom: a KNX TP1 bus device
+
+Written on 2026-11-05, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): KNX, the building-automation
+twisted-pair bus, is in no design document. Its bits are not UART levels:
+a 0 is a 35 us active pulse at the start of a 104 us bit, a 1 is no pulse,
+and 0 dominates, which gives KNX its bitwise collision-avoiding
+arbitration and its one-character acknowledge.
+
+The program works at the logic level of a TP1 transceiver (the onsemi
+NCN5120 in its analog mode, or the equivalent part of a TP-UART): TX asks
+for an active pulse, RX shows the bus. It sends the GroupValue_Write
+telegrams the host gives it, receives every telegram on the bus, checks
+each character's even parity and the telegram's check byte (the NOT of the
+XOR of the bytes), filters on its individual address or its one group, and
+answers ACK (0xCC) or NAK (0x0C) 15 bit times after the telegram. Every
+telegram it sees is reported to OUTQ, with the answer it got to its own.
+
+**Hardware used, and what it was built for.** Only the M2 core: `OUT` and
+`IN` through the per-thread `OUTGRP` and `INGRP` (built for parallel pin
+groups), the timed waits and `NOW`, the FIFOs, `PAR` (built for UART
+parity) and `LD`/`ST` (slice B, built for the EEPROM and USB). The bit
+engine is not used: its sampling grid cannot read back each bit while it
+drives the next, which arbitration needs.
+
+**What the firmware does that no hardware does.** The pulse coding, the
+character framing, reading back every bit it sends and stopping at the
+first one it loses, the check byte, the address filter and the
+acknowledge. The core idea is one loop for sending and receiving: every
+bit, the device pulses if it sends a 0, and always samples the bus 7 ticks
+in. A 1 that reads 0 while it is sending is a lost arbitration: it stops
+sending in that same bit and goes on receiving the winner's telegram, as
+a KNX device does, so it can still acknowledge it if it is addressed. It
+retries its own after 50 bit times of idle bus, until it wins.
+
+**One program, two devices.** Each thread that runs it reads `TID` and sets
+its own `OUTGRP`/`INGRP`, so thread t drives OUT<t> and reads IN<t>; thread
+1's reset vector is a jump to the shared code, and each thread keeps its
+data in its own 64-word block. The test with two threads and a model device
+on one bus has both threads start a telegram in the same slot round: thread
+1 (source 1.1.11) loses to thread 0 (1.1.10) at bit 0 of the source
+address's low byte, acknowledges thread 0's telegram together with the
+model device, and sends its own after the idle time, which thread 0 and the
+device acknowledge. Because `OUT` and `IN` take their pin from a CSR, the
+fixed-pin instructions (`WAITE`, `JP`, `SETP ... D`) are not used: the start
+pulse is found by looking every 2 ticks, and a pulse edge is not latched on
+its tick but lands on the 4th slot after it (both edges alike, so the
+width is exact to the slot grid's 0 to 3 clocks: 35.8 us at 9600 bit/s).
+
+**Where it is weaker than a dedicated part.** It samples once a bit at a
+fixed point and does not time the pulse, so it neither rejects a short
+glitch nor tolerates rate error symmetrically: a sender up to 2 % slow or
+0.5 % fast is read (model tests), which a crystal-timed device meets
+easily. It does not repeat a telegram answered NAK or BUSY or not at all
+(it reports the answer, and the host may send it again with the repeat
+flag cleared, control 0x9C); it never sends BUSY; it sends only the 6-bit
+GroupValue_Write (it receives any standard telegram up to 23 bytes); and
+its report is pushed with waiting PUSHes inside the idle time after the
+answer, so a host that leaves OUTQ full stalls it (5 ms for 6 words at
+9600 bit/s).
+
+**Host words** (INQ[t]): once, the individual address and the accepted
+group address; then per send, word A the destination group and word B
+{control byte, APCI/data byte}. **Report** (OUTQ[t]) for every telegram:
+a status word (bits 4:0 the byte count; PARITY 5, CHECK 6, OWN 7, LOST 8,
+ADDRESSED 9, FRAMING 11; bits 13:12 the answer to an own telegram, 0 none,
+1 ACK, 2 NAK, 3 BUSY), then the bytes two to a word.
+
+**Timing** (ticks of a 32nd of a bit): pulse 11 ticks (35.8 us), sample 7
+ticks (22.8 us), characters 13 bit times start to start, end of a
+telegram after 4 bit times without a start pulse, the answer 15 bit times
+after the last stop bit on the tick, a send 52 bit times after the last
+activity it saw. Measured on the pins and the bus (model; RTL at the test
+rate, see below): every chip pulse 35 to 36 us at 9600 bit/s and exactly
+176 clocks at the test rate (35.8 us scaled), every character of its own
+telegrams 13.000 bit times after the last, its ACK 15.06 bit times after
+the end of the telegram it answers (the receiver's grid starts at the look
+that saw the start pulse, up to 2 ticks late, plus the 4-slot edge lag).
+
+**Sources.** The KNX standard (Volume 3 Part 3 Chapter 2, Physical Layer
+TP1) is not public; the model (`tools/protomodels/knx.py`) names the public
+secondary sources (onsemi NCN5120 datasheet, Siemens TP-UART 2 technical
+data, the KNX Association's "KNX Basics") and marks as unchecked the page
+and figure numbers and the tolerances it could not confirm (the 33 to 37 us
+pulse window, +-1 bit time on the answer, +-1/16 bit on the character
+spacing). The readings taken are listed in the program header.
+
+**Rate.** The host sets TICK_INT and TICK_FRAC of each thread before RUN, a
+32nd of a bit: TICK 162 + 195/256 at 50 MHz. The deadline pairs are proved
+for ticks of 16 clocks or more; the RTL tests run TICK 16.
+
+**PHY-GL-SDF candidate:** `test_nak_on_a_bad_check_byte` (one telegram in,
+a NAK out on its tick 15 bit times later: 3.14 ms simulated, 157 k clocks
+with the image load; it runs on the RTL).
+
+**RTL scenarios** (TICK 16, a 512-clock bit; 15.35 ms simulated, 768 k
+clocks): `test_arbitration_lost` (a model device starts in the same clock
+as the chip and wins at bit 1 of the source's low byte; the chip stops,
+receives and ACKs the device's telegram on time and sends its own after the
+idle time, and is ACKed), `test_arbitration_won` (the reverse: the chip's
+telegram goes through, the device's ACK is read, and the device's retry is
+received and ACKed) and `test_nak_on_a_bad_check_byte`. Every other body
+runs on the model only, with its reason: receive and ACK, and send and be
+ACKed, which the two arbitration scenarios cover on the RTL; parity, another
+group, the NAK, BUSY and no-answer cases, the transceiver delay and the
+off-rate senders, which share those paths; two threads (about 370 bit
+times); and 9600 bit/s (about a million clocks a telegram).
+
+**Tests** (`tools/tests/test_fw_knx.py`, L3-KNX): receive and ACK, NAK on a
+bad check byte, NAK on bad parity, another group reported and not answered,
+send decoded by the model and ACKed, arbitration won and lost against a
+model device that starts in the same clock, two threads and a model device
+arbitrating and acknowledging each other, NAK, BUSY and no answer to an own
+telegram, a 10 us transceiver delay, a sender 0.5 % fast and 2 % slow, the
+standard rate, and the build.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
