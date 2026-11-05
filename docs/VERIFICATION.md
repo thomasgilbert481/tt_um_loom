@@ -347,6 +347,16 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `biss_slave` `test_master_reads_slave` in BiSS-C and in SSI with Gray
   code: 3 of 3, 7.05 ms simulated, 101 minutes beside three other groups.
   7 of 7 for the programs written on 2026-11-04.
+  Then `ir_sirc_tx` `test_sirc_tx_header_and_four_bits` (the 40 kHz
+  carrier and the mark widths, every edge on the pin): 1 of 1, 0.90 ms
+  simulated, 17 minutes.
+  Then `hx711_host` `test_hx711_host_reads_each_gain` and `tm1637_controller`
+  with `tm1637_device` `test_controller_and_device_together` (both open-drain
+  lines, the device ACKing each byte): 2 of 2, 3.04 ms simulated, 42 minutes.
+  Then `bridge_ir_ws2812`
+  `test_bridge_a_frame_and_its_repeat_change_the_strip_as_mapped` (NEC in
+  on thread 0, WS2812 out on thread 1): 1 of 1, 7.24 ms simulated, 131
+  minutes beside other groups.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
