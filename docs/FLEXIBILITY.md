@@ -104,4 +104,6 @@ Programs written in later nights are added here as they are integrated.
   gives the time to green on the model, and "not measured" where the
   model run itself fell in the outage; the outage is not work time.
   Where nothing was interrupted (the DShot bridge, DHT22) a program took
-  15 to 19 minutes from its first line to green on both backends.
+  15 to 19 minutes from its first line to green on both backends. HX711
+  and TM1637 (2026-11-05, written beside five other agents) took 26 to
+  32 minutes.
