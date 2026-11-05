@@ -94,6 +94,18 @@ own from the bit rate it measures on every sync byte.
 | `pdm_rx.loom` | CLK = OUT3, DAT = IN0 | 113 | 16 clocks per tick (set by the program) | 0 clocks (one `.bounded` PUSH) | CLK 1.5625 MHz exactly; CIC2, R = 64: 24.414 kHz words; a 1 kHz tone and silence, bit-exact against the reference CIC |
 | `bridge_wiegand_uart.loom` | D0 = IN0, D1 = IN1, READ = OUT1 (thread 0); TX = OUT0 (thread 1) | 122 (thread 0) + 128 (thread 1, the whole quarter) + 3 data words; queue and line buffer in thread 2's quarter (256 .. 316) | thread 0: 16 clocks per tick (host-set; suggested 250, 5 us), timeouts only; thread 1: 40 clocks per bit | thread 0: no deadline pairs; thread 1: 0 clocks (the SETD 0 / WAITD 1 re-anchor, by construction) | 5 MHz: panel tick 25, 200 us intervals, 115200 baud (TICK 43 + 103/256) and 9600 baud (520 + 213/256); 50 MHz: panel tick 250, 115200 baud (434 + 8/256); 26, 34, 8, 37 and 50-bit frames; a queue of 8 cards |
 | `bridge_ir_ws2812.loom` | RX = IN0 (thread 0), DOUT = OUT0 (thread 1) | 339 (t0 151, t1 142, data 46) | t0 64 clocks (no WAITD pair, as `ir_nec_rx`); t1 1 clock | 8 clocks (t1, 49 pairs) | NEC at 1757 + 208/256 (50 MHz) and 64 + 32/256 (1.824 MHz board); WS2812B 800 kHz, 4 to 150 LEDs |
+| `bridge_dshot_uart.loom` | DLINE = BIDIR0 (thread 0; push-pull for the frame, released for the reply; board pull-up), TX = OUT0 (thread 2) | 287: thread 0 173 (0x000..0x0AC, 45 words into thread 1's quarter: thread 1 must not be started), shared words and queue 0x0E0..0x0FF, thread 2 111 (0x100..0x16E); thread 3 free | thread 0: 4 clocks, 1/20 of a DShot bit (host-set); thread 2: 40 clocks or more, one UART bit (host-set: 48 or 50 for 1 Mbaud) | thread 0: 8 clocks (as `dshot_bidir`, one `.bounded` POP); thread 2: 0 clocks (the SETD 0 / WAITD 1 anchor) | bidirectional DShot600 at 48 and 50 MHz, 8 kHz (I = 75) and I = 60, into 1 Mbaud and 240 kbaud (RTL) and 115200 baud (model, the overrun); every reply, a bad checksum, a non-GCR code and a missing reply as lines; drops counted at their gap |
+| `arinc429_tx.loom` | TXA = OUT0, TXB = OUT1 (a line driver's two inputs: TXA high HI, TXB high LO, both low NULL) | 67, the last a configuration word | 32 clocks per tick, one tick per half-bit (host-set) | 0 clocks (two `.bounded` POPs) | 100 kbit/s at 50 MHz (TICK 250: every pulse exactly 5 us, every bit 10 us, words 36 bits apart); 12.5 kbit/s on a 10 MHz board (TICK 400); 12 and 14.5 kbit/s at 50 MHz (TICK 2083 + 85/256, 1724 + 35/256); gap 4 and 6 bits |
+| `arinc429_rx.loom` | RXA = IN0, RXB = IN1 (a line receiver's two outputs, the same way round) | 121 at 0x080: 105, and a 16-word label table at 0x0E9 | 16 clocks (host-set: a twentieth of the nominal bit); timeouts only | no deadline pairs; edges stamped to a tick, seen 2 to 29 clocks late | 100 kbit/s at 50 MHz (TICK 25) from 72 to 160 kbit/s senders (84 to 124 taken, 72 and 160 refused, the spec's +-1 % on the RTL); 12.5 kbit/s setting (TICK 40 on a 10 MHz board) for 10.4 to 15.8 kbit/s senders, the spec's 12 and 14.5 on the RTL; bad parity, short gap, short word, both lines high, no NULL, a late bit, the label filter |
+| `mil1553_bc.loom` | TXA = OUT0, TXB = OUT1, RXA = IN0, RXB = IN1 (a transceiver's logic side) | 217: 89 at 0x000, the shared word engine 94 at 0x100, buffer 34 at 0x180 | 24 clocks per half-bit (host-set: 25 at 50 MHz, 24 at 48 MHz) | 0 clocks (the receiver's half-bit after bit 16) | 1 Mbit/s at 50 MHz (TICK 25) and 48 MHz (TICK 24), each on the RTL; model RT answering 4.0, 8, 12.0, 14.0 and 20 us after the parity mid-bit |
+| `mil1553_rt.loom` | TXA = OUT2, TXB = OUT3, RXA = IN0, RXB = IN1 | 287: 126 at 0x080, the same engine at 0x100, buffers 34 at 0x1A8 and 33 at 0x1D0 | 24 clocks per half-bit (as the BC) | 0 clocks (the receiver, and the decode before the response) | as the BC; with the BC on threads 0 and 1 of one chip on one bus |
+| `biss_master.loom` | MA = OUT0 (to the RS-422 driver), SLO = IN0 (from the receiver) | 187: 123 at 0x000, 64 at 0x180 (thread 3's quarter) | 25 clocks per tick, half an MA period (host-set); also proved at 20 | 5 clocks (0 at 20), which the deadline-latched edges need | BiSS-C at MA 1 MHz (TICK 25) and 781 kHz (TICK 32), 13, 16, 24, 26 and 32 bits; a line a period long; SSI at 781 kHz, 13 and 25 bits, binary and Gray; every MA half period exact to the clock |
+| `biss_slave.loom` | MA = IN0, SLO = OUT0 (thread 0); IN1, OUT1 on thread 1 beside the master | 158 (runs 30 words into the next quarter), with a 3-word setting at its end | 25 clocks (host-set; TTO = 40 ticks = 20 us at 50 MHz); timeouts only | no deadline pairs; SLO changes 12 to 16 clocks after each rising MA edge | a model master at MA 781 kHz and 391 kHz (BiSS-C 8, 16, 24 and 32 bits; SSI 13 and 25 bits); the master above at 781 kHz on two threads |
+| `sbus_rx.loom` | RX = IN0 (S.BUS from a receiver, inverted line, no external inverter) | 163: 94 at 0x000, 21 of data and 48 of code at 0x110 (thread 2's quarter) | 16 clocks per tick, 8 ticks per bit (host-set) | 36 clocks | 100000 baud at 50 MHz (TICK 62 + 128/256), a sender +-2 %, 7 ms frames; 390.6 kbaud (TICK 16) as the test rate, bytes back to back |
+| `sbus_tx.loom` | TX = OUT0 (inverted line) | 111: 93 at 0x080 (thread 1), 18 of data at 0x180; a 25-word frame buffer at 0x192 | 128 clocks per tick, one tick per bit (host-set; 500 at 100000 baud) | 12 clocks | 14 ms and 7 ms frame periods (PERIOD 1400, 700) at 128 clocks a bit; every edge on the bit grid to the clock |
+| `bridge_sbus_servo.loom` | RX = IN0; servos BIDIR0 .. 7 (channels 1 .. 8) and OUT0 .. 5 (9 .. 14), push-pull | 247: 94 at 0x000, 72 at 0x080, 4 at 0x100, 77 at 0x180 (data, thread 0's frame code, the servo words) | thread 0: 16 clocks per tick, 8 per bit; threads 1 and 2: 16 clocks per tick, 1 us (host-set, 50 at 50 MHz) | 36 clocks (thread 0), 0 clocks (thread 1, which thread 2 shares) | S.BUS at 100000 baud with 1 us servo ticks and the 20 ms frame; 390.6 kbaud with 16-clock ticks; 14 pulses 988 .. 2012 us each |
+| `dht22_host.loom` | OW = BIDIR0 (open drain, board pull-up, 1 kOhm in the datasheet) | 117 (thread 0's quarter) | 50 clocks per tick, 1 us (set by the program); also proved at 10 | 46 clocks (6 at a tick of 10) | AM2302 at 50 MHz: start low K x 100 us to the clock (1.0 to 25.5 ms), bits by the high width at 49 us; errors, window edges and the start-phase sweep on a build with a 10-clock tick |
+| `dht22_sensor.loom` | OW = BIDIR1 (open drain) | 73 (thread 1's quarter) | 50 clocks per tick, 1 us (set by the program); also proved at 10 | 1338 clocks (258 at 10) | answers a 1 ms start 29.4 us after the release; 80/80 us response, 50 us lows, 27 / 70 us highs, 50 us end low, all to the clock; with the host on one RUN at every phase |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -3334,12 +3346,867 @@ clock, LD/ST across threads.
 Wall clock (2026-11-03, Eastern): first line 03:54, assembled clean
 `--strict` 03:56, green on the model 04:09, green on the RTL 04:15, whole tools suite and `check_all.sh quick` green (but the expected `test_mutate_rekey` worktree failure) 05:26.
 
+## DShot telemetry to UART bridge
+
+## bridge_dshot_uart.loom: bidirectional DShot telemetry to a UART
+
+Written on 2026-11-04, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035), and as a bridge with no host in
+the loop: thread 0 runs bidirectional DShot600 to an ESC and decodes its
+eRPM replies, thread 2 prints each one as a line on a UART, and the host
+only loads the image, sets the two ticks, starts threads 0 and 2 and pushes
+the interval and the throttle (two INQ words, `dshot_tx`'s formats; a later
+word changes either). Nothing is read back.
+
+- **Hardware it uses, and what that was built for**: the deadline-latched
+  pin write (`SETP ... D`, built so firmware edges land on the exact tick)
+  for every DShot and UART edge; the timed wait (`WAITP ... T`, built for
+  the PS/2 and I2C timeouts) for the reply window; the bit engine's NRZI
+  decoder (built for USB) for the reply's line code; and the instruction
+  memory read and written as data (`LD`/`ST`, built so device emulators
+  can keep a register file) for the 5b/4b table and the queue between the
+  threads. No hardware knows DShot, GCR, the queue or the line format.
+- **Thread 0** is `dshot_bidir` with its OUTQ push replaced by the queue:
+  the inverted frame and checksum, the turnaround, the 36-bit reply window,
+  sampling at 5/4 of the bit rate, the 5b/4b decode and the telemetry
+  checksum are all as that section describes, with the same limit: the
+  reply is sampled mid-bit on Loom's clock and not resynchronised on its
+  edges, so the ESC's reply rate may be off by -1.5 % to +2.5 % at
+  DShot600 (50 MHz), where a dedicated decoder would track every edge.
+- **The lines** (7 characters; 8 for a D line), in the order of the
+  frames:
+  - `E VVV\r\n`: the reply's 12-bit value `eeem mmmm mmmm` in three
+    upper-case hex digits (Betaflight's raw value: an eRPM period of
+    `m << e` us, or an Extended DShot Telemetry type and value). Hex and
+    raw because it is lossless (EDT frames pass through untouched), needs
+    no division (eRPM = 60e6 / period would) and is the field the flight
+    controller keeps. `E FFF` is a stopped motor.
+  - `! NRP\r\n` no reply in the window, `! GCR\r\n` a 5-bit code that is
+    not GCR, `! CRC\r\n` a checksum whose nibbles do not XOR to 0xF.
+  - `D NNNN\r\n`: NNNN (hex) replies were dropped just before the line
+    that follows.
+- **The queue**: eight two-word records (the word `dshot_bidir` would
+  push, then the count of the replies dropped just before it) and three
+  shared words, each written by one thread only: WR and LOST (thread 0),
+  RD (thread 2). Thread 0 publishes a record (both words, then WR + 1) or,
+  with eight waiting, drops the reply and adds one to LOST; LOST goes into
+  the next record that finds room and is cleared. Thread 2 waits for WR to
+  differ from RD, takes the record, frees the slot (RD + 1), prints the D
+  line if the count is not zero, then the record's line. Neither thread
+  ever waits for the other, so the DShot timing does not depend on the
+  UART and the UART edges do not depend on the replies.
+- **Overrun: drop and count, never back-pressure.** The motor's frame
+  stream must not stall for a logger. A reply that finds the queue full is
+  dropped; the count travels with the next record, so the log shows every
+  gap where it is and how long it was, and every reply is either printed
+  or counted (the tests check this exactly).
+- **Rates.** Thread 0's tick is `dshot_bidir`'s (DShot600: TICK 4 + 43/256
+  at 50 MHz, 4 at 48 MHz). The frame rate chosen is I = 75 bit periods,
+  8 kHz at DShot600, the usual bidirectional loop rate; the grid holds
+  for I >= 60 (measured on the model at 48 and 50 MHz with the reply 30 us
+  after the frame; `dshot_bidir` alone: 59). Thread 2's tick is one UART
+  bit: 1 Mbaud is TICK 50 at 50 MHz and 48 at 48 MHz, exact to the clock;
+  115200 baud is 434 + 8/256. At 1 Mbaud a line takes 70 us and starts
+  13.6 us after its reply's last bit (48 MHz, measured), so the 8 kHz
+  stream is printed in full. At 115200 baud a line takes 608 us, about
+  five frames: after one reply on the wire and eight queued, about one
+  reply in five is printed and the rest are counted (model, 30 replies:
+  14 printed, 13 counted in four D lines, 3 still in LOST when the stream
+  stopped). The UART's own rate error is the tick's (0 at 1 Mbaud,
+  +0.0004 % at 115200), far inside any 8N1 receiver's tolerance (Analog
+  Devices / Maxim application note 2141 is the usual citation for that
+  tolerance; not checked here).
+- **DShot sources**: as `dshot_bidir`, all cited in
+  `tools/protomodels/dshot.py` (Betaflight master 81e82a6 `dshot_dpwm.h`,
+  `dshot.c`, `pwm_output_dshot_shared.c`; Bluejay 0368d11; the
+  brushlesswhoop handbook), with the decisions recorded in its header.
+- **Words**: 287 of 512. Thread 0 has 173 (19 more than `dshot_bidir`:
+  the queue code, and one `JMP idle` because the loop's `BZ idle` no
+  longer reaches), to 0x0AC, so thread 1 must not be started (the
+  assembler says so); the shared words, the queue (0x0E8..0x0F7) and the
+  line buffer (0x0F8..0x0FF) fill the end of thread 1's quarter; thread 2
+  has 111 words at 0x100..0x16E; thread 3's quarter is free.
+- **Weaker than dedicated hardware**: the reply sampling above; a line
+  per reply, so a 115200 baud logger sees about one reply in five at
+  8 kHz (the counts make that honest, not lossless); and the value is
+  printed raw: a reader converts `m << e` to a period and eRPM itself.
+
+### Tests (`tools/tests/test_fw_bridge_dshot_uart.py`, L3-BRIDGE-DSHOT)
+
+On both backends: five replies at 8 kHz printed as five lines, every
+DShot and UART edge exact to the clock at 48 MHz; a bad checksum, a
+non-GCR code and a missing reply as their lines between good ones; the
+overrun, made short by a preloaded full queue at 240 kbaud (the D line,
+the drops counted, every reply accounted for, the frame grid unmoved).
+On the model only: the overrun at 115200 baud with the drain and the
+exact accounting of 30 replies; the grid at I = 60; DShot600 at 50 MHz.
+And the `--strict` assembly with the word map.
+
+**PHY-GL-SDF candidate**: `test_bridge_prints_one_line_per_reply` (48 MHz,
+five frames and five lines, about 114 k clocks; every DShot pulse and UART
+bit is checked to the clock, so a timing-annotated run would show any
+edge a gate delay moved).
+
+### RTL scenario
+
+`LOOM_FW_ONLY=test_fw_bridge_dshot_uart make COCOTB_TEST_MODULES=test_fw`
+from `test/`: the three scenarios above (the model-only ones are skipped).
+
+## ARINC 429
+
+The two run together, transmitter on thread 0 (0x000..0x042) and receiver on
+thread 1 (0x080..0x0F8), each in its own quarter; threads 2 and 3 are free.
+
+## ARINC 429: arinc429_tx.loom and arinc429_rx.loom
+
+ARINC 429 is the data bus of most civil aircraft avionics: one transmitter,
+up to twenty receivers on a twisted pair, 32-bit words. It is in no Loom
+design document. Its line is bipolar return-to-zero with three levels: a
+1 is a HI half-bit then a NULL half-bit, a 0 a LO half-bit then NULL, and
+the words are delimited by at least four bit times of NULL. A board
+connects Loom to the bus through a line driver and a line receiver (Holt
+HI-8585 / HI-3182 and HI-8482 / HI-8588 style), which take and give the
+three levels as two logic lines: A high for HI, B high for LO, both low
+for NULL. So both programs use two pins.
+
+The figures come from public secondary sources: ARINC Specification 429
+Part 1 is sold and was not read. `tools/protomodels/arinc429.py` cites
+each: the Holt HI-8282A datasheet (DS8282A, May 2001), whose page 3
+tabulates the timing ARINC 429 gives for received data (high speed 100
+kbit/s +-1 %, a pulse 5 us +-5 %, rise and fall 1.5 +- 0.5 us; low speed
+12 to 14.5 kbit/s, a pulse 34.5 to 41.7 us, rise and fall 10 +- 5 us) and
+describes its own receiver's rules (10 samples a bit, 8 to 12 samples from
+bit to bit, three NULL samples before a word, odd parity) and transmitter
+(a 4-bit gap); and the Alta Data Technologies "ARINC Protocol Tutorial"
+and Wikipedia's "ARINC 429" for the word: label bits 1 to 8 sent most
+significant bit first (bit-reversed against the octal label), SDI 9 and
+10, data 11 to 29, SSM 30 and 31, odd parity in bit 32.
+
+Both use the same host format for a word, two FIFO words, low first: a
+32-bit value V whose bit k is ARINC bit k + 1, except that bits 7:0 hold
+the label as written in octal (label 0o205 is 0x85); the programs do the
+reversal. This is the order a Holt or DDC protocol chip shows a host.
+
+What a dedicated chip does better: the HI-8282A has an 8-word transmit
+FIFO and two receivers with a 1 MHz sampling clock of their own; Loom's
+FIFOs are 4 words, so the host must keep the transmitter's INQ fed two
+ARINC words at a time and take each report (three words) from OUTQ before
+the next word ends. A Loom thread is one transmitter or one receiver, so a
+four-thread chip is at most, say, one transmitter and three receivers.
+The line driver and receiver are needed in any case: ARINC 429's +-10 V
+levels and slew control are analog.
+
+## arinc429_tx.loom: ARINC 429 transmitter
+
+Written on 2026-11-04 after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035).
+
+- **Hardware reused**: the deadline-latched pin write (`SETP pin, v, D`,
+  SEMANTICS 6.10, D-016), built so WS2812 pulses land on the exact clock,
+  with the fractional tick (SEMANTICS 4), built for UART rates; `REV` and
+  `PAR`, put in for bit order and UART parity. No bit engine: its DIFF
+  output drives two pins as complements, never the both-low NULL.
+- **What the firmware does**: the return-to-zero coding, the label
+  reversal, the odd parity bit, the word gap, the host's speed and gap.
+- **Pins**: TXA = OUT0 (HI), TXB = OUT1 (LO), push-pull, idle NULL (both
+  low). Every edge moves one pin only (a 1 is TXA up then down, a 0 the
+  same on TXB), so both are never high together, whatever the tick.
+- **Host words** (push to thread 0): an ARINC word as two words, low
+  first, in the host format above. Bit 32 from the host is ignored: the
+  program computes odd parity over bits 1 to 31 and sends it. Words go out
+  back to back while INQ holds them; if only the low half is there when a
+  gap begins, the gap waits for the high half (a longer gap is still a
+  valid one), and with INQ empty the line stays NULL.
+- **Configuration**: the word at symbol `cfg`, loaded with the image (the
+  host may rewrite it before RUN): bits 7:0 the gap G in bit times (at
+  least 4), bit 15 RAW, which sends bit 32 as the host gave it (to test a
+  receiver's parity check). Default G = 4, RAW = 0.
+- **Rate**: the host's, one tick per half-bit, TICK = f_clk / (2 x rate):
+  250 at 50 MHz for 100 kbit/s, 2000 for 12.5 kbit/s, 2083 + 85/256 for 12
+  kbit/s and 1724 + 35/256 for 14.5. Proved for ticks of 32 clocks or
+  more, so 100 kbit/s needs a 6.4 MHz clock or faster.
+- **Why 32 clocks**: a bit's work (shift out the next bit, test it, stage
+  its rise) rides in the NULL half before the rise: 8 slots on the path
+  where the 16th bit of a half-word is followed by the move of the next
+  half and two counter reloads, which is the worst slack of 0. The gap's
+  work (the two guarded POPs, the label reversal, the parity) is spread
+  over its first three WAITD 2, 13 slots at most in 2 ticks.
+- **Timing measured** (tests, against the windows of the model): at 50 MHz
+  and 100 kbit/s every pulse is exactly 250 clocks (5.000 us, window 4.75
+  to 5.25), every bit exactly 500 (10.000 us, window 9.90 to 10.10), the
+  HI/NULL ratio exactly 50 %, and consecutive words exactly 36 bits apart
+  (4 bits of gap after bit 32's bit time, the minimum). On a 10 MHz board
+  at 12.5 kbit/s every pulse is 40 us (window 34.5 to 41.7). At 12 and
+  14.5 kbit/s on 50 MHz the fractional tick puts every edge within one
+  clock of the ideal grid (41.67 and 34.48 us pulses), and the mean bit
+  over a word is inside the 12 to 14.5 kbit/s window. The rise and fall
+  windows (1.5 +- 0.5 us, 10 +- 5 us) belong to the line driver; the
+  checker takes the driver's slew and checks the pulses still reach their
+  level (1.5 us and 10 us used).
+- **Size**: 67 words in thread 0's quarter. `--strict`: 16 deadline pairs,
+  worst slack 0, two `.bounded` POPs (each guarded by a `WAITB INQ_NE, T`
+  just before it that completed with T = 0; only this thread pops INQ).
+- **Not done**: more than one transmitter per thread; a transmit FIFO
+  deeper than INQ's four words (two ARINC words).
+
+## arinc429_rx.loom: ARINC 429 receiver
+
+Written on 2026-11-04 after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035).
+
+- **Hardware reused**: the bit engine's `SHI` (built for USB, CAN and the
+  Manchester receiver) to shift each bit in, pointed at RXA; the `NOW`
+  counter (the deadline timebase) to stamp edges; a timed `WAITP` (built
+  for I2C clock stretching) to bound the wait for each NULL; `PAR`, `REV`,
+  and `LD` (built for the EEPROM emulation) for the label table.
+- **What the firmware does**: the word sync on the NULL gap, the
+  bit-to-bit rate check, the three-level decoding from two lines, both
+  lines high as an error, the parity check, the label filter, the reports.
+- **Pins**: RXA = IN0 (high on a ONE), RXB = IN1 (high on a ZERO); both
+  low is NULL.
+- **Rules** (Holt HI-8282A page 3): a word starts at a rise after 3 bit
+  times or more of NULL (Holt's 3 NULL samples); each later rise is 0.75
+  to 1.25 nominal bits after the one before (Holt's 8 to 12 samples of
+  10); the line must be NULL again within 0.9 bit of each rise; bit 32 ends
+  the word; no rise for 1.6 bits before then is a short word.
+- **Rate**: the host's: one tick is a twentieth of the nominal bit, TICK =
+  f_clk / (20 x rate): 25 at 50 MHz for 100 kbit/s, 200 for 12.5 kbit/s.
+  The twentieth (twice Holt's sampling) keeps the stamping error (a tick,
+  plus a poll lag of 2 to 29 clocks) small enough that the whole of
+  Holt's range is always taken: 83.6 to 124.4 kbit/s at 50 MHz (refused
+  under 73.9 and over 154.8), 10.3 to 15.9 kbit/s at the 12.5 kbit/s
+  setting on a 10 MHz board. The spec's windows, 100 kbit/s +-1 % and 12
+  to 14.5 kbit/s, are deep inside. The tick must be 16 clocks or more
+  (100 kbit/s needs a 32 MHz clock).
+- **Label filter**: 16 words at symbol `ltab` (data memory, loaded with the
+  image), a bitmap: label L is taken when bit L & 15 of word L >> 4 is 1.
+  The image takes every label. A word with an unwanted label is dropped
+  silently.
+- **Results** (pop thread 1): a status word, bit 15 set, then, if its bit
+  7 is set, the word in the host format (label un-reversed, bit 32 as
+  received). Status bits: 0 even parity (the word is reported, flagged),
+  1 a bit too early or too late, 2 a short word, 3 both lines high, 4 no
+  NULL after a rise, 5 a word too soon after the last (gap under 3 bits;
+  the word is dropped); bits 13:8 the bits received before an error. After
+  an error the rest of that word is ignored and the next gap awaited. The
+  host keeps three OUTQ entries free: a full OUTQ stalls the thread, which
+  then loses the next word and finds the gap after it.
+- **Size**: 121 words from 0x080, 105 of code and the 16-word table, in
+  thread 1's quarter. `--strict`: no deadline pair, no diagnostic.
+- **Not done**: Holt's per-sample checks inside a pulse (a pulse is
+  checked for its NULL only, not for a minimum width), SDI matching in
+  hardware (the host or the label table does it), and word-count or
+  rate statistics.
+
+## RTL scenarios and the PHY-GL-SDF candidate
+
+On the RTL (`LOOM_FW_ONLY=test_fw_arinc429`): `test_arinc_tx_high_speed_exact`,
+`test_arinc_tx_low_speed`, `test_arinc_rx_high_speed`,
+`test_arinc_rx_high_speed_spec_edges` (99 and 101 kbit/s),
+`test_arinc_rx_low_speed_range` (12 and 14.5 kbit/s), `test_arinc_rx_errors`
+and `test_arinc_tx_and_rx_on_two_threads`. The rest are `model_only` with
+the reason in the mark.
+
+**PHY-GL-SDF candidate**: `test_arinc_tx_and_rx_on_two_threads`, three
+words at 100 kbit/s on a 50 MHz clock (about 1.2 ms, 60 k clocks): the
+transmitter's exact 250-clock pulses through deadline-latched writes and
+the receiver's stamping of the same edges, both threads at once.
+
+## MIL-STD-1553B
+
+## mil1553_bc.loom and mil1553_rt.loom: a MIL-STD-1553B bus controller and remote terminal
+
+Written on 2026-11-04, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). MIL-STD-1553B is the
+military avionics data bus: one twisted pair, transformer coupled, a bus
+controller that commands and up to 31 remote terminals that answer, at
+1 Mbit/s in Manchester II bi-phase (a 1 is positive then negative). A word
+is 20 bit times: a 3-bit sync that is not Manchester (command and status:
+positive 1.5 bits then negative 1.5; data: the inverse), 16 bits MSB first,
+odd parity. Figures and paragraphs are from MIL-STD-1553B Notice 4, cited
+in `tools/protomodels/mil1553.py` (written from the standard's text as
+known; the PDF was not re-read in this session, so they are marked
+unchecked there).
+
+The chip drives a 1553 transceiver's logic side: two transmit lines (TXA
+high drives the bus positive, TXB negative, both low releases it, both
+high is forbidden) and two receive lines (RXA high while the bus is
+positive, RXB while negative). Two push-pull pins out, two inputs in.
+
+Nothing in Loom was built for 1553. The programs reuse:
+
+- the bit engine's Manchester coder (ENC = 2, D-026, built for a generic
+  IEEE 802.3 Manchester line, `manchester_loopback.loom`), with INV set so
+  that its 0-is-high-then-low becomes 1553's 1-is-high-then-low;
+- the engine's DIFF output, built for USB's D+/D-: every SHO writes TXA and
+  its complement on TXB at the same edge, so the two are never both high;
+- `OUT` on a two-pin OUTGRP for the sync: TXA and TXB written at one edge,
+  two `OUT` three ticks apart. The engine is not switched off for the sync
+  (the question the brief asked): it is simply not used for those three bit
+  times, and ENC stays Manchester. Deadline pairs were not needed: a
+  latched `SETP ... D` writes one pin, and the sync needs two at once;
+- the tick restart (SEMANTICS 4: a TICK_INT write clears ACC), as the UART
+  and Manchester receivers use it, to re-time the receiver at the mid-sync
+  crossing of every word: 17 bits after a fresh restart, so no drift;
+- LD/ST (D-027): a 1553 message is up to 33 words and the FIFOs hold four,
+  so messages are staged in buffers in data memory;
+- `PAR` for odd parity, the decoder's T flag for a missing mid-bit
+  crossing (4.4.1.1).
+
+What firmware does that no hardware does: the syncs and their validation,
+the parity, the 17th bit, word timing, the message sequence, the command
+decode, the RT's address and broadcast filter, the response timing, the
+status word and its message-error and broadcast bits, the BC's no-response
+timeout and the intermessage gap.
+
+**One word engine, two threads.** Both files carry the same `txm` (send a
+word and the words that follow it in memory) and `rxm` (receive a message:
+a free hunt for a command/status sync, then every contiguous data word) at
+0x100, word for word; the test checks the two images agree there, so the
+two programs load together and threads 0 and 1 execute one copy. Each
+thread's half-bit tick, BE_PINS and OUTGRP are its own, so the shared code
+drives each thread's pins. Neither side fits a quarter with its own copy of
+both directions (a full transmitter and a validating receiver are 94
+words), which is why the engine lives in thread 2's quarter and the
+buffers in thread 3's: threads 2 and 3 must not be started with these
+images.
+
+### The bus controller (thread 0)
+
+- **Host words** (push to thread 0): a command word (RT address 15:11, T/R
+  10, subaddress/mode 9:5, word count/mode code 4:0), then, when the RT
+  receives (T/R = 0), its data words: the word count (0 = 32), or one for
+  a mode code 16..31. The BC pops them all before the message starts.
+- **Results** (OUTQ[0]): a result word, then the k words it announces
+  (the status word and any data words, in bus order). Result bits 15:8 k;
+  bit 0 no response; bit 1 invalid response (a word failed validation, or
+  more words than expected; k counts the valid ones before it); bit 2 a
+  clean reply with the wrong word count; bit 3 the status word's address is
+  not the commanded one.
+- **Timing**: command and data words back to back (4.3.3.6.1). The status
+  sync must start within 30 ticks (15 us) of the last parity bit's mid-bit
+  crossing, so a status mid-sync up to 16.5 us late is taken and the
+  no-response time-out is at least 14 us (4.3.3.9). At least 6 ticks of
+  `DLY` after each message plus 5 ticks to the next command's mid-sync give
+  a gap of at least 5.5 us (4.3.3.7); after an invalid reply the BC first
+  waits for 2 us of a quiet RXA, so it never talks over a terminal.
+
+### The remote terminal (thread 1)
+
+- **Host words** (push to thread 1): first the RT address (bits 4:0), then
+  at any time a load: n (1..32) and n words for the transmit buffer. The RT
+  looks at INQ[1] after 255 ticks (127 us) with no command sync.
+- **Results** (OUTQ[1]): for every message to this address or broadcast:
+  the command word, a result word (bits 15:8 k, the data words received;
+  bit 0 message error: ME set and no status sent; bit 1 broadcast), then a
+  valid receive's k data words. The RT waits for room in OUTQ[1].
+- **Behaviour**: an invalid command word or another address is ignored
+  (4.4.3.3). A receive command takes exactly its word count of contiguous
+  data words; a transmit command answers with the status and the loaded
+  words; mode commands answer with the status (and take or send the one
+  data word of codes 16..31). An invalid data word, a gap, one word too few
+  or too many: no status, ME set (4.4.3.6); the next status word carries
+  it, then it clears (4.3.3.5.4). Broadcast receive: data taken, no status,
+  BCR in the next status word; broadcast transmit ignored (4.3.3.6.7).
+- **Timing**: the status word's mid-sync crossing is 16 ticks after the
+  last received word's parity mid-bit crossing plus the receiver's
+  detection delay: 8.4 us measured, near the middle of the 4 to 12 us
+  window (4.3.3.8).
+
+### Receiving a word (`rxm`)
+
+Free hunt: an RXA rise, the tick grid restarted there, RXA still high two
+ticks later (a Manchester level lasts at most one bit, a sync 1.5), the
+fall (the mid-sync crossing) before four ticks, the grid restarted there,
+and RXA low at the centres of the sync's next two half-bits (this rules
+out the second half of a data sync followed by data). Then 34 `SHI` in
+Manchester mode at the half-bit centres, the 16 bits through the 6.9.1
+loop and the parity as a 17th bit; `T` reports any bit without its
+mid-bit crossing, `PAR` checks odd parity over the 17 bits. Two ticks after
+the parity bit the next word, if any, is in the first half of its data
+sync (RXB high, RXA low); RXB low means the message ended. The next
+mid-sync crossing restarts the grid again. The half-bit after bit 16
+holds `SHI, BNZ, STSR, MOV, SHRI, WAITD`: six slots of six at TICK 24, the
+programs' zero slack.
+
+### Measured on the pins
+
+Measured by `tools/protomodels/mil1553.py`'s bus decoder, written from the
+standard, never from the firmware:
+
+- every word decoded valid, with the values sent; contiguous words
+  exactly 20 bit times apart (4.4.1.2);
+- zero crossings: exactly on the half-bit grid at TICK 24 (48 MHz, 0 ns),
+  so within 4.5.2.1.1.2's +-25 ns; at TICK 25 (50 MHz) within 3 clocks of
+  the grid, successive crossings 24 or 28 clocks apart instead of 25:
+  worst 60 ns, **outside the transmitter's +-25 ns**. A receiver
+  tolerates +-150 ns (4.5.2.1.2.1), so every word is read correctly either
+  way;
+- RT response 8.44 us at both rates (window 4 to 12, 4.3.3.8); the BC
+  takes responses at 4.0, 12.0 and 14.0 us and reports none at 20 us
+  (4.3.3.9); after no response the next command's mid-sync is 24.5 us
+  after the last parity mid-bit (at least 14 + 4 us, 4.3.3.7 and 4.3.3.9).
+
+### Tests and RTL scenarios
+
+`tools/tests/test_fw_mil1553.py`, 33 cases on the model. Loading both
+programs over the host interface is about 64 k clocks a scenario, so each
+test body runs one case on the RTL and a `model_only` twin runs the
+others. The seven RTL scenarios (about 629 k clocks): the BC's receive
+message with four data words (TICK 25), its transmit message (TICK 24),
+its no-response timeout and gap (TICK 25); the RT's receive message
+(TICK 25), its transmit reply from the buffer (TICK 24), a parity error
+in a data word (TICK 25); and both programs on one bus (TICK 24).
+
+**PHY-GL-SDF candidate**: `test_bc_and_rt_on_one_bus` (TICK 24, about
+138 k clocks): both programs, both directions, the shared word engine on
+two threads, and the zero-slack half-bit, with the RT's response and the
+crossings checked against the standard's windows.
+
+### Weaker than a dedicated terminal
+
+- **The 50 MHz transmitter misses the zero-crossing figure** (above): run
+  the chip from a 48 MHz clock for a compliant transmitter. This is the
+  slot grid (SEMANTICS 2), not firmware: SHO and OUT land on a thread's
+  4-clock slots and 25 is not a multiple of 4; the latched `SETP ... D`
+  that gives clock-exact edges writes one pin, and TXA/TXB need two.
+- Single bus: no dual-redundant A/B bus switching.
+- No superseding command (4.4.3.2: a new command where a data word is
+  expected is a message error here), no RT-to-RT transfers, no busy,
+  service request, subsystem or terminal flags, no mode code effects.
+- The RT polls INQ[1] for buffer loads every 127 us of quiet bus: a
+  command whose sync starts in those few slots is missed. Load between
+  messages.
+- One buffer per direction, not one per subaddress; the host sees every
+  received message and must keep OUTQ[1] drained.
+- The BC expects a status word after a broadcast receive command, so it
+  reports "no response" there (the correct outcome for broadcast).
+
+## BiSS-C and SSI
+
+## biss_master.loom: BiSS-C and SSI absolute encoder master
+
+- **Written** 2026-11-04, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): BiSS-C (iC-Haus's open
+  encoder interface) and SSI, the absolute position-encoder interfaces of
+  servo drives. Hardware reused: the M2 core, the deadline-latched pin
+  write (SEMANTICS 6.10, built for clock-exact UART and WS2812 edges), here
+  putting every MA edge on its tick, and the bit engine's `SHI` with its
+  CRC unit (built for USB's CRC5/CRC16 and CAN's CRC15), here running
+  BiSS's CRC-6 (polynomial 0x43, `CRC_POLY` 0x0C00 left-aligned) over the
+  data, error and warning bits as they are sampled. No hardware knows BiSS
+  or SSI: the Ack and start-bit search, the line-delay count, CDS, the
+  split of a frame of up to 40 bits into the 16-bit shift register, the
+  check of the inverted CRC (a good frame leaves the CRC of six 1s,
+  0x0800), the Gray decode and the wait for the encoder's timeout are
+  firmware.
+- **Host command** (push to thread 0): `0x8000 | n | SSI << 8 | GRAY << 9`
+  configures (n = 1 to 32 position bits; after reset BiSS-C, 24 bits,
+  binary); any word with bit 15 clear reads one frame.
+- **Result** (pop thread 0): three words per READ: status, position 15:0,
+  position 31:16. Status: bit 0 ERR (nE was 0), 1 WARN (nW was 0), 2 CRC
+  error, 3 NOACK (no Ack in 16 samples or no start bit in 16 periods), 4
+  BUSY (SLO not high within 255 ticks of the READ), 5 CDS, 11:8 the line
+  delay in whole MA periods, 15 SSI.
+- **Rate**: one tick is half an MA period, MA = clk / (2 TICK). The program
+  is written for TICK 25 (1 MHz at 50 MHz) or slower. The checker proves
+  the pairs down to TICK 20, but an edge staged with `SETP ..., D` lands
+  on its tick only if the `WAITD` after it commits by that tick's edge: up
+  to 3 clocks late plus 2 to commit, so 5 clocks of slack, which TICK 25
+  gives the longest pairs exactly. At TICK 20 the model measured half
+  periods of 17 and 23 clocks after the 5-slot pairs. (The model bench
+  needs the `SETPD` feature for this: without it a `SETP ..., D` is a
+  plain write and every edge falls on the 4-clock slot grid.)
+- **Frame**: MA idles high; BiSS-C: the master clocks until a sample sees
+  the Ack (SLO low) and then the start bit, samples CDS and then the n
+  position bits, nE, nW and the six CRC bits through `SHI` in up to three
+  chunks (the first `n + 8 - 16k` bits, then 16s: one `STSR` per chunk),
+  raises MA once more and stops. A frame of n bits with a one-period Ack
+  is n + 13 MA periods. SSI: n + 1 pulses, n samples. Each sample is taken
+  3 to 6 clocks after a falling MA edge, half a period after the encoder's
+  change on a short line.
+- **Line delay**: compensated in whole MA periods, because the Ack and the
+  start bit are found by level, and counted (status 11:8; a line a period
+  and 6 clocks long reads 1). Not compensated within a period: a delay
+  whose fraction puts SLO's change within a few clocks of the fixed sample
+  phase reads wrong. A dedicated BiSS master measures the delay and moves
+  the sample point; with one tick per half period the program has one
+  phase (a finer tick would cost the MA rate). Said in the header.
+- **Memory**: 187 words; the post-processing (CRC check, status, position
+  assembly, Gray decode) is at 0x180, in thread 3's quarter, so with the
+  slave beside it only threads 0 and 1 run.
+- **Weaker than a dedicated master**: MA 1 MHz at most (BiSS-C goes to
+  10 MHz; SSI's usual top is 1 MHz, so SSI is fully covered); single-cycle
+  data only (no CDM control frames, no register access, no multi-slave
+  chains); the fixed sample phase above; CRC-6 0x43 only (no BiSS Safety
+  CRC-16); MA held high during the timeout (CDM = 0, as read from the
+  iC-Haus description; unchecked).
+
+## biss_slave.loom: a BiSS-C and SSI absolute encoder
+
+- **Written** 2026-11-04, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the M2
+  core's timed edge waits, `LD`/`ST` (slice B) for its 3-word setting, and
+  the bit engine's `SHO` with the CRC unit, which computes the CRC-6 as
+  the data, nE and nW go out, so the inverted CRC is ready one bit after
+  nW. No hardware knows BiSS or SSI: the Ack, the start bit, CDS, the
+  position split into 16-bit loads, the Gray code, the error and warning
+  bits, the timeout and the error injection are firmware. The master's MA
+  times every bit; the slave keeps no schedule (no `WAITD`).
+- **Host command** (push, three words together, between frames): the
+  setting (bits 5:0 n, 8 SSI, 9 GRAY, 10 WARN, 11 ERR, 12 BADCRC: the CRC
+  sent un-inverted, 14:13 Ack periods minus 1, 15 NOSTART: an Ack that never
+  ends), then position 15:0 and 31:16. Nothing comes back.
+- **Frame**: every change follows a rising MA edge: Ack on rise 2, start,
+  CDS 0, the position MSB first, nE, nW, the CRC inverted; the rise after
+  the last bit starts the timeout (SLO low until MA has been quiet for
+  TTO = 40 ticks, 20 us at TICK 25). SSI: the MSB on rise 1, the LSB on
+  rise n, then tm low the same way. A master that stops inside a frame for
+  TTO ticks ends it.
+- **Rate**: the slave must be back in its `WAITE` before the next rising
+  edge: 10 slots after the edge before the CRC, 8 at a new load, 5 in the
+  bit loop, so MA periods of about 56 clocks or more (890 kHz); tested at 64
+  and 128 clocks. SLO follows a rising edge by 12 to 16 clocks (the
+  synchroniser, the slot grid, two slots), well inside a half period.
+- **Memory**: 158 words: thread 0 from 0x000 (30 words into thread 1's
+  quarter), or thread 1 from 0x080 to 0x11D beside the master.
+- **Weaker than a real encoder**: MA under about 890 kHz; the position
+  changes only between frames (the host's three words); no adaptive
+  timeout; no control data (CDS is always 0, register access not
+  answered).
+
+## Tests: BiSS-C and SSI
+
+Model and RTL: `test_master_biss_read` (TICK 25 and 32; 24, 13 and 32
+bits; exact half periods, n + 13 rising edges a frame), `test_master_line_delay`
+(a line of a period and 6 clocks: delay 1 counted), `test_master_busy`,
+`test_slave_biss` (64 and 128 clocks; 24, 32 and 8 bits; SLO inside its
+cell; tTO 1000 clocks from the closing edge, to 24 clocks),
+`test_master_reads_slave` (both threads, TICK 32, BiSS 26 bits with and
+without ERR and WARN, SSI 25 bits Gray). Model only: `test_master_errors`
+(ERR, WARN, CRC, a three-period Ack, no start), `test_master_ssi`,
+`test_slave_ssi`, `test_slave_errors` (the same five faults on the slave).
+
+**PHY-GL-SDF candidate**: `test_master_reads_slave[ssi=False]`: two
+threads, every MA edge a deadline-latched write timed to the clock, the
+CRC unit on both sides, edge waits on the slave, and a pass criterion
+(exact 32-clock half periods, the position and the CRC) that a timing
+error on the gate netlist would break.
+
+**RTL scenario**: the same, `LOOM_FW_ONLY=test_fw_biss`.
+
+## S.BUS
+
+## S.BUS: sbus_rx.loom, sbus_tx.loom and bridge_sbus_servo.loom
+
+Written on 2026-11-04, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Futaba S.BUS is the serial bus
+a radio-control receiver sends to a flight controller: 25-byte frames of
+inverted 8E2 at 100000 baud, 16 channels of 11 bits, a flags byte, every
+14 ms (7 ms in high-speed mode). It is in no design document, and it has no
+public formal standard: every figure is from public decoder and encoder
+source (Betaflight, EdgeTX, PX4, ArduPilot), a secondary source; the
+docstring of `tools/protomodels/sbus.py` names the file and lines of each,
+and marks the two it could not find there (the 14 ms period, the 20 ms
+servo frame) as unchecked.
+
+Hardware reused, and what it was built for: the bit engine in manual mode
+(`SHI`, `SHO`, `CNT` as the bit counter; SEMANTICS 6.9, built for the
+synchronous serial programs) with its `INV` bit (`BE_CFG` bit 7), which
+does the line inversion inside the chip; `PAR` (6.1) for the parity bit;
+the timed `WAITP` against a run-time `TD` (built so a receiver can time a
+silence) for frame sync on the gap; `LD`/`ST` (6.11, built so device
+emulators can keep a register file) for the channel tables and the
+two-thread hand-off; `OUT` through an `OUTGRP` pin group (6.3, built for
+parallel buses) for the servo pulses. What the firmware does that no
+hardware does: the 8E2 framing and its checks, the frame sync, the 11-bit
+packing and unpacking, the flags, the frame period, the scaling to servo
+microseconds, the servo frame and the failsafe hold.
+
+**Inversion.** Loom's pads cannot be inverted, so S.BUS's inverted line is
+handled inside: the bit engine inverts what `SHI` samples and what `SHO`
+writes, and the `WAITP` and `JP` that find a start bit and test a stop bit
+are written for the inverted levels. A board therefore needs no inverter
+between the receiver and `IN0`, or between `OUT0` and a flight controller's
+S.BUS input.
+
+### sbus_rx.loom: S.BUS receiver into a channel table
+
+Thread 0, `RX = IN0`. The host sets the tick to an eighth of a bit (62 +
+128/256 at 100000 baud). Each byte is found and sampled as `uart_rx`'s slow
+entry finds and samples one (`WAITP`, `SETD 0`, samples within -P + 12 ..
++12 clocks of mid-bit); `SHI` with `CNT = 9` takes the 8 data bits and the
+parity bit, `PAR` checks even parity, `JP` checks both stop bits. Bytes
+1 .. 22 are unpacked into a staging table as they arrive (11 bits at a
+time, never over 16 bits held), between the parity sample and the second
+stop sample, so back-to-back bytes are received at the test rate of 128
+clocks a bit.
+
+Frame sync is the gap: after each byte `TD` is set to its end plus 48 bit
+times (Betaflight's 5-byte inter-byte timeout) and the next start bit is
+waited for with a timeout there. A frame is the bytes between two gaps;
+the receiver starts out of sync and takes nothing until it has seen one,
+so a start in the middle of a frame cannot misframe. A good frame (25
+bytes, parity and stop bits good, 0x0F first, 0x00 last) whose failsafe bit
+is clear has its 16 channels copied to `CH` (0x110); a failsafe frame
+leaves `CH` alone (the last good channels are held, as Betaflight does).
+`FLAGS`, and the counters `GOOD`, `LOST`, `FSAFE`, `BAD`, follow at 0x120.
+A status word per frame goes to OUTQ[0] if it has room: a good frame's
+flags byte with the count of frame-lost frames (mod 128) in bits 14:8, or
+bit 15 with the reasons a frame was rejected (parity, stop bit, first
+byte, last byte, short).
+
+The code spills: thread 0's quarter alone would need 141 words, so the
+frame decision (the copy, the counters, the status word) is at 0x125, after
+the data, in thread 2's quarter, which the program does not start. The
+pairs are proved at a tick of 16 clocks (worst slack 36 clocks).
+Weaker than a dedicated S.BUS UART: nothing at this rate; the thread uses
+under 60 slots of the 1500 it gets per byte. A held-high line (a break)
+stops reception until it ends, as in `uart_rx`. S.BUS2's end bytes
+(0x04, 0x14, ...) are reported as a bad last byte.
+
+### sbus_tx.loom: S.BUS transmitter from a channel table
+
+Thread 1 (code at 0x080, so it shares an image with `sbus_rx`), `TX =
+OUT0`, one tick a bit (500 clocks at 100000 baud: a multiple of 4, so every
+edge lands the same clocks after its tick). The host loads the 16 channels
+(`CHT`, 0x180, 992 at load: EdgeTX's centre), the flags byte (0x190) and
+`PERIOD` (0x191, ticks from frame to frame: 1400 = 14 ms at load, 700 =
+7 ms), and may rewrite them at any time. Frames start `PERIOD` ticks apart
+exactly: 300 ticks of frame (`SHO; BNZ` under a `WAITD 1` per bit, `CNT =
+12` per byte, the patterns loaded with `LDSR` between bytes), then the gap,
+in whose first 50 ticks the next frame is built into a 25-word buffer, one
+byte every two ticks (the byte, then its 12-bit pattern with `PAR`'s
+parity bit), reading each channel once. So every frame holds one value of
+each channel; `PERIOD` under 352 is raised to 352. Pairs proved at a tick of
+128 clocks (worst slack 12, the build pass). Weaker than a dedicated
+peripheral: nothing at this rate; the first frame is 52 ticks after RUN,
+and a table rewritten while a frame is being built can give one frame of
+old and new channels mixed.
+
+### bridge_sbus_servo.loom: S.BUS to 14 hobby servos
+
+Thread 0 is `sbus_rx`'s receiver, with its data moved to 0x180 (thread 3's
+quarter, which no thread runs). Threads 1 and 2 drive servo pulses from its
+`CH` table, with no host in the loop: thread 1 channels 1 .. 8 on BIDIR0 ..
+7, thread 2 channels 9 .. 14 on OUT0 .. 5. Fourteen is the pin budget: the
+writable pads are those two runs, and `IN0` is the S.BUS input. The slot
+budget is not the limit (about 30 slots a pulse of the 12500 a 1 ms pulse
+gives a thread), nor is the time: each thread pulses its servos one after
+another, as a PPM decoder does, eight pulses at most 16.1 ms in the 20 ms
+frame (a ninth would fit; there is no ninth pin).
+
+Pulse width: Betaflight's S.BUS scaling, `880 + 5 * raw / 8` us with raw
+clamped to its digital range 173 .. 1812, so 988 .. 2012 us and 1500 at the
+centre, in whole microseconds (rounded down). The servo threads tick once a
+microsecond (TICK_INT 50 at 50 MHz). A pulse starts with one `OUT` (which
+also ends the one before), then `WAITD 200`, in which the next width is
+computed, and the rest by writing `TD` for a final `WAITD 1`; every edge is
+the second slot after its `WAITD`, so widths are exact to the slot grid's
+0 .. 3 clocks (+-60 ns at 50 MHz). The frame is `FRAMEW` ticks (0x1F0,
+20000 at load). Before the first good S.BUS frame there are no pulses; the
+threads look every 1 ms. A failsafe frame does not change `CH`, and a lost
+link changes nothing, so the servos hold their last pulses (hold is the
+chosen default). Thread 2 is four words: it sets
+its pin group and jumps into thread 1's code, so thread 1's deadline
+analysis (9 pairs, worst slack 0 at a 16-clock tick: the `WAITD 200` to the
+`TD` write and `WAITD 1`) is the proof for both, as they run the same code
+at the same tick.
+Weaker than a dedicated servo controller: the pulses of one thread are
+sequential, not simultaneous (servos do not care; a PWM peripheral would
+start them together), and the resolution is 1 us where S.BUS carries
+0.625 us steps.
+
+### Tests (tools/tests/test_fw_sbus.py)
+
+Thirteen scenarios; `tools.protomodels.sbus` is the reference model (frame
+packer and unpacker, the inverted 8E2 encoder `SbusTx` with bad parity,
+a high stop bit and short frames on demand, the decoder `SbusRx`, the
+servo pulse meter and `servo_violations`), written from the cited
+sources. On the RTL (`test/test_fw.py`, module `test_fw_sbus`):
+
+- `test_sbus_rx_takes_frames_and_counts_frame_lost`: two frames from the
+  model after a gap, bytes back to back at 128 clocks a bit; CH, FLAGS,
+  the counters and both status words;
+- `test_sbus_tx_to_rx_on_two_threads_through_a_wire`: `sbus_tx` on thread
+  1 at PERIOD 700, OUT0 wired to IN0, `sbus_rx` on thread 0; the frames on
+  the pin decoded by the model, 700 ticks apart, every edge on the bit
+  grid; the receiver's words and table;
+- `test_bridge_drives_14_servos_from_one_sbus_frame`: one frame with both
+  clamps and the centre among its channels; one servo frame on all 14
+  pins, every width against `servo_violations`, each group's pulses
+  back to back (a rise on the clock of the previous fall).
+
+On the model only (each marked `model_only` with its reason): the six
+rejections and the failsafe hold of `sbus_rx`, an out-of-sync start, 100000
+baud with a sender 2 % fast and slow at 7 ms, `sbus_tx` at 14 ms and 7 ms
+and with a too-short PERIOD, the bridge's failsafe hold over three servo
+frames, and the bridge at the real rates (100000 baud, 1 us ticks, 20 ms
+servo frames measured to the clock).
+
+**PHY-GL-SDF candidate:** `test_sbus_rx_takes_frames_and_counts_frame_lost`
+(about 140 k clocks with the image load; it exercises the inverted
+sampling, `SHI`, `PAR`, the gap timeout, `LD`/`ST` and OUTQ).
+
+**Results (2026-11-04).** Model: 13 of 13 pass (227 s). RTL (Icarus,
+cocotb): 3 of 3 pass, 13.96 ms of simulated time in all (698 k clocks at
+50 MHz): the bridge 6.67 ms, the receiver 2.91 ms, TX to RX 4.38 ms.
+
+**Time taken** (America/New_York, 2026-11-04; first line written /
+assembled clean with `--strict` / green on both backends): `sbus_rx`
+00:57 / 00:59 / 23:23; `sbus_tx` 00:59 / 01:00 / 23:23; `bridge_sbus_servo`
+01:01 / 01:03 / 23:23. The model was green by 01:12; the RTL run waited
+from about 01:15 to 23:13 because WSL stopped taking sessions after the
+laptop slept, so the "green" times measure the outage, not the work.
+
+## DHT22
+
+## dht22_host.loom: AM2302 (DHT22) humidity and temperature host
+
+- **Written** 2026-11-04, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). The AM2302's single wire is
+  not Maxim's 1-Wire (its datasheet says so, section 6(2)): the host sends
+  one long low and the sensor then talks alone, a bit being the width of a
+  high pulse. Hardware reused: the open-drain BIDIR pin (built for I2C),
+  the deadline-latched `SETP ... D` (built for ws2812's clock-exact edges)
+  for the start pulse, `WAITP ... T` (built for receivers' frame timeouts)
+  on every edge the sensor makes, and the bit engine's `SHI` (built for the
+  serial protocols) as a sampler that takes the line a fixed time after each
+  rise and counts the bits in `CNT`. What only the firmware does: the start
+  pulse and the response handshake, the pulse-width decision, the checksum
+  (a byte sum, so the CRC unit is not used), the sign-magnitude to two's
+  complement conversion and the error codes.
+- **Pin**: OW = BIDIR0, open drain; nothing drives the line high.
+- **Host words** (thread 0): push one word per read, bits 7:0 K, the start
+  low in steps of 100 us (K below 10 is taken as 10, the datasheet's 1 ms
+  minimum; bits 15:8 ignored). Pop three words: the humidity as received
+  (tenths of a %RH), the temperature in tenths of a degree, two's complement
+  (the sensor sends sign and magnitude: 0x8065 is -10.1 C), and a status
+  word: checksum byte received in 7:0, error code in 11:8 (0 none, 1 line
+  not high 10 us after the release, 2 no response within 100 us, 3 and 4
+  the response low or high not at its level at 40 us or not over by 120 us,
+  5 a bit's low over 100 us, 6 a bit's high over 100 us, 7 the end low over
+  100 us, 8 checksum mismatch). After an error 1 to 7 the words that had not
+  arrived whole are 0.
+- **The 2 s between reads is the host's.** The datasheet asks for more than
+  2 s between reads (section 6(2), and the 2 s collecting period of section
+  7). A deadline is a 16-bit count of 1 us ticks, and waiting 2 s in the
+  program would be 8000 `WAITD`s doing nothing, so the program reads once
+  per host word and never by itself: the host paces it.
+- **Rate**: fixed by the datasheet, the program writes `TICK_INT = 50`
+  itself; the host must not.
+- **Timing** (datasheet section 6(2), p.4): the start low is exact to the
+  clock (measured 1000.0 us for K = 10, 2500.0 for K = 25). The sensor's
+  edges are each waited for with a timeout, set well past the datasheet's
+  figure: its fall within 100 us of the release (20..40 in the datasheet),
+  each 80 us response half sampled at 40 us for its level and over by 120,
+  each 50 us bit low over by 100, a 1's 70 us high over by 100, the end
+  low over by 100. A bit is the line 49 us after the rise that ends its
+  low (48.0 to 49.2 us after it, with the synchroniser and the slot grid):
+  49 is midway between a 0's 28 us and a 1's 70 us, so either may be 21 us
+  off before a bit is misread. Tested at the corners of the model's windows
+  (every width at its short end, at its long end, and a 0's high at 28 with
+  a 1's at 68).
+- **Weaker than a dedicated driver**: no retries (the host re-sends K), no
+  measurement of each width (a bit is only above or below 49 us, so a
+  sensor out of spec but on the right side is read without complaint), and
+  the reports are blocking `PUSH`es: the host pops each before the next read.
+
+## dht22_sensor.loom: Loom as an AM2302 (DHT22) sensor
+
+- **Written** 2026-11-04, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the
+  open-drain BIDIR pin (I2C), `WAITP` on it for the host's fall and release
+  and with a timeout to tell a start from a glitch, the deadline-latched
+  `SETP ... D` (ws2812) for every edge of the reply, and `WAITB INQ_NE, T`
+  against a reached deadline as a non-blocking test for new values. What
+  only the firmware does: the start detection, the response, a bit encoded
+  as a high width (no hardware in Loom encodes a bit as a pulse width), the
+  sign-magnitude conversion and the checksum.
+- **Pin**: OW = BIDIR1, open drain. With `dht22_host.loom` on BIDIR0 (thread
+  0) the board joins the two pins into one line.
+- **Host words** (thread 1): pairs, the humidity in tenths of a %RH (sent as
+  given) and the temperature in tenths of a degree, two's complement. The
+  sensor stays off the line until the first pair is in; after each reply it
+  takes the next pair if one waits (a test, not a wait), so a pair pushed
+  while it waits is sent from the read after the next. Nothing to OUTQ.
+- **Timing**, from R, the host's release as the sensor sees it: a low is a
+  start if it is still there 250 us after its fall (the datasheet says only
+  that the host gives at least 1 ms); the response falls at R + 30 (the
+  host waits 20..40; measured 29.44 us after the release on the line), then
+  80 us low, 80 us high, and each bit 50 us low then 27 us (0, the middle
+  of 26..28) or 70 us (1) high, then a 50 us end low. Every edge after the
+  first is latched on its deadline, so every width is exact to the clock
+  (measured 80.0, 80.0, 50.0, 27.0, 70.0 and 50.0 us).
+- **Weaker than an AM2302**: it measures nothing (the host gives the
+  values), it does not enforce the 2 s interval, and it answers any low of
+  250 us or more.
+- **Unchecked**: the end low's length. The datasheet version used (the one
+  Adafruit hosts) draws the end low ("Sensor pulls low", p.3 figure) but
+  gives no figure; 50 us is taken equal to a bit's low.
+
+## Both: OD_MASK, set first and read back (BUGS 14)
+
+Both programs set their OD_MASK bit as their first instruction, as
+`onewire_device.loom` does. But here both do, so under one RUN the two
+CSRR, ORI, CSRW sequences overlap and the later write drops the other's
+bit: with the read-back removed, `test_without_the_read_back_one_run_loses_a_bit`
+shows it at all four phases of the slot grid (the host writes last, the
+sensor's bit is lost, its pad is never driven because its PIN_OE bit stays
+0, and the host reports no response). So each program reads OD_MASK back
+three slots after its write and writes again if its bit is missing (eight
+words). Three slots is past the other thread's write in any overlap (that
+write is at most two slots after its read, and the read came before this
+write), so the later writer's check passes, the earlier's fails once, and
+its second write reads the other's bit. `test_together_at_every_start_phase`
+runs the pair under one RUN at the four phases and started a few clocks
+apart in both orders. A program that keeps the plain three-instruction
+sequence still races with these two only if it starts under the same RUN
+within its first three slots.
+
+## Memory
+
+117 + 73 = 190 words, each program in its own quarter (0x000..0x074 and
+0x080..0x0C8): the two load together and leave threads 2 and 3 their
+quarters.
+
+## Tests: DHT22
+
+**DHT22.** `tools/tests/test_fw_dht22.py` with `tools.protomodels.dht22`
+(written from the AM2302 datasheet, every figure cited by section and page;
+the datasheet gives a range only for a 0's high, so the checker's other
+windows are marked unchecked in `WINDOWS`). The line is
+`onewire.OneWireBus` (the same open-drain wire with a pull-up, two pads
+joined for two threads). `Dht22Sensor` answers a start with every width
+settable and a wrong checksum, silence or a stop after n bits on demand,
+and records a start low under 1 ms; `Dht22Host` makes the start and checks
+and decodes the reply (`check_reply`). The host's start low is measured on
+its pad to the clock; the sensor's reply is held to the windows and its
+widths to the clock. A read is about 260000 clocks at 50 MHz, so the RTL
+runs one host read and one sensor reply at the real rate and the two
+programs together on the time-scaled build (`US = 10`), three scenarios;
+the error codes, the window corners, the value sweeps and the start-phase
+sweep run on the model only, on that build.
+
+## PHY-GL-SDF candidate
+
+`test_host_and_sensor_together` (RTL set, time-scaled build, about 70000
+clocks): both programs, one RUN, one read; it exercises the latched start
+pulse, every timed wait of the host, the SHI sample and every latched edge
+of the sensor, measured on the pads against the windows.
+
+## RTL scenario
+
+`test_host_reads_a_sensor`: the host at the real rate against the model
+sensor with the datasheet's example frame (65.2 %RH, 35.1 C, checksum 0xEE),
+about 265000 clocks; the start low must measure 1000.0 us on the pad.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
