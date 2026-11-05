@@ -68,6 +68,8 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `hx711_device` | 2026-11-05 | 01:28 | 01:29 (read tail rewritten 01:45) | 01:59 | 31 min | 124 | eadfcdd |
 | `tm1637_controller` | 2026-11-05 | 01:22 | 01:27 | 01:54 | 32 min | 172 | 3043da6 |
 | `tm1637_device` | 2026-11-05 | 01:28 | 01:31 (report reworked 01:47) | 01:54 | 26 min | 137 | 3043da6 |
+| `ir_sirc_tx` | 2026-11-05 | 01:21 | 01:25 | 01:37 | 16 min | 76 | 4c8c9a0 |
+| `ir_sirc_rx` | 2026-11-05 | 01:26 | 01:28 | 01:37 | 11 min | 109 | 4c8c9a0 |
 
 Reading the table:
 
@@ -106,4 +108,4 @@ Programs written in later nights are added here as they are integrated.
   Where nothing was interrupted (the DShot bridge, DHT22) a program took
   15 to 19 minutes from its first line to green on both backends. HX711
   and TM1637 (2026-11-05, written beside five other agents) took 26 to
-  32 minutes.
+  32 minutes, Sony SIRC 11 to 16.

@@ -110,6 +110,8 @@ own from the bit rate it measures on every sync byte.
 | `hx711_device.loom` | PD_SCK = IN1, DOUT = OUT1 | 124: 118 at 0x080, 6 reading words at 0x0FA | none: the host's PD_SCK times the bits; tick 50 (1 us, host-set) for the conversion and the 60 us power-down | no deadline pairs; DOUT 9 to 16 clocks after each rise | a host at 1 us / 1 us, at T3 min (0.2 us high, 24-clock period) and T4 min (0.2 us low), sampling 16 clocks after the rise; T3 max (50 us high, at a 5 MHz clock) on the model; 62 us high powers it down |
 | `tm1637_controller.loom` | CLK = BIDIR0, DIO = BIDIR1 (open drain, board pull-ups) | 172: 101 in thread 0's quarter, 71 at 0x180 (thread 3's quarter) | 50 clocks per tick, 1 us (set by the program); proved down to 22 | 34 clocks | 200 kHz (3 us low, 2 us high) against a model TM1637: auto-increment and fixed-address writes, display control, key scan, a missing ACK at any byte |
 | `tm1637_device.loom` | CLK = BIDIR2 (input only), DIO = BIDIR3 (open drain) | 137: 110 at 0x080, 27 at 0x100 (thread 2's quarter), 7 data words at 0x179 | none (follows CLK; no deadline pair by design) | n/a | model controllers at 200, 250 and 500 kHz, the datasheet's limits; answers a CLK fall in at most 440 ns; with the controller on one RUN at every phase |
+| `ir_sirc_tx.loom` | LED = OUT0 (high = on, through a transistor) | 76 | 16 clocks per tick, a third of a carrier period (host-set) | 8 clocks (two `.bounded` POPs) | 40 kHz carrier at 50 MHz (TICK 416 + 171/256: 39,999.9 Hz) and at a 1.92 MHz clock (TICK 16); duty 1/3; 12, 15 and 20 bit |
+| `ir_sirc_rx.loom` | RX = IN0 (a receiver module's output, low = carrier) | 109 | 64 clocks per tick, T/16 = 37.5 us (host-set); timeouts only | no deadline pairs; pulses measured to about 30 clocks | SIRC at 50 MHz (TICK 1875) and at 1.92 MHz (TICK 72); 0/1 threshold 1.5 T; length found from the frame end; glitches under 75 us ignored |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -4469,12 +4471,177 @@ newest key byte, and the together body.
 All ten pass on the RTL (2026-11-05): 13.96 ms simulated, 698000 clocks,
 211 s in Icarus.
 
+## Sony SIRC
+
+In the NEC transmitter section, the "Not done" line names Sony SIRC; with
+these programs it becomes "other IR protocols (RC-5 and RC-6 are
+ir_rc_*.loom, Sony SIRC ir_sirc_*.loom)".
+
+## ir_sirc_tx.loom: Sony SIRC infrared transmitter
+
+Sony SIRC is the remote-control code of Sony's TVs, players and cameras.
+Written on 2026-11-05, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names it.
+No public Sony specification exists; the timings are SB-Projects' ("Sony
+SIRC protocol") and the Linux kernel's (`ir-sony-decoder.c`), both read on
+2026-11-05. SIRC codes each bit in the width of the mark (T or 2T), where
+NEC codes the space and RC-5 is bi-phase. As in `ir_nec_tx`, the program
+makes the carrier itself from the deadline-latched pin write (`SETP pin, v,
+D`, SEMANTICS 6.10, D-016), built for WS2812, on the fractional tick
+(`TICK_FRAC`, SEMANTICS 4), built for UART rates; the mark-width code is
+only a different count of carrier cycles. The firmware does the carrier,
+the mark-width code, the three frame lengths and their field packing, the
+repeat count and the 45 ms grid. No hardware does any of these.
+
+- **Host command** (push to thread 0), two words: bits 6:0 the command,
+  bits 9:8 the length (0 = 12 bit, 1 = 15, 2 = 20, 3 reserved: the
+  command is dropped), bits 15:12 R, so the frame goes out 1 + R times;
+  then bits 7:0 the address (5 bits used at 12 and 20 bit, 8 at 15) and
+  bits 15:8 the extended byte (20 bit).
+- **Results**: none.
+- **Rate**: TICK = a third of a carrier period, set by the host
+  (f_clk / 120 kHz): 416 + 171/256 at 50 MHz (39,999.9 Hz, +3.1 ppm; a
+  high lasts 416 or 417 clocks, a period 1250 or 1251), 16 at a 1.92 MHz
+  clock (exactly 40 kHz). The schedule is proved for 16 clocks or more.
+- **The envelope**: T = 600 us = 72 ticks = 24 carrier periods. A mark
+  of k units is 24k whole carrier cycles (header 96, a 1 48, a 0 24), so
+  every mark starts exactly on the T grid. Measured from first rise to
+  last fall a mark is 16.7 us (two ticks) shorter than kT, because the
+  last cycle's dark two thirds belong to the space. The tests hold every
+  mark, space and mark start to one carrier period (25 us) and count the
+  cycles of every mark. A space of m units is one `WAITD 72m`, and the
+  bookkeeping for the next bit runs inside it.
+- **Repeats**: a frame that starts at S is followed by the next at
+  S + 75 T (45.0 ms exactly). That is the same frame while repeats are
+  left, or else the next command if both its words are queued 12 ticks
+  (100 us at 50 MHz) before the slot (`WAITB INQ_NE, T` right after a
+  deadline, guarding two `.bounded` POPs). With INQ empty then, the chain
+  ends and the next command starts as soon as it is pushed. The longest
+  frame (20 bit, all ones) is 64 T to the end of its last mark, so the
+  dark time before the next frame is at least 11 T (6.6 ms). The Linux
+  decoder needs a trailer of at least 10 T.
+- **Size and slack**: 76 words, 10 deadline pairs, worst slack 8 clocks
+  (the carrier loop). `burst` is the program's only subroutine, because
+  the checker follows a `RET` to every `CALL` of its subroutine
+  (`tools/loomasm/README.md`, limitation 3). The first draft had a second
+  one for the next bit's setup, and the checker then saw three unbounded
+  paths that cannot happen. That setup is now inline.
+- **Weaker than a dedicated part**: the thread is busy for the whole
+  frame, two slots per carrier edge. The duty is fixed at 1/3, where SB-Projects allows 1/4 or 1/3.
+  A key held for longer than 16 frames needs the host to push the command
+  again before each 45 ms slot runs out. The RC-5/NEC-style chain makes
+  that seamless.
+
+## ir_sirc_rx.loom: Sony SIRC infrared receiver
+
+The receiver works the way `ir_nec_rx` does. It measures every mark and
+space with the timed waits (`WAITP ... T` against `SETD` deadlines,
+SEMANTICS 6.4), which were built for the PS/2 and I2C timeouts. On every
+edge it accepts it restarts its tick grid (a `CSRW TICK_INT` clears ACC,
+SEMANTICS 4), the hard synchronisation built for the UART, CAN and
+Manchester receivers. The firmware's own work, which no hardware does: the
+pulse-width decode, the windows, the glitch filter, and finding the frame
+length (12, 15 or 20 bits) from where the frame ends, because nothing on
+the wire announces it.
+
+- **Input**: RX = IN0, the output of a demodulating receiver module (a
+  TSOP38240 or alike: low while it sees a 40 kHz burst), idle high.
+- **Results** (pop thread 0), bits 15:14 give the kind:
+  - A frame is two words, in the layout the transmitter takes: 0x4000 |
+    length code << 8 | command, then the address (20 bit: the address in
+    4:0 and the extended byte in 15:8).
+  - An error is one word, 0xC000 | n << 8 | item | fault. n is the number
+    of data bits received whole (0..20). Item bit 3 means the header,
+    bit 2 a space. Fault 1 is out of window, 2 too long (a timeout), 3 the
+    length: the frame ended after n bits with n not 12, 15 or 20, or a
+    21st bit began.
+
+  Every frame of a held key is reported. A report is never split. The
+  program blocks on a full OUTQ, so the host must pop within about 4 ms.
+- **Rate**: TICK = T/16 = 37.5 us, set by the host: 1875 at 50 MHz, 72 at
+  1.92 MHz (both exact); it must be 64 clocks or more.
+- **Windows** (ticks from the edge that opened the pulse):
+
+  | Pulse | Window | Result |
+  |---|---|---|
+  | Header mark | 44 .. 84 | ±25 % plus 4 ticks |
+  | Header space | 8 .. 24 | |
+  | T mark | 8 .. 24 | a 0 |
+  | 2T mark | 24 .. 40 | a 1 |
+  | Space | 8 .. 24 | another bit follows |
+  | Space | 24 .. 64 | an error |
+  | Space | 64 (2.4 ms) or more | the frame has ended |
+
+  **The 0/1 threshold** is 1.5 T (900 us), the midpoint. The receiver
+  module's error is additive, not proportional: its output pulse is the
+  burst length ±5/f0, ±125 us at 40 kHz. The midpoint therefore gives both
+  widths the same 300 us of margin, 2.4 times that error. The Linux
+  decoder's ±T/2 windows meet at the same point.
+
+  **Frame end at 4 T**: this is longer than any space inside a frame can
+  be with the module's error, and far shorter than the 11 T of dark time
+  before the next frame. It is the decision that makes the length
+  findable. A low pulse on an idle line that is shorter than a header is
+  ignored as noise.
+- **Glitch filter, measurement**: as in `ir_nec_rx`. An edge counts only
+  if the new level holds for 2 ticks (75 us). A pulse is measured to within
+  about 30 clocks: 0.6 us at 50 MHz, 16 us at 1.92 MHz.
+- **Weaker than a dedicated part**: the receiver does not compare repeats
+  or hold the last command; the host has every frame. It reports a frame
+  2.4 ms after its last mark, where a decoder that knew the length in
+  advance could report at once. That delay is inherent to SIRC, and
+  SB-Projects asks a receiver to wait 10 ms.
+
+Both programs fit a quarter of the memory each and run together: the
+transmitter on thread 0 (0x000..0x04B), the receiver moved to thread 1
+(0x080..0x0EC) by its `.thread` line.
+
+**Tests.** `tools/tests/test_fw_ir_sirc.py` uses `tools.protomodels.ir_sirc`,
+which provides:
+
+- an encoder for all three lengths;
+- a decoder with the Linux decoder's 300 us margin;
+- a timing checker with a tolerance of one carrier period;
+- error injection: short header, bad width, truncated frame, glitches;
+- `ir_nec`'s carrier analyser, receiver-module model and demodulated
+  source, set to 40 kHz.
+
+On the RTL (the default set, all on a board clocked at 1.92 MHz, the
+same waveform in 26 times fewer clocks than at 50 MHz):
+
+- one frame of each length from the transmitter, judged on the pin;
+- the transmitter's header and four bits;
+- a nominal 12-bit frame into the receiver;
+- a 20-bit frame and its repeat from thread 0 through the receiver-module
+  model to thread 1.
+
+589,700 clocks in all (157 s of Icarus, run alongside the tools suite). On the model only, with the reason in each mark:
+
+- repeats on the 45 ms grid;
+- the chain rules;
+- the 50 MHz carrier and a 50 MHz receive;
+- every window at both edges for all three lengths;
+- ten faults and a too-short header;
+- glitches;
+- the two programs together at the receiver module's datasheet limits.
+
+**PHY-GL-SDF candidate**: `test_sirc_tx_header_and_four_bits` (8.4 ms on
+the pin, 44,900 clocks with the program load at 1.92 MHz). Every carrier edge is a latched write
+that must land on its exact tick, so it is the scenario where gate delays
+would show first. It runs in the default RTL set.
+
+**RTL scenario to watch**: `test_sirc_together_frame_and_repeat`,
+both programs on two threads with the receiver-module model between the
+pins.
+
+**Wall-clock**: first line to green on both backends 16 minutes (`ir_sirc_tx`, 01:21 to 01:37) and 11 minutes (`ir_sirc_rx`, 01:26 to 01:37) on 2026-11-05 (`docs/FLEXIBILITY.md`).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
