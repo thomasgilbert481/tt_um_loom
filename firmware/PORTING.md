@@ -90,8 +90,8 @@ discharged by hand, with the reason.
   `SETP ... D` right after `SETD 1` can land on that `SETD`'s own deadline,
   one period early, while the deadline checker still proves the interval
   (found by the quadrature generator; `quad_generator` uses `SETD 2`).
-  With fractional ticks of 12 to 17 clocks a staged edge can land a clock
-  late (found by `i2s_tx`). Measure the first edge after every
+  With short fractional ticks a staged edge can land late, on a later
+  `WAITD`'s commit (found by `i2s_tx`; its header gives the numbers). Measure the first edge after every
   reconfiguration on the pins.
 
 ## 6. Tests: the same bodies on two backends
