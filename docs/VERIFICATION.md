@@ -363,6 +363,12 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `test_iolink_master_wakes_and_reads_the_page_fast` (the wake-up, then
   TYPE_0 reads of Direct Parameter page 1 at the scaled test rate): 1 of
   1, 2.23 ms simulated, 20 minutes. 13 of 13 run on 2026-11-05.
+  Then, on the night of 2026-11-05/06, `test_fw_four_at_once_d035`
+  `test_four_d035_programs_at_once_land_on_the_same_clocks_as_alone`
+  (four programs written after the hardware, one per thread, every pin
+  edge of each on the same clock as when it runs alone): 1 of 1, 15.08 ms
+  simulated, 136 minutes. Every PHY-GL-SDF candidate named so far has now
+  run: 63 of 63, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench

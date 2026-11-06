@@ -128,9 +128,9 @@ measured, with its date.
   on 2026-10-27, 16 of 16 more: each D-035 program, and each program the
   common-settings gaps changed; 22 of 22 for D-035 by 2026-10-29; 13 of 13
   for the programs of 2026-11-02/03 and 13 of 13 run on 2026-11-05 (those
-  of 2026-11-04/05 and `bridge_ir_ws2812`),
-  each candidate scenario named in `docs/VERIFICATION.md` (PHY-GL-SDF):
-  62 of 62 in all, none failing.
+  of 2026-11-04/05 and `bridge_ir_ws2812`), and the post-hardware
+  four-at-once demo on 2026-11-06, each candidate scenario named in
+  `docs/VERIFICATION.md` (PHY-GL-SDF): 63 of 63 in all, none failing.
 - L7 mutation: the M2 pass, 823 mutants, 99.7 per cent killed with 44
   documented equivalents set aside (`tools/mutate/equivalents.json` gives
   each its reason). The freeze-time run on d1ea0ac (2026-09-29, D-033): 911
