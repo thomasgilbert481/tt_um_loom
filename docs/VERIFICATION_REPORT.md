@@ -62,26 +62,35 @@ covers by construction.
 
 ## 4. Evidence by layer
 
-[To be filled at the freeze from the tables in `docs/VERIFICATION.md`:
-per layer, the checks, the counts, and the paragraph "what this layer would
-miss". The state on 2026-09-22 is:]
+The state on 2026-11-05 at main 6e230f7, from the tables in
+`docs/VERIFICATION.md`; the L1 total and the L3 counts were measured that
+night (CI run 42014684558 and `tools/tests/fw_backend.py`'s `scenarios`
+over `test/test_fw.py`'s `MODULES`). This replaces the 2026-09-22 draft,
+whose L1 (70), L2 (553 bins) and L4 (19 properties) counts had gone stale,
+and resolves the contradictions a reviewer found between this report, the
+README and `docs/PLAN.md`: where they differed, the number here is the one
+measured, with its date.
 
 - L0 static: Verilator `-Wall` lint on the TT top and the generated decoder;
   Yosys synthesis sanity; generated-file freshness; interface lists checked.
-- L1 unit: 70 cocotb tests on the RTL modules, all of which also run on the
-  netlist in CI's `gl_test`.
+- L1 unit: 92 cocotb tests on the RTL modules, all of which also run on the
+  netlist in CI's `gl_test`. With the co-simulation and firmware modules,
+  CI's `test` job ran 419 cocotb tests on main 6e230f7, 419 passed (run
+  42014684558); the tools and the golden model have 2,341 Python tests.
 - L2 co-simulation: lockstep on every cycle (retire record, pads, `HOST_IRQ`,
   guard registers, periodic full state), both sides built from `CTRL.CAPS`
-  so every built feature is exercised; 553 coverage bins, 33 empty with a
+  so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 275 scenarios on the model and 166 on the RTL across
-  twenty-six programs (thirteen of them, D-035, written after the hardware was
-  complete for protocols Loom was not designed for), one of them four
-  programs at once, one per thread,
-  whose pin edges each fall on the same clock as when that program runs
-  alone (`test_fw_four_at_once`: ISO-1 on the pins; the 109 left out of the routine RTL run are slow cases, each
-  marked with the reason: 115200-baud UART reception, most of the SPI mode
+- L3 protocol: 661 scenarios on the model and 302 of them on the RTL in
+  every CI run, in 46 test modules over 71 programs (13 written with the
+  hardware, 58 after it was complete for protocols Loom was not designed
+  for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
+  programs at once, one per thread, and checks that each one's pin edges
+  fall on the same clock as when it runs alone (`test_fw_four_at_once`
+  with design targets, `test_fw_four_at_once_d035` with post-hardware
+  programs only: ISO-1 on the pins). The 359 left out of the routine RTL
+  run are slow cases, each marked with the reason: 115200-baud UART reception, most of the SPI mode
   sweep, the longest PS/2 frames, the USB host at +-0.25 per cent of the bit
   rate, the 257-byte EEPROM read, and the long cases of the later programs;
   the 14 there were before D-035 all pass on the RTL in a separate run,
@@ -91,7 +100,7 @@ miss". The state on 2026-09-22 is:]
   a missing ACK, USB retries and STALL). The USB device meets every USB 2.0
   low-speed timing limit it is checked against in the bit engine's manual
   mode.
-- L4 formal: 19 properties (`formal/README.md` has engine, depth and time per
+- L4 formal: 22 properties (`formal/README.md` has engine, depth and time per
   property); SCHED-1..3, FIFO-1B and SPI-1A..C proved unbounded by `abc pdr`,
   the rest by k-induction or exhaustively; every group has cover points
   against vacuity; SCHED-2 was extended to the slice A encoder state on
@@ -117,7 +126,11 @@ miss". The state on 2026-09-22 is:]
   typical-corner cell delays (PHY-GL-SDF), one firmware scenario per
   protocol and the four-at-once demo, 14 of 14, passed on the netlist;
   on 2026-10-27, 16 of 16 more: each D-035 program, and each program the
-  common-settings gaps changed.
+  common-settings gaps changed; 22 of 22 for D-035 by 2026-10-29; 13 of 13
+  for the programs of 2026-11-02/03 and 13 of 13 run on 2026-11-05 (those
+  of 2026-11-04/05 and `bridge_ir_ws2812`),
+  each candidate scenario named in `docs/VERIFICATION.md` (PHY-GL-SDF):
+  62 of 62 in all, none failing.
 - L7 mutation: the M2 pass, 823 mutants, 99.7 per cent killed with 44
   documented equivalents set aside (`tools/mutate/equivalents.json` gives
   each its reason). The freeze-time run on d1ea0ac (2026-09-29, D-033): 911
