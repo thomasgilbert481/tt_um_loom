@@ -92,6 +92,12 @@ ranked backlog the same way.
 
 ## Bug ledger (METH-2)
 
-`docs/BUGS.md` has 13 rows as of 2026-11-02. The per-layer split (what
-caught each bug) is to be counted at the freeze from its "caught by"
-column.
+`docs/BUGS.md` has 14 rows as of 2026-11-05. Counted from its "Found by"
+column that night: a firmware author's question about the deadline
+checker, 4 (BUGS 7, T-1, and the three faults it exposed, 8 to 10); review,
+3 (BUGS 3, the RTL implementation review; 6, the ISO-1 miter's author; 13,
+the review of the organisers' common settings); gate-level simulation, 2
+(BUGS 2 and 4); lint, 1 (BUGS 1); formal, 1 (BUGS 5, PIN-1); mutation, 1
+(BUGS 11); a protocol test, 1 (BUGS 12); an audit, 1 (BUGS 14, W-037).
+Recount at the freeze. Section 8 of `docs/VERIFICATION_REPORT.md` is the
+short form of this page.
