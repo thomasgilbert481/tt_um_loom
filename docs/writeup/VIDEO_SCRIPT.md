@@ -15,7 +15,8 @@ re-measured on the day of recording, not read from this draft.
 process. It has no UART, no SPI, no I2C block. Four hardware threads run
 firmware, and every bit of every protocol is an instruction. That is the
 point: it can be reprogrammed for protocols nobody designed it for. This is
-all simulation of the taped-out design; silicon is not back yet."
+all simulation of the hardened design, built for the March 2027
+shuttle; there is no silicon yet."
 
 ## 0:20 to 1:10. Four protocols at once, none of them design targets
 
