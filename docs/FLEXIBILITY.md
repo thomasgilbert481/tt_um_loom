@@ -141,6 +141,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `j1850_vpw` | 2026-11-07 | 15:33 (design fixed 14:05, before a usage-limit pause) | 15:45 | 16:10 (model 16:05) | 37 min from the first line | 290 (two nodes, one program) | 9a4fbdc |
 | `callerid_gen` | 2026-11-07 | 13:28 | 15:33 (pause about 13:45 to 15:30) | 16:11 (model about 16:05) | about 58 min of work | 122 | adef081 |
 | `callerid_rx` | 2026-11-07 | 15:35 | 15:38 | 16:11 (model about 16:05) | 36 min | 172 | adef081 |
+| `lanc_ctrl` | 2026-11-07 | 16:52 | 16:53 | 17:19 (model about 17:00) | 27 min | 97 | 4e898a4 |
+| `lanc_cam` | 2026-11-07 | 16:53 | 16:54 | 17:19 (model about 17:00) | 26 min | 104 | 4e898a4 |
+| `rdm_responder` | 2026-11-07 | 16:56 | 16:58 | 17:24 (model 17:11) | 28 min | 434 loaded, 490 in use | d759126 |
+| `ltc_gen` | 2026-11-07 | 16:47 | 16:55 | 17:26 (model 17:19) | 39 min | 128 | 96f5b95 |
+| `ltc_rx` | 2026-11-07 | 17:00 | 17:08 | 17:26 (model 17:19) | 26 min | 107 | 96f5b95 |
 
 Reading the table:
 

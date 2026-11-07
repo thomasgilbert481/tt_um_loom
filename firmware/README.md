@@ -183,6 +183,17 @@ own from the bit rate it measures on every sync byte.
 | `j1850_vpw.loom` | SAE J1850 VPW node (OBD-II, 10.4 kbit/s): transmit with CRC-8 and bitwise arbitration (lose, retry after idle), receive with CRC check, one-byte IFR answer, IFR collection; one code copy serves threads 0 and 2 | 0 and 2 (one copy) | OUT0 / OUT1 (TX), IN0 (RX, shared) | 290 | `test_fw_j1850` |
 | `callerid_gen.loom` | On-hook caller ID transmitter (Bell 202 FSK, MDMF) | TX = OUT0 | 122 (+ data at 0x17E-0x1FF) | seizure, mark signal, message buffered in data memory, lengths and checksum, carrier on/off; .tick 112 |
 | `callerid_rx.loom` | On-hook caller ID receiver | RX = IN0 | 172 (spills; state at 0x170-0x177) | Bell 202 demodulator, carrier-off detection, seizure and mark detection, MDMF parser, checksum check |
+| `lanc_ctrl.loom` | 0; LANC = BIDIR0, open drain | 97 | bit / 8 from the host (651 + 11/256 at 9600 baud, 50 MHz); proved at 16 | Sony LANC (Control-L) controller: follows the camera's frame, writes a host command into bytes 0 and 1 of N frames, reports status bytes 4..7 on change |
+| `lanc_cam.loom` | 1; LANC = BIDIR1, open drain | 104 (98 code + 6-word status table) | as above | LANC camera: 8-byte frame every field (P ticks from the host), status bytes 2..7 from the host, reports each command received with its frame count |
+| `rdm_responder` | RDM responder, ANSI E1.20 (Remote Device Management on DMX512) | RX = IN0, TX = OUT0, DE = OUT1, IDENT = OUT2 | 434 loaded (490 used: 0x000 .. 0x1E9, all four quarters; thread 0 only) | 25 clocks (8 a bit at 250 kbit/s) | M2 core, LD/ST (slice B), bit engine manual mode (SHI, SHO) | `tools/tests/test_fw_rdm.py` |
+| `ltc_gen.loom` | TX = OUT0 | 128 (116 code, 12 data) | 184 clocks per half-bit | 8 clocks | half-bit 256 clocks: 30 fps (RTL), 24, 25, 29.97 DF (model); exact edges |
+| `ltc_rx.loom` | RX = IN0, DIR = OUT0 | 107 (102 code, 5 data) | none: no WAITD, no deadline pairs; edges stamped on time at a half-bit of 216 clocks or more | no deadline pairs | 8-clock unit, half-bit 256: forward, reverse, 10 % fast (RTL); 10 % slow, +-20 % steps, 1x to 2x shuttle (model) |
+| `endat_master` | 232 (0x000-0x047, 0x130-0x17F, 0x180-0x1CF) | 60 (1/8 of a 104 kHz CLOCK) | deadline-latched SETP (UART, WS2812 edges); SHO/SHI and the CRC unit (USB CRC5/16, CAN CRC15); LD/ST | `test_fw_endat` |
+| `endat_encoder` | 169 (0x000-0x0A8; 0x080-0x128 on thread 1) | 4 (cable delay step, tm, timeout) | deadline-latched SETP; SHO and the CRC unit; LD/ST | `test_fw_endat` |
+| `mdb_ctrl.loom` | RX = IN0, TX = OUT0 | 128 (the whole quarter), and 38 words of settings and block buffer at 0x0C0 (in thread 1's quarter) | 8 clocks per tick, 8 ticks per bit | 4 clocks (one `.bounded` PUSH) | 9600 baud (TICK 651 + 11/256, model) with 3.2's times unscaled; 781 kbaud (TICK 8) as the test rate with every time scaled by bit times; a peripheral 1 % fast and 2 % slow (3.2's tolerance) at TICK 8 on the model |
+| `mdb_cashless.loom` | RX = IN1, TX = OUT1 | 174 (runs 46 words into thread 3's quarter, to 0x1AD), and 44 words of settings and buffers at 0x1D0 | 8 clocks per tick, 8 ticks per bit | 4 clocks (a `.bounded` PUSH and POP) | as `mdb_ctrl`; a controller 1 % fast and 2 % slow at TICK 8 on the model |
+| `kline_tester.loom` | TX = OUT0, RX = IN0 (to a K-line transceiver such as the L9637) | 152 (149 in the RTL build; runs 24 words into thread 1's quarter, to 0x097) | 25 clocks proved (the program writes its own ticks: 1 ms = 50000 clocks for the 5-baud and W/P times, half a bit = 2403 + 218/256 for 10400 bit/s) | 0 clocks (the `SETD 0; WAITD 1` that puts the 5-baud address on the ms grid; one `.bounded` PUSH) | 5-baud init, 10400 bit/s, mode 1 PID 0; ms tick scaled 1/100 (model) and 1/2000 with a 300-clock bit (RTL); real time once on the model |
+| `kline_ecu.loom` | TX = OUT1, RX = IN1 (thread 2; OUT0, IN0 for the tester beside it) | 210 (206 in the RTL build; thread 2, runs 82 words into thread 3's quarter, to 0x1D1), an 8-word request buffer at 0x1D7 and a 33-word table at 0x1DF | as `kline_tester` | 17 clocks | as `kline_tester`; keys 0x08 0x08, answers from a 4-entry host table |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -8755,12 +8766,613 @@ a full MDMF at +-1 % and with jitter.
 PHY-GL-SDF candidate: `test_callerid_rx_number_only` (receiver alone, 0.2
 M clocks).
 
+## Sony LANC
+
+### lanc_ctrl and lanc_cam: Sony LANC (Control-L)
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). LANC is the camcorder remote
+bus behind the 2.5 mm "LANC" jack: one open-collector wire, 9600 baud, on
+which the camera is the clock. Once a video field the camera starts eight
+bytes with its own start bits, 1200 to 1400 us apart; the controller writes
+its command into bytes 0 and 1, in the slots those start bits open, and
+the camera fills bytes 2 to 7 with status. Nothing in Loom was built for a
+bus where the other side opens every byte and you must answer inside it.
+
+What each program uses, and what that hardware was built for:
+
+- the open-drain BIDIR pin (`OD_MASK`), built for I2C. Each thread has its
+  own pin and the board joins them (PORTING 4); both programs set their
+  `OD_MASK` bit, read it back three slots later and set it again (BUGS 14),
+  and the pair is tested at all four phases of the slot grid;
+- the tick restart on a `TICK_INT` write (SEMANTICS 4), built for the UART
+  receiver's start-bit sync. The controller restarts its tick grid at every
+  start bit, so each byte is timed from the camera's edge: a camera 2 %
+  fast is followed with no change;
+- the bit engine's `SHO`/`SHI` with `INV`, LSB first, built for the serial
+  protocols: a low line is a 1;
+- the timed waits (`WAITP ... T`), built for frame timeouts: the controller
+  finds byte 0 as the start bit after a line high for 1.56 ms (a timeout);
+- in the camera, the deadline-latched pin write (`SETP ... D`, built for
+  ws2812's clock-exact edges): every start bit falls on its exact tick and
+  the field period is exact to the clock (1281 x 16 = 20496 clocks in the
+  test build, every field); the data memory (`LD`/`ST`, built for EEPROM
+  emulation) holds the six status bytes; a run-time deadline (`CSRW TD`)
+  takes the field period from the host.
+
+What the firmware does that no hardware does: finding byte 0 from the frame
+gap; the byte-slot schedule (write, read or leave alone by the byte's place
+in the frame); repeating a command over N frames; the change detection on
+the status bytes; on the camera side, the frame schedule and the
+command-run reports.
+
+Host words. Controller: INQ first N (frames per command), then one word per
+command (`byte0 | byte1 << 8`, for example 0x3418 = 0x18 0x34 play); OUTQ
+two words per report (`b4 | b5 << 8`, `b6 | b7 << 8`), for the first frame
+and whenever bytes 4..7 change. Camera: INQ first P (field period in ticks:
+1536 for 20 ms, 1281 for 16.68 ms), then `(k << 8) | v` to set status byte
+k (2..7); OUTQ two words per command run (the command, the number of frames
+in a row it arrived in), made in the gap of the first frame that brings a
+different command. The camera pushes only when OUTQ has room, so a full
+OUTQ drops a report rather than delaying a field.
+
+Sources. Sony publishes no LANC standard. Every figure is secondary:
+U. Boehmel, http://www.boehmel.de/lanc.htm ("How SONY's LANC(tm) protocol
+works": 104 us bits, 8 start bits from the camera, 1200 to 1400 us start to
+start, 20 ms PAL / 16.6 ms NTSC, "A command is valid after 3...4
+telegrams", the command tables), and Wikipedia "LANC" (8 bytes, clocked by
+the camera at 9600 bit/s). The line levels and the bit order (idle high,
+start low, a low data bit is a 1, LSB first) and which bytes the
+controller writes are from memory and unchecked: no page that could be
+read states them (Boehmel's timing diagram is an image). They are marked
+[M] in `tools/protomodels/lanc.py`. The quarter-bit edge window and the
+2 ms frame-gap threshold are the model's own and marked [O].
+
+Measured on the pins (model, scaled tick of 16 clocks, a 128-clock bit):
+the controller's edges are 20 to 27 clocks late of the camera's grid, a
+constant per byte (0.21 bit; window 0.25; at 9600 baud it is 0.5 % of a
+bit), the same against a camera 2 % fast; the camera's start bits are
+1302.1 us apart (window 1200..1400; 1276 us for the 2 % fast model camera),
+its data edges within -1..+7 clocks of its grid, its field exact.
+
+Weaker than a dedicated LANC chip: the controller's write lags the start
+bit by up to 27 clocks (0.5 % of a bit at 50 MHz, harmless; it is 21 % at
+the 16-clock-tick test speed, where the margin to the camera's mid-bit
+sample is 29 %). When the controller's OUTQ is full its report PUSH blocks
+and it re-finds the frame from the next gap, so it can lose a frame then;
+commands are only counted in frames actually written, so N frames are still
+written. The controller does not check what the camera reads back; LANC
+has no acknowledge.
+
+Words: 97 + 104 = 201 of 256 in two quarters; each fits its 128.
+
+Tests: `tools/tests/test_fw_lanc.py`. On the RTL (about 600 k clocks):
+`test_lanc_ctrl_to_model_camera`, `test_lanc_camera_two_percent_fast`,
+`test_lanc_model_controller_to_cam`, `test_lanc_ctrl_and_cam_together`.
+Model only: two commands of five frames back to back, the BUGS 14 start
+phases, the real rate (9600 baud at 50 MHz) against a model camera.
+
+PHY-GL-SDF candidate: `test_lanc_ctrl_and_cam_together` (both programs,
+both pins, about 170 k clocks).
+
+Time from blank file to green: see `PROGRESS.md` (lanc_ctrl first line
+16:52, `--strict` clean 16:53; lanc_cam 16:53, 16:54; green on both
+backends at the time recorded there).
+
+## DMX512 RDM
+
+### rdm_responder
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). RDM puts a reply path on the
+DMX512 pair: a controller sends a packet with start code 0xCC after a
+break, and the one responder it names turns the line round and answers
+within a window the standard sets (Table 3-4: 176 us to 2 ms). Discovery
+finds responders it does not know with DISC_UNIQUE_BRANCH, whose answer
+has no break and sends each UID byte as two bytes (b | 0xAA, b | 0x55),
+so that several responders answering at once show up as a bad checksum.
+
+What it uses, and what that was built for: the M2 core's pins, deadlines,
+timed waits, NOW and FIFOs; LD/ST of slice B, built for the I2C EEPROM's
+array, for a 44-byte packet buffer that is rewritten in place into the
+response; the bit engine's shift register in manual mode, built for the
+synchronous serial programs and USB's and CAN's encoders, which samples
+the received data bits (SHI) and sends whole 8N2 slots (SHO). What the
+firmware does that no hardware does: break detection by timing low runs
+with NOW, the slot receiver, the 16-bit additive checksum both ways, the
+UID and broadcast match, the 48-bit discovery range test, the encoded-UID
+reply, the parameter handlers and NACKs, the responder delay, and DE.
+
+It answers DISC_UNIQUE_BRANCH, DISC_MUTE, DISC_UN_MUTE, GET DEVICE_INFO,
+GET and SET IDENTIFY_DEVICE (IDENT follows it: the "identify" lamp), and
+NACKs everything else with the right reason (unknown PID, format error,
+unsupported command class, data out of range, sub-device out of range).
+Broadcasts, to all devices or to this manufacturer's, are acted on and not
+answered. DMX512 packets with other start codes, dimmer data included, are
+skipped. The host gives the UID (three words) after RUN and gets two words
+per packet meant for the responder (command class and flags, then the PID)
+and one word for a packet with a bad checksum.
+
+Timing, measured on the pins (model, `measure.py` in the agent's scratch):
+
+| Figure | Measured | Window (source) |
+|---|---|---|
+| responder delay, request end to first edge | 200.40 us (DUB), 200.34 us (GET) | 176 .. 2000 us (Table 3-4) |
+| response break | 184.0 us | 176 .. 352 us (Table 3-1) |
+| response mark after break | 16.0 us | 12 .. 88 us (Table 3-1) |
+| inter-slot time in the response | 0 | <= 2.1 ms (Table 3-1 line 2) |
+| DUB response end after the request end | 1256 us (24 bytes) | <= 2.9 ms (Table 3-3 line 3) |
+| DE rise before the first edge | 3.94 us (one bit, less 3 clocks) | after the request; rule unchecked |
+| DE fall after the last stop bit | -1 clock | within a bit; rule unchecked |
+
+A 45-byte DEVICE_INFO response ends 2.38 ms after the request. The same
+checks run on the RTL in the four RTL scenarios (`response_violations`
+with 8 clocks of slack for the slot grid).
+
+Wall clock (2026-11-07, Eastern): first line 16:56; assembled clean
+16:58; green on the model 17:11; green on the RTL 17:24 (4 scenarios, 19.3 ms simulated, about 964 k
+clocks, 764 s of Icarus on a shared laptop).
+
+Sources. ESTA's TSP refused the E1.20 download, so the timing table in
+`tools/protomodels/rdm.py` is taken from the Open Lighting Project's
+firmware documentation, which quotes E1.20-2010's tables by line, and the
+packet layout, PIDs and NACK codes from the OLA source. Each figure names
+its source; the reference points of the responder delay, the DE rule and
+the pair order of the encoded UID are marked unchecked. QUESTIONS.md lists
+them.
+
+Weaker than a dedicated responder:
+
+- The mark after break is not checked (E1.20 lets a responder accept down
+  to 8 us); a low run over 2^15 ticks (16 ms) wraps NOW.
+- Only the first 44 bytes of a request are kept; longer ones are checked
+  and NACKed or ignored, which covers everything this program answers.
+- The required parameters SUPPORTED_PARAMETERS, SOFTWARE_VERSION_LABEL
+  and DMX_START_ADDRESS (E1.20's list, from memory) are NACKed as unknown:
+  the brief asked for discovery, DEVICE_INFO and IDENTIFY_DEVICE, and 22
+  words of memory are left.
+- DMX512 dimmer data is not passed to the host: one thread cannot both
+  stream 512 slots to OUTQ and keep the RDM buffer, and dmx_fixture cannot
+  run beside it because this program uses every quarter. A fixture with
+  RDM would need the two to share a thread's code budget that is not there.
+- A framing error anywhere drops the packet; a glitch on a start bit does
+  too.
+- While it builds and sends a response the line is not watched: correct
+  for RDM, where nobody else may talk then.
+
+Memory: 0x001 .. 0x038 run-time data (buffer, UID, flags; not loaded),
+0x039 .. 0x04B DEVICE_INFO (loaded; the host may change it), code
+0x04C .. 0x1E9. Only thread 0 may be started.
+
+PHY-GL-SDF candidate: `test_rdm_dub_answer_and_turnaround` (one DUB
+request and its encoded reply, about 150 k clocks; it exercises the
+receiver, the range test, DE and the transmitter, and measures the
+responder delay).
+
+## SMPTE linear timecode
+
+### SMPTE linear timecode: ltc_gen.loom and ltc_rx.loom
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Linear timecode (SMPTE ST 12-1)
+is the audio-track time code of video and audio tape and of film sync: an
+80-bit frame per video frame (hours, minutes, seconds and frames in BCD,
+32 user bits, flags, and the 16-bit sync word 0011 1111 1111 1101),
+biphase mark coded: a transition at every bit boundary and another in the
+middle of a 1, 2400 bit/s at 30 fps. ST 12-1 is not free and was not read:
+the bit assignment, the sync word, the polarity bit and the drop-frame rule
+come from Wikipedia's "Linear timecode" and "SMPTE timecode" (read
+2026-11-07, secondary; each figure cited in `tools/protomodels/ltc.py`,
+open readings in the W-086 QUESTIONS.md).
+
+Nothing in Loom was built for timecode or for biphase mark code, and **the
+bit engine does not help**. Its Manchester encoder is IEEE 802.3
+Manchester, where each half-bit's level is set by the bit; biphase mark
+fixes only where the edges are, so the level of a half depends on the whole
+history. Biphase mark can be written as NRZI (the engine's USB encoder) of
+the half-bit stream 0, ~b, but `SHO` writes its pin in its own slot, on the
+4-clock slot grid, with no deadline-latched form, and the doubled words cost
+as many instructions as the engine saves. On the receive side the engine's
+decoders sample on a fixed tick, and a tape has none: its bit rate moves
+with the deck. Both programs therefore do the code in firmware, with
+hardware built for other jobs:
+
+- **ltc_gen** lands every edge with the deadline-latched pin write
+  (`SETP TX, v, D` then `WAITD 1`, SEMANTICS 6.10, built for WS2812's
+  clock-exact pulses), keeping the line level in a register and toggling
+  it; and keeps the time and the frame's four data words in the data memory
+  (`LD`/`ST`, 6.11, built for the 24C02 emulation).
+- **ltc_rx** stamps every edge with a `WAITP` for the level the line must
+  go to next (built for the I2C and SPI pins; level, not edge, so an edge
+  that comes while the program is busy is late, never lost) and a read of
+  `NOW` (the deadline timebase), keeps a window of the last 16 bits in a
+  register, normalises bit order with `REV` and parks the data words in the
+  data memory.
+
+What the firmware does that no hardware does: the biphase mark code both
+ways, the frame and its BCD fields, the polarity bit, the clock with the
+29.97 drop-frame rule, the bit-period tracking that follows a deck's speed,
+and the sync-word search in both directions.
+
+#### ltc_gen.loom
+
+- **Host words** (push to thread 0): TICK_INT and TICK_FRAC of the
+  half-bit, 1/(160 x frame rate) (at 50 MHz: 13,020 + 213/256 at 24 fps,
+  12,500 at 25, 10,416 + 171/256 at 30, 10,427 + 21/256 at 29.97); the
+  frames a second in BCD (0x24, 0x25, 0x30); 0x400 for drop-frame counting
+  (else 0); the first frame's frames, seconds, minutes and hours in BCD.
+- **Output**: a sync word, then frames back to back from the host's time,
+  bit 0 of each exactly 160 ticks after the last. The user bits, the
+  colour-frame flag and BGF0..2 are 0. The polarity bit (27, or 59 at 25
+  fps) makes every frame's 0s even, so every frame starts with a rise.
+- **Counting**: the next frame is built while the sync word goes out, one
+  step in the first half of each of its bits 64..69, so that no loop runs
+  between two deadlines: bits 64..67 add the carry to frames, seconds,
+  minutes and hours (BCD) and rebuild their words, bit 68 applies the
+  drop-frame rule (a minute whose units digit is not 0 starts at frame 2),
+  bit 69 the drop-frame flag and the polarity bit.
+- **Timing**: every edge lands on the exact clock edge of its tick, so with
+  a whole number of clocks a half-bit every edge is on the grid exactly
+  (the tests check every edge of every frame against `start + n * half`);
+  with TICK_FRAC a tick edge dithers by one clock (20 ns at 50 MHz, against
+  a 208 us half-bit). The 20 deadline pairs are proved for a half-bit of
+  184 clocks or more, worst slack 8 clocks, on the polarity step (44 slots
+  from bit 69's edge to its middle): any board clock of 0.9 MHz or more at
+  30 fps.
+- **Weaker than a peripheral**: the frame rate is the board crystal's
+  (no genlock to a video reference: the host starts the clock by timing its
+  last word); user bits and the colour-frame and BGF flags are not settable
+  (no host word was spent on them).
+
+#### ltc_rx.loom
+
+- **Host words** (push to thread 0): TICK_INT and TICK_FRAC of the
+  measuring unit; the nominal bit period in units (32 to 8,000: at 50 MHz
+  and 30 fps a 64-clock unit gives 325).
+- **Results** (OUTQ[0]): four words per frame read whole, bits 0..63 in
+  frame order whatever the direction (word 0: frames units 3:0, user group
+  1 in 7:4, frames tens 9:8, drop-frame 10, colour-frame 11, user group 2 in
+  15:12; words 1..3 the seconds, minutes and hours the same way). DIR =
+  OUT0 is written before the pushes: 1 for a frame read in reverse. The
+  host must read each report within a frame.
+- **Decoding**: with T the bit-period estimate, an interval of 2T or more
+  is a gap (no bit), 3T/4 or more a 0, less a half, and two halves a 1; a
+  lone half before a whole is dropped. T moves half way to each bit's
+  period. The 16-bit window reads 0x3FFD after a forward sync word and
+  0xBFFC after a reverse one ("00 before, 01 after", which is how the
+  direction is told); a frame is reported when two sync words in the same
+  direction are 80 bits apart. A corrupted sync word costs its frame and
+  the next.
+- **Speed**: a bit is read right while its period is between 3T/4 and
+  3T/2, a third fast to a third slow against the estimate, and the
+  estimate follows within a few bits. Tested: 10 % fast (both backends),
+  10 % slow, +20 % and -20 % steps in mid-frame, and a shuttle from 1x to
+  2x over four frames (model). A deck that starts more than a third off
+  the nominal is not sure to lock (far slow, halves can pass for bits).
+- **Timing**: no WAITD and no deadline pair. The longest stretch from an
+  edge's stamp to the WAITP for the next edge is a forward report, 51
+  slots (204 clocks), so every edge is stamped in its own slot while the
+  half-bit at the tape's fastest is 216 clocks or more: at 50 MHz and 30
+  fps the program keeps up to 48 times play speed (the unit then limits
+  resolution first). The stamp is 2 to 5 clocks after the pad edge plus
+  one slot, so intervals carry about 4 clocks of jitter, under 0.1 % of a
+  half-bit at the tested 256.
+- **Weaker than a peripheral**: no bit-rate or speed report to the host (a
+  deck controller would want the speed); the reader cannot tell a stopped
+  tape from a gap except by the reports stopping; a PUSH into a full OUTQ
+  stalls the reader.
+
+#### Running together
+
+The generator on thread 0 (exactly its 128-word quarter) and the reader on
+thread 1 (107 words, DIR moved to OUT1), wired OUT0 to IN0 by the bench,
+fit the 512-word memory with threads 2 and 3 free. The reader locks on the
+generator's opening sync word and reports every frame
+(`test_ltc_together`, both backends; `test_ltc_together_drop_frame`, 29.97
+across a minute, model).
+
+#### Tests (`tools/tests/test_fw_ltc.py`)
+
+Both backends: `test_ltc_gen_to_model` (30 fps across midnight, every edge
+on the grid, polarity), `test_ltc_rx_reads_model` (user bits set),
+`test_ltc_rx_reverse` (25 fps, reverse play), `test_ltc_rx_speed_10_percent_fast`,
+`test_ltc_rx_corrupted_sync`, `test_ltc_together`. Model only:
+`test_ltc_gen_rates` (24, 25, 29.97), `test_ltc_gen_drop_frame` (a dropped
+minute, a tenth minute, midnight), `test_ltc_rx_speed_profiles` (10 % slow,
++-20 % steps, shuttle), `test_ltc_together_drop_frame`, and the model and
+assembly checks.
+
+**PHY-GL-SDF candidate**: `test_ltc_together` (both programs, about 95,000
+clocks; the deadline-latched edges of the generator and the reader's
+`WAITP` stamps on the same netlist).
+
+#### Wall clock (2026-11-07, Eastern)
+
+ltc_gen: first line 16:47, assembled clean 16:55 (128 words 17:01), green on the model 17:19, on the RTL 17:26. ltc_rx: first line 17:00, assembled clean 17:08, green on the model 17:19, on the RTL 17:26.
+
+## EnDat 2.2
+
+### EnDat 2.2 master and encoder (`endat_master.loom`, `endat_encoder.loom`)
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a protocol
+Loom was not designed for (D-035). HEIDENHAIN's EnDat is the serial position
+interface of their absolute encoders on servo motors and machine tools. It
+differs from the shipped BiSS-C and SSI programs in three ways that matter
+here: DATA is half duplex (the master clocks out a mode command, then the
+line turns round and the encoder answers), the encoder's answer starts after
+a delay the master measures (propagation-delay compensation), and the
+position comes LSB first with a CRC-5.
+
+Source: HEIDENHAIN Technical Information EnDat 2.2, ID 383942-25, 9/2011,
+pp. 4 to 6 (`tools/protomodels/endat.py` quotes the figures used). The CRC-5
+polynomial (0x0B) and start value (11111) are not in that document and come
+from a forum thread; they, the CRC's inversion and bit order, and which clock
+edge each side uses are **unchecked** (W-090 `QUESTIONS.md`).
+
+**The frame.** CLOCK idles high. The first falling edge latches the position;
+after two clock periods the master sends the mode command "Encoder send
+position values", 000111 (three bits and their inverses), then lets go of
+DATA; from rise 11 (later by whole periods if the encoder's calculation time
+tcal is longer) the encoder sends the start bit, the error bit F1, the
+position LSB first and the CRC-5 inverted; the closing rising edge starts the
+recovery time tm, during which DATA is high, and DATA low again means ready.
+
+**Master.** CLK = OUT0, DOUT = OUT1, DE = OUT2 (the transceiver's driver
+enable), DIN = IN0. A tick is an eighth of the clock period, as HEIDENHAIN
+asks of a master that compensates the delay ("at least eight times higher
+than the clock frequency", p. 4). From rise 11 the master tests DATA on
+every tick; the first tick that sees the start bit measures the cable's
+delay to an eighth of a period, and every later bit is sampled 3 + 8k ticks
+after it, in the middle of the cell, whatever the delay up to seven eighths
+of a period. CLOCK keeps its own fixed phase: every edge is a
+deadline-latched write, so the half periods are exact to the clock (the
+tests check 240 clocks every time). SHO sends the mode command, SHI samples
+the answer while the CRC unit runs the CRC-5 over F1, the position and the
+received CRC, and the master compares the residue with the CRC of 11111.
+Result: status (ERR, CRC, NOSTART, BUSY, the delay phase 1 .. 8 and the
+periods of tcal), position low, position high, for 1 to 32 position bits.
+
+What it does that no hardware does: the mode command and the bus
+turnaround, the start-bit search that measures the delay, a sample point
+that moves with that delay inside a fixed clock, the split of up to 38 bits
+into 16-bit loads, the residue check and the wait for tm.
+
+Where it is weaker than a dedicated master: it clocks at 104 kHz (TICK 60
+at 50 MHz), the bottom of the 100 kHz to 2 MHz that EnDat allows without
+compensation, against 16 MHz for HEIDENHAIN's own master IP. The limit is
+firmware: a sample that completes a 16-bit load costs 13 slots between two
+ticks, and a latched edge needs its WAITD committed 5 clocks before its tick
+(`.tick 60`, worst slack 8 clocks of 88 proved pairs). It measures the delay
+on every frame at its working rate instead of in a slow test run, so a delay
+of a whole period or more reads as a longer tcal. It reads position values
+only: no other mode command, no parameters, no additional data. And it is
+large: 232 words in three quarters, so with the encoder beside it only
+threads 0 and 1 run.
+
+**Encoder.** CLK = IN0, DIN = IN1, DOUT = OUT0, DE = OUT1, SCR = OUT2. It
+answers "Encoder send position values" with a position the host sets (four
+INQ words: n, ERR, BADCRC and TCAL; position low; position high; the cable
+delay in ticks). It checks the mode command and answers any other with
+F1 = 1. It plays the cable as well: SHO writes each bit to the scratch pin
+SCR the moment it is computed (so SCR shows the undelayed stream), JP reads
+it back, and the bit goes to DOUT as a deadline-latched write DELAY ticks
+after the rising edge, with `CSRW TD` setting the deadline. TICK 4 gives an
+80 ns delay step and tm = 250 ticks = 20 us (EnDat 2.1's 10 to 30 us). The
+reaction is 4 * DELAY + 3 to 4 * DELAY + 14 clocks (14 to 24 for DELAY 0 to
+2). No deadline pairs: every wait is an edge with a timeout. Weaker than a
+real encoder: one mode command, a clock limited by its work between edges
+(periods of the delay plus about 30 slots), and tcal in whole periods.
+
+**Tests** (`tools/tests/test_fw_endat.py`, 18 scenarios on the model, 11 of
+them on the RTL): the master against the model encoder at two cable delays
+(10 clocks and 330, beyond half a period), F1 and a bad CRC, lengths at the
+load boundaries (model only), BUSY and NOSTART (model only); the encoder
+against the model master at 104 and 195 kHz with DELAY 0 and 30, F1, a bad
+CRC and a wrong mode, a longer tcal (model only); the master reading the
+encoder through the bench's DATA pair with DELAY 2 and 70. Every frame
+checks CLOCK's half periods (exact, and inside tHI/tLO 0.2 .. 10 us), the
+mode bits the encoder read, tm inside 10 .. 30 us, and no contention on
+DATA.
+
+**PHY-GL-SDF candidate:** `test_endat_master_reads_encoder_delay_2` (both
+programs, the turnaround on a real pad pair, two frames).
+
+**Wall-clock (2026-11-07, Eastern):** endat_master first line 17:02,
+assembled clean 17:07, green on the model 17:10, on the RTL 17:31.
+endat_encoder first line about 17:11, assembled clean about 17:13, green on
+the model about 17:16, on the RTL 17:31 (one RTL run of both).
+
+## MDB vending bus
+
+### mdb_ctrl.loom and mdb_cashless.loom: MDB vending machine bus
+
+MDB/ICP (Multi-Drop Bus / Internal Communication Protocol, NAMA) is the
+bus between a vending machine's controller (the VMC) and its coin
+changer, bill validator and cashless readers. It was written for Loom on
+2026-11-07, after the hardware was complete (D-032), as a protocol Loom
+was not designed for (D-035). Source: MDB/ICP Version 4.3 (NAMA, July
+2019; cashless section September 2020). The brief asked for 4.2, which
+could not be fetched; sections 2 and 3, which these programs rest on, are
+unchanged in 4.3 by its revision notes (`QUESTIONS.md` item 1).
+
+**What is unusual about it.** MDB characters have **nine** data bits:
+start, eight data bits, a *mode bit*, stop, at 9600 baud (2.1). The mode
+bit marks the ADDRESS byte that starts a controller's block and the last
+byte of a peripheral's answer. Common UARTs are 8-bit, and so are all the
+shipped UART programs. On Loom the ninth bit costs nothing: the bit
+engine's shift register in manual mode (SEMANTICS 6.9), built for the M2
+serial programs, shifts as many bits as `CNT` says, so with `CNT = 9` the
+mode bit is simply the ninth bit `SHO` sends or `SHI` reads, right where
+MDB puts it. The rest is firmware: the CHK (the sum of the block's bytes,
+2.2), the mode-bit rules, the ACK (00H) / NAK (FFH) decisions, t-response
+(5.0 ms) and t-inter-byte (1.0 ms) from 3.2, the controller's repeats,
+and the cashless device's commands (RESET, POLL, VEND REQUEST; JUST RESET,
+VEND APPROVED, VEND DENIED; 7.4.1, 7.4.4, 7.4.5).
+
+**mdb_ctrl** (thread 0) sends the blocks the host gives it (n, then n
+bytes; it sets the mode bit on the first), adds the CHK, waits TRESP for
+the answer, reads to the byte with the mode bit, ACKs a good data block,
+NAKs a bad one, and repeats the block after a NAK, a bad CHK or a silence
+(2.2, examples 2.5 D and E) up to TRIES attempts. The host gets each
+answer byte (nine bits, mode bit in bit 8) and a status word (bytes,
+attempts, TMO / CHK / NAK / FERR). **mdb_cashless** (thread 2, address
+10H) reads every ADDRESS byte, takes the blocks for its address, NAKs a
+bad CHK, ACKs RESET and VEND REQUEST, and answers POLL with the pending
+data block (JUST RESET after a reset; VEND APPROVED with the host's amount
+or VEND DENIED once the host has decided) or ACK. A data block stays
+pending until the controller ACKs it, so a NAK or a silence brings it
+again at the next POLL (2.2). The host sees RESET, VEND REQUEST (price,
+item) and each delivered block as events on OUTQ[2] and decides a vend
+with one INQ[2] word. Both programs together take 302 words of code and
+fit one 512-word image with their data (threads 1 and 3 cannot run beside
+them).
+
+**Weaker than dedicated hardware, exactly:**
+
+- Back-to-back bytes leave half a bit between a stop bit's middle and the
+  next start bit, and the receivers must be watching RX again inside it:
+  32 clocks at the test rate (64 clocks a bit, TICK 8), less when the
+  sender is fast. Both programs therefore handle each byte between its
+  mode bit and its stop bit, re-arm in 5 or 6 slots, and anchor the start
+  bit (`SETD 0`) in the slot right after the `WAITP` that saw it, so a
+  byte is timed from at most about 10 clocks after its edge. On the model
+  a sender from 1.5 % fast to 3 % slow is read at TICK 8 (3.2 asks for
+  +1 %/-2 %; the scenarios test those two). The first version did the
+  work after the stop bit (17 slots) and read every second byte one bit
+  late at the test rate; the second anchored inside `rxbyte`, three slots
+  after the edge, and lost a sender 1 % fast on a seven-byte block (the
+  lateness grew by about 6 clocks a byte). Both were found on the model.
+  At 9600 baud half a bit is 2604 clocks and the limit is far away.
+- The device ends a controller block by GAP ticks of silence (default 10
+  bits, over t-inter-byte), not by each command's length; that spends
+  about 1 ms of the 5 ms t-response, and works for any command.
+- Only RESET, POLL and VEND REQUEST are understood. Other commands with a
+  good CHK are ACKed and ignored, so a Level 01+ controller's set-up
+  sequence (7.4.1) would not get READER CONFIGURATION DATA; the states of
+  7.2 and the out-of-sequence rule of 7.3 are not kept.
+- RET is never sent by the controller and is treated as NAK by the device
+  (repeated at the next POLL, not at once).
+- The bus reset (t-break, 100 ms) is neither generated nor detected, and
+  the non-response time (5 s, 7.5) and the 10 s RESET rule (2.4.3) are the
+  host's.
+- The vend amount from the host is 15 bits (bit 15 says denied), so the
+  FFFFh token amount cannot be sent.
+
+**Tests** (`tools/tests/test_fw_mdb.py`, L3-MDB; scenario names all start
+`test_mdb_`). The controller against `ModelCashless` (a reference device
+that ends blocks by command length, independent of the firmware): RESET /
+POLL / VEND REQUEST / POLL with every byte checked against 2.1, 2.2 and
+3.2; a JUST RESET with a bad CHK (NAK, repeat, ACK); a silence (repeat
+after a full t-response); a peripheral slower than t-response (three
+attempts, each after a full t-response, TMO); the same at 9600 baud
+(model only). The device against `ModelController`: the reset sequence, a
+VEND REQUEST, ACK until the host decides, VEND APPROVED; VEND DENIED
+repeated while the controller withholds its ACK; a RESET with a bad CHK
+(NAK, not acted on); a POLL to another address ignored; a controller 1 %
+fast and 2 % slow (model only). And the controller against a device 1 %
+fast and 2 % slow (model only). Both programs wired together through the
+bench: RESET, POLL, VEND REQUEST, POLL before and after the host's
+decision, both lines timed.
+
+**PHY-GL-SDF candidate:** `test_mdb_cashless_bad_chk_nak` (short: two
+blocks and two answers).
+
+**Wall clock** (America/New_York, 2026-11-07): see PROGRESS.md.
+
+## ISO 9141-2 K-line
+
+### kline_tester.loom and kline_ecu.loom: OBD-II on the ISO 9141-2 K line
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The K line is the single-wire
+OBD-II bus of 1996-2008 cars: the tester wakes the ECU with its address
+0x33 sent at **5 baud** (200 ms a bit, 2 s for the byte), the ECU answers
+at 10400 bit/s with the sync byte 0x55 and two key bytes, the tester
+returns key byte 2 inverted and the ECU the address inverted; then the
+tester sends requests (68 6A F1, mode, PID, checksum) and the ECU answers
+(48 6B, its address, data, checksum), the checksum being the byte sum
+modulo 256, with the inter-byte and inter-message times W1 to W5 and P1
+to P4.
+
+Loom has no UART and nothing slow: every bit is a `SETP` or a `JP` on a
+deadline. Each program runs on two ticks it writes itself, through
+`TICK_INT` and `TICK_FRAC`, the divider built so that the host could pick
+one rate: a 1 ms tick for the 5-baud byte and every W and P time, and a
+half-bit tick (2403 + 218/256 clocks: 10400.0 bit/s at 50 MHz) for the
+bytes. The write's side effect, the restart of the tick grid (SEMANTICS
+4), synchronises each received byte on its own start edge, and the ECU's
+5-baud receiver restarts the ms grid on the address's start edge and
+samples each 200 ms bit in its middle. What no hardware does here: the
+5-baud transmitter and receiver, the key exchange and its check, the
+W and P windows (each time-out is the standard's maximum plus one ms
+tick), the header and checksum checks and the table look-up. The ECU
+needs LD/ST (slice B, built for the I2C EEPROM's array) for its table
+and request buffer.
+
+Host interface. Tester: one word {mode, PID} per session; OUTQ[0] gets
+key byte 1, key byte 2, every response byte and a status word (bit 15
+set; bits 14:12 good, no sync, no key, no inverted address, no response,
+bad checksum; bit 5 a byte dropped on a full OUTQ; bits 4:0 the response
+length). ECU: a table of up to four entries ({mode, PID}, n <= 6, the
+data bytes) once; OUTQ[2] gets one report per event (session open, wrong
+or missing inverted key, request answered or why not, session closed
+after 5 s without a request).
+
+Sources. ISO 9141-2 is not free and the scanned copy found could not be
+read here, so every figure is secondary: the DG Technologies Gryphon
+KWP card manual's timing defaults (W1 60..300, W2 5..20, W3 0..20, W4
+25..50, W5 >= 300, P1 0..20, P2 25..50, P3 55..5000, P4 5..20 ms) and
+m0agx's K-line notes (sequence, headers, checksum, key bytes 08 08 or 94
+94, the example frames). `tools/protomodels/kline.py` cites both and is
+written from them; `QUESTIONS.md` item 1 asks for the check.
+
+The programs' own times, from one stop bit's end to the next start edge:
+tester W5 300 ms of idle line, W4 30, P3 70, P4 10 ms; ECU W1 100, W2 10,
+W3 10, W4 30, P2 30, P1 5 ms. Measured on the line (the RTL-scale build
+on the golden model, in scaled ms; the slots between deadlines add about
+2 ms there, nothing at 50000 clocks a ms): W1 102.8, W2 12.2, W3 12.2,
+W4 35.4 and 34.2, P3 74, P4 12.0, P2 42 (30 plus the table look-up),
+P1 7.0; every one inside its window, every bit edge within 2 slots of its
+byte's grid.
+
+Tests (`tools/tests/test_fw_kline.py`). The programs are assembled in
+three builds by changing their three rate lines: `real` (1 ms, 10400
+bit/s), `model` (the ms tick a hundredth, the real bit rate: 2.4 M clocks
+a session) and `rtl` (the ms tick 1/2000, 25 clocks, so a 5-baud bit is
+5000 clocks, and a 300-clock bit: 130 k clocks a session); the deadline
+checker proves all three, and the models take the same scale. On the RTL:
+the tester with a model ECU, the ECU with a model tester, the two
+together, a wrong inverted key (no session) and a bad request checksum
+(not answered). On the model only: both directions at the real bit rate,
+a bad response checksum, no ECU, no response, a second table entry and
+an unknown PID, another ECU address, and (opt-in, about 40 minutes) the
+whole session in real time.
+
+The five RTL scenarios take 15.1 ms of simulated time (756 k clocks) and
+336 s in Icarus. PHY-GL-SDF candidate: `test_kline_tester_and_ecu_together`
+(rtl build, 3.79 ms simulated, about 190 k clocks with the image load).
+
+Weaker than a dedicated K-line controller (an ELM327, say): one request
+per session and no keep-alive; no fast init (ISO 14230), no L line; the
+programs do not read back their own bits, so a collision is not seen; the
+ECU has one address and fixed key bytes and answers single frames of up
+to six data bytes. Neither program measures the ECU's rate from the sync
+byte (ISO 9141-2 fixes 10400 bit/s). Together they take 362 of the 512
+words, so nothing else runs beside them (threads 1 and 3 must not be
+started).
+
+Wall clock (2026-11-07, America/New_York): kline_tester first line 13:28,
+assembled clean 15:34 (a usage-limit pause of about two hours came
+between), green on both backends 16:10. kline_ecu first line 15:33,
+assembled clean 15:37, green on both backends 16:10 (the first two RTL
+runs failed only in the test's line decoder, see PROGRESS.md).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
