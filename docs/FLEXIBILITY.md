@@ -103,6 +103,16 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `bridge_uart_baudot` | 2026-11-07 | 10:49 | 10:51 | 11:04 | 15 min | 259 (128 of them a table) | 1e7557b |
 | `x10_tx` (restricted reading, see below) | 2026-11-07 | 10:46 | 10:47 | 11:05 | 19 min | 54 | 2197ee7 |
 | `x10_rx` (restricted reading) | 2026-11-07 | 10:47 | 10:48 | 11:05 | 18 min | 65 | 2197ee7 |
+| `snes_host` | 2026-11-07 | 10:44 | 10:46 (re-fixed 11:00) | 11:09 | 25 min | 66 | c98a20a |
+| `snes_pad` | 2026-11-07 | 10:47 | 10:48 | 11:09 | 22 min | 32 | c98a20a |
+| `sega6_host` | 2026-11-07 | 10:49 | 10:52 | 11:09 | 20 min | 98 | c98a20a |
+| `sega6_pad` | 2026-11-07 | 10:52 | 10:54 | 11:09 | 17 min | 101 | c98a20a |
+| `em4100_tag` | 2026-11-07 | 10:51 | 10:52 | 11:10 (model rerun on the final test bodies 11:20) | 19 min | 97 | 862a67a |
+| `em4100_reader` | 2026-11-07 | 10:52 | 10:52 | 11:10 (as above) | 18 min | 99 | 862a67a |
+| `ax25_tx` | 2026-11-07 | 10:49 | 10:53 | 11:21 | 32 min | 162 (2 threads) | 694790d |
+| `ax25_rx` | 2026-11-07 | 10:54 | 10:55 | 11:21 | 27 min | 119 | 694790d |
+| `pocsag_tx` | 2026-11-07 | 10:58 | 11:00 (second version 11:13) | 11:24 | 26 min | 202 | 011e345 |
+| `pocsag_rx` | 2026-11-07 | 11:05 | 11:15 | 11:24 | 19 min | 242 | 011e345 |
 
 Reading the table:
 

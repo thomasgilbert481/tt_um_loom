@@ -149,6 +149,12 @@ own from the bit rate it measures on every sync byte.
 | `snes_pad.loom` | 1 | 32 | 50 (own, 1 us) | LATCH IN1, CLOCK IN2, DATA OUT2 | SNES pad: a 4021 shift register in the bit engine, buttons from the host |
 | `sega6_host.loom` | 2 | 98 | 25 (own, 0.5 us) | D0..D5 BIDIR0..5, TH BIDIR6 | Mega Drive console side: three- or six-button read, once or polled |
 | `sega6_pad.loom` | 3 | 101 | 50 (own, 1 us) | TH IN3, D0..D5 OUT0..5 | Mega Drive six-button pad: TH multiplexer, counter, 1.5 ms reset |
+| `em4100_tag.loom` | RF = IN1 (the field as a logic clock), MOD = OUT1 (modulator control: 1 = load off) | 97 (thread 2's quarter, 0x100..0x160) | none: the tag keeps no time; a half-bit is 32 (RF/64) or 16 (RF/32) rising edges of RF | no deadline pair (no SETD, no WAITD); the field period must be 24 clocks or more (5 slots from a field rise to the next WAITP RF, 0) | 125 kHz field (400 clocks) at RF/64 and RF/32; a 32-clock field; a field 2 % slow and 2 % fast; periods 24 to 28 followed, 22 and 20 fail as predicted |
+| `em4100_reader.loom` | RF_CLK = OUT0 (the field clock), DEMOD = IN0 (the envelope, high while unloaded) | 7 (thread 0) + 92 (thread 1) | thread 0: P = half the field period (200 for 125 kHz at 50 MHz, at least 20); thread 1: a quarter bit, N * P (6,400 at 125 kHz and RF/64), at least 256 | 8 clocks (thread 0, the JMP path at P = 20); 420 clocks (thread 1 at Q = 256) | the model tag at RF/64 and RF/32, 125 kHz and a 40-clock field, all-0 and all-1 IDs, from the tag's first bit; with em4100_tag.loom on one chip; row parity, column parity, stop bit and code-violation frames rejected |
+| `ax25_tx.loom` (threads 0 and 1) | TX = OUT0 (AFSK square wave), LINE = OUT1 (the NRZI baseband between the two threads) | 162 (thread 0: 138, 0x000-0x046 and 0x0A0-0x0E2; thread 1: 24, 0x080-0x097); buffer 0x100-0x17F | 44 clocks per tick, 1/132 of a bit (host-set, 315 + 168/256 at 50 MHz); edges exact from 46 | thread 1: 0 clocks at 44 (its 11-slot tick); thread 0: 5692 clocks (WAITD 132 a bit) | 1200 bit/s on a 7.6 MHz board (tick 48, RTL and model) and idle flags at 50 MHz (model) |
+| `ax25_rx.loom` (thread 3) | RX = IN0 (limited audio), RXD = OUT2 (each data bit, debug) | 119, 0x180-0x1F6 | none (edge-driven, no deadline) | - | 1200 bit/s +-1 % with +-20 us edge jitter (model); from `ax25_tx.loom` over a wire (RTL and model) |
+| `pocsag_tx.loom` | TXD = OUT0, TXEN (key) = OUT1 | 202 (0x000-0x0C9, spills into thread 1's quarter) | 64 clocks per tick, 2 ticks per bit | 24 clocks | 512 bit/s at 131.072 kHz (TICK 128, exact); 512 and 1200 bit/s at 1 MHz (TICK 976 + 144/256, 416 + 171/256) |
+| `pocsag_rx.loom` | RXD = IN0 | 242 (0x100-0x1F1, spills into thread 3's quarter) | 32 clocks per tick, 16 ticks per bit | 8 clocks | 512 bit/s at 262.144 kHz (TICK 32); sender +-0.5 % |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -6720,12 +6726,344 @@ clocks (0.3 to 0.9 us) after a TH edge, where a 74HC157-class multiplexer
 (0.92 us) after each edge and pass. Measured against the reset: a 1.45 ms
 pause keeps the counter, a 1.55 ms pause resets it.
 
+## EM4100 RFID
+
+### em4100_tag.loom and em4100_reader.loom: EM4100 125 kHz RFID
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The EM4100 (EM Microelectronic,
+data sheet copyright 2004) is the read-only 125 kHz tag of most access
+cards and pet tags: powered and clocked by the reader's field, it sends a
+64-bit frame for ever, nine 1s, ten rows of four data bits each with an
+even parity, four even column parities and a stop 0, Manchester coded at
+64 (or 32) field periods a bit, with "Modulator control" low (the load
+switch on) for the low half of each bit (data sheet p. 5 and Fig. 6). Both
+programs are logic level: the bench wires the reader's field clock to the
+tag's RF input and the tag's MOD output to the reader's DEMOD input,
+standing in for the coil, the load switch and the envelope detector.
+
+What makes it unusual for Loom: **the tag has no clock of its own.** Every
+other program times its bits with the deadline timebase; the tag never
+uses it (no `SETD`, no `WAITD`, and so no deadline pair for the checker to
+prove). It counts field cycles with `WAITP RF, 0; WAITP RF, 1; DJNZ`,
+level waits rather than `WAITE`, so that a field edge arriving while the
+thread is busy is not lost. Its bit time is whatever the field makes it,
+which is what the 2 % tests show: the half-bits stay 16 field cycles long
+and so come out 2 % long or short in clocks.
+
+Hardware reused: the bit engine's Manchester encoder and decoder (`ENC =
+2`, SEMANTICS 6.9.1), built for 10 Mbit/s IEEE 802.3 Manchester, the target
+D-029 cut (the EM4100's code is the same convention: a 1 is low then
+high); the deadline-latched pin write (6.10), built for clock-exact edges
+in the bit-banged protocols, here as a jitter-free 125 kHz clock
+generator; the tick restart on a `TICK_INT` write (SEMANTICS 4), built for
+the UART, CAN and Manchester receivers, to time each DEMOD level from its
+own edge and then to put the bit grid on the middle of a bit; `PAR` for
+the row parities; the engine's `CNT` and `Z` as the bit counter.
+
+What the firmware does that no hardware does: in the tag, the frame built
+from a 40-bit ID (header, ten row parities, four column parities, stop
+bit), the division of the field by 32 or 16 per half-bit, the word reload
+in the second half of each word's last bit (after the bit has left `SR`)
+so that the frame never pauses, and the repetition; in the reader, the bit
+phase found from the pulse lengths (a level a whole bit long always ends
+in the middle of a bit), the header, every parity check, the stop bit, the
+assembly of the ID and the report.
+
+- **Tag host words** (push to INQ[2], read once after RUN): word 0 bits
+  7:0 ID[39:32] and bit 8 = RF/32; word 1 ID[31:16]; word 2 ID[15:0]. D00
+  (the first data bit sent) is ID[39]. Building the frame takes about
+  4,000 clocks (under 4,200 measured on the model); MOD stays 1 (no load) until the first half-bit.
+- **Reader rate** (host writes before RUN): thread 0 `TICK_INT` = P, half
+  the field period (200: 125.000 kHz at 50 MHz, error 0 against the chip
+  clock; `TICK_FRAC` gives any other field to 1/256 clock); thread 1
+  `TICK_INT` = N * P, a quarter bit (N = 32 for RF/64, 16 for RF/32).
+- **Reader results** (OUTQ[1]): status 0 and three words ID[39:32],
+  ID[31:16], ID[15:0]; or one nonzero status: bit 0 a row parity (bits 7:4
+  the row), bit 1 the column parities, bit 2 the stop bit, bit 3 a bit with
+  no mid-bit transition after the header. Checks stop at the first
+  failure; the reader then hunts for the next frame.
+- **Timing, tag**: every MOD edge lands 12 to 15 clocks after the field
+  rise that ends a half-bit's count (SEMANTICS 2 and 3); the tests hold
+  every edge to the field's half-bit grid and to that window. The field
+  period must be at least 24 clocks: the longest path from a completed
+  `WAITP RF, 1` back to `WAITP RF, 0` is five slots. Measured on the
+  model: 24 to 28 followed; 21 to 23 slip one field cycle; 20 and less
+  break the frame.
+- **Timing, reader**: each `RF_CLK` edge is a staged write on its tick, so
+  every half period is exactly P clocks (the tests check every edge). The
+  latch needs the `WAITD` that sets an edge's deadline to commit by that
+  tick: three slots after a completion up to 3 clocks late, so P >= 17, and
+  the program declares 20. The checker proves the 3-slot interval already
+  at P = 16 (12 clocks), but that proves the `WAITD`, not the staged edge:
+  at P = 15 the model shows a one-clock dither, and at 16 the edges are
+  exact only for some phases of the host's `TICK_INT` write. This is a
+  finding about the checker, not a bug: it has no notion of a staged edge.
+  The decoder's pairs are proved at a quarter bit of 256 clocks or more,
+  worst slack 420 clocks.
+- **Weaker than a dedicated reader or tag**: DEMOD is a clean logic level
+  (no envelope detector, no noise filter); the reader synchronises once per
+  frame and does not re-time inside it, which is sound only because it
+  makes the field itself; one frame is read and reported at a time (OUTQ
+  holds one good report). The tag needs the host for its ID (a real EM4100
+  is laser programmed), its MOD lags the field by 12 to 15 clocks, and it
+  needs a field of at most about 2 MHz at 50 MHz (24 clocks a period);
+  125 kHz is 400. Biphase and PSK versions are not done (the decoder would
+  need firmware biphase: ENC has no biphase mode).
+- **Memory**: the tag is 97 words in thread 2's quarter; the reader 7
+  words in thread 0's and 92 in thread 1's, so all three threads load
+  together (the one-chip test does).
+
+### PHY-GL-SDF candidate
+
+`test_em4100_tag_and_reader_on_one_chip_rate_32`: both programs, the
+latched field clock, the Manchester encoder and decoder and the tick
+restart in one run: 226,000 clocks (4.52 ms simulated, 71 s in Icarus on 2026-11-07).
+
+## AX.25 packet radio
+
+### ax25_tx.loom and ax25_rx.loom: AX.25 packet radio over Bell 202 AFSK
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). AX.25 is the link layer of
+amateur packet radio and APRS; at 1200 bit/s it goes over Bell 202 tones
+with NRZI. It is a stack, and the point here is that Loom runs the stack:
+UI frame, FCS, HDLC zero-bit insertion and flags, NRZI, and
+phase-continuous AFSK, all at once, on the shipped techniques of
+`hdlc_loopback.loom` and `bell202_mod.loom` / `bell202_demod.loom`.
+
+**Hardware used, and what it was built for.** The bit engine's NRZI
+encoder (built for USB) and CRC unit (built for USB, CAN and CRC-8; here
+the FCS-16), LD/ST (built for the EEPROM and USB programs: the frame
+buffer), the PIN_OUT view of the OUT pins (pin indices 16..21: one thread
+reads the line another drives), the shared flags (thread handshakes: the
+two transmit threads start their ticks one clock apart), the fractional
+tick and the deadline-latched pin write (UART rates and clock-exact
+edges: the tones), WAITE and NOW (the receiver's zero-crossing timer), and
+on receive the shift register, bit counter and CRC unit fed by SHI from the
+PIN_OUT view of RXD. **What the firmware does that no hardware does:** the
+AX.25 address field (callsign octets shifted left one bit, the extension
+bit on the last), the UI control and PID octets, HDLC's 0-after-five-1s
+stuffing and its removal (the engine's stuffing knows USB's and CAN's
+rules), flags and aborts, NRZI decoding on receive, the AFSK oscillator,
+the tone discriminator and the bit clock.
+
+**How the layers are split, and why.**
+
+- Transmit is two threads joined by one wire, LINE (OUT1), as a TNC is
+  joined to a modem. Thread 0 is `hdlc_loopback.loom`'s transmitter at
+  132 ticks a bit: it drives an NRZI line. Thread 1 is `bell202_mod.loom`'s
+  numerically controlled oscillator with its bit source replaced: once a
+  tick it reads LINE through the PIN_OUT view and sends mark while LINE is
+  high, space while it is low. Because AX.25's AFSK sends a 0 as a change
+  of tone, NRZI already made the tone sequence: the modem needs no bit
+  clock and knows nothing of frames. The split is forced by registers (a
+  thread has eight; the oscillator holds four every tick, the framer needs
+  all eight at a bit boundary) and is what keeps each layer the proved
+  program it was. The race between the threads is designed out: an SFLAGS
+  handshake makes both rewrite TICK_INT in a fixed slot order, so thread
+  1's tick is always one clock after thread 0's, thread 0's edge is
+  visible by 9 clocks after its tick and thread 1 reads LINE 13 or more
+  clocks after it; every tone change falls on the same tick of its bit.
+- Receive is one thread: `bell202_demod.loom`'s zero-crossing DPLL with
+  the 8N1 framing replaced by NRZI, flag, abort and stuff-bit logic. It is
+  edge-driven with no deadline, so the link layer fits in the time
+  between two crossings, and it fits in 119 words because the bit engine
+  holds the octet, its bit count and the CRC: each data bit is written to
+  RXD and shifted in from there with SHI. A good frame's CRC is checked
+  as 0xD0F9, which is the FCS-16 good residue 0x1D0F after the six flag
+  bits 0 1 1 1 1 1 that went in before the flag was recognised, with CNT
+  at 2 (whole octets).
+
+**Host interface.** Transmit, INQ[0]: a command {n information octets,
+0..240}, 7 words of the 14 address octets before the shift (callsigns
+space-padded, SSID octets as `C << 6 | 0x30 | SSID`), then (n+1)/2 words
+of information; control 0x03 and PID 0xF0 are added. Idle is flags back
+to back (AX.25 2.2 3.11). Receive, OUTQ[3]: one word per octet (the FCS
+octets included), then a report {bit 15, bad FCS 14, not octet-aligned 13,
+abort 12, count 11:0}.
+
+**Where it is weaker than a TNC.** No carrier or PTT control (the tones
+never stop); two addresses only on transmit (no digipeater path; the
+receiver takes any number); the receiver does no address filtering and
+leaves AX.25 2.2 3.9's 136-bit minimum to the host; a PUSH blocks while
+OUTQ is full, so the host drains within four octets (27 ms); the receiver
+is a zero-crossing detector, so it needs the band-pass and limiter a
+radio's audio needs anyway, and has no de-emphasis or twist handling. The
+logic-level square wave needs an external low-pass to become a sine.
+
+**Timing measured against the specifications** (test module docstring):
+every steady half-period within one clock of 1/2400 s and 1/4400 s (far
+inside +-1 %), every edge within two clocks of the ideal
+continuous-phase wave on one bit grid, the bits between the flags exactly
+the zero-bit insertion of AX.25 2.2 3.6, and the FCS octets those of ISO
+3309 (the model's CRC gives the CRC-16/X-25 check value 0x906E).
+The schedule is proved for a 44-clock tick; at 44 the staged SETPs can
+fall under SEMANTICS 6.10 rule 2 and land up to 4 clocks late (seen on
+the model during development), and from 46 clocks they are exact, so the
+RTL board uses 48.
+
+**Tests** (`tools/tests/test_fw_ax25.py`): the RTL runs
+`test_ax25_loopback_short_frame` (the shortest UI frame, transmitted by
+threads 0 and 1 and received by thread 3 over a wire, about 1.4 M clocks),
+which is also the **PHY-GL-SDF candidate**. Model only: a frame whose
+information is full of 1s (stuffing), idle flags at 50 MHz, the receiver
+at +-1 % with jitter, a bad FCS with a shared flag, and an abort; and three
+checks of the references alone (FCS check value and AX.25 2.2 figure 3.5's
+address octets, an ideal round trip, and that the checks can fail).
+
+**Wall clock (2026-11-07, Eastern).** ax25_tx.loom: first line 10:49,
+assembled clean 10:53, green on both backends 11:21 (model 11:20, RTL
+11:21). ax25_rx.loom: first
+line 10:54, assembled clean 10:55, green on both backends 11:21 (the same
+RTL scenario receives). RTL scenario: 1.44 M clocks, 508 s of Icarus on a
+shared laptop.
+
+## POCSAG paging
+
+### pocsag_tx.loom and pocsag_rx.loom: POCSAG pager transmitter and decoder
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): POCSAG (ITU-R M.584-2 Annex 1,
+"Radio-paging code No. 1") is in no design document. It is NRZ at 512 or
+1200 bit/s (M.539-3 4.3, +-1e-5), a preamble of at least 576 reversals,
+then batches of a sync codeword and 16 codewords; every 32-bit codeword is
+a BCH(31,21) block plus an even parity bit. The pins are logic-level
+baseband: what an FSK transmitter's data input takes and a receiver's
+data slicer gives (the modulator, not Loom, puts a 1 on the negative
+shift).
+
+**Can the CRC engine do the BCH code? Yes, unchanged.** A BCH(31,21)
+generator is a polynomial divisor exactly as a CRC's is: M.584-2 1.4 takes
+the 21 information bits as the coefficients of x^30..x^10, divides by
+g(x) = x^10 + x^9 + x^8 + x^6 + x^5 + x^3 + 1 and sends the remainder.
+The CRC unit's update (SEMANTICS 6.9) is
+`fb = CRC[15] ^ x; CRC <= {CRC[14:0], 0} ^ (fb ? CRC_POLY : 0)`, an
+MSB-first division with the polynomial left-aligned, for any width up to
+16. With g's low ten coefficients, 0b11_0110_1001 = 0x369, aligned to
+CRC_POLY = 0x369 << 6 = 0xDA40 and CRC_INIT = 0, shifting n bits through
+it leaves (message x^10) mod g in CRC[15:6] and zeros in CRC[5:0]:
+
+- transmitter: 21 bits in, CRC[15:6] = the check bits 22-31 (STCRC, shift
+  right 5, OR into the low half);
+- receiver: all 32 received bits go through it as SHI samples them, so
+  the remainder is (R x^10) mod g with R = C x + p (C the 31-bit block, p
+  the parity bit); since x^10 mod g = 0x369, XOR-ing 0xDA40 back out when
+  p = 1 leaves (C x^11) mod g, which is 0 exactly when C is a codeword
+  (x is prime to g). One error t bits before the end of the block gives
+  x^(11+t) mod g, and since x has order 31 modulo g those 31 values are
+  distinct, so the syndrome locates a single error.
+
+The engine was built for CRC-5 (USB), CRC-16 and CAN's CRC-15; nothing in
+it is specific to CRCs, and the 10-bit BCH code fits as a "CRC-10" with a
+non-CRC polynomial.
+
+**pocsag_tx.loom** (thread 0) takes a page from INQ[0] (RIC[15:0]; n,
+function bits and RIC[20:16]; then the 4-bit numeric characters, four to a
+word, first in bits 3:0) and, before it keys the transmitter, encodes it
+into data memory: the address codeword (flag 0, RIC[20:3], the function
+bits) and up to eight message codewords (5 characters each, each
+character least significant bit first, the last padded with spaces, 2.1).
+For each, SHO shifts the 21 information bits through the CRC unit to no
+pin (BE_PINS.out = 13, a non-pad index), STCRC gives the check bits and
+PAR the even parity. Then TXEN goes up on a tick, one bit later the
+preamble (cfg, default 576 bits), then batches: sync, idle up to the first
+codeword of frame RIC & 7, the address, the message codewords straight on
+(past a sync codeword if the batch ends), idle to the end of the batch,
+with at least one idle after the message; TXEN falls at the end of the
+last bit. A tick is half a bit (TICK_INT is 16 bits: 50 MHz / 512 bit/s
+is 97 656.25 clocks, so a whole-bit tick does not fit) and every edge is a
+deadline-latched `SETP TXD, v, D` (6.10), so every bit is exactly two
+ticks to the clock: at 50 MHz, 48828 + 32/256 for 512 bit/s (exact) and
+20833 + 85/256 for 1200 bit/s (6e-8 slow). The next codeword is chosen in the
+last bit time of the one before; the analysis proves it fits at 64 clocks
+a tick (128 clocks a bit, a 65.5 kHz clock at 512 bit/s).
+
+**pocsag_rx.loom** (thread 2) recovers the clock from the data: a tick is
+1/16 of a bit; after each sample the thread does that bit's work, then
+from 6/16 of a bit on waits for an edge with `WAITE RXD, ANY, T`. An edge
+restarts the tick grid (CSRR/CSRW TICK_INT, SEMANTICS 4, the UART
+receiver's start-bit idiom) and puts the next sample 8 ticks later; with no
+edge the deadline is the sample one bit after the last. SHI samples, keeps
+the last 16 bits in SR and divides the codeword by g in the same slot. The
+sync codeword is searched bit by bit over a 32-bit window (r1:r0); then
+16 codewords and the next sync, or the search starts again. Each codeword
+is judged while the next arrives, the work spread over its bits so that
+no bit's share exceeds the proved 6/16 of a bit: bit 1 the syndrome and
+parity, bits 2-12 the single-error search (three candidate syndromes a
+bit, 33 >= 31), bit 13 the verdict, bit 14 the address match (RIC[20:6],
+RIC[5:3] and the frame), bits 15-31 the report. A report is two OUTQ
+words: the corrected codeword's bits 1-16, then bits 17-21 with a status
+(position, overflow, kind, corrected) where the check bits were. Kinds:
+1 our address, 2 a message codeword after it, 3 an indecipherable
+codeword inside our message. A message ends at the next address or idle
+codeword or a lost sync.
+
+What the firmware does that no hardware does: the codeword layout and the
+numeric packing, the preamble and the batch and frame structure, idle
+fill, the key line, the clock recovery (NRZ has no start bits), the sync
+search, the error search, the address match in the pager's own frame,
+and the message rules.
+
+Where a dedicated decoder would be better, honestly:
+
+- **Memory.** 202 + 242 words: the two fill the 512-word build together
+  (threads 0 and 2; 1 and 3 must not be started). Nothing else fits beside
+  them. A first version that did the work bit by bit on the air did not
+  fit at all.
+- **Sync errors.** The sync codeword must match exactly, in the search and
+  at every batch boundary; pager ICs accept one or two bit errors in it.
+- **Correction latency and depth.** One error per codeword, found during
+  the next codeword, so a report is about half a codeword (31 ms at 512
+  bit/s) late. Two errors are detected (non-zero syndrome with even
+  parity, or no match), not corrected.
+- **Host contract.** OUTQ holds two reports; a full OUTQ drops a report
+  and flags the next. The host pops a report's two words together.
+- **Minimum clocks.** 128 clocks a bit for the transmitter, 512 for the
+  receiver (its per-bit work at tick 32). At 50 MHz that is far inside:
+  97 656 clocks a bit at 512 bit/s.
+- Numeric pages only: the transmitter pads with numeric spaces, so a
+  7-bit alphanumeric page (2.2) would need a host-packed bit stream and a
+  different pad.
+
+Timing measured on the pins (tests below), against M.539-3 4.3: at 131.072
+kHz and TICK 128 every edge is on the 256-clock grid with zero error and
+the bit time is exact (0 against the 1e-5 window); with fractional ticks
+at 1 MHz every edge is within one clock of the programmed grid and the
+rate within 1e-5 of nominal (512: exact; 1200: 3.1e-6 slow). The key line
+rises exactly one bit before the first preamble bit and falls exactly at
+the end of the last bit.
+
+**PHY-GL-SDF candidate**: `test_pocsag_tx_to_model_decoder` (147 k
+clocks with the 32-bit preamble; every edge must land on the 256-clock
+grid, so a timing-annotated netlist that moved a latched edge would show).
+
+### Tests (tools/tests/test_fw_pocsag.py)
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_pocsag_tx_to_model_decoder` | model, RTL (35 s) | bit-exact page, zero-error 256-clock grid, key one bit early |
+| `test_pocsag_rx_from_model_encoder` | model, RTL (58 s) | address + 2 message codewords, one data-bit and one parity-bit error corrected |
+| `test_pocsag_tx_and_rx_together` | model, RTL (89 s) | OUT0 wired to IN0, threads 0 and 2 |
+| `test_pocsag_tx_full_preamble_across_batches` | model only | 576-bit preamble, frame 7, message past a sync |
+| `test_pocsag_tx_rate_fractional_tick[512, 1200]` | model only | 1 MHz board, edges within 1 clock, rate within 1e-5 |
+| `test_pocsag_tx_tone_only_and_long_message` | model only | n = 0; 45 characters, 40 sent, all popped |
+| `test_pocsag_rx_corrects_every_bit_position[0..3]` | model only | a single error in each of the 32 positions |
+| `test_pocsag_rx_two_errors_other_pagers_and_frames` | model only | kind 3, other RIC, wrong frame, stray message |
+| `test_pocsag_rx_full_preamble_across_batches` | model only | message reported across a batch boundary |
+| `test_pocsag_rx_rate_offset[-0.5 %, +0.5 %]` | model only | clock recovery at 500 x the tolerance |
+| `test_pocsag_rx_overflow_is_reported` | model only | OUTQ full: whole reports only, overflow flagged |
+
+Model: 16 passed in 166 s. RTL (`LOOM_FW_ONLY=test_fw_pocsag`): 3 passed in
+182 s wall clock. The RTL preamble is shortened to 32 bits (the standard
+asks for 576); the model runs the full preamble.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
