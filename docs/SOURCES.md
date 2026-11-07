@@ -30,6 +30,16 @@ source (`grep -ci unchecked`, 2026-11-04).
 | `quadrature.py` | `quad_decoder`, `quad_generator` | the HEDS-55xx/56xx encoder datasheet and an MCU reference manual's encoder-interface section | vendor documents; no standard exists | 3 (table layout, a section number) |
 | `mdio.py` | `mdio_manager`, `mdio_phy` | IEEE 802.3 clause 22 figures as quoted in PHY datasheets' MDIO timing tables | standard via vendor tables; IEEE text not open in the session | 2 |
 | `i2s.py` | `i2s_tx`, `pdm_rx` | Philips I2S bus specification, a PDM microphone datasheet | standard and vendor document | 1 (delays taken as maxima) |
+| `cec.py` | `cec_initiator`, `cec_follower` | HDMI 1.3a Supplement 1 not read; bit timings checked against the Linux kernel's cec-pin.c and the signal free times against include/media/cec.h | secondary | frame, ACK and arbitration rules; the retransmission limit (5 kept, Linux uses 4 attempts after CEC 2.0) |
+| `hdq.py` | `hdq_host`, `hdq_gauge` | TI SLUS556D (bq27000/bq27200 datasheet) timing table and figure 1 | vendor document | the t_RSPS reference point (two readings, the gauge takes the stricter) |
+| `joybus.py` | `joybus_host`, `joybus_device` | N64brew wiki, raphnet and joybus-pio sources | no public standard; secondary | device reply delay, stop-bit split, GameCube origin reply |
+| `irda.py` | `irda_sir_tx`, `irda_sir_rx`, `bridge_uart_irda` | Vishay application note 82513, which reproduces IrPHY 1.4's tables (the specification was unreachable) | vendor document quoting the standard | pulse position in the cell; two table cells the note's own rule does not reproduce |
+| `adb.py` | `adb_host`, `adb_device` | Microchip AN591B, Apple Technical Note HW01, TMK adb.c; Apple's hardware guide not read | secondary | the whole timing table against Apple's guide |
+| `hd44780.py` | `hd44780_4bit`, `bridge_uart_lcd` | Hitachi HD44780U datasheet ADE-207-272(Z) | vendor document | the clear-display execution time (blank in the table, 1.52 ms taken) |
+| `psi5.py` | `psi5_sensor`, `psi5_ecu` | Infineon, Keysight and ADwin documents citing the PSI5 specification; the specification itself not read (terms page not accepted) | secondary | CRC coverage, sync width, slot offsets, bit tolerance, asynchronous period |
+| `cppm.py` | `cppm_tx`, `cppm_rx` | EdgeTX, Betaflight and ArduPilot sources | no standard; secondary | none checked on a transmitter on the bench |
+| `bell202.py` | `bell202_mod`, `bell202_demod` | values as the HART modem datasheets (AD5700, DS8500) repeat them; Bell PUB 41212 and HART HCF_SPEC-54/-81 not reachable | secondary | every section number |
+| `ds1302.py` | `ds1302_host`, `ds1302_device` | DS1302 data sheet, Dallas, 070900 revision (Maxim 19-5420 unreachable) | vendor document, older revision | figure numbers against 19-5420; burst wrap, power-on trickle value |
 
 The design-target models (`uart.py`, `spi.py`, `i2c.py`, `can.py`,
 `usb.py`, `swd.py`, `jtag.py`, `ps2.py`, `ws2812.py`, `manchester.py`) are
