@@ -98,6 +98,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `morse_rx` | 2026-11-07 | 03:07 | 03:08 | 03:20 (model 03:10) | 13 min | 144 (64 of them a table) | a23c190 |
 | `microwire_host` | 2026-11-07 | 02:57 | 02:59 | 03:21 | 24 min | 87 | 84723d0 |
 | `microwire_device` | 2026-11-07 | 02:59 | 03:00 (redesigned, final form 03:13) | 03:21 | 22 min | 191 (64 of them the array) | 84723d0 |
+| `baudot_tx` | 2026-11-07 | 10:46 | 10:48 | 11:04 | 18 min | 24 | 1e7557b |
+| `baudot_rx` | 2026-11-07 | 10:48 | 10:49 | 11:04 | 16 min | 33 | 1e7557b |
+| `bridge_uart_baudot` | 2026-11-07 | 10:49 | 10:51 | 11:04 | 15 min | 259 (128 of them a table) | 1e7557b |
+| `x10_tx` (restricted reading, see below) | 2026-11-07 | 10:46 | 10:47 | 11:05 | 19 min | 54 | 2197ee7 |
+| `x10_rx` (restricted reading) | 2026-11-07 | 10:47 | 10:48 | 11:05 | 18 min | 65 | 2197ee7 |
 
 Reading the table:
 
@@ -144,3 +149,39 @@ Programs written in later nights are added here as they are integrated.
   items) took 21 to 44 minutes a program; Morse and Microwire, started
   at about 02:55, 13 to 24 minutes. Morse was checked against
   ITU-R M.1677-1 itself; the Microwire data sheet could not be read.
+
+## A restricted-reading trial (2026-11-07, X10)
+
+A judge's objection (`judge/2026-11-07`, change 3) was that every program
+above came from agents that had read the whole design. One item tested
+the narrower case. The agent that wrote `x10_tx` and `x10_rx` (X10
+powerline, W-067) was allowed to open only what a newcomer would be
+handed:
+
+- `firmware/PORTING.md`, `docs/CAPABILITY.md`, `docs/ISA.md`,
+  `docs/SEMANTICS.md` and `tools/loomasm/README.md`;
+- the test harness (`bench.py`, `fw_backend.py`, `conftest.py`,
+  `test/test_fw.py`) and one test module as a pattern;
+- the X10 sources on the web.
+
+It opened no `.loom` program, no other protocol model, no
+`firmware/README.md` and no decision log. Its log lists every file it
+opened. The rule was given by instruction and the log is the agent's
+own; nothing enforced it. It is still an AI agent, so this does not
+replace a program written by a person, which is listed for Thomas.
+
+Result: both programs, first line to green on both backends, in 19 and
+18 minutes (10:46 to 11:05). That is as fast as the agents that could
+read everything. The agent recorded 13 points of friction. The ones that
+cost time were these:
+
+- the early staged-edge hazard of PORTING section 5, which hit it after
+  `SETD 2`, not only after `SETD 1` as the page says;
+- the host API, known only from one test module;
+- where `.tick` must sit in a source;
+- what a program load costs in clocks;
+- that a debug read of a running thread's registers is not meaningful;
+- getting the X10 primary sources (about 8 minutes).
+
+Its six suggested additions to PORTING.md are in
+`.loom_agent_scratch/win/W-067/PROGRESS.md`.

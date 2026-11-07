@@ -143,6 +143,12 @@ own from the bit rate it measures on every sync byte.
 | `baudot_tx.loom` | TX = OUT0 (1 = condition Z, mark, idle) | 24 | 12 clocks (1/32 unit) | 4 clocks | TICK_INT 16 (512 clocks a unit) on both backends; 45.45, 50, 75 bauds by arithmetic |
 | `baudot_rx.loom` | RX = IN0 | 33 | 4 clocks (1/32 unit) | 60 clocks | TICK_INT 16 on both backends; senders 2 % fast and slow; 1, 1.25, 1.5, 2-unit stops (model) |
 | `bridge_uart_baudot.loom` | RX = IN0 (8N1), TX = OUT0, CTS_N = OUT1 | 259: thread 0 84 (0x000..0x053), thread 1 45 (0x080..0x0AC), table 128 (0x100..0x17F), HEAD/TAIL 2 (0x180..0x181); ring 64 unloaded (0x182..0x1C1) | thread 0 32 clocks (UART 1/8 bit), thread 1 16 clocks (1/32 unit) | 84 and 12 clocks | UART 256 clocks a bit, teleprinter 512 clocks a unit, both backends; flood with and without CTS_N, teleprinter at 2048 clocks a unit (model) |
+| `x10_tx` | 0 | ZC = IN0, TX = OUT0 | 54 | X10 powerline transmit, logic level (TW523/PL513 side) | 120 kHz carrier at 50 MHz on real 60 and 50 Hz lines, three-phase (model); scaled line on the RTL |
+| `x10_rx` | 1 | ZC = IN1, RX = IN2 | 65 | X10 powerline receive from a TW523-style envelope | scaled 60 Hz on the RTL, scaled 50 Hz on the model |
+| `snes_host.loom` | 0 | 66 | 25 (own, 0.5 us) | LATCH OUT0, CLOCK OUT1, DATA IN0 | SNES console side: latch, 16 clocks, word to the host, once or polled |
+| `snes_pad.loom` | 1 | 32 | 50 (own, 1 us) | LATCH IN1, CLOCK IN2, DATA OUT2 | SNES pad: a 4021 shift register in the bit engine, buttons from the host |
+| `sega6_host.loom` | 2 | 98 | 25 (own, 0.5 us) | D0..D5 BIDIR0..5, TH BIDIR6 | Mega Drive console side: three- or six-button read, once or polled |
+| `sega6_pad.loom` | 3 | 101 | 50 (own, 1 us) | TH IN3, D0..D5 OUT0..5 | Mega Drive six-button pad: TH multiplexer, counter, 1.5 ms reset |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -6560,12 +6566,166 @@ baudot_rx 10:48, 10:49; bridge_uart_baudot 10:49, 10:51.
 claim to check at gate level is that every element and stop edge lands on
 its exact tick.
 
+## X10 powerline
+
+### x10_tx and x10_rx: X10 powerline
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). They are also the result of a
+restricted-reading trial: written from `firmware/PORTING.md`,
+`docs/CAPABILITY.md`, `docs/ISA.md`, `docs/SEMANTICS.md`, the loomasm
+README and the test harness only, without opening any other program.
+
+X10 sends one bit per mains zero crossing: a 1 ms burst of 120 kHz for a
+1, none for a 0. A frame is the start code 1110 (four half-cycles), then
+the 4-bit house code and 5-bit key code, each bit as itself and then its
+complement on the next half-cycle (22 half-cycles); every frame goes twice,
+then three cycles of silence. Source: the X10 technical note "X-10
+Powerline Carrier (PLC) Technology" as reproduced at kbase.x10.com; the
+code tables from Wikipedia (the note's table is an image; unchecked).
+
+**Hardware used**: the edge wait `WAITE` (generic), the conditional pin
+branch `JP` (generic), the tick divider and the deadline-latched `SETP ...
+D` (D-016, built for exact edges such as WS2812's). Nothing protocol
+shaped: no bit-engine feature fits X10. **What firmware does that no
+hardware does**: everything. x10_tx follows the zero crossings, makes the
+120 kHz carrier edge by edge (its tick is the carrier's half period,
+208 + 85/256 clocks at 50 MHz), sends each bit in true and complement form,
+repeats the frame, keeps the silence after each pair (or not, for bright
+and dim runs, bit 15 of the command), and can send each burst three times
+for three-phase wiring. x10_rx samples the receive envelope a host-set
+time after every zero crossing, finds the start code anywhere (111 cannot
+occur in true/complement data), checks every complement pair, checks the
+repeat and reports one word per pair: `status << 12 | value`, status 0
+good pair, 1 complement error, 2 copies differ, 3 lone frame.
+
+**Timing.** A burst's first rise lands 3 to 4 carrier half periods plus at
+most 8 clocks after the ZC edge: under 17 us, against the note's 200 us.
+Each burst is exactly 2C half periods (1 ms at C = 120), each carrier half
+period exactly one tick. Measured at real scale on the model: every burst
+of the start code within 200 us of its phase's zero crossing (three phases,
+60 and 50 Hz), 1 ms -50/+100 us long, 120 kHz within 1 %.
+
+**Weaker than dedicated hardware**: a real X10 interface (TW523) produces
+the carrier itself; here the chip makes it, so x10_tx's thread is busy for
+the whole 1 ms of each burst (that costs nothing else: the other threads
+keep their slots). x10_rx relies on the TW523's envelope; it does not
+demodulate 120 kHz itself, and with the real TW523 output, which is active
+low by my memory (unchecked), one `JP` would invert. Neither program
+detects a host configuration whose bursts overrun the half-cycle.
+
+**Words**: 54 (x10_tx) and 65 (x10_rx), in threads 0 and 1: they fit
+together, with 74 and 63 words to spare.
+
+**Time from blank file to green**: see PROGRESS.md (W-067); x10_tx
+10:46 to 10:47 assembled clean, x10_rx 10:47 to 10:48, both green on the
+model by 10:58 (11:00 with all scenarios), green on the RTL at 11:05
+(4 scenarios, 480 k clocks, 151 s). About 26 minutes from the first file
+opened to green on both backends.
+
+**PHY-GL-SDF candidate**: `test_x10_tx_sends_each_command_as_a_pair`
+(two commands on a scaled 60 Hz line, every carrier edge checked to the
+tick, about 130 k clocks).
+
+## SNES and Sega game controllers
+
+### snes_host.loom
+
+The console side of the SNES controller port. Hardware used, and what it
+was built for: the deadline-latched pin write (`SETP ... D`, SEMANTICS
+6.10), built for the clock-exact bit edges of the serial transmitters, puts
+every LATCH and CLOCK edge on the exact clock of its tick, so the 12 us
+latch, the 6 us latch-to-clock gap and both clock halves are exact; the bit
+engine's `SHI` (6.9), built for the synchronous serial programs, samples
+DATA once a pulse and assembles the word MSB first (B in bit 15). What the
+firmware does that no hardware does: the latch and gap, the 16-pulse frame
+at a host-set clock half H (0.5 to 31.5 us; 6 us after reset, the
+sources'), a polling grid with no drift (a read every 36 + 32 H + 128 N
+ticks, all one chain of deadlines; N = 257 at H = 12 is 16.66 ms), and the
+polarity (the wire is active low; the report is 1 = pressed). It samples on
+the clock's fall, as the console does [Christy]. Not done: a 17th clock to
+tell official from third-party pads, and the port's second data line.
+Weaker than the console: nothing found; the console's reader is the same
+kind of fixed sequencer.
+
+Measured (model and RTL): latch 600 clocks (12 us), gap 300 (6 us), every
+half exactly H ticks at H = 12 and H = 1; poll latch-to-latch exactly 8100
+clocks at H = 1, N = 2.
+
+A finding on the deadline checker (tools, not a divergence). The checker
+proves that each `WAITD` is on time; an *exact* staged edge needs more, that
+the staged `SETP` commits before the tick it lands on (6.10 rule 1;
+otherwise rule 2 writes it at the `WAITD`'s commit, up to 3 clocks late).
+The first version had the latch rise five slots after the poll grid's
+`WAITD UNIT`: proved with 1 clock of slack, and measured 2 clocks late on
+every polled latch after the first (8102 instead of 8100 latch to latch).
+Moving the staged `SETP` to the second slot fixed it; both hosts now keep
+every staged `SETP` within four slots of the `WAITD` before it, which is
+exact for TK >= 22. A checker rule for this (staged write to its landing
+deadline must leave the tick) would have caught it statically.
+
+### snes_pad.loom
+
+The pad side: the 4021-type shift register of an SNES pad. Hardware used:
+the bit engine's shift register (`LDSR`, `SHO`, 6.9), built for the
+synchronous serial programs, is the 4021: `LDSR` is the parallel load at the
+latch, `SHO` the shift at each clock rise, and the 0 that comes in behind
+the 16 bits is the 4021's grounded serial input (after 16 clocks DATA stays
+low, which is what official pads give [nesdev]); the timed waits (`WAITP
+... T`, 6.4), built for the receivers' timeouts, make every level a wait
+with a deadline (100 us), so a console that stops in the middle cannot hang
+it. What the firmware does that no hardware does: the latch-and-shift
+sequence following the console's lines, the button word from the host, the
+recovery from a cut-short read. Weaker than a real pad: a 4021 changes DATA
+tens of ns after the clock rise (from memory, unchecked); this program
+changes it 7 to 15 clocks (0.14 to 0.3 us at 50 MHz) after it (synchroniser,
+slot grid, one `SHO`, the output register), measured on the pins. The
+console samples a half period later (6 us in the sources, 0.5 us at the
+fastest), so the program serves clock halves down to about 0.32 us. The
+parallel load happens once, at the latch's rise.
+
+### sega6_host.loom
+
+The console side of the Mega Drive / Genesis control port: no clock at all.
+Hardware used: the pin groups (`IN` with `INGRP`, 6.3), built so that one
+slot reads several pins, take the six lines in one instruction, in the
+same clock, as the console's bus read does; the deadline-latched pin write
+(6.10) puts every TH edge on its tick, so the settle time before each read
+(S = 4 ticks, 2 us; the sources say only "a few nop" on a 7.67 MHz 68000,
+and that six-button pads are pickier: our figure, unchecked) is exact. What
+the firmware does that no hardware does: the TH sequence of the six-button
+cycle (four pulses; the third low is the six-button ID, D3:D0 = 0000, the
+fourth high carries X Y Z Mode), the detection of a pad (D3:D2 low with TH
+low) and of a six-button pad, the guard of 2.05 ms after every read so the
+pad's counter has reset before the next one (the sources put the reset
+between 1.07 and about 1.6 ms), the report and its polarity. READ3 does the
+one-pulse read of a three-button game. Polling: a read every 37 + 128 N
+ticks (N >= 32, the guard). Measured: every TH edge 125 clocks (2.5 us)
+from the last, exact; the poll grid exact.
+
+### sega6_pad.loom
+
+The pad side: the six-button pad's multiplexer and TH counter. Hardware
+used: the pin groups (`OUT` with `OUTGRP`, 6.3) change the six lines in one
+slot, as the pad's multiplexer switches them together; the timed waits
+(`WAITP ... T`, 6.4), with `TD` stepped on an absolute grid by `CSRW TD`,
+are the counter's reset timer, exact to the tick (1500 ticks of 1 us from
+the slot that saw the last edge). What the firmware does that no hardware
+does: the multiplexer table, the counter of TH falls (frozen at 5), the
+1.5 ms reset, the three-button mode (bit 15 of the host word) and the
+buttons from the host. Weaker than a real pad: its lines change up to 45
+clocks (0.3 to 0.9 us) after a TH edge, where a 74HC157-class multiplexer
+(from memory, unchecked) takes tens of ns. A console that reads less than
+1 us after its TH write reads the old phase; the tests read 46 clocks
+(0.92 us) after each edge and pass. Measured against the reset: a 1.45 ms
+pause keeps the counter, a 1.55 ms pause resets it.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
