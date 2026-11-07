@@ -40,6 +40,8 @@ source (`grep -ci unchecked`, 2026-11-04).
 | `cppm.py` | `cppm_tx`, `cppm_rx` | EdgeTX, Betaflight and ArduPilot sources | no standard; secondary | none checked on a transmitter on the bench |
 | `bell202.py` | `bell202_mod`, `bell202_demod` | values as the HART modem datasheets (AD5700, DS8500) repeat them; Bell PUB 41212 and HART HCF_SPEC-54/-81 not reachable | secondary | every section number |
 | `ds1302.py` | `ds1302_host`, `ds1302_device` | DS1302 data sheet, Dallas, 070900 revision (Maxim 19-5420 unreachable) | vendor document, older revision | figure numbers against 19-5420; burst wrap, power-on trickle value |
+| `morse.py` | `morse_tx`, `morse_rx` | ITU-R M.1677-1 (read in full, sections 1.1.1 to 2.4) | standard | the PARIS words-per-minute convention, which the standard does not contain |
+| `microwire.py` | `microwire_host`, `microwire_device` | Microchip DS21749H as recalled: the PDF was fetched but is encrypted and its text could not be extracted | vendor document, not read | every AC-table and write-cycle figure |
 
 The design-target models (`uart.py`, `spi.py`, `i2c.py`, `can.py`,
 `usb.py`, `swd.py`, `jtag.py`, `ps2.py`, `ws2812.py`, `manchester.py`) are
