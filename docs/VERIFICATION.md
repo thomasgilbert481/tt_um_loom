@@ -369,6 +369,18 @@ property that only reaches bounded depth is listed as bounded, not proven.
   edge of each on the same clock as when it runs alone): 1 of 1, 15.08 ms
   simulated, 136 minutes. Every PHY-GL-SDF candidate named so far has now
   run: 63 of 63, none failing.
+  Extended 2026-11-07 for the programs of 2026-11-05/06, same netlist and
+  SDF: `adb_device` with `adb_host` `test_device_answers_a_host` (3.22 ms)
+  and `irda_sir_tx` `test_tx_3_16_pulses_at_115200` (0.79 ms): 2 of 2, 61
+  minutes; `hdq_host` with `hdq_gauge` `test_hdq_host_and_gauge_together`
+  (2.45 ms) and `joybus_host` with `joybus_device`
+  `test_host_and_device_together` and its GameCube variant
+  `test_host_and_device_together_gamecube` (2.18 and 2.26 ms, the 4 us
+  cells and the fast reply): 3 of 3, 98 minutes; `cec_initiator`
+  `test_initiator_to_model_follower` (2.48 ms): 1 of 1, 39 minutes;
+  `hd44780_4bit` `test_init_hello_and_a_second_line` (4.50 ms, the
+  power-on sequence and two strings): 1 of 1, 67 minutes; the four groups
+  in parallel. 7 of 7, and 70 of 70 in all, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
