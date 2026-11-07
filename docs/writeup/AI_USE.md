@@ -1,9 +1,19 @@
-# How AI was used (draft for the write-up)
+# How AI was used
 
-Draft of 2026-11-02, for the write-up's required AI section and for
+The competition asks every entry to describe how AI was used. This page
+is that description, and the long form of
 `docs/VERIFICATION_REPORT.md` section 8 (`docs/reviews/m3-review.md` Q6).
 Every date and commit below is from `docs/PLAN.md`'s session log, `git log`
-or `docs/BUGS.md`. Not public yet.
+or `docs/BUGS.md`. Written 2026-11-02, completed 2026-11-07.
+
+In one paragraph: Claude models wrote almost all of Loom (architecture,
+RTL, golden model, assembler, tests, formal properties, firmware and
+documents), as one director session per working session plus background
+agents with written briefs. Thomas Gilbert owns the project and made the
+calls listed below. The risk that one AI's misreading lands in both a
+design and its check was handled by separating authors (METH-1), by
+writing every disagreement down, and by checks that do not depend on
+either author (formal proofs, mutation testing, gate-level runs).
 
 ## Who did what
 
@@ -66,16 +76,44 @@ other. In practice:
 
 ## What went wrong in the method
 
-To be completed from the review's list (Q6): T-1, where the deadline
-checker's own rule was unsound after `SETD` (BUGS 7) and three shipped
-programs had real timing faults (BUGS 8 to 10), found by a firmware author
-rather than a test; formal harnesses F-6 and F-7 that went stale when slice
-B added state; the last mutant, which the ladder never ran against
-`test_mem`; BUGS 4, a test bug only the gate level exposed; the red lint CI
-from 950cafd to c5e7ca1; that the M3 review was done in the directing
-session and so was not independent; and the practical failures of agents:
-stalls after one to two hours, output-limit cut-offs, and runs killed when
-the laptop slept, which shaped the PROGRESS.md-first briefs.
+The method had real failures, and they are part of the result:
+
+- **A checker trusted too far (T-1).** The assembler's deadline checker,
+  written by an AI from the same contract as everything else, had an
+  unsound rule after `SETD` (BUGS 7), and it hid real timing faults in
+  three shipped programs (BUGS 8 to 10). No test found it: a firmware
+  author's question about a timing it could not explain did. The rule,
+  the three programs and an edge-by-edge test for each were fixed
+  together.
+- **Harnesses that went stale.** Formal harnesses F-6 and F-7 stopped
+  matching the design when slice B added state, and had to be redone.
+- **A gap in the mutation ladder.** The last surviving mutant had never
+  been run against `test_mem`.
+- **A test bug only the gate level showed** (BUGS 4).
+- **Red CI left standing.** The lint workflow was red from 950cafd to
+  c5e7ca1.
+- **A review that was not independent.** The M3 review was done in the
+  directing session, so it shares that session's blind spots.
+- **Agents fail in practical ways.** They stall after one to two hours,
+  hit output limits when one response tries to hold a whole file, and
+  die when the laptop sleeps (2026-09-29, and 2026-11-04, when WSL then
+  refused new sessions for most of a day). The briefs were rewritten
+  around this: `PROGRESS.md` first, one step at a time, no tool call over
+  about 120 lines, so any later session can resume from the first
+  unchecked step.
+- **Agents sharing one machine.** One agent's `pkill -f pytest` killed the
+  director's check (2026-11-05); the rule is now never to kill by
+  pattern. Agents read the clock from a shell that prints UTC and stopped
+  early until the rule said to read Eastern time from PowerShell.
+- **Per-item checks missed a whole-suite clash.** On 2026-11-07 two
+  scenarios in different modules had the same name; each item passed its
+  own module on both backends, and only CI's full RTL run, which loads
+  every module, refused it. Fixed in e370a14; the director now checks
+  scenario names across all modules before pushing.
+- **Two directors at once.** On 2026-11-07 a director session from the
+  night before resumed while the scheduled night's session was running,
+  and both began integrating the same six items. The second noticed the
+  first's commits in `main`, and they split the work by message.
 
 ## Reprogramming for protocols it was not designed for
 
@@ -89,6 +127,33 @@ the second (2026-10-28). The director reviewed each program, decided the
 agents' open questions in the program header, re-verified it in `main` on
 both backends, and committed it. From 2026-11-02 a nightly routine works a
 ranked backlog the same way.
+
+The nightly routine, as it ran from 2026-11-02:
+
+- A scheduled director session starts at about 23:00 Eastern and launches
+  no new work after 06:15. It keeps a ranked backlog: each item has a
+  judging criterion it serves, an estimate and a one-line reason, and
+  protocols are chosen by a grep showing they appear in no design
+  document.
+- Once a week a fresh agent, given only the judging criteria and the
+  repository, reads the entry as a judge would, scores it and lists the
+  five changes that would raise the score most; the backlog is re-ranked
+  from its report. The passes so far: 31 of 40 (2026-11-02) and 34 of 40
+  (2026-11-07).
+- Up to six background agents work at once, one item each, in their own
+  git worktree, from a brief (archived unchanged in
+  [agent-briefs/](agent-briefs/)). They may not change `src/`,
+  `info.yaml`, `macro/`, the assembler or the golden model, make no git
+  state changes and never push.
+- The director reviews each finished item (every timing must cite a
+  source; it decides the agent's open questions and writes the decisions
+  into the program header), copies the code into `main`, re-runs strict
+  assembly, the module on both backends, the ISA check, both lints and
+  the whole tools suite, and commits one item per commit. Each protocol
+  then gets a gate-level scenario with cell delays.
+- Nothing the agents write is taken on trust: the protocol models are
+  written from the standard (or marked secondary, `docs/SOURCES.md`), and
+  the agents' `QUESTIONS.md` files record every reading they had to make.
 
 ## Bug ledger (METH-2)
 

@@ -13,12 +13,25 @@ timing that is exact and checked before the program is loaded. A host (the
 Tiny Tapeout demo board's microcontroller, or any SPI master) loads programs
 and moves data through a four-pin SPI port.
 
-**Status (2026-10-06):** the hardware is complete, hardened and verified.
+**The flexibility result in one line:** the hardware was declared complete
+on 2026-09-27 (D-032) and `src/` has not changed since the freeze candidate
+fdd16ef (2026-10-06). Since then 69 firmware programs for 33 protocols that
+nothing in Loom was built for (avionics, automotive, building, industrial,
+infrared, RC, retro-computer and sensor buses, plus bridges between them)
+have been written and tested on the golden model and on the RTL, each
+protocol with a scenario on the gate-level netlist with cell delays, with
+no RTL change. Most took 15 to 70
+minutes from a blank file to green on both backends
+([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). The full list is in
+[Protocols written after the hardware was complete](#protocols-written-after-the-hardware-was-complete).
+
+**Status (2026-11-07):** the hardware is complete, hardened and verified.
 The one optional feature, an autonomous mode for the bit engine, was left
 out (D-032): no program needs it and the routing budget has no room for it.
 The RTL freezes on 2026-11-08, after which it changes only for a bug.
 `docs/PLAN.md` has the milestones and the session log, `docs/DECISIONS.md`
-the reasons for each choice.
+the reasons for each choice, and [docs/writeup/AI_USE.md](docs/writeup/AI_USE.md)
+how AI was used to build it.
 
 ## Results
 
@@ -26,12 +39,12 @@ the reasons for each choice.
 |---|---|---|
 | Hardened in CI, 8x4 tiles | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
 | Clock | 50 MHz with +5.49 ns of setup slack at the typical corner (the flow's sign-off corner); about 43 MHz at the slow corner (1.08 V, 125 C) | `docs/AREA.md` |
-| Protocols | twenty-six firmware programs, thirteen written with the hardware and thirteen after it was complete for protocols Loom was not designed for (NEC infrared, 1-Wire, LIN, HDLC, Wiegand, DMX512, DShot), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 275 scenarios on the model, 166 of them on the RTL in every CI run and the other 109 (slow cases, each with its reason) on the model only. One runs four of the programs at once, one per thread, and checks that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py` |
+| Protocols | 84 firmware programs: 15 written with the hardware, 69 after it was complete for 33 protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 814 scenarios in 52 test modules on the model, 343 of them on the RTL in every CI run and the other 471 (slow cases, each with its reason) on the model only (counted 2026-11-07 at e370a14). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the freeze-time run: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
 | Test counts | 283 cocotb tests on the RTL, most of them through the pins (CI run 40821101047); 1,905 Python tests on the tools and the golden model | `test/`, `tools/tests/` |
-| IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; as far as we know the first published cmos5l SRAM result that passes the Tiny Tapeout precheck; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
+| IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
 
 `docs/VERIFICATION_REPORT.md` puts the evidence together, with what each
 layer would miss.
@@ -64,7 +77,8 @@ Every instruction takes one slot of its own thread (`LD` and `ST` take two),
 so the timing of a program is visible in its listing, and one thread can
 never disturb another's timing.
 
-Three things set it apart from a PIO or PRU clone:
+Two things in the hardware set it apart from a PIO or PRU clone (the
+comparison is [below](#how-it-compares)), and a third in how it is built:
 
 1. **Deadline-based timing.** `WAITD k` advances a per-thread deadline by k
    ticks and waits for it, so a schedule never drifts whichever branch the
@@ -78,7 +92,8 @@ Three things set it apart from a PIO or PRU clone:
    stuffing with violation detection, and a differential output, driven one
    instruction per bit. That is what makes USB low speed reachable from
    firmware.
-3. **Verification as a product.** The ISA lives in one YAML file: the
+3. **How it is verified (not an architecture feature, but it is what
+   makes the timing claims checkable).** The ISA lives in one YAML file: the
    decoder, the constants header, the ISA document and the formal decode
    properties are generated from it (CI fails if any is stale), and the
    assembler and the golden model read it directly. The RTL and the golden
@@ -88,6 +103,27 @@ Three things set it apart from a PIO or PRU clone:
    silicon through the same calls, so a test body runs unchanged on both
    backends. The testbench is scored by mutation testing, and every bug
    verification found is in a public ledger, `docs/BUGS.md`.
+
+## How it compares
+
+Loom sits in a known family: programmable I/O engines that bit-bang
+protocols in software with predictable timing. The closest relatives, as
+their public documentation describes them:
+
+| | RP2040 PIO | TI PRU (PRU-ICSS) | XMOS xCORE | Loom |
+|---|---|---|---|---|
+| Execution | 4 state machines per block, each its own program counter, sharing a 32-instruction memory | one 32-bit RISC core per PRU, single-cycle instructions | hardware threads in a round-robin pipeline | 4 hardware threads in a strict round-robin barrel, one slot every four clocks |
+| Instruction set | 9 instructions, delay and side-set fields; X and Y scratch registers with decrement and compare | general-purpose RISC with an ALU | general-purpose, programmed in C and XC | 64 instructions with an ALU, 16-bit registers, a CRC unit and a bit engine (shift register, NRZI and Manchester, USB and CAN stuffing) |
+| Timing model | count instructions and delay cycles | count instructions | timed ports and timestamps; a timing analyser for paths | per-thread deadline timebase: `WAITD` waits for a deadline that does not drift whichever branch ran, and `SETP pin, v, D` lands on the deadline's exact clock |
+| Timing proof | none in the toolchain | none in the toolchain | separate analysis tool | the assembler proves every deadline statically under `--strict`, or the program does not assemble |
+| Memory | 32 instructions per block | kilobytes of instruction RAM | hundreds of kilobytes per tile | 512 words of 16 bits, program and data shared |
+
+What this means honestly: PIO is smaller and drives faster edges per pin;
+the PRU and xCORE are far larger general-purpose processors. Loom's
+distinct claim is the deadline timebase with clock-exact latched pin
+writes and a timing proof built into the assembler, on a die the size of
+a Tiny Tapeout slot; xCORE's timed ports are the nearest idea, in a much
+bigger chip.
 
 ## Firmware
 
@@ -132,7 +168,28 @@ firmware (where the standard is paid or there is none, from cited
 secondary sources, every untraced figure marked: see
 [docs/SOURCES.md](docs/SOURCES.md)), the same test bodies on the golden model and on the RTL through
 the SPI pads, a timing-annotated gate-level scenario (PHY-GL-SDF) and a
-header saying what hardware it reuses.
+header saying what hardware it reuses. From 2026-11-02 the same method
+ran nightly, up to six agents at once, on protocols chosen for being
+unlike anything in the design documents.
+
+All 33 protocols and the bridges, by field (programs in `firmware/`;
+times to green, words and commits per program in
+[docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)):
+
+| Field | Protocols (programs) |
+|---|---|
+| Avionics and military | ARINC 429 (`arinc429_tx`, `arinc429_rx`); MIL-STD-1553B bus controller and remote terminal (`mil1553_bc`, `mil1553_rt`), 1 Mbit/s Manchester with a non-Manchester sync |
+| Automotive | LIN (`lin_master`, `lin_slave`); SENT SAE J2716 (`sent_tx`, `sent_rx`) |
+| Building and lighting | DALI (`dali_controller`, `dali_gear`); KNX TP1 (`knx_device`, two devices from one program); DMX512 (`dmx_controller`, `dmx_fixture`) |
+| Industrial and motion | Modbus RTU (`modbus_client`, `modbus_server`); IO-Link COM2 (`iolink_master`, `iolink_device`); SDI-12 (`sdi12_recorder`, `sdi12_sensor`); MDIO clause 22 (`mdio_manager`, `mdio_phy`); BiSS-C and SSI (`biss_master`, `biss_slave`); quadrature encoder (`quad_decoder`, `quad_generator`) |
+| Infrared and optical | NEC (`ir_nec_tx`, `ir_nec_rx`); RC-5 and RC-6 (`ir_rc_tx`, `ir_rc_rx`); Sony SIRC (`ir_sirc_tx`, `ir_sirc_rx`); IrDA SIR (`irda_sir_tx`, `irda_sir_rx`) |
+| RC, drones and models | DShot and bidirectional DShot (`dshot_tx`, `dshot_bidir`); S.BUS (`sbus_rx`, `sbus_tx`); NMRA DCC (`dcc_station`, `dcc_decoder`) |
+| Consumer and retro computers | HDMI-CEC (`cec_initiator`, `cec_follower`); Apple Desktop Bus (`adb_host`, `adb_device`); N64 and GameCube joybus (`joybus_host`, `joybus_device`) |
+| Sensors, displays, power | 1-Wire (`onewire_master`, `onewire_device`); DHT22 (`dht22_host`, `dht22_sensor`); HX711 (`hx711_host`, `hx711_device`); TM1637 (`tm1637_controller`, `tm1637_device`); HD44780 4-bit LCD (`hd44780_4bit`); TI HDQ battery gauge (`hdq_host`, `hdq_gauge`) |
+| Access, framing, audio | Wiegand (`wiegand_reader`, `wiegand_panel`); HDLC (`hdlc_loopback`); I2S transmitter (`i2s_tx`); PDM microphone receiver (`pdm_rx`) |
+| Bridges and system demos, no host in the loop | UART to DMX512, Wiegand to UART, NEC IR to WS2812, DShot telemetry to UART, S.BUS to 14 servos, UART to IrDA, UART to LCD (`bridge_*`); a second four-at-once demo made only of post-hardware protocols; live reprogramming of one thread while three keep running (`hot_swap_dshot`) |
+
+The first seven, in detail:
 
 | Protocols | Programs (words) | Rates tested | Scenarios: model, RTL | Hours to green |
 |---|---|---|---|---|
@@ -218,10 +275,22 @@ questions and the decisions taken.
 - The USB device fills the whole 512-word memory, so it runs alone. The CAN
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
-- Three intervals, two in `ws2812` and one in `uart_tx_fifo`, are declared
-  bounded in the source (a `POP` just after a wait that found the FIFO not
-  empty), and the deadline checker believes the declaration rather than
-  proving it.
+- "Every deadline proved" has an exception the checker is told about:
+  38 `.bounded` declarations in 26 programs (counted 2026-11-07), almost
+  all a `POP` just after a wait that found the FIFO not empty, where the
+  deadline checker believes the declaration rather than proving it. Each
+  is justified in its program's header; three of them are in the
+  design-time programs (`ws2812`, `uart_tx_fifo`).
+- Thread isolation is about timing and state, not about shared pins: two
+  open-drain programs started under one `RUN` that both read-modify-write
+  the shared open-drain mask can erase each other's bit (`docs/BUGS.md`
+  14). Programs set their bit, read it back and retry
+  ([firmware/PORTING.md](firmware/PORTING.md)); a regression test covers
+  all four start phases.
+- Some post-hardware models rest on secondary sources where the standard
+  is paid or was not readable (HDMI-CEC, ADB, joybus among them); every
+  such figure is marked in the model and listed in
+  [docs/SOURCES.md](docs/SOURCES.md).
 - 10 Mbit Manchester and 10 Mbit Ethernet were not attempted (D-029).
 - The host transfers have run only in simulation: the demo-board helper's
   own code against the RTL, the Pico bridge against a fake serial port.
@@ -235,6 +304,11 @@ questions and the decisions taken.
 | `docs/ISA.md` | the instruction set, generated from `isa/isa.yaml` |
 | `docs/HOST_PROTOCOL.md` | the SPI host port: register map, FIFOs, debug and single-step |
 | `docs/INTERFACES.md` | every port of every RTL module, and the cycle it is valid in |
+| `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
+| `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
+| `firmware/PORTING.md` | the idioms the post-hardware programs reuse: how to write the next one |
+| `docs/SOURCES.md` | which protocol models rest on the standard and which on secondary sources |
+| `docs/writeup/AI_USE.md` | how AI was used: who did what, how the model and RTL were kept independent |
 | `docs/VERIFICATION.md` | the verification plan: layers L0 to L8, check IDs, CI matrix |
 | `docs/VERIFICATION_REPORT.md` | the evidence, per layer, and what it would miss |
 | `docs/BUGS.md` | every bug found, with the check that caught it |
@@ -287,6 +361,9 @@ one-description-many-artefacts benefit on a Windows laptop with open tools.
 ## Authors
 
 Thomas Gilbert (NC State ECE). AI-assisted: architecture and plan by Claude
-Fable 5.1, implementation with Claude Opus 5 and 5.5; the human review
-points and the independence between model and RTL are described in
-`docs/VERIFICATION.md`.
+Fable 5.1, implementation with Claude Opus 5 and 5.5, and every
+post-hardware protocol written by Claude agents working nightly from a
+ranked backlog. [docs/writeup/AI_USE.md](docs/writeup/AI_USE.md) says who
+did what, with dates, and how the golden model and the RTL (and each
+protocol model and its firmware) were kept independent; the human review
+points are in `docs/VERIFICATION.md`.
