@@ -276,7 +276,7 @@ questions and the decisions taken.
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
 - "Every deadline proved" has an exception the checker is told about:
-  38 `.bounded` declarations in 26 programs (counted 2026-11-07), almost
+  42 `.bounded` declarations in 30 programs (counted 2026-11-07 at 84723d0), almost
   all a `POP` just after a wait that found the FIFO not empty, where the
   deadline checker believes the declaration rather than proving it. Each
   is justified in its program's header; three of them are in the
