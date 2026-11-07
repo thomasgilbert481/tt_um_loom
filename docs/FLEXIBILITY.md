@@ -73,6 +73,19 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `knx_device` (two devices, one program) | 2026-11-05 | 01:21 | 01:32 (final form 02:02) | 02:11 | 50 min | 282 | 6e6edde |
 | `iolink_master` | 2026-11-05 | 02:49 | 02:51 | 03:27 | 38 min | 223 | 6e230f7 |
 | `iolink_device` | 2026-11-05 | 02:54 | 02:59 | 03:27 | 33 min | 276 | 6e230f7 |
+| `cec_initiator` | 2026-11-05 | 23:24 | 23:28 (start-fall fix 23:55) | 23:56 | 32 min | 114 | e921476 |
+| `cec_follower` | 2026-11-05 | 23:30 | 23:34 | 23:56 | 26 min | 153 | e921476 |
+| `hdq_host` | 2026-11-05 | 23:27 | 23:29 | 00:10 | 43 min | 94 | a2e16f8 |
+| `hdq_gauge` | 2026-11-05 | 23:30 | 23:33 | 00:10 | 40 min | 87 | a2e16f8 |
+| `joybus_host` | 2026-11-05 | 23:27 | 23:31 | 23:58 | 31 min | 166 | 4dc0075 |
+| `joybus_device` | 2026-11-05 | 23:32 | 23:33 | 23:58 | 26 min | 134 | 4dc0075 |
+| `irda_sir_tx` | 2026-11-05 | 23:26 | 23:27 | 23:42 | 16 min | 64 | 142afcf |
+| `irda_sir_rx` | 2026-11-05 | 23:28 | 23:28 | 23:42 | 14 min | 38 | 142afcf |
+| `bridge_uart_irda` | 2026-11-05 | 23:37 | 23:38 | 23:42 | 5 min | 129 | 142afcf |
+| `adb_host` | 2026-11-05 | 23:29 | 23:33 | 00:03 | 34 min | 184 | e06a5cc |
+| `adb_device` | 2026-11-05 | 23:34 | 23:36 | 00:19 | 45 min | 223 | e06a5cc |
+| `hd44780_4bit` | 2026-11-05 | 23:31 | 23:33 | 23:47 | 16 min | 181 | 37bf638 |
+| `bridge_uart_lcd` | 2026-11-05 | 23:44 | 23:46 | 23:59 | 15 min | 244 | 37bf638 |
 
 Reading the table:
 
