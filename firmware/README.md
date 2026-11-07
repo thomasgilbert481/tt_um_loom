@@ -134,6 +134,12 @@ own from the bit rate it measures on every sync byte.
 | `cppm_rx.loom` | RX = IN0 | 93 (92 from 0x080, LOSS at 0x0FF) | the same 1 us tick, as the unit of its time stamps | no deadline pairs (edge-driven; longest path 42 slots, 168 clocks) | 1 .. 8 channels, sync at 2700 us, valid 750 .. 2250 us (Betaflight), either polarity with no setting; channels within one tick; wrong count, out-of-range, missing sync, signal loss and dropped words reported |
 | `bell202_mod.loom` | TX = OUT0 (logic-level square wave; an external filter makes the sine) | 41 | 100 clocks per tick (host-set; 315 + 168/256 at 50 MHz, 1/132 of a bit) | 0 clocks (one `.bounded` POP) | 1200 baud at 50 MHz and on a 16.47 MHz board (tick 104): 8N1 and 8O1, back to back, idle mark; every steady half-period within one clock of 1/2400 s or 1/4400 s, every edge within two clocks of an ideal continuous-phase modulator's (measured 0.02 us at 50 MHz) |
 | `bell202_demod.loom` | RX = IN0 (a limiter's output: the zero crossings) | 81 | the same tick, as the unit of its time stamps | no deadline pairs (edge-driven; longest path 56 slots, 224 clocks) | 1200 baud, 8N1 and 8O1, from a source at +1 % and -1 % (HART's limits) with and without +-10 us of edge jitter; framing and parity errors reported; a HART preamble of five 0xFF; and from bell202_mod on the same chip |
+| `ds1302_host.loom` | CE = OUT0, SCLK = OUT1, I/O = BIDIR0 (push-pull while driven, released for the chip's bytes) | 167: 110 at 0x000, 56 at 0x180 (thread 3's quarter), the write-protect setting at 0x1FF | 12 clocks per tick, a bit 5 ticks (set by the program; the 2 V rate's 28 is a host setting) | 4 clocks | the 5 V rate, 833 kHz (800 ns low, 400 ns high), every host figure of the data sheet's 5.0 V column; the 2 V rate, 357 kHz (1.76 us, 1.04 us), every figure of the 2.0 V column, against a chip at tCDD 760 ns |
+| `ds1302_device.loom` | CE = IN0, SCLK = IN1, I/O = BIDIR1 (push-pull while it sends a bit) | 223: 174 of code (57 at 0x080, 105 at 0x100, 12 at 0x1C0) and 49 of registers at 0x0C0 | none: the host owns SCLK, no deadline pairs | no deadline pairs; a read's bit on I/O 10 clocks after SCLK falls (22 for one bit a byte), released within 14 clocks | a host at the data sheet's 2.0 V limits (500 kHz, 1 us phases, data held 280 ns, tCC and tCWH 4 us); `ds1302_host.loom` at its 2 V rate; not its 5 V rate for reads (see the section) |
+| `morse_tx.loom` | KEY = OUT0 (high = key down), TONE = OUT1 (sidetone) | 122 + a 48-word table at 448 | 32 clocks per tick, half a sidetone cycle (host-set) | 12 clocks, the sidetone loop (the `.bounded` POP is in an interval with 152) | dot of 4 sidetone cycles at TICK 32 (256 clocks); every mark and space exact to the clock; 700 Hz sidetone at 50 MHz (TICK 35714 + 73/256), checked by arithmetic only |
+| `morse_rx.loom` | RX = IN0 (low = key down) | 80 + a 64-word table at 384 | 16 clocks (the RTL tests' tick); no deadline pairs | no deadline pairs; durations exact to one tick | TICK 16, dots of 256 and 448 clocks from one 16-tick start; +-20 % jitter on every element; speed steps of 4/3 faster and 1.5 slower mid-message |
+| `microwire_host.loom` | CS = OUT0, SK = OUT1, DI = OUT2 (push-pull, idle low), DO = IN0 | 87 | 16 clocks per half SK period (1.56 MHz at 50 MHz) | 0 clocks | TICK_INT 16 (1.56 MHz, high and low 320 ns) against a part with TPD 240 ns, checked against the 2.5..4.5 V row; TICK_INT 50 (500 kHz) with the device program, checked against the 1.8..2.5 V row |
+| `microwire_device.loom` | CS = IN1, SK = IN2, DI = IN3, DO = BIDIR0 (push-pull while talking, released otherwise) | 127 + the 64-word array at 0x180..0x1BF | none: no `WAITD`, no tick; it follows SK by its levels | no deadline pairs; at most 12 slots between two waits | 500 kHz (1 us high and low) from a model host and from the host program; DO 8 to 19 clocks after the rise, TPD 400 ns (1.8..2.5 V row) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -6066,12 +6072,377 @@ is the shorter of the two RTL scenarios, exercises the edge timing path
 (`test_bell202_together` is the fuller alternative at about 0.38 M clocks:
 staged writes, both threads, the pin-to-pin path.)
 
+## DS1302 three-wire RTC host and device
+
+### ds1302_host.loom: DS1302 timekeeper host
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The DS1302's three-wire
+interface looks like SPI and is not: one bidirectional data line, I/O,
+turned round in the middle of a read; CE high to frame each transfer;
+every byte LSB first; the command byte's bit 0 selects a read, and on a
+read the chip drives its first bit from the falling edge of the eighth
+command clock. `spi_master.loom` cannot be used as it is.
+
+The program uses a BIDIR pin's own output enable (`OEP`), built for SWD's
+turnaround, for I/O; one-pin `OUT` and `IN` groups (`OUTGRP`, `INGRP`),
+built for parallel ports, so a bit goes out from bit 0 of the shifter and
+comes in to bit 0 of a register with no branch, which keeps every SCLK
+phase the same length; the deadline schedule for SCLK, CE and the
+turnaround; and `REV`, built for the bit engine's MSB/LSB conversions, to
+turn the bits sampled first-bit-highest into the LSB-first byte. What the
+firmware does that no hardware does: the CE framing and its set-up, hold
+and inactive times, the shifting, the turnaround, the burst lengths and
+the write-protect sequence.
+
+Host words (INQ[0]): bit 15 set is a transfer, the command byte in bits
+15:8 and its argument in 7:0 (a single write's data byte; a burst's byte
+count, 0 for the whole burst, 8 clock or 31 RAM registers; a burst write's
+bytes follow, two to a word, low byte first). Bit 15 clear is a setting:
+`0x100r` the rate (0 the 5 V rate, the reset choice; 1 the 2 V rate),
+`0x200g` write-protect handling (1: every write except one to the
+control register goes out between `8EH 00H` and `8EH 80H`; a clock burst
+write only after `8EH 00H`, since its eighth byte is the control
+register). OUTQ[0]: one word per byte read (command byte << 8 | byte); a
+write or a setting gives its own word back when done.
+
+**Turnaround rule (no contention cycle).** The host drives I/O only from CE
+rising to CE falling, and on a read only up to the eighth command clock:
+it lets go one tick after that clock's rise, after the chip's hold time,
+and one tick before its fall, the edge from which the chip drives. It
+takes I/O back only at the next transfer, after CE has been low for tCWH,
+by which time the chip has released it (tCDZ). The tests check every
+cycle: no cycle has both sides driving.
+
+**Timing.** One tick is U clocks and a bit is 3 ticks low and 2 high;
+SCLK falls one slot after its deadline and rises two slots after its own,
+so inside a byte SCLK is low 3U + 4 clocks and high 2U - 4. U is a multiple
+of the 4-clock slot, so every phase is exact. At 50 MHz:
+
+| | U | tCL | tCH | SCLK | data sheet (p.10) |
+|---|---|---|---|---|---|
+| 5 V rate | 12 | 800 ns | 400 ns | 833 kHz | tCL, tCH >= 250 ns, fCLK <= 2.0 MHz |
+| 2 V rate | 28 | 1.76 us | 1.04 us | 357 kHz | tCL, tCH >= 1 us, fCLK <= 0.5 MHz |
+
+Measured on the pins: tDC (data before the rise) 480 ns and 1.28 us or
+more (>= 50 and 200 ns); tCDH 240 and 560 ns at the turnaround, the whole
+high phase otherwise (>= 70 and 280 ns); tCC 2.1 and 4.2 us (>= 1 and 4
+us); tCCH 1.2 and 1.7 us (>= 60 and 240 ns); tCWH 1.9 and 4.5 us or more
+(>= 1 and 4 us). The chip's bit is sampled one slot before each rise,
+about 660 ns and 1.62 us after the fall (tCDD <= 200 and 800 ns). The
+schedule is proved at ticks of 12 clocks or more: 9 deadline pairs, worst
+slack 4 clocks, `--strict` with no diagnostic.
+
+Weaker than a dedicated peripheral: every SCLK edge costs the thread a
+slot, so the 5 V rate is under half the chip's 2.0 MHz; and SCLK stops, low,
+while the program waits for the host's next data word or for room in OUTQ
+(the chip is static, so that costs only time).
+
+### ds1302_device.loom: a DS1302 timekeeper
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The chip's side of the same
+interface: registers 0..6 (seconds .. year), the control register with
+write protect, the trickle-charge register and 31 bytes of RAM, single-byte
+reads and writes, clock and RAM bursts. A model of the chip's interface:
+its time does not advance and the trickle charger switches nothing; the
+host sets or reads the registers through the IMEM space.
+
+The program uses `OEP` for I/O (released except while it sends a read's
+bit, as the chip is "tristated upon each rising edge"); one-pin `OUT` and
+`IN` groups, so the next bit is put on the pin's output register while the
+pin is released and one `OEP` drives it at the fall; `JP` and `WAITP`
+polling SCLK and CE together; `WAITB` with a timeout as a non-blocking test
+of OUTQ for its reports; and `LD`/`ST` (slice B) for the registers, which
+live in the instruction memory, two banks of the eight burst registers
+among them so that a clock burst write lands all eight at once by
+switching banks (the data sheet: "the first eight registers must be
+written in order for the data to be transferred").
+
+What it does, from the data sheet: bit 7 of the command must be 1 (a
+command without it is ignored, reads included: the data sheet says only
+that writes are disabled, and not driving is the safe reading); write
+protect drops writes to every register but the control register, whose
+bits 6:0 read 0; a clock burst write transfers nothing if WP was set or if
+CE falls before the eighth byte; a RAM burst stores each byte as it
+arrives; addresses 9..30 on the clock side read 0 and ignore writes; extra
+clocks retransmit a single read's byte and run a burst on, wrapping to its
+first register (the data sheet does not say; QUESTIONS 2). Power on, which
+the data sheet leaves undefined for CH and WP: clock halted, WP set, the
+trickle charger off, 01/01/00, RAM 0. OUTQ[1]: one word after each write
+transfer, command byte << 8 | bytes stored, dropped if OUTQ is full (the
+device never stalls the bus).
+
+**Weaker than the real chip, and the limit it sets.** It answers SCLK in
+software, so it meets the data sheet's 2.0 V figures and not the 5 V ones.
+Measured at 50 MHz against a host at the 2.0 V limits: a read's bit on I/O
+200 ns after SCLK falls, 440 ns for one bit per byte, where it fetches the
+next byte (tCDD <= 800 ns at 2 V, 200 ns at 5 V); I/O released within 280
+ns of a rise or of CE falling (tCCZ, tCDZ <= 280 ns at 2 V, 70 ns at 5 V);
+a written bit taken between 160 ns before and 80 ns after the rise (tDC >=
+200, tCDH >= 280 ns at 2 V). And it decodes the command between the sixth
+SCLK fall and the eighth rise, about 150 clocks (3 us), which a 2.0 V host
+gives and `ds1302_host.loom` gives at its 2 V rate (228 clocks), but not at
+its 5 V rate (100 clocks): paired with the device, the host must run at the
+2 V rate for reads. `test_together_the_5v_rate_is_too_fast_for_the_device`
+pins that (writes still land, the read comes back wrong, nothing contends).
+
+### Tests (tools/tests/test_fw_ds1302.py, L3-DS1302)
+
+16 tests on the model: 11 bodies take a `backend`, 8 of them also run on
+the RTL (about 765 k clocks) and 3 are `model_only` (the trickle register
+and an empty address, the bit-7-clear command, the 5 V pairing limit); the
+other 5 are pure pytest (both programs `--strict`, the register rules, the
+model host against the model chip, the checker catching faults). Every edge goes through `ds1302.check` (p.10 at 2.0 or 5.0 V) and
+every cycle through the contention check of `Ds1302Wire` and the bench.
+
+### PHY-GL-SDF candidate
+
+`test_host_single_byte_write_and_read` (about 56 k clocks): the host's
+three transfers against the model chip at the 5 V rate, with the read
+turnaround, checked against the 5.0 V column. It is the shortest RTL body
+that exercises the release of I/O inside the eighth command clock.
+
+### RTL scenario
+
+`test_ds1302_host_and_device_together` (about 155 k clocks): host and device
+under one RUN on one board wire at the 2 V rate, with write-protect
+handling on: a clock burst written and read back, a RAM byte written
+between `8EH 00H` and `8EH 80H` and read, the device's reports, every
+figure of the 2.0 V column on both sides and no contention cycle.
+
+## Morse code keyer and decoder
+
+### morse_tx.loom: International Morse keyer with sidetone
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names Morse
+code. Nothing in Loom was built for it. Every key edge is a
+deadline-latched pin write (`SETP KEY, v, D`, SEMANTICS 6.10), built so
+that WS2812 pulses land on the exact clock; the tick divider, built for
+UART rates, is half the sidetone period; and the character table is read
+with `LD` from the data memory (6.11), built for device emulation. What
+the firmware does that no hardware does: a variable-length code of 1 to 6
+elements a character, the 1 : 3 dot and dash and 1 : 3 : 7 spaces of
+M.1677-1 section 2, the speed from words per minute, the sidetone, and the
+skipping of characters with no code.
+
+The host sends one word per character (ASCII in bits 7:0, kind 00 in bits
+15:14) or a control word: kind 01 the speed in WPM (the dot becomes
+round(840 / w) sidetone cycles, which is 1.2 s / w with a 700 Hz
+sidetone), kind 10 the dot in sidetone cycles (2 .. 4095), kind 11 the
+sidetone on or off. Lower case is keyed as upper case; a space makes a word
+space (7 dots), and each further space adds 7. A byte with no code is
+skipped and reported (`0xC0cc`); a refused speed word gives `0xC1nn`.
+The table holds M.1677-1 1.1.1 to 1.1.3 that have an ASCII character:
+26 letters, 10 figures and `. , : ? ' - / ( ) " = + @`.
+
+Every mark and space is a whole number of sidetone cycles, exact to the
+clock (the tests require 0 clocks of error). The sidetone's edges are
+ordinary pin writes one slot after their ticks (the one latch is the
+key's); its high and low halves are both exactly one tick. A character
+queued in time is keyed with an exact 3-dot space: the program takes it
+from INQ in a window of 8 ticks at the end of the letter space. A control
+word, a skipped character or an empty INQ restarts the schedule from now,
+so the space then gets longer (by the host's delay, plus at most the
+window and the word's work), never shorter. At 50 MHz a 700 Hz sidetone is
+TICK_INT 35714, TICK_FRAC 73 (-0.02 ppm), and 20 WPM is a dot of 42 cycles,
+60.0 ms. The WPM form assumes 700 Hz; with another tone (600 .. 800 Hz is
+TICK_INT 41666 .. 31250) the host sends the dot in cycles, 1.2 f / w.
+
+Weaker than a dedicated keyer: no iambic paddle input (the host sends
+text), no Farnsworth spacing, and the WPM form is tied to a 700 Hz tick.
+
+### morse_rx.loom: International Morse decoder that learns the speed
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Nothing in the wire format is
+fixed: the dot is whatever the sender's hand makes it. The program reads
+the local time (`CSRR NOW`) at every edge the pin waits (`WAITP`) see, and
+ends each space with a timed wait (`WAITP ... T`) against a deadline it
+writes itself (`CSRW TD`), the timeouts built for PS/2 and I2C clock
+stretching; the decode table (one byte per code, 64 words) is read with
+`LD`. What the firmware does that no hardware does: the speed estimate and
+its tracking, the split of marks into dots and dashes and of spaces into
+element, letter and word spaces, and the lookup.
+
+With E the dot estimate in ticks: a mark under 2 E is a dot, else a dash;
+a space under 2 E separates elements, from 2 E the character is reported
+(while the space goes on), from 5 E a word space follows. After every mark
+E = (E + x) / 2 (x the mark, or a third of a dash by shifts), and after
+every element space E = (E + s) / 2, so each element halves the error and
+a speed change is followed within a character or two; a step up to 1.5
+times faster or 2 times slower is read right from its first character.
+The host gives the starting estimate once through INQ. Reports: ASCII
+(`0x0020` a word space); `0x80pp` a pattern with no character (pp the code,
+so M.1677-1's understood, wait, end of work and starting signal arrive this
+way); `0x8100` seven or more elements; `0x8200` the error signal (eight or
+more dots).
+
+Weaker than a dedicated decoder: no glitch filter (a key bounce longer than
+a slot reads as an element; a keyer's or tone decoder's output does not
+bounce), letter and word spaces do not feed the estimate, and a speed step
+larger than the ones above can misread a character or two.
+
+### Running together, words and timing figures
+
+Both run together, the keyer on thread 0 and the decoder on thread 1, the
+board's keying transistor between OUT0 and IN0: code 122 words at 0..121
+and 80 at 128..207, tables at 448..495 and 384..447 (thread 3's quarter,
+so threads 2 and 3 cannot run code that uses those words).
+
+Spec: ITU-R M.1677-1 (10/2009), Annex 1 Part I, read 2026-11-07: 1.1.1 to
+1.1.3 for the table, 2.1 to 2.4 for the ratios. The PARIS convention (50
+dots a word) is not in M.1677-1 and is UNCHECKED against a primary source.
+
+### Scenarios
+
+Scale (stated in the module): the transmitter at TICK_INT 32 and a dot of
+4 sidetone cycles (256 clocks), the receiver at TICK_INT 16 (16 ticks a
+dot). The RTL runs nine scenarios, 743 k clocks counted on the model
+(loading and the host's FIFO polling are most of each); model_only are
+`test_morse_tx_every_character` (the whole table, 0.17 M clocks),
+`test_morse_tx_host_words` (63 k clocks, for the budget) and
+`test_morse_rx_large_speed_step` (model_only), which shows the limit: after
+a 2x faster step the next word space is missed, after a 2.5x slower step
+the first letter is misread, and the receiver has caught up by the
+following word.
+
+PHY-GL-SDF candidate: `test_morse_tx_sidetone` (SOS with sidetone, about
+10 k clocks): the key edges must be exact to the clock and the sidetone's
+halves exactly one tick, which a timing-annotated netlist would show first.
+
+## Microwire 93C46 EEPROM host and device
+
+### microwire_host.loom: a Microwire host for 93C46 serial EEPROMs
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): Microwire is in no design
+document. The 93C46 (Microchip 93AA46/93LC46/93C46, and the same
+instruction set in other vendors' 93x46) is a 1 Kbit EEPROM, 64 words of
+16 bits in the x16 organisation. Its bus looks like SPI and is not: chip
+select is active high; every instruction begins with a start bit, the
+first 1 on DI at an SK rise while CS is high (any 0s before it are
+ignored); a two-bit op code and six address bits follow; a READ answers
+with a dummy 0 before D15 and goes on through the next words for as long
+as SK runs; and after WRITE, ERASE, ERAL or WRAL the part shows its
+ready/busy status on DO when CS is lowered and raised again, with no clock
+at all. Erase and write must be enabled first (EWEN) and can be disabled
+(EWDS); the part powers up disabled.
+
+The host uses the bit engine in manual mode (`SHO`, `SHI`), built for the
+shift registers of SPI, UART and CAN, to put the instruction and data out
+on DI and take DO in, MSB first; the deadline schedule (`WAITD`), so that
+half an SK period is one tick the host sets and the checker proves at the
+shortest; and `JP` on DO with `WAITD` for the ready/busy poll, counted
+against a timeout. What the firmware does that no hardware does: the start
+bit and the framing of each instruction, SK, chip select and its deselect
+time, the dummy-bit check, sequential reads of any length up to 128 words,
+which instructions carry data and which start a write cycle, and the poll.
+
+- **Host words** (push to thread 0): once after RUN, the poll timeout in
+  ticks. Then per instruction one word: bits 8:0 the instruction as it goes
+  on the wire (start bit, op code, A5..A0, or for op code 00 the extension
+  in A5 A4: 11 EWEN, 00 EWDS, 10 ERAL, 01 WRAL), and for READ bits 15:9 the
+  number of words minus one; WRITE and WRAL add the data word.
+- **Results**: READ returns its words then a status; every other
+  instruction a status. Bit 0: DO did not go high within the timeout (still
+  busy, or the instruction was refused because erase/write was disabled: a
+  refused instruction starts no cycle, so the host cannot tell it from a
+  part that never finishes; the tests read the word back). Bit 1: the bit
+  before D15 was not the dummy 0 (no part, or a framing error).
+- **Timing** (50 MHz, tick P clocks): SK low for one tick and high for one;
+  DI changes two slots after the fall (set-up P - 8, hold P + 8 clocks);
+  DO is sampled two slots after the fall, P + 4 clocks after the rise; CS
+  rises a tick before the first SK rise, falls after the last fall and
+  stays low two ticks. At P = 16 that meets the 2.5..4.5 V row (FCLK 2
+  MHz, TCKH 250 ns, TCKL 200 ns, TDIS and TDIH 100 ns, TPD 250 ns, TCSS 100
+  ns, TCSL 250 ns); the 1.8..2.5 V row needs P >= 24. The 4.5..5.5 V row's
+  3 MHz is not reached: the loop is five slots in the low phase and one
+  tick in the high phase.
+- **Weaker than a dedicated controller**: DO is sampled once per bit at a
+  fixed point (P + 4 clocks after the rise), not at the next rise; a refused
+  write is reported only as a timeout; the poll costs one tick per look.
+  x8 (ORG low: seven address bits, eight data bits) is not built, though it
+  needs no hardware: a second build of the same file with IBITS 10 and
+  8-bit data loops.
+
+### microwire_device.loom: a 93C46 on Microwire
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The device answers the whole
+x16 instruction set out of a 64-word array in data memory: READ with
+sequential read (the address wraps 3F to 00), WRITE, ERASE, ERAL, WRAL,
+EWEN and EWDS, erase/write disabled at power-up as on the real part. A
+WRITE, ERASE, ERAL or WRAL starts a self-timed cycle when CS falls after
+it, if enabled; while the cycle runs DO is 0 whenever CS is high, and
+afterwards 1 while CS is high, until CS falls. Instructions during a
+cycle, and erase/write instructions while disabled, are ignored.
+
+It uses the bit engine (`SHI` for the op code, address and data, `SHO` for
+the read data), a BIDIR pin and its output enable (`OEP`), so DO is high
+impedance whenever the part is not talking, as a 93C46's is; the data
+memory (`LD`, `ST`), built for device emulation (`i2c_slave_eeprom.loom`),
+for the array, which the host loads and dumps over IMEM; and `JP` on the
+pins for every wait: a two-slot loop `JP CS, 0, quit ; JP SK, level,
+again` follows SK by its levels, so an edge can never be lost or counted
+twice, and CS falling is seen within two slots wherever the program is.
+What the firmware does that no hardware does: start-bit detection, the
+decode, the dummy bit, the sequential-read address counter, the
+write-enable latch, the self-timed cycle and ready/busy.
+
+- **Host word**: once after RUN, the write-cycle time in units of 16
+  clocks (up to 21 ms at 50 MHz, the data sheet's milliseconds; the tests
+  use 1.6 to 3.2 us so the RTL can afford them). ERAL and WRAL take 1,792
+  clocks more (the 64 stores, busy throughout). No results: the host reads
+  the array with IMEM.
+- **Timing** (50 MHz): a bit put out changes DO 8 to 15 clocks after the
+  SK rise (D15 of each word 12 to 19): inside the 1.8..2.5 V row's TPD of
+  400 ns, not the 250 ns or 100 ns of the higher-Vcc rows. A bit taken is
+  DI 5 to 12 clocks after the rise, so the host must hold DI 240 ns (TDIH
+  asks 50 to 250 ns of a host). The longest stretch between two waits is
+  twelve slots, so SK needs a period of 64 clocks or more (780 kHz; a
+  model-only test runs there; the model still reads right at 56 clocks
+  and fails at 52); the rating is 500 kHz, the rate tested on the RTL. DO is released about 500 ns after CS
+  falls (TCZ 100 to 200 ns) and ready/busy follows CS within about 500 ns
+  (TSV 500 ns at 1.8 V).
+- **Weaker than the real part**: it answers like a 93LC46 at low Vcc
+  (500 kHz, slow DO) and releases DO late; on a three-wire board, where DI
+  and DO share one line, the host must wait 500 ns after CS falls before it
+  drives the line. The write cycle stores the word at its start, so a host
+  that reads during the cycle is ignored anyway (instructions in a cycle
+  are), and nothing models the endurance or a cycle cut short by power.
+
+### Tests, the RTL scenario and the PHY-GL-SDF candidate
+
+`tools/tests/test_fw_microwire.py`: 13 tests, 9 of them on both backends
+(golden model under pytest, RTL under cocotb, `LOOM_FW_ONLY=test_fw_microwire`).
+Host against the model part: EWEN, WRITE with its poll, READ, a
+three-word sequential READ across the wrap, ERASE; a WRITE refused before
+EWEN and after EWDS (reported as a timeout, the word unchanged); the poll
+on WRITE, WRAL and ERAL; a timeout shorter than the cycle; a missing dummy
+bit. Device against the model host at 500 kHz: the instruction set with
+refused writes, WRAL and ERAL, ready/busy through a 3,200-clock cycle.
+Both programs together on threads 0 and 1 through four board wires. Every
+host edge is checked against a row of the AC table and every DO change in
+a read against TPD by `MicrowireMonitor`. Model only: the device at its
+budget limit (781 kHz) and the two tests of the models alone.
+
+RTL: 9 of 9 pass, 10.87 ms of simulated time (544,000 clocks) in 267 s on
+the shared machine, 2026-11-07.
+
+**PHY-GL-SDF candidate:** `test_microwire_host_and_device_together` (2.27 ms
+simulated, about 113,500 clocks with the host transfers): two threads, four
+wires, EWEN, a write with its ready/busy poll, a sequential read across
+the wrap, EWDS and a refused write, every edge on the device's pads
+checked against the 1.8..2.5 V row.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
