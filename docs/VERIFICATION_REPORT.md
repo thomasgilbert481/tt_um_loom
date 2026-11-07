@@ -75,21 +75,22 @@ measured, with its date.
   Yosys synthesis sanity; generated-file freshness; interface lists checked.
 - L1 unit: 92 cocotb tests on the RTL modules, all of which also run on the
   netlist in CI's `gl_test`. With the co-simulation and firmware modules,
-  CI's `test` job ran 419 cocotb tests on main 6e230f7, 419 passed (run
-  42014684558); the tools and the golden model have 2,341 Python tests.
+  CI's `test` job ran 460 cocotb tests on main e370a14, 460 passed (run
+  42348243043, 2026-11-07); the tools and the golden model have 2,609
+  Python tests (2026-11-07 at 84723d0, all passed in eight shards).
 - L2 co-simulation: lockstep on every cycle (retire record, pads, `HOST_IRQ`,
   guard registers, periodic full state), both sides built from `CTRL.CAPS`
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 661 scenarios on the model and 302 of them on the RTL in
-  every CI run, in 46 test modules over 71 programs (13 written with the
-  hardware, 58 after it was complete for protocols Loom was not designed
+- L3 protocol: 883 scenarios on the model and 384 of them on the RTL in
+  every CI run, in 58 test modules over 96 programs (15 written with the
+  hardware, two of them small UART demos, and 81 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
   with design targets, `test_fw_four_at_once_d035` with post-hardware
-  programs only: ISO-1 on the pins). The 359 left out of the routine RTL
+  programs only: ISO-1 on the pins). The 499 left out of the routine RTL
   run are slow cases, each marked with the reason: 115200-baud UART reception, most of the SPI mode
   sweep, the longest PS/2 frames, the USB host at +-0.25 per cent of the bit
   rate, the 257-byte EEPROM read, and the long cases of the later programs;
