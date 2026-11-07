@@ -194,6 +194,7 @@ own from the bit rate it measures on every sync byte.
 | `mdb_cashless.loom` | RX = IN1, TX = OUT1 | 174 (runs 46 words into thread 3's quarter, to 0x1AD), and 44 words of settings and buffers at 0x1D0 | 8 clocks per tick, 8 ticks per bit | 4 clocks (a `.bounded` PUSH and POP) | as `mdb_ctrl`; a controller 1 % fast and 2 % slow at TICK 8 on the model |
 | `kline_tester.loom` | TX = OUT0, RX = IN0 (to a K-line transceiver such as the L9637) | 152 (149 in the RTL build; runs 24 words into thread 1's quarter, to 0x097) | 25 clocks proved (the program writes its own ticks: 1 ms = 50000 clocks for the 5-baud and W/P times, half a bit = 2403 + 218/256 for 10400 bit/s) | 0 clocks (the `SETD 0; WAITD 1` that puts the 5-baud address on the ms grid; one `.bounded` PUSH) | 5-baud init, 10400 bit/s, mode 1 PID 0; ms tick scaled 1/100 (model) and 1/2000 with a 300-clock bit (RTL); real time once on the model |
 | `kline_ecu.loom` | TX = OUT1, RX = IN1 (thread 2; OUT0, IN0 for the tester beside it) | 210 (206 in the RTL build; thread 2, runs 82 words into thread 3's quarter, to 0x1D1), an 8-word request buffer at 0x1D7 and a 33-word table at 0x1DF | as `kline_tester` | 17 clocks | as `kline_tester`; keys 0x08 0x08, answers from a 4-entry host table |
+| `bridge_nmea_lcd.loom` | thread 0: D4..D7 = BIDIR0..3, RS = OUT0, R/W = OUT1, E = OUT2; thread 1: RX = IN0 (the GPS's TX) | 423 in all: thread 0 101 at 0x000 and 106 at 0x180 (code, PUB, CUR, SCR, field table, layout); thread 1 94 at 0x080 and 122 at 0x100 (spill, three 26-word buffers) | thread 0: 50 clocks (1 us); thread 1: 16 clocks per tick, 8 ticks per bit | thread 0: 38 clocks; thread 1: 48 clocks | 57600 baud at 25 MHz (434 clocks a bit, the hardest rate tested: the parser's longest path is 220 clocks against a 217-clock half bit); 9600 baud in a 12 MHz build; LCD at 350 and 190 kHz |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -9367,12 +9368,90 @@ between), green on both backends 16:10. kline_ecu first line 15:33,
 assembled clean 15:37, green on both backends 16:10 (the first two RTL
 runs failed only in the test's line decoder, see PROGRESS.md).
 
+## NMEA 0183 to an LCD
+
+### bridge_nmea_lcd.loom: GPS (NMEA 0183 RMC) to an HD44780 display
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the M2 core
+  (pins, the OUT and IN pin groups and OEP for the LCD's 4-bit bus,
+  deadlines, timed waits), data memory through `LD`/`ST` of slice B (built
+  so device emulators can keep a register file) for the parsed fields, and
+  a shared flag (`SIG`/`WAITS`) between the two threads. Loom has no UART
+  receiver and nothing that knows a text protocol: the 8N1 sampling, the
+  sentence framing (`$`, commas, `*`), the XOR checksum and its two hex
+  digits, the sentence-type test, the field split into fixed slots, the
+  triple buffering and the display layout are all firmware.
+- **What it does**: a bridge with no host in the data path. Thread 1
+  receives a GPS receiver's sentences on IN0 and parses each character
+  between its stop bit and the next start bit; thread 0 drives an HD44780U
+  LCD (2x16) and redraws it on each good RMC sentence:
+
+  ```
+  161229 3723.247N      time hhmmss, latitude ddmm.mmm, N/S
+  A     12158.341W      status, longitude dddmm.mmm, E/W
+  ```
+
+  A status V (or anything but A) shows the time and the V, and no
+  position. A sentence with a bad checksum, a bad hex digit, a control
+  character or a framing error before its end, fewer than seven commas, or
+  another type (GGA, GSV, RMB...) changes nothing: not one byte is sent
+  to the LCD. A `$` anywhere starts a new sentence, so a sentence cut by
+  noise costs only itself.
+- **Host**: loads the image, sets thread 1's `TICK_INT`/`TICK_FRAC` to an
+  eighth of a bit (9600 baud at 50 MHz: 651 + 11/256; 4800 baud: 1302 +
+  22/256) and starts threads 0 and 1. Threads 2 and 3 must not be started
+  (their reset vectors hold thread 1's spill and thread 0's subroutines).
+- **Sources** (secondary; NMEA 0183 itself is not free): SiRF "NMEA
+  Reference Manual", 1050-0042 Rev 2.1, December 2007, Table 1-11 (RMC
+  data format) and Table 2-1 note 3 (the checksum); E. S. Raymond, gpsd
+  "NMEA Revealed" (encoding conventions, the 82-byte limit, 4800 and 9600
+  baud). The LCD timings are hd44780_4bit.loom's, unchanged (HD44780U
+  datasheet ADE-207-272(Z)).
+- **The parser's budget, counted by hand.** The deadline checker cannot see
+  it: it runs from the stop bit's `WAITD` to the next `WAITP`, which is
+  unbounded. Its longest path is the first comma (the address field closed
+  and tested for `RMC`, the next slot looked up): 55 slots, 220 clocks; a
+  stored character costs 20 slots, the checksum's last digit with a void
+  fix 43, a `$` 28 (each counting the `WAITP` that ends it, as the 55
+  does). Half a bit at 9600 baud and 50 MHz is 2604 clocks, so
+  a real GPS leaves the parser twelve times its need. If a path ran past
+  the next start edge, `WAITP` would find the line already low and `SETD`
+  would anchor late by the overrun; the tests run at 57600 baud at 25 MHz
+  (half a bit 217 clocks), where the first comma overruns by a slot or
+  less and the next characters, which take 80 clocks, catch up.
+- **Memory**: 423 of 512 words. A parser in Loom firmware is the large part:
+  thread 1's code is 138 words (receiver 21, parser 117) and spills 44
+  words into thread 2's quarter; the three buffers take 78. The layout is
+  data (11 words): changing what is shown where needs no new code.
+- **Weaker than a dedicated part**: one character's work must fit in half a
+  bit at the clock in use (fine at GPS rates); fields are cut to their
+  slots, not rounded; only RMC is read (GGA's altitude and satellite count
+  are ignored); the checksum's hex digits must be upper case.
+- **Tests** (`tools/tests/test_fw_nmea.py`, 7 on the model, 1 of them on
+  the RTL): the model against SiRF's example (checksum 0x10) and the
+  parser's refusals; `--strict` with no diagnostic and the word map; a good
+  RMC shown and a bad checksum ignored (no LCD byte at all; **RTL**, 25 MHz,
+  57600 baud, 395,000 clocks); a void fix (V, with and without position
+  fields) showing time and status only; a sentence split by line noise (a
+  garbage character, a break, a sentence cut short by a new `$`) dropped
+  and the next one shown; GGA, GSV and RMB ignored back to back with SiRF's
+  example and a u-blox GNRMC (long fields cut); 9600 baud in a 12 MHz build
+  on the slowest LCD. Every body checks the LCD model's bus timing (p.49
+  minimums), the busy rule and that no line is driven both ways.
+- **PHY-GL-SDF candidate**: `test_nmea_rmc_shows_and_a_bad_checksum_is_ignored`
+  (runs on the RTL).
+- **Wall clock** (2026-11-07, Eastern): started 17:20; first line of the
+  program about 17:28; assembled clean about 17:35; green on the model
+  about 17:47 and on the RTL at 17:51 (the RTL scenario took 6.5 minutes
+  of Icarus on the shared laptop, 395,000 clocks).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks

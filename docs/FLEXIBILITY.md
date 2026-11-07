@@ -146,6 +146,12 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `rdm_responder` | 2026-11-07 | 16:56 | 16:58 | 17:24 (model 17:11) | 28 min | 434 loaded, 490 in use | d759126 |
 | `ltc_gen` | 2026-11-07 | 16:47 | 16:55 | 17:26 (model 17:19) | 39 min | 128 | 96f5b95 |
 | `ltc_rx` | 2026-11-07 | 17:00 | 17:08 | 17:26 (model 17:19) | 26 min | 107 | 96f5b95 |
+| `endat_master` | 2026-11-07 | 17:02 | 17:07 | 17:31 (model 17:10) | 29 min | 232 | 26e9f49 |
+| `endat_encoder` | 2026-11-07 | about 17:11 | about 17:13 | 17:31 (model about 17:16) | about 20 min | 169 | 26e9f49 |
+| `mdb_ctrl` | 2026-11-07 | 16:50 | 16:52 | 17:22 (final form 17:31) | 32 min | 128 | d036565 |
+| `mdb_cashless` | 2026-11-07 | 16:53 | 16:56 | 17:22 (final form 17:31) | 29 min | 174 | d036565 |
+| `kline_tester` | 2026-11-07 | 13:28 | 15:34 (a usage-limit pause of about two hours inside it) | 16:10 | about 1 h of work | 152 | 54ebf0a |
+| `kline_ecu` | 2026-11-07 | 15:33 | 15:37 | 16:10 | 37 min | 210 | 54ebf0a |
 
 Reading the table:
 
