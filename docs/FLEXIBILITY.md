@@ -113,6 +113,9 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `ax25_rx` | 2026-11-07 | 10:54 | 10:55 | 11:21 | 27 min | 119 | 694790d |
 | `pocsag_tx` | 2026-11-07 | 10:58 | 11:00 (second version 11:13) | 11:24 | 26 min | 202 | 011e345 |
 | `pocsag_rx` | 2026-11-07 | 11:05 | 11:15 | 11:24 | 19 min | 242 | 011e345 |
+| `hub75` | 2026-11-07 | 11:40 | 11:41 | 11:49 | 9 min | 457 (384 of them the frame buffer) | 116dfb6 |
+| `vga_bars` | 2026-11-07 | 11:36 | 11:37 | 11:52 | 16 min | 147 (64 of them tables) | 81d5b32 |
+| `vga_sync` | 2026-11-07 | 11:38 | 11:39 | 11:52 | 14 min | 49 | 81d5b32 |
 
 Reading the table:
 

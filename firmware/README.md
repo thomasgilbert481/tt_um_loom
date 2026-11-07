@@ -155,6 +155,14 @@ own from the bit rate it measures on every sync byte.
 | `ax25_rx.loom` (thread 3) | RX = IN0 (limited audio), RXD = OUT2 (each data bit, debug) | 119, 0x180-0x1F6 | none (edge-driven, no deadline) | - | 1200 bit/s +-1 % with +-20 us edge jitter (model); from `ax25_tx.loom` over a wire (RTL and model) |
 | `pocsag_tx.loom` | TXD = OUT0, TXEN (key) = OUT1 | 202 (0x000-0x0C9, spills into thread 1's quarter) | 64 clocks per tick, 2 ticks per bit | 24 clocks | 512 bit/s at 131.072 kHz (TICK 128, exact); 512 and 1200 bit/s at 1 MHz (TICK 976 + 144/256, 416 + 171/256) |
 | `pocsag_rx.loom` | RXD = IN0 | 242 (0x100-0x1F1, spills into thread 3's quarter) | 32 clocks per tick, 16 ticks per bit | 8 clocks | 512 bit/s at 262.144 kHz (TICK 32); sender +-0.5 % |
+| `hub75.loom` | thread 0: R1 G1 B1 R2 G2 B2 = BIDIR0..5, CLK = BIDIR6; thread 1: A B C = OUT0..2, LAT = OUT3, OE = BIDIR7 (active low, board pull-up) | 457: 47 at 0x000 (thread 0), 26 at 0x080 (thread 1), a 384-word frame buffer at 0x030..0x07F and 0x0A0..0x1CF (threads 2 and 3 must not be started) | thread 1: 16 clocks per tick (set by the program); thread 0: no deadlines | 644 clocks (thread 1) | a 32 x 16 panel at 1/8 scan, 3 bit planes lit 640, 1280, 2560 clocks: 37,376 clocks a frame, 1.34 kHz at 50 MHz; every plane exact to the clock, also with a shifter 5x too slow (W0 = 8) |
+| `vga_sync.loom` | HSYNC = BIDIR7, VSYNC = BIDIR3 (TinyVGA Pmod on the uio header, push-pull; colour pins held at 0), DE = OUT0 | 49 | 1 clock per tick (set by the program) | 28 clocks | VGA 640x480 at 60 Hz at 50 MHz: line 1588 clocks (31.760 us, DMT 31.778 -0.056 %), HSYNC 191, VSYNC 2 lines, 525 lines; DE exact from S to S + 1268 |
+| `vga_bars.loom` | TinyVGA Pmod on the uio header: BIDIR0..7 = R1 G1 B1 VSYNC R0 G0 B0 HSYNC (push-pull) | 83, and 64 words of pattern tables at 0x0C0 (top of thread 1's quarter) | 1 clock per tick (set by the program) | 17 clocks (one `.bounded` POP) | the same timing; eight bars, a checkerboard, the 2-bit levels and a white field, each colour edge exact to the clock on the 4-clock grid (within 0.8 px of its 80-px place) |
+| `lego_pf_tx.loom` | LED = OUT0 (high = on, through a transistor) | 92 | 16 clocks per tick, a third of a carrier period (host-set) | 8 clocks (one `.bounded` POP, 23 pairs) | 38 kHz carrier at 50 MHz (TICK 438 + 153/256: 37,999.9 Hz) and at a 1.824 MHz clock (TICK 16); duty 1/3; five copies at the channel's spacing, HOLD, pre-emption |
+| `lego_pf_rx.loom` | RX = IN0 (a receiver module's output, low = carrier) | 82 | 32 clocks per tick or more, one carrier period (host-set); timeouts only | no deadline pairs; edges seen to about 30 clocks | LEGO PF at 50 MHz (TICK 1315 + 202/256) and at 1.824 MHz (TICK 48); the document's windows 316 / 526 / 947 / 1579 us; LRC; copies dropped; glitches under 26 us ignored |
+| `iec62056_client` | 0 | TX = OUT0, RX = IN0 | 24 clocks (1/8 bit at the fastest rate used) | 174 (127 at 0x000, 47 at 0x100) | FIFO, BE manual, DMEM; writes its own TICK_INT/TICK_FRAC after the host's 300-baud value |
+| `iec62056_meter` | 1 | TX = OUT1, RX = IN1 | 24 clocks | 226 (123 at 0x080, 103 at 0x12F..0x1FF) | FIFO, BE manual, DMEM; the same |
+| `dtmf_gen.loom` | TX = OUT0 | 125 (61 code and data, 64 sine table) | 144 clocks per sample | 0 clocks | 125 000 samples/s: TICK 144 at 18 MHz (model and RTL); TICK 400 at 50 MHz by the header's arithmetic |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -7058,12 +7066,577 @@ Model: 16 passed in 166 s. RTL (`LOOM_FW_ONLY=test_fw_pocsag`): 3 passed in
 182 s wall clock. The RTL preamble is shortened to 32 bits (the standard
 asks for 576); the model runs the full preamble.
 
+## HUB75 LED matrix
+
+### hub75.loom: HUB75 RGB LED matrix panel driver
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): the HUB75 connector of the
+  common RGB LED matrix panels, which have no standard. Hardware reused:
+  the deadline-latched pin write (SEMANTICS 6.10, D-016), built for
+  clock-exact UART and WS2812 edges, here staging both OE edges of every
+  bit plane so that each plane is lit for exactly its weight; `LD`/`ST` on
+  the instruction memory (6.11, D-027), built for the 24C02 emulation, here
+  a 384-word frame buffer; the barrel and the shared flags, so one thread
+  shifts the next plane while the other keeps the current one lit; and a
+  seven-pin `OUT` group, six colour bits and CLK low in one write. No
+  hardware knows the panel: the row scan, the bit-plane schedule
+  (binary-coded modulation), the blanking around every address and latch
+  change and the tear-free host update are firmware. No bit engine.
+- **What it does**: refreshes a 32 x 16 panel at 1/8 scan (rows r and r + 8
+  lit together, r on A B C) from the frame buffer, 3 bits per colour (8
+  levels, 512 colours), forever. For each (row pair, plane) unit, thread 0
+  clocks 32 columns of 6 bits in (CLK rising, column 31 first) and sets
+  shared flag 0; thread 1, with OE high, sets the address, pulses LAT,
+  sets flag 1 so thread 0 starts the next unit, and lights the panel from a
+  deadline 2 ticks on (`SETP OE, 0, D`; `SETD 2`) to one `W0 x 2^p` ticks
+  later (`SETP OE, 1, D`; `WAITD W_p`). The image carries a test pattern
+  (red = x/4, green = y/2, blue = 7 - x/4); the host may load its own.
+- **Frame buffer**: 24 units of 16 words, unit 3r + p; word k holds
+  columns 31 - 2k (bits 5:0, R1 G1 B1 R2 G2 B2) and 30 - 2k (bits 13:8),
+  bit p of each level; bits 7:6 and 15:14 are 0. Logical word a is at
+  0x030 + a, plus 0x20 from 0x080 on (thread 1's code is in the way).
+- **Host words** (optional, INQ[0], two per update): the logical address
+  (0..383, larger ones dropped with their word), then the word (masked to
+  0x3F3F). Thread 0 stores it only between two units, so no bit plane is
+  ever torn: every latched unit is the frame buffer as it stood after
+  some prefix of the updates (the test checks exactly that). An update
+  lands within one plane and a gap, at most 2,624 clocks. Nothing comes
+  back on OUTQ.
+- **Rate**: thread 1 sets its own tick (16 clocks; the host must not set
+  it). Everything scales with the clock: at 50 MHz the planes are 12.8,
+  25.6 and 51.2 us, OE is high 64 clocks (1.28 us) between planes, a row
+  pair is 4,672 clocks and a frame 37,376 (1.34 kHz, lit 95.9 % of the
+  time). hzeller's rpi-rgb-led-matrix README calls under 80 to 100 Hz
+  flicker and its wiring.md quotes about 140 Hz for its own (secondary).
+- **Why three planes**: memory, not time. 384 words of frame buffer plus
+  73 of code fill 457 of the 512; a fourth plane alone would be 512 words.
+  Time would allow more: a fourth plane would make a frame 8 x (15 x 640 +
+  4 x 64) = 78,848 clocks (634 Hz at 50 MHz), a fifth 161,280 (310 Hz).
+- **Memory**: thread 0 47 words at 0x000, thread 1 26 at 0x080, the frame
+  buffer 384; threads 2 and 3 must not be started (their reset vectors hold
+  frame buffer, as the listing says). Not combinable with other programs.
+- **Measured** (model, one frame and two, from the panel model's pins):
+  each plane lit exactly 640, 1280 and 2560 clocks; OE high 64 clocks
+  between planes, the first OE low 693 clocks after RUN; LAT fall to OE
+  low 28 to 40 clocks; against TLC5916 7.9 (minimums in brackets): CLK
+  high and low at least 80 ns (20), SDI setup 80 ns (3), hold 400 ns (2),
+  LE pulse 80 ns (20), last CLK to LE 580 ns (15), LE to next CLK 700 ns
+  (15), OE low at least 12.8 us (0.5), CLK period at least 240 ns (33 at
+  30 MHz); nothing lit while A B C or LAT change. On the RTL the same for
+  row pair 0 (three planes).
+- **Weaker than a dedicated controller**: three planes, not 8 to 12, so
+  no gamma (levels are linear in on-time); one 32 x 16 panel, no chain
+  (more memory, not more time); CLK about 2.8 MHz within a unit at 50 MHz,
+  where FPGA drivers run 10 to 25 MHz; a host update waits for the second
+  word of its pair and darkens the panel if it is late.
+- **Sources**: TI TLC5916 data sheet, SLVS695D (revised January 2015),
+  section 6 Pin Functions (CLK shifts on the rising edge; LE transparent
+  while high, latched when it goes low; OE low enables the outputs) and
+  section 7.9 Timing Requirements. The panels' own drivers (ICN2037,
+  MBI5124) could not be read: unchecked. Secondary: Adafruit, "32x16 and
+  32x32 RGB LED Matrix", How the Matrix Works (8 interleaved sections, line
+  n with line n + 8, A B C, 192 bits per section); H. Zeller,
+  rpi-rgb-led-matrix wiring.md (the signal names, D only for 32 rows,
+  strobe = LAT, OE- active low).
+- **PHY-GL-SDF candidate**: `test_hub75_one_row_pair`, which runs on the
+  RTL: three latches and three exact OE pulses, every CLK/LAT/OE interval
+  checked.
+
+## VGA video timing
+
+### VGA: vga_sync.loom and vga_bars.loom
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): VGA 640x480 at 60 Hz, VESA
+  DMT ID 04h. Hardware reused: the deadline-latched pin write (`SETP pin,
+  v, D`, SEMANTICS 6.10), built for clock-exact serial edges (`ws2812`,
+  DShot), here putting every HSYNC and VSYNC edge on the exact clock; `OUT`
+  through an `OUTGRP` group (6.3), built for parallel buses, here writing
+  six colour pins in one slot; `LD` from the instruction memory (slice B,
+  6.11), built for device tables, here holding the patterns; one FIFO word
+  to pick the pattern. No hardware knows video: the 800-pixel line, the
+  525-line frame, the porches, the negative sync polarity and the picture
+  are all firmware.
+- **Pins**: a TinyVGA Pmod. The Tiny Tapeout pinout ("VGA Output") puts it
+  on `uo_out[0..7]` = R1 G1 B1 VSYNC R0 G0 B0 HSYNC, but Loom's
+  `uo_out[6]` and `[7]` are `HOST_IRQ` and `HOST_MISO`, so on Loom the
+  Pmod plugs into the **uio (bidirectional) header** instead, same bit
+  order: BIDIR0 = R1 ... BIDIR7 = HSYNC, all driven push-pull. A judge
+  with a TinyVGA must use the uio Pmod socket, not the output one. The
+  colour words depend on that order, so the pins cannot be moved with
+  `--pin` (vga_sync's DE can).
+- **What they do**: `vga_sync` makes HSYNC and VSYNC, holds the six colour
+  pins at 0 (black, so a monitor locks and shows black), and drives DE
+  (display enable, high in the active area) on OUT0 for a scope, a logic
+  analyser or a second board. `vga_bars` makes the same sync and a
+  picture: pattern 0 the eight full-intensity colour bars (white, yellow,
+  cyan, green, magenta, red, blue, black), 1 an 8 x 8 checkerboard of
+  80 px x 60 lines, 2 the four levels of grey, red, green and blue (every
+  step of the Pmod's 2-bit resistor DACs), 3 a white field (the edges of
+  the picture, for the monitor's position and size).
+- **Host**: `vga_sync` needs nothing. `vga_bars` takes one INQ[0] word,
+  the pattern in bits 1:0, at most one a frame, at the end of the
+  vertical blanking (a non-blocking `WAITB INQ_NE, T`), and keeps the last
+  pattern; pattern 0 until a word arrives. Nothing comes back. The
+  programs set their own tick (one clock): the host must not set
+  `TICK_INT`.
+- **Timing** at 50 MHz against DMT page 21 (one DMT pixel = 1.986 clocks),
+  counted from S, the start of the active area:
+
+  | | DMT | here | |
+  |---|---|---|---|
+  | line | 800 px, 31.778 us | 1588 clocks, 31.760 us | -0.056 %, inside the +-0.5 % pixel-clock tolerance |
+  | active | 640 px | 1270 clocks (colour S .. S + 1268) | |
+  | front porch | 8 border + 8 = 16 px | 32 clocks (16.1 px) | |
+  | HSYNC | 96 px, negative | 191 clocks low (96.2 px), exact | |
+  | back porch | 40 + 8 border = 48 px | 95 clocks (47.8 px) | |
+  | frame | 525 lines, 59.940 Hz | 525 lines, 59.97 Hz | |
+  | vertical | 480, 8 + 2, 2 (negative), 25 + 8 lines | 480, 10, 2, 33 | VSYNC edges exactly at S |
+
+  1589 clocks would be closer (31.780 us, +0.007 %); 1588 was chosen
+  because it is a multiple of the 4-clock slot, so every line has the same
+  slot phase and is identical to the clock: no line-to-line shimmer of the
+  colour edges. The frame starts with the 45 blanking lines.
+- **Horizontal resolution** (the brief's question). A colour change is an
+  `OUT`, one slot, and a thread's slots come every 4 clocks, so a colour
+  edge can only sit on a 4-clock grid: **2.01 DMT pixels, 317 columns in
+  the 640-pixel window** at the very best, a straight run of `OUT`s from
+  registers (8 registers, so only short runs). Fetching each colour from
+  memory (`LD`, two slots, then `OUT`) is 12 clocks a column, **about 106
+  columns**. `vga_bars` needs eight bars of 156 or 160 clocks. With
+  `SETD 7` the line start S falls on the pad grid (the header has the
+  SEMANTICS 2 and 4 arithmetic), so every colour edge lands exactly at
+  S + 0, 160, 316, 476, 636, 792, 952, 1112 and black at S + 1268: pixels
+  0, 80.6, 159.2, 239.8, 320.4, 399.0, 479.6, 560.2 and 638.8, all within
+  0.8 px of 80 i, the nearest points of the grid. Vertical resolution is
+  the full 480 lines.
+- **Memory**: `vga_sync` 49 words of thread 0's quarter. `vga_bars` 83
+  words of thread 0's quarter (0x000 .. 0x052) and 64 words of tables at
+  0x0C0 .. 0x0FF, the top of thread 1's quarter, so a program beside it on
+  thread 1 has 64 words (0x080 .. 0x0BF); threads 2 and 3 are free.
+- **Weaker than a video chip**: colour changes at most once a slot (4
+  clocks, 2 px) and in practice once every few slots, so pictures are
+  coarse blocks (about 106 columns from memory) and 2 bits a channel; no
+  frame buffer (the 512-word memory holds 64 words of patterns); one
+  thread is busy for the whole frame (the other three are free, but a
+  second program shares the slots, not the clock, so the picture is
+  unaffected). The pattern changes only between frames. The line is tied
+  to a 50 MHz clock.
+- **Tests** (`tools/tests/test_fw_vga.py`, `tools.protomodels.vga`): the
+  monitor model locks an 800-pixel line to HSYNC, times every edge
+  against DMT, samples each pixel's centre and flags any colour in the
+  blanking. On the RTL: `test_vga_sync_vsync_and_display_enable` (47
+  lines: every line period, HSYNC 191 clocks, VSYNC 2 lines low at a line
+  start, DE exact from S to S + 1268) and
+  `test_vga_bars_first_two_active_rows` (48 lines: rows 0 and 1, every
+  colour edge on its clock). Model only (a frame is 834 k clocks, over two
+  minutes of Icarus): the whole 480-row frame and the 525-line frame
+  period, a pattern word pushed mid-frame taking effect on the next frame
+  only, and the first 120 rows of patterns 1, 2 and 3.
+- **PHY-GL-SDF candidate**: `test_vga_sync_vsync_and_display_enable`
+  (about 92 k clocks with the load; every HSYNC, VSYNC and DE edge is
+  checked to the clock, so a timing-annotated netlist that moved one
+  would fail it).
+
+## LEGO Power Functions IR
+
+### lego_pf_tx.loom: LEGO Power Functions infrared transmitter
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names LEGO
+Power Functions. Nothing in Loom was built for infrared. The program makes
+the 38 kHz carrier itself, as `ir_nec_tx` does, with the deadline-latched
+pin write (`SETP pin, v, D`, SEMANTICS 6.10, D-016), built so that WS2812
+pulses land on the exact clock, and the fractional tick divider
+(TICK_FRAC, SEMANTICS 4), built for UART rates. Power Functions codes a bit
+in the time from one six-cycle mark to the next; that is one `WAITD` after
+the same burst subroutine NEC uses. What the firmware does that no hardware
+does: the carrier, the pulse-distance code, the LRC, the five copies spaced
+by the channel, the hold stream and the pre-emption.
+
+- **Output**: LED = OUT0, push-pull, high = LED on, through a transistor;
+  idle low.
+- **Commands** (push thread 0), one word: bits 15:4 nibbles 1..3 exactly as
+  sent (the host owns the toggle, because combo PWM mode has no toggle
+  bit); bits 3:0 are replaced by the LRC; bit 0 is HOLD (after the fifth
+  copy, go on at the last spacing until the next word: a key held down).
+  Nothing is pushed to OUTQ.
+- **Wire format** (LEGO "Power Functions RC" v1.20, sections "Encoding" and
+  "Protocol"): a mark is six 38 kHz cycles; a bit is timed mark start to
+  mark start: 16 cycles (421 us) low, 27 (711 us) high, 45 (1184 us) the
+  start and stop bits; 16 bits most significant first, the LRC last
+  (0xF xor the three nibbles). Every mark start is on the exact carrier
+  grid.
+- **Copies** (section "Transmitting Messages"), tm = 16 ms = 608 carrier
+  cycles exactly, Ch = 1..4: the first copy (4 - Ch) tm after the word
+  (plus 4 cycles of set-up), the next two 5 tm start to start, the last two
+  (6 + 2 Ch) tm. A word queued meanwhile is tested LEAD ticks (70 us) before
+  each later copy: it ends the sequence there and its own first delay
+  starts; the first copy of every word always goes out. After the fifth
+  copy without HOLD the program waits out the stop bit and takes the next
+  word.
+- **Rate**: TICK = f_clk / 114 kHz: 438 + 153/256 at 50 MHz (+2.7 ppm), 16
+  at 1.824 MHz (exact); 16 clocks or more (the deadline proof).
+- **Timing**: every carrier edge is a latched `SETP ... D` landed by its
+  `WAITD`; gaps up to 14 tm (224 ms, 25,536 ticks) are waited in steps of
+  63 cycles, so the 16-bit `TD` never runs more than 189 ticks ahead.
+- **Weaker than a dedicated transmitter**: the duty is not in the document
+  (1/3 taken); the first delay counts from the word's arrival, which the
+  host controls, not from a button edge.
+
+### lego_pf_rx.loom: LEGO Power Functions infrared receiver
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Like `ir_nec_rx`, it times
+every interval with the timed waits (`WAITP ... T` against `SETD`
+deadlines, SEMANTICS 6.4), built for the PS/2 and I2C timeouts, and
+restarts its tick grid on each accepted falling edge (a `CSRW TICK_INT`
+clears ACC, SEMANTICS 4), the hard synchronisation built for the UART, CAN
+and Manchester receivers. What the firmware does that no hardware does:
+the mark-to-mark decoding, the windows, the glitch filter, the start and
+stop bits, the LRC and the copy filter.
+
+- **Input**: RX = IN0, the output of a demodulating receiver module, idle
+  high, low while it sees carrier.
+- **Results** (pop thread 0): one word per new message, the 16 bits as
+  received, LRC right. A bad LRC, a bit out of every window or a missing
+  stop bit is dropped silently and the hunt for a start bit goes on, as the
+  document's receiver does. The program blocks on a full OUTQ; the next
+  copy comes 5 tm (80 ms) later.
+- **Windows** (section "Receiving Messages"), in carrier cycles (one tick):
+  low 12 .. 20 (316 .. 526 us), high 20 .. 36 (526 .. 947 us), start and
+  stop 36 .. 60 (947 .. 1579 us), each within 1 us of the document. Only the
+  falling edges (mark starts) are timed, the document's "active edge", so
+  the module's pulse-width error does not enter: any output pulse from 1 to
+  11 cycles decodes. A 36 .. 60 interval inside the data is taken as a new
+  start bit; no mark may follow the stop mark within 36 cycles.
+- **Copies**: a message equal to the last one delivered, toggle included, is
+  dropped; the last message is forgotten after 241.6 ms of dark line (36 x
+  255 ticks), longer than the longest dark time inside one sequence
+  (216 ms, channel 4). Combo PWM has no toggle bit, so two equal combo PWM
+  commands closer than that are delivered once.
+- **Rate**: TICK = one carrier period: 1315 + 202/256 at 50 MHz, 48 at
+  1.824 MHz; 32 clocks or more (the filter is TICK_INT / 4 - 4 slots).
+- **Glitch filter**: an edge counts if the level holds one tick (26 us).
+- **Not done / weaker than a dedicated receiver**: errors are not reported
+  (the document's receiver reports none either); the receiver module must
+  answer six-cycle bursts, which the TSOP382.. figures (10 cycles or more)
+  do not promise (QUESTIONS.md item 4).
+
+Both programs fit a quarter of the memory and run together: the
+transmitter on thread 0 (0x000..0x05B), the receiver moved to thread 1
+(0x080..0x0D1) by changing its `.thread` line.
+
+**Tests.** `tools/tests/test_fw_lego_pf.py`, with `tools.protomodels.lego_pf`
+(written from the LEGO document: message builders for every mode, the LRC,
+an encoder, a decoder with the document's windows, a copy filter and a
+schedule checker; the carrier analyser, receiver-module model and
+demodulated source come from `ir_nec`). On the RTL (the default set, all at
+a 1.824 MHz board, the waveform in microseconds of 50 MHz in 27 times fewer
+clocks): the first copy of two messages (carrier, duty, every mark start to
+one clock of the grid), two messages received, bad LRCs dropped, a copy
+dropped, a receiver module's pulse-width error at both ends, and the two
+programs together through a receiver-module model at three (td, delta)
+settings: 9 scenarios, about 735 k clocks (the measured run with the
+pre-emption scenario too: 10 scenarios, 934 k clocks, 493 s on a shared
+laptop). On the model only, with the reason in each mark: the five copies
+spaced by channel (channels 1 and 4), HOLD and the release word, the
+pre-emption, the 50 MHz carrier and a 50 MHz receive, the window edges and
+four faults, glitches, the 241.6 ms forget rule, and three copies through
+the receiver module delivered once.
+
+**PHY-GL-SDF candidates**: `test_lego_tx_message_mode_combo_direct` (one
+message, 1.06 M ns of simulated time at the 1.824 MHz board, 53 k clocks)
+and `test_lego_rx_messages` (85 k clocks).
+
+## IEC 62056-21 meter readout
+
+### IEC 62056-21: iec62056_client.loom and iec62056_meter.loom
+
+The optical port of electricity meters, IEC 62056-21 (formerly IEC 61107,
+"IEC 1107"), protocol mode C, data readout. Its point for Loom is a baud
+rate change inside a session: the request, the identification and the
+acknowledgement go at 300 baud, 7E1; the identification's baud character Z
+offers 300 << Z baud (Z = '0' .. '6', 300 to 19 200); if the client's
+acknowledgement repeats it, both sides switch and the data message comes at
+the new rate, ended by an XOR block check character.
+
+Source: IEC 62056-21:2002 itself (5.2, 5.4, 5.6, 6.2 NOTE, 6.3.1 to 6.3.4,
+6.3.14 items 1 to 15 and 22, 6.4.3.2, 6.4.3.3, 6.4.3.6), not a secondary
+source. Its figures are drawings and were not readable: Figure 7 (the BCC
+example) and Figures 13 to 15 (the mode C timing diagrams); the BCC reading
+is safe either way (QUESTIONS.md 2). The edge window of the bench (1/16
+bit) is the bench's own: 5.3 cites ISO/IEC 7480, which was not read.
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the M2 core
+  (pins, deadlines, the FIFOs); the bit engine's shift register in manual
+  mode (`SHO`, `SHI`, `CNT`), built for the synchronous serial programs and
+  USB's and CAN's encoders, here a ten-bit 7E1 frame in one `LDSR`; `PAR`
+  for the even parity; `LD`/`ST` of slice B, built for the I2C EEPROM's
+  array, for the messages and variables; and the per-thread tick divider
+  (`TICK_INT`, `TICK_FRAC`), built so that the host could pick one rate
+  before `RUN`, which both programs rewrite themselves in the middle of a
+  session. No hardware knows IEC 62056-21: the 7E1 frame, the message
+  parsers, the reaction times, the choice of rate, the divider arithmetic,
+  the tt fallback, the timeouts and the BCC are all firmware.
+- **The rate switch in firmware.** The host writes the 300-baud divider
+  (eight ticks a bit) before `RUN`; each program reads it once into its data
+  memory. For a rate 300 << Z it writes `TICK_INT:TICK_FRAC`, the 24-bit
+  period, shifted right by Z (`SHR`, `SHL`, `OR`, two `CSRW`s): exact at any
+  clock where the 300-baud period is a whole number of 1/256 clocks, else
+  truncated by under 1/256 clock a tick (19 200 baud at 50 MHz: 325.520
+  clocks for 325.521, 0.0004 % fast). Every received character restarts the
+  thread's tick grid on its start edge (`CSRW TICK_INT` with its own value,
+  SEMANTICS 4), so a meter whose clock is off by a few per cent is sampled
+  four ticks, half a bit, into every bit at any rate.
+- **Client** (thread 0). Host command (INQ[0]): the highest Z it accepts.
+  Per readout: `/?!` CR LF at 300 baud; the identification, each character
+  pushed to OUTQ as it arrives; Z taken if it is '0' .. '6' and within the
+  limit, else '0' (Figure 15's refusal); the acknowledgement ACK '0' Z '0'
+  CR LF 66 bits (220 ms) after the identification (tr >= 200 ms, which
+  every device accepts, QUESTIONS.md 1); the divider for Z at the end of
+  its last stop bit; the data message, each character between STX and ETX
+  pushed, the BCC checked; a status word (bit 15; Z in 10:8; overrun,
+  format, BCC, timeout, framing and parity bits in 5:0). A character
+  timeout of 15 x 255 ticks (1 594 ms) covers tr <= 1 500 ms and ta <
+  1 500 ms at every rate (the period count is 15 << Z).
+- **Meter** (thread 1). Host set-up (INQ[1]) once: the manufacturer
+  letters, Z and the identification, then the data block (at most 72
+  characters: the memory, when both programs share the chip). The data
+  message, STX block ! CR LF ETX BCC, is built once with its BCC. It answers
+  `/?!` CR LF (no address) after TR: 7.5 bits (25 ms) when the third letter
+  is lower case (6.3.14 item 12: tr >= 20 ms), else 66.5 bits (221.7 ms).
+  It waits TT = 17 x 255 ticks (1 806 ms; 1 500 < tt <= 2 200 ms) for the
+  acknowledgement; ACK '0' Z '0' CR LF with its own Z switches it to Z, any
+  other ack keeps 300 baud, and no ack sends the data at 300 baud at TT
+  (6.4.3.2, Figure 13). The data message goes TR after the ack. A status
+  word per session: bit 15, Z in 10:8, bit 1 no ack, bit 0 another ack.
+- **Turnaround.** A character is assembled during its parity bit, so each
+  receive routine returns from the middle of the stop bit with half a bit,
+  four ticks, before the next start edge of a back-to-back stream. The
+  longest path back to the `WAITP` is 22 slots (88 clocks: the client's
+  identification parser, at 300 baud) and 14 in the client's data loop,
+  inside 96 clocks at the fastest tick of 24 clocks. The first version
+  took a full bit time and lost 20 clocks a character at 1 200 baud on the
+  24-clock tick (characters went bad after four); the deadline checker
+  cannot see this, since a `WAITP` is not a deadline.
+- **Checker note.** The deadline checker follows a `RET` to every `CALL`
+  site in the thread, so a subroutine with no anchor, called right after
+  another `CALL`'s return, makes a loop with no anchor and an unbounded
+  warning. The client inlines its two OUTQ pushes, `txstr` sends a frame
+  without a nested call, and `rate` ends with a `SETD 0`.
+- **Measured** (`check_session` on both lines; 230.4 kHz test clock, the
+  standard's own ms and baud): client ack 220.1 ms after the
+  identification (66 bits); meter identification 25.35 ms after the
+  request (lower case, tr >= 20 ms), 222.0 ms (upper case, tr >= 200 ms);
+  meter data message 22.85 ms (lower case) and 219.1 ms (upper case) after
+  the ack; fallback data message 1 810 ms after the identification (tt
+  1 500 to 2 200 ms); data message at 1 200, 2 400 and 4 800 baud
+  (fractional divider at 1 MHz) and at 300 when refused; gaps inside a
+  message 0; every edge on its bit grid (worst 0.00 bit at 1 200 baud,
+  window 1/16); BCC right both ways, a corrupted one flagged.
+- **Tests** (`tools/tests/test_fw_iec62056.py`): 18 on the model (322 s),
+  3 on the RTL (client against the model meter, the model client against
+  the meter, both programs on one chip), all passing. The other bodies are
+  `model_only` with their reasons: a 300-baud-only meter, a corrupted BCC,
+  two refused rates, a silent meter, the tt fallback, two other-Z acks,
+  upper-case reaction times, a fractional divider at 4 800 baud.
+- **PHY-GL-SDF candidate**: `test_iec62056_client_reads_model_meter`
+  (about 285 000 clocks): the rate switch and the 1 200-baud data message
+  on the 24-clock tick, the tightest the programs are proved for.
+- **Wall clock** (2026-11-07, Eastern): client first line 11:41, clean
+  `--strict` 11:50, green on both backends 12:10; meter first line 11:53,
+  clean 11:56, green on both backends 12:10.
+- **Weaker than a dedicated reader or meter**: data readout only (no
+  programming mode, no partial blocks, no manufacturer options, no
+  addressed requests, no NAK repeat); modes A, B, D and E are not read or
+  offered; the meter's data block is fixed at set-up and at most 72
+  characters when both programs share the chip; 19 200 baud is the same
+  shift and was not simulated (it would need a 3.69 MHz test clock).
+
+## DTMF tones
+
+### dtmf_gen.loom: DTMF (touch-tone) generator
+
+DTMF is not a line code. Each key is the sum of two sine waves, one from
+a low group (697, 770, 852, 941 Hz) and one from a high group (1209,
+1336, 1477, 1633 Hz), as ITU-T Q.23 section 6 and Figure 1/Q.23 lay out.
+Loom has no DAC, no PWM unit and no oscillator, and nothing in it was
+built for audio. The program was written on 2026-11-07, after the hardware
+was complete (D-032), as a protocol Loom was not designed for (D-035). It
+makes the two-tone sum on one pin as a first-order sigma-delta
+(pulse-density) stream, and an RC low-pass on the board turns that stream
+into audio. The hardware it reuses:
+
+- the per-thread tick (`TICK_INT`, built for UART baud rates) is the
+  sample clock, one output bit per tick, 125 000 a second;
+- the deadline schedule (`WAITD 1` every sample, proved by the checker);
+- the data memory (`LD`, slice B, built for device-emulation tables such
+  as a 24C02's contents) holds a 64-entry sine table and the eight phase
+  steps;
+- `OUT` through a one-pin `OUTGRP` group writes the bit taken from the
+  carry flag with no branch, so every sample's write lands the same
+  number of clocks after its tick.
+
+Everything else is firmware: two numerically controlled oscillators with
+16-bit phase accumulators, the table look-up, the sum, the modulator (the
+carry out of a 16-bit accumulator is the output bit), the keypad mapping,
+and the tone and pause timing.
+
+- **Host command** (push to thread 0): first the tone duration and then
+  the pause duration, both in sample periods (8 us; 125 a millisecond;
+  1 to 65535, so 524 ms at most). After that, one word for each key, with
+  bits 3:0 = 4 x row + column of Figure 1/Q.23 (0 is `1`, 3 is `A`, 12 is
+  `*`, 13 is `0`, 14 is `#`, 15 is `D`). The other bits are ignored.
+- **Results**: none.
+- **Rate**: the host sets TICK = f_clk / 125 000: 400 at 50 MHz, 144 at
+  18 MHz. The schedule is proved for 144 clocks or more, so the program
+  runs on any board clock of 18 MHz or more. The frequencies scale with
+  the tick.
+- **Frequencies**: the phase step is round(f x 65536 / 125 000), so the
+  program makes 696.18, 770.57, 852.59, 940.32, 1209.26, 1335.14, 1476.29
+  and 1632.69 Hz. The worst error is -0.12 % (697 Hz), against Q.23's
+  +-1.8 % (section 7.1) and against AT&T's +-1.5 % receive band (Table
+  A-1/Q.24). Across all sixteen keys, the model's reference (decimating
+  filter, then a joint two-tone least-squares fit) measured every tone
+  within 0.15 % of nominal.
+- **Level and twist**: both tones come from one table (16384 + 16000 sin),
+  so each tone is 0.244 of the logic swing in amplitude and the twist is
+  0 dB. The measured twist was within 0.05 dB for every key. Q.24's AT&T column accepts +4 to -8 dB. Q.23
+  section 8 leaves the absolute level to national transmission plans: the
+  RC filter and the line interface set it.
+- **Distortion**: Q.23 section 7.2 asks that the total distortion products
+  be at least 20 dB below the fundamentals. Measured in 300 to 3400 Hz
+  against the weaker tone, this includes the modulator's noise and the
+  table's phase-truncation spurs, which sit near -40 dB. It measured -27
+  to -31 dB for the sixteen keys.
+- **Timing**: a tone is exactly its count of samples, and a pause is
+  exactly its count of silent samples. While INQ is empty the silence
+  continues and the queue is checked again every sample. The next phase
+  is set up in the slots after the last sample of the previous one, so
+  the sample grid never slips. The longest path is a sample that ends a
+  pause and takes a key: 36 slots, 144 clocks. At Q.24's 40 ms tone and
+  40 ms pause (5000 samples each) the tests measured tones of 40 ms within the reference's 0.25 ms (well
+  above the 23 ms non-operate limit) and a pause of at least 40 ms.
+  Silence is x = 32768: the pin alternates at 62.5 kHz, and the filter
+  turns that into a steady half level, so the line does not step between
+  keys.
+- **Memory**: 0x000 to 0x07F, which is all of thread 0's quarter. The
+  table is reached by an absolute address (`ADDI 63`, then `LD` +1), so
+  no base register is needed, and the program runs as thread 0 only.
+- **Weaker than a dedicated generator**: the twist is fixed at 0 dB. A
+  pre-emphasised high group (many administrations want it about 2 dB up)
+  would need a second table, and the quarter has no room for one. The
+  level is a fixed fraction of the logic swing. The distortion margin over
+  Q.23's 20 dB is set by a first-order modulator at 18 times
+  oversampling: a second-order modulator would need two more accumulators,
+  and no register is free. While a tone plays the thread does nothing
+  else: each sample takes 19 of the 100 slots a tick gives it at 50 MHz,
+  but those slots are idle, not free.
+- **PHY-GL-SDF candidate**: `test_dtmf_short_tone` (key D for 10 ms,
+  about 0.3 M clocks).
+
+#### Why there is no DTMF detector
+
+The brief asked for a detector too: Goertzel filters on the eight
+frequencies, fed by a one-bit input (a comparator on the line, as classic
+one-bit DTMF decoders use). It would fit in time and almost fit in the
+registers. It does not fit in one quarter of the memory, and it cannot be
+accurate enough for Q.24. Accuracy is the reason it was not built; the
+`test_dtmf_one_bit_*` tests hold the numbers.
+
+**Slots (it fits).** There is no multiplier, so each filter step
+s0 = x + c s1 - s2 multiplies by a 10-bit constant by shift and add. The
+cost of one step:
+
+- the loads of s1, s2 and c: 6 slots
+- the magnitude and sign: 3
+- 10 multiply iterations at 5 slots each: 50
+- the sign fix-up: 2
+- the subtraction and the +-1 input: 2
+- the stores of s2 and s1: 4
+- the per-filter window check: 4
+- the loop: 2
+
+That is about 73 slots a filter, 8 x 73 + 20 = about 600 slots a sample,
+2400 clocks. At 8 kHz and 50 MHz a sample is 6250 clocks (1562 slots), so
+the thread is 38 % busy. The end of a block computes s1^2 + s2^2 -
+c s1 s2 for each filter: two 12-iteration squares and two products, about
+250 slots a filter and 2000 for all eight. That is more than one sample
+period, so there would be a gap of about 0.2 ms between blocks. Because
+the filter and multiply loops have no deadline in them, the checker
+would call every path through them unbounded. The sample clock would
+have to be `WAITB TICK`, with no deadline pair, and the 2400 < 6250
+clocks argued by hand.
+
+**Words (it spills).** The code is estimated at 115 to 125 words:
+
+- setup: 10
+- the sample and filter loops: 30
+- the multiply subroutine: 8
+- the power loop: 25
+- the two group maxima and thresholds: 20
+- the block count, duration logic and `PUSH`: 15
+- clearing the state: 6
+
+The data adds 40 words: 8 coefficients, 8 window starts, 16 states and 8
+powers. Together that is more than one thread's 128 words, so it would
+spill into a second quarter.
+
+**Registers (just enough).** The filter loop needs s1, s2, c, the
+multiply accumulator, the iteration count, the filter pointer, the input
++-A and the sample index. That is all eight registers. The block counter
+and the key history would live in memory.
+
+**Accuracy (it fails).** Hard limiting destroys what the decision needs.
+The reference
+(`tools.protomodels.dtmf.one_bit_bins`) evaluates a one-bit capture at
+8 kHz, with each filter over 20 cycles of its own frequency. That window
+makes +-1.5 % cost 1.3 dB and +-3.5 % cost 8.7 dB, so one threshold could
+serve all eight filters. The results, over 16 keys and three starting
+phases:
+
+- **Zero twist**: a key at the edge of AT&T's operate band (+-1.5 %)
+  gives a bin at -6.3 dB or more, while a frequency that was not sent
+  reaches -8.6 dB. A threshold exists, but with 2.3 dB between accept and
+  reject. The unsent energy is the limiter's intermodulation. For key `*`,
+  2 x 1209 - 941 = 1477 Hz exactly: the third-order product lands on
+  another key's frequency, 6 dB under the tone that was sent.
+- **Twist -2 dB**: in the numpy prototype, the margin is gone (high
+  group -14.4 dB sent against -14.3 dB unsent).
+- **Twist -8 dB** (inside AT&T's +4 to -8 dB): the limiter suppresses the
+  weaker tone (capture), so the sent frequency is weaker than an unsent
+  one even on frequency (-14.6 dB against -13.6 dB). No threshold
+  separates them.
+
+A receiver that meets Q.24 needs the levels, which a comparator throws
+away. Loom's pins are digital, so an honest DTMF receiver needs an
+external ADC, or a band-split front end with one comparator per group,
+which is how the classic one-bit decoders recovered the twist range
+(from memory, unchecked: the band-split filter and zero-crossing
+detectors of decoders such as the MT8870). The generator was kept.
+
+#### Tests (`tools/tests/test_fw_dtmf.py`)
+
+| Test | Backends | What it checks |
+|---|---|---|
+| `test_dtmf_short_tone` | model, RTL | key D for 10 ms: Q.23 1.8 %, AT&T 1.5 %, twist, distortion, duration, every edge on the tick grid |
+| `test_dtmf_idle_is_silent` | model, RTL | no key queued: no tone, audio steady within 1 % |
+| `test_dtmf_every_key[row]` | model only | all 16 keys, 8 ms each, in order, with 3 ms pauses |
+| `test_dtmf_q24_timing` | model only | 40 ms tones and a 40 ms pause (Table A-1/Q.24 AT&T) |
+| `test_dtmf_one_bit_*` (3) | model | the detector finding: zero-twist margin, capture at -8 dB, the 1477 Hz product of key `*` |
+
+Wall clock on 2026-11-07: dtmf_gen.loom, first line 11:39 ET, assembled
+clean with `--strict` 11:43, green on the model 12:08 and on the RTL 12:12.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks

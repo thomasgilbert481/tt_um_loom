@@ -1,4 +1,4 @@
-# Timing diagrams of three demos
+# Timing diagrams of the demos
 
 These diagrams are pin traces of three shipped scenarios, drawn at clock
 resolution (20 ns, the 50 MHz board clock). They were recorded on
@@ -75,6 +75,23 @@ run on the model only.
 ![IR to WS2812, 1.8 to 6.6 ms](waves/irws_overview.svg)
 
 ![IR to WS2812, 1.84 to 1.9 ms](waves/irws_zoom.svg)
+
+## 4. A VGA frame (added 2026-11-07)
+
+`firmware/vga_bars.loom` (main 81d5b32), written that day after the hardware was
+complete, drives 640x480 at 60 Hz on a TinyVGA Pmod (in the uio socket).
+The image below is frame 0 of scenario
+`test_vga_bars_whole_frame_then_a_pattern_change`
+(`tools/tests/test_fw_vga.py`). The monitor model `tools/protomodels/vga.py`
+built it by sampling the colour pins at each pixel time while it checked
+the sync timing against VESA DMT. It comes from the golden model, not a
+monitor. On the RTL, the module checks the sync timing and the first two
+active rows.
+
+![Frame 0 of vga_bars, from the monitor model](waves/vga_bars_frame.png)
+
+Every line is 1588 clocks (31.760 us, 0.056 % short of DMT's 31.778 us),
+and colour can change only every 4 clocks (about 2 pixels).
 
 ## What these do not show
 
