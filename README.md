@@ -304,6 +304,7 @@ questions and the decisions taken.
 | `docs/ISA.md` | the instruction set, generated from `isa/isa.yaml` |
 | `docs/HOST_PROTOCOL.md` | the SPI host port: register map, FIFOs, debug and single-step |
 | `docs/INTERFACES.md` | every port of every RTL module, and the cycle it is valid in |
+| `docs/demo/LISTINGS.md` | three real assembler listings annotated: the slot grid, `SETP ... D`, and the slack the checker proves |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `firmware/PORTING.md` | the idioms the post-hardware programs reuse: how to write the next one |
