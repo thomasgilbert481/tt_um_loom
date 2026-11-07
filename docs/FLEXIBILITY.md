@@ -152,6 +152,7 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `mdb_cashless` | 2026-11-07 | 16:53 | 16:56 | 17:22 (final form 17:31) | 29 min | 174 | d036565 |
 | `kline_tester` | 2026-11-07 | 13:28 | 15:34 (a usage-limit pause of about two hours inside it) | 16:10 | about 1 h of work | 152 | 54ebf0a |
 | `kline_ecu` | 2026-11-07 | 15:33 | 15:37 | 16:10 | 37 min | 210 | 54ebf0a |
+| `bridge_nmea_lcd` | 2026-11-07 | about 17:28 | about 17:35 | 17:51 (model about 17:47) | about 23 min | 423 (78 of them buffers) | 790f513 |
 
 Reading the table:
 

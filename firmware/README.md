@@ -195,6 +195,10 @@ own from the bit rate it measures on every sync byte.
 | `kline_tester.loom` | TX = OUT0, RX = IN0 (to a K-line transceiver such as the L9637) | 152 (149 in the RTL build; runs 24 words into thread 1's quarter, to 0x097) | 25 clocks proved (the program writes its own ticks: 1 ms = 50000 clocks for the 5-baud and W/P times, half a bit = 2403 + 218/256 for 10400 bit/s) | 0 clocks (the `SETD 0; WAITD 1` that puts the 5-baud address on the ms grid; one `.bounded` PUSH) | 5-baud init, 10400 bit/s, mode 1 PID 0; ms tick scaled 1/100 (model) and 1/2000 with a 300-clock bit (RTL); real time once on the model |
 | `kline_ecu.loom` | TX = OUT1, RX = IN1 (thread 2; OUT0, IN0 for the tester beside it) | 210 (206 in the RTL build; thread 2, runs 82 words into thread 3's quarter, to 0x1D1), an 8-word request buffer at 0x1D7 and a 33-word table at 0x1DF | as `kline_tester` | 17 clocks | as `kline_tester`; keys 0x08 0x08, answers from a 4-entry host table |
 | `bridge_nmea_lcd.loom` | thread 0: D4..D7 = BIDIR0..3, RS = OUT0, R/W = OUT1, E = OUT2; thread 1: RX = IN0 (the GPS's TX) | 423 in all: thread 0 101 at 0x000 and 106 at 0x180 (code, PUB, CUR, SCR, field table, layout); thread 1 94 at 0x080 and 122 at 0x100 (spill, three 26-word buffers) | thread 0: 50 clocks (1 us); thread 1: 16 clocks per tick, 8 ticks per bit | thread 0: 38 clocks; thread 1: 48 clocks | 57600 baud at 25 MHz (434 clocks a bit, the hardest rate tested: the parser's longest path is 220 clocks against a 217-clock half bit); 9600 baud in a 12 MHz build; LCD at 350 and 190 kHz |
+| `mbp_tx.loom` | TX = OUT0, TXE = OUT1 (to an MBP media attachment unit) | 97 | 100 clocks per tick, a quarter bit (host-set; 400 at 50 MHz) | 136 clocks (one `.bounded` POP) | 31.25 kbit/s at 50 MHz (TICK 400) and on a 12.5 MHz board (TICK 100): preamble 1, 2 and 8 octets, every edge on its half-bit grid, FCS checked by the reference decoder; a host underrun |
+| `mbp_rx.loom` | RX = IN0 (from the MAU) | 127 | 100 clocks per tick, a quarter bit (host-set; 400 at 50 MHz) | 16 clocks (one `.bounded` PUSH) | 31.25 kbit/s: a sender +-0.2 % off with +-1.0 us jitter, 64 octets at 50 MHz; +-3.2 us jitter; bad FCS, a corrupted SD and ED, OUTQ overrun; with `mbp_tx` through the MAU echo |
+| `magstripe_reader.loom` | 0; RX = IN0 (level toggling per flux transition) | 192 (184 code, 8 data; spills 64 into thread 1's quarter) + a 40-word bit buffer the host places (tests: 192..231) | no WAITD (`.tick 8`, nothing to prove) | ISO/IEC 7811 F2F reader: cell time from the clocking zeros, followed through a hand swipe; start sentinel, odd parity, end sentinel, LRC; either direction; track 2 or track 1 by host settings; characters as ASCII then a status word to OUTQ |
+| `magstripe_emu.loom` | any; TX = OUT0 (coil-current direction as a level) | 107 (65 code, 42 data) | 80 clocks a half cell, 27 pairs proved, no `.bounded` | plays a host-given track 2 as one swipe at a set speed: clocking zeros, `;`, characters LSB first with odd parity, `?`, LRC, zeros |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -9446,12 +9450,195 @@ runs failed only in the test's line decoder, see PROGRESS.md).
   about 17:47 and on the RTL at 17:51 (the RTL scenario took 6.5 minutes
   of Icarus on the shared laptop, 395,000 clocks).
 
+## IEC 61158-2 MBP frames
+
+### IEC 61158-2 MBP: mbp_tx.loom and mbp_rx.loom
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): the 31.25 kbit/s Manchester
+  bus powered physical layer of IEC 61158-2, under Foundation Fieldbus H1
+  and PROFIBUS PA, at the logic pins of a media attachment unit (MAU).
+  Sources are secondary (the standard is not free): Fisher-Rosemount
+  US 7,694,061 B2 for the frame (preamble, SD, ED, N+ and N-, 32 us bits)
+  and Kuphaldt, *Lessons in Industrial Instrumentation*, for the
+  polarity. The FCS and the timing tolerances are from memory and marked
+  unchecked (QUESTIONS below).
+- **The point for Loom.** A PhPDU is a preamble (`10101010`, one to eight
+  octets), a start delimiter `1 N+ N- 1 0 N- N+ 0`, the octets, a 16-bit
+  FCS and an end delimiter `1 N+ N- N+ N- 1 0 1`. N+ and N- are a level
+  held for a whole bit, which no Manchester data bit makes. The shipped
+  Manchester encoder (D-026) cannot make them and the decoder cannot tell
+  them from a coding error. The firmware does both:
+  - **Transmit**: the same bit engine switches encoding at the delimiter
+    boundaries. Preamble, octets and FCS go through the Manchester encoder
+    (`ENC = 2`, two `SHO` a bit); each delimiter goes through the engine
+    in NRZ mode (`ENC = 0`) as its sixteen half-bit levels in one `LDSR`
+    (`0x718E` and `0x7319`), one `SHO` a half-bit. A `BE_CFG` write
+    between two half-bits switches the code; it clears only the encoder's
+    half-bit state, which is 0 at a bit boundary anyway.
+  - **Receive**: the decoder's `T` flag says "no transition in this bit".
+    For every bit the firmware keeps the decoded value s (the second
+    half's level) and a violation bit v (`T`). The pair is lossless:
+    v = 0 means the halves were ~s, s; v = 1 means both were s, that is
+    N+ for s = 1 and N- for s = 0. So the last eight bits are known
+    exactly and a delimiter is an exact match of eight (s, v) pairs: SD is
+    s = 0xD2, v = 0x66; ED is s = 0xD5, v = 0x78. Inside a frame an octet
+    with any violation that is not exactly the ED is a coding error and
+    ends the frame. No delimiter detector in hardware is needed: the
+    match is exact, against all sixteen half-bits.
+- **Hardware reused**: the bit engine's Manchester encoder and decoder
+  (built for a generic IEEE 802.3 line), its NRZ shift mode (built for SPI
+  and UART), its serial CRC (built for USB's CRC16) with the CCITT
+  polynomial, the tick restart on a `TICK_INT` write (built for the UART
+  and Manchester receivers) on every mid-bit edge, and `WAITB ... T` as a
+  non-blocking FIFO test inside the frame. What no hardware does:
+  preamble, delimiters, the N+/N- versus coding-error decision, preamble
+  lock, the FCS complement and residue check, transmit enable, underrun
+  and overrun handling.
+- **Host words.** `mbp_tx` (thread 0): a header (bits 7:0 n octets, bits
+  11:8 preamble octets, 0 meaning 1), then n words of one octet each; it
+  answers one word per frame on OUTQ[0], 0 sent or 1 underrun (INQ empty
+  when an octet was due: TXE drops at once, so receivers see a coding
+  error). `mbp_rx` (thread 1): every octet after the SD (the two FCS
+  octets included), then a report: bit 15, bit 14 bad FCS, bit 13 coding
+  error, bit 12 overrun (OUTQ full when an octet was due, or more than 255
+  octets), bits 7:0 the octets pushed.
+- **Timing.** One tick is a quarter bit, written by the host: TICK 400 at
+  50 MHz is 31.25 kbit/s exactly, and 400 is a multiple of the 4-clock
+  slot, so every transmitted edge is on its half-bit grid. The receiver
+  samples the second half at M + 1q and the next bit's first half at
+  M + 3q from each mid-bit edge M, takes the next mid-bit edge in
+  [M + 3q, M + 5q) (+-8 us) and restarts its grid there, so a sender off
+  rate never accumulates: 0.2 % of a 560-bit frame is more than a bit.
+  A bit with no edge in the window (N+, N-, or noise) keeps the last
+  grid for one bit. Lock: three edges 4q apart with the level held between
+  them, which only mid-bit edges of a `1010` run give; then the SD is
+  searched a bit at a time for 80 bits; three violations in a row (the SD
+  has at most two) drop the lock.
+- **Proved tick.** Both programs are proved at 100 clocks a tick, so any
+  slower tick too. The receiver sets that bound: after a timed-out
+  `WAITE` (the bit after an N+ or N-) the checker takes the `SETD`'s phase
+  as unknown, so its pair has `(k - 1) * P + 4` clocks, and the 22-slot
+  octet path needs P >= 84. The RTL tests run at TICK 100, a 12.5 MHz
+  board: the same waveform in microseconds.
+- **Memory**: `mbp_tx` 97 words of thread 0's quarter, `mbp_rx` 127 words
+  of thread 1's; no data memory. The two load and run together.
+- **Measured** (pins, model and RTL): at 50 MHz (TICK 400) every TX edge
+  is 800, 1600 or 2400 clocks from the last (one, two or three half-bits;
+  three only beside an N+ or N-), 0 clocks off the half-bit grid against
+  +-1.0 us, rate error 0 against +-0.2 %; TXE rises 1884 clocks before the
+  first edge and falls on the clock of the ED's last half-bit, with TX.
+  The reference decoder reads every frame back with a good FCS and the
+  preamble length sent (8, 16 and 64 bits). The receiver takes frames from
+  a sender at +0.2 % and -0.2 % with +-1.0 us jitter (RTL, 4 octets; model,
+  64 octets at 50 MHz) and at +-3.2 us (model).
+- **Wall clock** (2026-11-07, Eastern): `mbp_tx` first line 18:07,
+  assembled clean before 18:14; `mbp_rx` first line after that, assembled
+  clean before 18:14; model green 18:14 (12 fast scenarios) and 18:17 (the
+  5 at 50 MHz); RTL green for both 18:21 (8 scenarios, 18:15 to 18:21).
+- **Weaker than a dedicated MAU/MAC pair**: the receiver needs four
+  preamble bits to lock (a repeater may shorten a preamble); the receive
+  report counts octets up to 255; frames are not checked for the
+  inter-frame gap or for jabber; the polarity, bit order and FCS are the
+  readings in QUESTIONS.md, each one constant to change.
+- **PHY-GL-SDF candidate**: `test_mbp_tx_and_rx_together` on the 12.5 MHz
+  board (one three-octet frame through the MAU echo, about 30,000 clocks
+  after the load).
+
+### Questions (copied from QUESTIONS.md, short)
+
+1. Polarity: the two secondary sources disagree; `POL = 0` takes
+   Kuphaldt's (low-to-high is a 1).
+2. FCS from memory (CRC-16 CCITT, init 0xFFFF, complemented, residue
+   0x1D0F); unchecked.
+3. Octet bit order MSB first; unchecked.
+4. 0.2 %, 1.0 us, 3.2 us; from memory, unchecked.
+
+## Magnetic stripe
+
+### magstripe_reader.loom and magstripe_emu.loom (magnetic stripe, F2F)
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Nothing in Loom was built for
+magnetic stripes or for F2F ("Aiken biphase": a flux transition at every
+bit cell and one more in the middle of a 1).
+
+**Hardware reused.** The reader times every transition with `WAITP ... T`
+(built for the I2C and SPI pins) against a time-out it writes straight into
+`TD` with `CSRW TD` (built for the deadline schedule), reads `NOW` (the
+deadline timebase), keeps the whole swipe in the data memory (`LD`/`ST`,
+D-027, built for 24C02 emulation) and checks parity with `PAR` (built for
+the UART's parity bit). The emulator lands every transition on the exact
+clock of its half-cell tick with the deadline-latched pin write (`SETP pin,
+v, D`, D-016, built for WS2812), computes parity with `PAR` and holds the
+track in the data memory.
+
+**What the firmware does that no hardware does.** The F2F decision by
+transition spacing; the bit-cell estimate, taken from the first clocking
+zero and moved half way to every cell measured (a speed that doubles or
+halves over a swipe is followed, tested with jitter); framing by start
+sentinel, parity, end sentinel and LRC; the swipe direction (MagTek's
+method: a trial pass each way, the one with fewer errors wins, so an LRC
+of `:` that passes for a reversed start sentinel is not taken); on the
+emulator, the whole track format and the LRC.
+
+**Weaker than a dedicated part.** A read IC (MagTek 21006516) works from
+the head's analogue signal; Loom takes a logic level, so it needs a peak
+detector and, for a pulse-per-transition detector, a toggle flip-flop.
+The reader decodes after the card has left, so it holds one swipe at a
+time (640 bits, enough for track 1's 79 characters plus zeros), and a
+second swipe that starts while OUTQ is full is missed. The emulator plays
+at one speed a swipe and drives one coil direction pin, with no enable. The
+reader does not fit a quarter: 192 words, 64 in thread 1's quarter, the
+price of the bidirectional two-trial framing. Track 3 (same format as
+track 2 at 210 bpi, MagTek) should work with track 2's settings but is not
+tested.
+
+**Host interface.** Reader: TICK_INT and TICK_FRAC of the unit, the
+longest first cell accepted, data bits (4 or 6), the start and end
+sentinel values, the ASCII offset (30h or 20h), the buffer address; then
+per swipe, one ASCII word per data character and a status word
+`0x8000 | reverse << 8 | errors` (bit 0 parity, 1 LRC, 2 no end sentinel,
+3 no start sentinel). Emulator: TICK_INT and TICK_FRAC of the half cell,
+then per swipe the clocking zeros, N and N ASCII characters.
+
+**Timing.** Emulator: every transition exactly on the half-cell grid
+(checked edge by edge in the tests, both backends); proved down to 80
+clocks a half cell (slack 0): at a 1 MHz board clock that is still
+83 in/s on track 2, faster than a hand. Reader: every transition stamped in its own slot while a half
+cell is 184 clocks or more (44 slots from stamp to the next WAITP): at
+50 MHz, 1,800 in/s on track 2 and 640 on track 1. The cell estimate is the
+mean of itself and the last cell; a cell is read right while its length is
+between 3/4 and 3/2 of the estimate, so the speed may change by a third
+from one bit to the next. Words: reader 192 + buffer 40 + emulator 107 on
+thread 2 fit together (tested); thread 3's quarter stays free.
+
+**Sources (secondary).** ISO/IEC 7811-2 and 7813 were not read. MagTek
+99875148 "I/O Interface for TTL Magnetic Stripe Readers" (track 1 and
+track 2/3 formats, parity, LRC, start-sentinel detection, bidirectional
+reading, ASCII conversion), Wikipedia "Magnetic stripe card" (densities,
+sentinels), US patent 5,434,400 (F2F, hand-swipe speed changes, the
+last-window cell reference), the MagTek 21006516 read IC sheet (150 to
+12,000 bit/s). Cited item by item in `tools/protomodels/magstripe.py`.
+
+**Tests** (`tools/tests/test_fw_magstripe.py`). On both backends: the
+emulator to the model (every transition on the grid, the model's track),
+the model to the reader, both together (emulator on thread 2), a swipe
+that doubles its speed end to end with jitter, a parity error, an LRC
+error. Model only: reverse, slowing to half speed, a push that speeds up
+60 % in the middle with 22 clocking zeros, a fast reverse swipe, the LRC
+`:` ambiguity, track 1 reversed, two swipes after a stray pulse, the
+emulator's second swipe with a 40-character card.
+
+**PHY-GL-SDF candidate:** `test_magstripe_emu_to_model` (one swipe,
+about 93,000 clocks on the RTL, every transition checked on its exact clock).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
