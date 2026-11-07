@@ -75,8 +75,8 @@ measured, with its date.
   Yosys synthesis sanity; generated-file freshness; interface lists checked.
 - L1 unit: 92 cocotb tests on the RTL modules, all of which also run on the
   netlist in CI's `gl_test`. With the co-simulation and firmware modules,
-  CI's `test` job ran 460 cocotb tests on main e370a14, 460 passed (run
-  42348243043, 2026-11-07); the tools and the golden model have 2,609
+  CI's `test` job ran 501 cocotb tests on main 84723d0, 501 passed (run
+  42356974706, 2026-11-07); the tools and the golden model have 2,609
   Python tests (2026-11-07 at 84723d0, all passed in eight shards).
 - L2 co-simulation: lockstep on every cycle (retire record, pads, `HOST_IRQ`,
   guard registers, periodic full state), both sides built from `CTRL.CAPS`
