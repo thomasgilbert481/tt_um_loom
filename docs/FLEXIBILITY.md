@@ -134,6 +134,13 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `irig_b_rx` | 2026-11-07 | 12:46 | 12:48 | 13:10 (model 13:08) | 24 min | 118 | 81040ed |
 | `dcf77_gen` | 2026-11-07 | about 12:35 | about 12:40 | 13:14 | about 39 min | 72 | 980994d |
 | `dcf77_rx` | 2026-11-07 | about 12:41 | 12:45 | 13:14 | about 33 min | 128 | 980994d |
+| `kcs_enc` | 2026-11-07 | 13:26 | 13:31 | 15:48 (a usage-limit pause of about 13:45 to 15:32 inside it) | about 35 min of work | 49 | 52fe65c |
+| `kcs_dec` | 2026-11-07 | 13:33 | 13:38 | 15:48 (as above) | about 28 min of work | 72 | 52fe65c |
+| `j1708_node` | 2026-11-07 | 13:45 | 14:05 | 15:50 (pause from 14:05 to about 15:20) | about 50 min of work | 183 (20 of them a buffer) | c70f4e9 |
+| `bldc_6step` | 2026-11-07 | 13:28 | 13:30 | 15:52 (model 15:43; pause from about 13:45 to 15:30) | about 40 min of work | 207 (26 of them tables) | d24110a |
+| `j1850_vpw` | 2026-11-07 | 15:33 (design fixed 14:05, before a usage-limit pause) | 15:45 | 16:10 (model 16:05) | 37 min from the first line | 290 (two nodes, one program) | 9a4fbdc |
+| `callerid_gen` | 2026-11-07 | 13:28 | 15:33 (pause about 13:45 to 15:30) | 16:11 (model about 16:05) | about 58 min of work | 122 | adef081 |
+| `callerid_rx` | 2026-11-07 | 15:35 | 15:38 | 16:11 (model about 16:05) | 36 min | 172 | adef081 |
 
 Reading the table:
 

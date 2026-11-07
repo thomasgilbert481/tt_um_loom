@@ -176,6 +176,13 @@ own from the bit rate it measures on every sync byte.
 | `irig_b_rx.loom` | RX = IN0, PPS = OUT0 | 0.2 ms (10 clocks or more) | 118 | IRIG-B reader: width decision, P0 Pr search, marker check, the time of each frame to the host, and a 1 PPS pulse 8 to 11 clocks after Pr's leading edge (D-035) |
 | `dcf77_gen.loom` | DCF = OUT0 | 72 | 2 clocks per tick (1 ms) | 180 clocks | scaled: TICK 2 (a minute in 120 k clocks, RTL and model); real seconds: TICK 8 on an 8 kHz board (model); TICK 50000 at 50 MHz by the header, not simulated |
 | `dcf77_rx.loom` | RX = IN0 | 128 | none: timed waits only, TICK 2 or more | no deadline pairs | scaled TICK 2 (RTL and model); real seconds at 8 kHz (model) |
+| `kcs_enc.loom` | 0 | TX = OUT0 | 1/4800 s (TICK_INT 10416, TICK_FRAC 171 at 50 MHz); `.tick 120` | 49 | Kansas City Standard cassette encoder, 300 baud or CUTS 1200 baud: whole cycles of 1200/2400 Hz, start + 8 data LSB first + 2 stop bits, a leader on command |
+| `kcs_dec.loom` | 0 (1 beside the encoder) | RX = IN0 | 1/76 800 s (TICK_INT 651, TICK_FRAC 11 at 50 MHz); no deadline pair | 72 | Kansas City Standard decoder: counts crossings until a whole bit, frames characters, reports framing errors and dropouts; tape speed +-25 % (tested) |
+| `j1708_node.loom` | SAE J1708 node (the bus under J1587): sends the host's messages after the priority's bus access time with bit-by-bit read-back, loses arbitration cleanly and retries; reports every message on the bus, framed by idle time, checksum checked | 183 (163 code + 20 buffer; thread 0 and 55 words of thread 1's quarter) | M2 core, LD/ST (slice B) | `test_fw_j1708.py` |
+| `bldc_6step.loom` | AL = OUT0, AH = OUT1, BL = OUT2, BH = OUT3, CL = OUT4, CH = OUT5 (gate-driver inputs, high = on); Halls A, B, C = IN0, IN1, IN2 | 207: thread 0 121 at 0x000 (26 of tables) and 27 at 0x0C0; thread 1 59 at 0x080 | none: no deadline pairs (thread 0 schedules its edges with `CSRW TD` and the deadline latch; proved by hand for thread 0 TICK >= 10) | by hand: 23 clocks on the shortest pulse (DMIN 12 ticks at TICK 10), 82 on the shortest off time | PWM 250 ticks at TICK 10 (20 kHz at 50 MHz), duties 12 to 222, dead time 5 ticks; AN857's tables both directions; codes 000 and 111; speed at thread 1 TICK 50 (1 us) and 2; the firmware closed around a motor model |
+| `j1850_vpw.loom` | SAE J1850 VPW node (OBD-II, 10.4 kbit/s): transmit with CRC-8 and bitwise arbitration (lose, retry after idle), receive with CRC check, one-byte IFR answer, IFR collection; one code copy serves threads 0 and 2 | 0 and 2 (one copy) | OUT0 / OUT1 (TX), IN0 (RX, shared) | 290 | `test_fw_j1850` |
+| `callerid_gen.loom` | On-hook caller ID transmitter (Bell 202 FSK, MDMF) | TX = OUT0 | 122 (+ data at 0x17E-0x1FF) | seizure, mark signal, message buffered in data memory, lengths and checksum, carrier on/off; .tick 112 |
+| `callerid_rx.loom` | On-hook caller ID receiver | RX = IN0 | 172 (spills; state at 0x170-0x177) | Bell 202 demodulator, carrier-off detection, seizure and mark detection, MDMF parser, checksum check |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -8340,12 +8347,420 @@ about 62 k clocks; an error word at second 28). It runs on the RTL.
 - `dcf77_rx.loom`: first line about 12:41, assembled clean 12:45, green on
   model and RTL 13:14.
 
+## Kansas City Standard cassette
+
+### kcs_enc.loom and kcs_dec.loom: the Kansas City Standard
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The Kansas City Standard (BYTE,
+February 1976, pp. 72-73) records bytes on audio cassette: a 0 is four
+cycles of 1200 Hz, a 1 eight cycles of 2400 Hz, at 300 baud; a character
+is a start bit (a 0), eight data bits LSB first and "two or more" stop bits
+(1s); marks fill the gaps and at least five seconds of them lead a block.
+CUTS (Processor Technology) is the same at 1200 baud: one cycle of 1200 Hz
+for a 0, two of 2400 Hz for a 1. CUTS's figures come from a secondary
+source only (unchecked).
+
+Nothing in Loom was built for audio. The encoder uses the fractional tick
+(built for UART baud rates), the deadline schedule and the deadline-latched
+`SETP ... D` (built for clock-exact UART and WS2812 edges). One tick is a
+2400 Hz half-period, so the tick counter is the oscillator: the level for
+tick n is high when `n AND mask` is 0, mask 1 for 2400 Hz and 2 for 1200
+Hz. Every bit is 16 or 4 ticks, a multiple of 4, so each bit starts on a
+rising edge with whole cycles, exactly BYTE's count, and every edge lands
+on its tick's exact clock. What the firmware adds that no hardware does:
+the tone synthesis, the framing with two stop bits and the leader.
+
+The decoder uses the edge wait with a timeout (`WAITE ANY, T`, built for
+clocked and pulse-width inputs) and `NOW` as a time stamp. It sorts each
+half-period into long (1200 Hz) or short (2400 Hz) at the midpoint, counts
+2 units for a long half and 1 for a short one, and ends a bit when the
+count reaches 16 (300 baud) or 4 (CUTS). The value is 0 when at least half
+the units were long. So the tape sets the bit time, as BYTE intends ("bit
+clocking information may be extracted from the recorded waveform"), and
+only the long/short decision depends on speed. That limit is +-33 % less
+the jitter. The tests pass +-25 % with +-10 us of jitter on the model and
+-5 % on the RTL. A fixed-window crossing counter, re-anchored at each start
+bit, was rejected. At 5 % speed error it is a coin toss by the eighth data
+bit (the header gives the arithmetic). A long half while hunting starts a
+character. A start bit that counts out as a 1 is dropped as noise. A 0 in
+either stop bit sets the framing-error bit. 48 ticks with no crossing (1.5
+times a 1200 Hz half-period) inside a character is a dropout: the decoder
+reports it and hunts again.
+
+Weaker than a dedicated cassette interface:
+
+- The analog side (recording level, filtering, the playback comparator and
+  its hysteresis) is the board's job. BYTE gives no level or tolerance.
+- A glitch inside a half-period is not filtered. The decoder only ignores
+  edges less than 4 ticks (52 us) after the last one.
+- After a dropout, the rest of the damaged character can start a false
+  character if it holds a 0. The test uses 0xFF to avoid this, and the
+  header documents it.
+- The decoder misses edges while PUSH blocks on a full OUTQ, so the host
+  must drain OUTQ within four characters.
+- Parity is not checked. BYTE makes it optional and leaves it to the eight
+  data bits.
+
+Memory: 49 + 72 words. With the decoder moved to thread 1 (0x080 to 0x0C7),
+both programs fit on one chip. Deadlines: the encoder has two pairs, both
+proved; the worst is 27 slots = 108 clocks against `.tick 120`. The
+decoder has no `WAITD`. Its longest edge-to-edge path is 46 slots (184
+clocks, counted by hand). A 2400 Hz half-period is 10 400 clocks at 50 MHz.
+
+Tests: `tools/tests/test_fw_kcs.py`. On the RTL, a 2.4576 MHz board
+(encoder tick 512 clocks, decoder tick 32) runs `test_kcs_enc_cuts`,
+`test_kcs_dec_slow_tape`, `test_kcs_dec_dropout`, `test_kcs_together_300`
+and `test_kcs_together_cuts`. The 50 MHz cases, the +-25 % sweep, the
+framing errors, the 300-baud encoder alone and the idle tone run on the
+model only.
+
+PHY-GL-SDF candidate: `test_kcs_enc_cuts`. Its edges are on exact ticks
+and checked to two clocks against the ideal recording, so a timing fault
+in the latch path shows.
+
+Wall clock (2026-11-07, Eastern): see PROGRESS.md (kcs_enc first line
+13:26, assembled clean 13:31; kcs_dec first line 13:33, assembled clean
+13:38; both green on the model at 15:38 and on the RTL at 15:48. The
+session was paused by a usage limit from about 13:45 to 15:32).
+
+## SAE J1708
+
+### j1708_node.loom: SAE J1708 node
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). J1708 is the 9600 bit/s
+heavy-vehicle serial bus that SAE J1587 messages ride on, and its point for
+Loom is bus access by timing: there is no arbitration field and no
+controller, only idle times. A message is a MID byte, data bytes and a
+checksum (the two's complement of the eight-bit sum), 8N1 bytes no more
+than 2 bit times apart; a node may start only after the bus has been idle
+for its bus access time, 10 + 2 P bit times for priority P = 1..8, and
+reads the bus back as it sends.
+
+What it uses: pins, deadlines and the FIFOs of the M2 core, LD/ST of slice
+B (built for the I2C EEPROM's array and USB's descriptors) to hold the
+message for a retry, and the tick restart of SEMANTICS 4 (a TICK_INT write
+clears the accumulator) to lock the bit grid to every start bit received.
+What the firmware does that no hardware does: the UART framing in both
+directions, the idle count and the bus access wait, the bitwise read-back,
+the release at the bit that lost and the retry, message framing by the
+inter-byte gap, and the checksum.
+
+One thread is one node: TX = OUTt (1 = released, into a J1708 or RS-485
+transceiver wired open-collector), RX = INt (the bus). The tick is half a
+bit (TICK_INT 2604, TICK_FRAC 43 at 9600 bit/s and 50 MHz). The host gives
+a header (MID, N = 0..19 data bytes, P - 1) and N data words; the node adds
+the checksum. It reports every message on the bus, its own included, as
+byte words and a status word (OWN, LOST, FRAMING, OVERRUN, CKERR).
+
+Arbitration is bitwise, as on CAN: a node that sends a 1 and reads a 0 has
+lost; its 1 is already a release, so the winner's bit goes on undisturbed,
+and the loser receives the rest of the winner's message from that bit and
+sends its own after the next bus access time. Two Loom nodes on threads 0
+and 2, each with its own pins and the bench wiring the bus, show it:
+priorities 2 and 5 go out in priority order, and two priority-4 nodes that
+start on the same tick resolve in the MID (0x80 over 0x81 at bit 0), the
+winner's message intact on the wire.
+
+Weaker than a dedicated part, said plainly:
+
+- The program is 183 words, more than a quarter: it runs on threads 0 or 2
+  and the next thread must not run. Two nodes take the whole memory but
+  thread 1's and thread 3's remaining words.
+- A start bit that arrives while the idle loop is reading a header from INQ
+  is seen up to 20 slots late (about 90 clocks with the synchroniser: 1.7 %
+  of a bit at 9600 bit/s); everywhere else within 6 slots, or 1 inside a
+  message. Every sample of that byte is that much late. Harmless at 9600
+  bit/s; at the tests' 256 clocks a bit it is a third of a bit.
+- A node starts within one bit of its bus access time, never before: the
+  idle count is in half-bit ticks and the start bit waits for the next tick
+  (measured: 22.8 bit times for P = 6, whose access time is 22).
+- PIN_OUT resets to 0, which is dominant on the bus: the host sets the TX
+  pin high before the transceiver is enabled or the thread runs.
+- Messages over 21 bytes (allowed with the engine stopped) are not
+  supported. Same-MID collisions are undetectable until the data differ,
+  as on any J1708 node.
+
+Sources: the SAE documents are not free; the timings come from Kvaser's
+J1708 introduction, Copperhill's J1708/J1587 introduction and Wikipedia,
+all secondary, and are marked so in `tools/protomodels/j1708.py`; open
+points are in W-082's QUESTIONS.md.
+
+Tests (`tools/tests/test_fw_j1708.py`): chip to model node and model node
+to chip at 256 clocks a bit and at 9600 bit/s (the latter from a sender 2 %
+fast and 2 % slow, model only), gaps of exactly 2 bit times kept in one
+message, a 3-bit gap splitting it, a spoiled checksum, two Loom nodes by
+priority and by collision, and the reference model arbitrating on its own.
+Every edge is checked against the bit grid of its byte's start edge, every
+gap against 2 bit times and every start against the bus access time.
+
+On the RTL the six fast scenarios run 568,831 clocks in all (426 s wall);
+the three 9600 bit/s ones are model only.
+
+PHY-GL-SDF candidate: `test_j1708_node_sends_fast` (two messages out with
+every edge timed, 84,331 clocks on the RTL).
+
+Wall clock (America/New_York, 2026-11-07): first line written 13:45,
+assembled clean 14:05, green on the model 15:40, green on the RTL 15:50.
+A usage-limit pause fell between the assembly and the model run, so the
+elapsed time overstates the work.
+
+## BLDC motor commutation
+
+### bldc_6step
+
+Six-step (trapezoidal) commutation of a three-phase brushless DC motor from
+its Hall sensors. Written on 2026-11-07, after the hardware was complete
+(D-032), as an application Loom was not designed for (D-035): motor control
+is in no design document and is not a serial protocol at all. Loom has no
+PWM unit, no timer capture and no dead-time generator; the firmware is the
+commutation table in both directions, the PWM schedule, the dead time, the
+invalid-state trip and the speed measurement. The hardware it uses:
+
+- the deadline-latched pin write (`SETP ... D`, SEMANTICS 6.10), built for
+  clock-exact bit edges of the serial transmitters: every PWM edge of the
+  active high side lands on its tick to the clock while the thread keeps
+  polling the Hall sensors;
+- `OUT` through a six-pin `OUTGRP` and `IN` through a three-pin `INGRP`
+  (6.3), built for parallel buses: the six gates change in one slot, so a
+  commutation never passes through a half-written pattern;
+- `LD` (6.11), built for device-emulation tables: AN857's two drive tables
+  and the dead time are words of the image (the host may patch the dead
+  time before `RUN`).
+
+Source: Microchip AN857, "Brushless DC Motor Control Made Easy" (DS00857B),
+read 2026-11-07: Figure 4's `FwdTable` and `RevTable` (used unchanged; the
+pins are in its drive-word order), page 3 on dead-time control, pages 6-7 on
+modulating the high side with the low side left on (about 10 kHz, 256
+levels). AN857 gives no dead-time figure: the default 1 us is from memory,
+unchecked, and is the board's to set.
+
+Two threads. Thread 0 owns the gates; its tick (host-set) is the PWM step,
+250 ticks a period: 20 kHz at TICK 10 and 50 MHz, 10 kHz at TICK 20 as in
+AN857. Thread 1 owns only its FIFOs and measures the time between sector
+changes in its own tick (TICK 50: 1 us), and replies to any word with the
+last sector's length (0xFFFF for none: before two changes, after an invalid
+code or a skipped sector, or after 2^15 ticks without a change) and a status
+word (change count, measured direction, Hall code). Two threads because the
+clocks differ, and so that a host slow to read the speed never delays a gate.
+
+Commands to thread 0: one word, bit 15 the direction (0 = FwdTable,
+clockwise), bits 7:0 the duty in ticks; 0 coasts (all off), 1..11 become 12,
+223..255 become 222. The duty is read once a period, after the falling edge,
+and takes effect at the next period. A new direction, or a change between
+coast and a duty, commutates again.
+
+On every change of the Hall code thread 0 replaces its staged edge with a
+write to an input pin, writes all six gates off, looks the new word up and
+waits the dead time with everything off; then writes the word (high side on)
+and starts a new period there. So every switch that turns on has had its
+phase's other switch off for at least the dead time, whatever came before,
+reversals and skipped sectors included (AN857 notes the normal sequence
+needs no dead time; a reversal does). Codes 000 and 111 have word 0: the
+trip is the same path, at most 206 clocks from the Hall pad to all six off
+(4.1 us at 50 MHz), 110 when no command is being read.
+
+Measured on both backends (`tools/tests/test_fw_bldc.py`, against
+`tools/protomodels/bldc.py`): within a sector every pulse is exactly the
+duty and every rise exactly 2500 clocks after the last at TICK 10 (the
+sector's first rise is the ordinary `OUT` ending the dead time, at most 58
+clocks after its tick); the dead time on the pins at least 50 clocks (5
+ticks) on a reversal that switches phase A high to low and phase B low to
+high directly; all-off within 210 clocks of 000 and 111 entered at two
+points of the period; a duty pushed after a rise leaves that period alone
+and sets the next; sector lengths to one tick plus the stated 63-clock
+detection jitter. On the model only: the duty clamp, the 2^15-tick timeout
+of the speed report, and the program closed around a motor model that turns
+the commanded way.
+
+Weaker than a dedicated six-step peripheral, and said so in the header: the
+low side two neighbouring sectors share is also turned off for the dead
+time at every commutation (a small torque loss); the PWM period restarts at
+every commutation instead of running free; the trip is a firmware poll, up
+to 4.1 us, not a comparator; pulses are 12 to 222 ticks of 250, no 100 %
+(fine for bootstrap gate drivers, which need off time). There is no current
+sensing, no start-up from standstill without Hall sensors, and no
+closed-loop speed control: the host closes the loop from the speed report.
+
+PHY-GL-SDF candidate: `test_bldc_dead_time_on_a_reversal` (one reversal,
+every gate edge checked to the clock; about 72,000 clocks with the load, 83 s on Icarus).
+
+Wall clock (2026-11-07, America/New_York): first line 13:28; assembled
+clean 13:30; green on the model 15:43 (a usage-limit pause in between);
+green on the RTL 15:52 (7 scenarios, 615,000 clocks, 518 s of Icarus on a shared laptop).
+
+## SAE J1850 VPW
+
+### Section
+
+#### j1850_vpw: SAE J1850 VPW node
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): J1850 is in no design document.
+It is the GM and Chrysler OBD-II bus: one wire, variable pulse width, a
+symbol's level and its length (64 or 128 us) together give the bit, SOF is
+200 us active, EOD 200 us passive, EOF 280 us passive, active dominates.
+
+**Hardware it reuses.** The timed waits and NOW for every symbol; the
+per-thread output group (OUTGRP and OUT, built for parallel buses), so
+that one copy of the code drives OUT0 in thread 0 and OUT1 in thread 2;
+LD and ST (built for the 24C02 emulation) for the frame buffers; and the
+bit engine's CRC unit (built for USB and CAN) for J1850's CRC-8,
+x^8+x^4+x^3+x^2+1, fed with SHO to a pin index that is not writable, so it
+computes without touching a pin. The firmware does everything VPW-specific:
+the coding by level and length, the timing windows, synchronising every
+symbol to the last bus edge, arbitration by watching each edge against its
+own schedule, EOD, EOF, the normalization bit and the IFR.
+
+**Pins.** A VPW transceiver's TX and RX pins at logic level (1 = active).
+Thread 0 transmits on OUT0, thread 2 on OUT1; the board ORs them into the
+bus (the bench's `VpwBus`), and both read the bus on IN0. Each node has its
+own output, as the rule for two threads on one wire requires; the input is
+shared because WAITP and JP take the pin as an immediate and two copies of
+the program do not fit the memory (see "Limits").
+
+**Sources (all secondary; SAE J1850 is not free and was not read).**
+NXP/Motorola AN1731 (read): Table 3 pulse widths, Figure 2 coding, pp. 8-9
+frame, arbitration and CRC residue 0xC4. The NB's meaning (64 us: IFR
+without CRC) comes from search extracts of the Intel 8XC196Lx manual and
+the ST92F124 data sheet, the CRC preset and inversion from the CRC
+catalogues, the K bit from SAE J2178: all UNCHECKED, see QUESTIONS.md.
+
+| symbol | transmit nominal (AN1731 tx window) | receive window (AN1731) | program, ticks of 2 us |
+|---|---|---|---|
+| short | 64 us (49..79) | > 34, <= 96 us | sends 32; reads up to 48 |
+| long | 128 us (112..145) | > 96, <= 163 us | sends 64; reads 49 to 81 |
+| SOF, EOD | 200 us (182..218) | > 163, <= 239 us | sends 100; reads 82 to 119 |
+| EOF | 280 us (>= 261) | > 239 us | reads 120 or more |
+| IFS | 300 us (>= 280) | > 280 us | waits 150 before a SOF |
+
+The receiver measures in ticks, so its windows are the specification's to
+one tick (2 us) at either end; the tests drive symbols 3 us inside each end
+of each window, both ends, on the model and the RTL.
+
+**Host words and reports:** as in the program header (a configuration word
+with the node's address, 0 for no IFR; frames as a count and one byte a
+word; one report per frame sent or received: status, byte count, bytes).
+
+**Limits, against a dedicated controller (Motorola's BDLC).** A node that
+loses arbitration lets go and waits for idle, but does not receive the
+winner's frame (the BDLC does), and a node with a frame waiting ignores
+other frames unless it joins one at its SOF. Each symbol's first 32 us are
+not watched: a symbol shorter than 34 us that ends inside them is still
+caught (the level is wrong at the 32 us check), but a glitch that ends and
+comes back inside them is not; the BDLC has a digital noise filter. The
+transmit edges come from OUT in the slot after the deadline (no deadline
+latch, whose pin is an immediate), so they are 4 to 11 clocks late, the
+same for every edge to within 3 clocks. The two nodes share the RX input.
+The IFR answer test checks the target byte and K, not the header type.
+
+**Memory.** 290 words: the code at 0x000-0x0FF and 0x101-0x124 (thread 0's
+section), thread 2's reset vector at 0x100 (JMP start), node data at 0x180
+(thread 0) and 0x1C0 (thread 2). Threads 1 and 3 must not run. It cannot
+run beside another program in the 512-word build.
+
+**Tests** (`tools/tests/test_fw_j1850.py`, scenario names `test_j1850_*`):
+chip TX to a model receiver with every symbol in the transmit windows; the
+chip's frame answered by a model IFR; model frames to the chip RX; a CRC
+error; symbols at both ends of every receive window; the chip's IFR answer;
+two Loom nodes arbitrating (the lower header wins, the other retries after
+IFS). Model only: an invalid symbol, frames the IFR test must ignore, and
+the real rate (2 us ticks at 50 MHz).
+
+**PHY-GL-SDF candidate:** `test_j1850_tx_to_model` (one short frame, every
+transmitted symbol checked against the windows).
+
+## Caller ID
+
+### Caller ID (callerid_gen.loom, callerid_rx.loom)
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). On-hook caller ID is the burst
+a telephone exchange sends between the first and second ring: a channel
+seizure of 300 alternating bits (first a 0, last a 1), a mark signal of 180
+(or 80) mark bits, then a message of 8N1 characters at 1200 baud: the
+message type (0x80, MDMF), the message length, the parameters (each a type,
+a length and data: 0x01 date and time as MMDDHHMM, 0x02 the number, 0x04
+the reason it is absent, 0x07 the name, 0x08 the reason it is absent) and a
+checksum that makes the byte sum 0 mod 256, then one to ten more mark bits
+and the carrier stops. It is a layered protocol on top of a Bell 202 modem,
+and Loom has no modem: nothing in it was built for FSK.
+
+Sources: ETSI EN 300 659-1 V1.3.1 clauses 5.1 to 5.3 and 6.1.1 and EN 300
+659-3 V1.3.1 clauses 5.2.1, 5.3 and 5.4 (read). Telcordia GR-30-CORE, the
+North American document, is not free and was not read: that it uses the
+same framing over Bell 202 tones is secondary (decoder datasheets).
+`tools/protomodels/callerid.py` gives the clauses and marks what is
+unchecked.
+
+**Reuse: extend, not compose.** Both programs extend the shipped Bell 202
+programs rather than run beside them. A Loom thread cannot push into
+another thread's INQ or read its OUTQ (SEMANTICS 6.7: the FIFOs are host to
+thread and thread to host), so a separate framing thread could reach
+`bell202_mod.loom` or `bell202_demod.loom` only through a mailbox in data
+memory and a shared flag, and both modem programs would have had to change
+to use it. Instead the generator carries `bell202_mod.loom`'s oscillator
+line for line and the receiver `bell202_demod.loom`'s edge code and sample
+loop (8N1 only), with the caller ID layer written around them.
+
+**The generator** takes the message from the host as parameter headers and
+data bytes and writes the parameter lengths, the message length and the
+checksum itself, into a buffer in data memory (LD/ST, built for device
+emulation). Only when the end word arrives does it switch the carrier on
+and send the seizure, the mark signal and the message from memory, so the
+signal is continuous as EN 300 659-1 clause 5.3 requires whatever the host
+does; while it waits for words the carrier is off, so its blocking POPs
+cost nothing. It uses the fractional tick (built for UART baud rates), the
+deadline schedule and the deadline-latched pin write (built for clock-exact
+UART and WS2812 edges): every edge is within the fractional tick's one
+clock of the ideal continuous-phase wave. The seizure and mark lengths are
+host options in blocks of 10 bits (30 and 18 for the standard; the tests
+use shorter ones, see below).
+
+**The receiver** uses the edge wait with its timeout (built for bus
+time-outs) and NOW as a time stamp, as `bell202_demod.loom` does. Two
+things were new: the Bell 202 demodulator assumes a carrier that never
+stops, and a caller ID burst starts and stops, so a silence of 200 ticks
+(1.5 bits) ends the burst and the next edge restarts the bit clock; and
+while hunting for a start bit the receiver counts the mark bits it samples,
+which is how it sees the mark signal. It reports every octet of the message
+with its role (type, length, parameter type, parameter length, data) and
+an end word with the verdict: checksum good, checksum bad, framing error,
+or carrier lost before the checksum. The seizure (SMIN characters of 0x55)
+and mark (MMIN bits) thresholds are host options.
+
+**What is weaker than a dedicated part.** A caller ID chip (HT9032 class)
+has an analog band-pass filter, a carrier detector and a ring detector; this
+needs the filter and limiter in front of RX (the analog part is not Loom's),
+and the ring timing (500 ms to 2 s after the first ring, EN 300 659-1 clause
+6.1.1) is the host's. The receiver's tone decision is a zero-crossing one,
+with `bell202_demod.loom`'s limits (a glitch in mid half-period may cost a
+character). The mark-signal length is not checked against 180 +- 25: a
+receiver is meant to be lenient. Memory is the real cost: the receiver is
+172 words and spills out of its quarter, and the generator's buffer takes
+thread 3's quarter, so the pair uses the whole 512 words with two threads.
+
+**Tests** (`tools/tests/test_fw_callerid.py`). The generator's schedule is
+proved for a tick of 112 clocks, so a bit is at least 14 784 clocks and a
+full 900-bit burst 13 M clocks: 15 minutes of model, half an hour of RTL. So the
+generator runs with a shortened preamble (a test option of its
+configuration word, not a standard length); the counting the standard's 30
+and 18 blocks use is the same, but the standard lengths themselves are not
+run through the generator (they are through the receiver and the reference
+decoder). The receiver has no deadline and runs at a tick of 16 clocks,
+which lets it take full-length 300 + 180 (and 80, and 155) bit bursts with
+a full MDMF at +-1 % and with jitter.
+
+PHY-GL-SDF candidate: `test_callerid_rx_number_only` (receiver alone, 0.2
+M clocks).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
