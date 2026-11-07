@@ -1072,3 +1072,26 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   times slower, so the tools suite now runs in eight shards. Next: four at
   once from D-035 programs at gate level, the judge pass 2026-11-07, then
   the write-up items.
+- 2026-11-05 to 2026-11-07 (fourth and fifth nightly win-routine runs),
+  Opus 5.5 as director: the fourth night's session stopped at about 01:05
+  with six agents at their Green step and was resumed in the day; it put
+  Apple Desktop Bus e06a5cc, IrDA SIR with a UART bridge 142afcf, TI HDQ
+  a2e16f8, the N64/GameCube controller bus 4dc0075, HDMI-CEC e921476 (bit
+  timings checked against Linux cec-pin.c) and an HD44780 LCD controller
+  with a UART bridge 37bf638 on main. CI's full RTL run then refused two
+  scenarios of the same name in different modules, which per-module runs
+  had not loaded together; fixed in e370a14 (460 of 460 in CI), and every
+  push now checks names across all modules. The fifth night (2026-11-07,
+  run beside the resumed session, the work split by message) ran the
+  weekly judge pass (34 of 40, was 31: the README front page was stale and
+  the AI-use account unfinished) and added PSI5 ed76d0c, CPPM 69a9faf, a
+  Bell 202 FSK modem 5213a75, the DS1302 RTC interface dc82564, Morse code
+  to ITU-R M.1677-1 a23c190 and a Microwire 93C46 EEPROM 84723d0 (its data
+  sheet unreadable here, every figure marked unchecked). 96 programs, 81
+  written after the hardware for 39 protocols; 883 scenarios on the model
+  and 384 on the RTL in 58 modules; 2609 tool tests. PHY-GL-SDF on the
+  8x4 netlist: 14 of 14 for the twelve items, 77 of 77 in all. The README
+  front page, info.md, AI_USE, SOURCES and the counts were brought up to
+  date and the drift check is clean. Next: CI on 84723d0; the RTL freeze
+  run (Thomas, 2026-11-08); the annotated listings; more protocols until
+  the firmware freeze on 2026-11-30.
