@@ -45,7 +45,7 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-84 programs come with the design, each with a test whose bodies run both
+96 programs come with the design, each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -53,22 +53,23 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-The other 69 were written after the hardware was complete, for 33
+The other 81 were written after the hardware was complete, for 39
 protocols Loom was not designed for, with no change to the RTL:
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
-  remote terminal), LIN, SENT.
+  remote terminal), LIN, SENT, PSI5.
 - Building, industrial and motion: DALI, KNX TP1, DMX512, Modbus RTU,
-  IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders.
+  IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a Bell 202 FSK modem (HART).
 - Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, NMRA
-  DCC.
+  DCC, CPPM.
 - Consumer and retro computers: HDMI-CEC, Apple Desktop Bus, the N64 and
   GameCube controller bus.
 - Sensors, displays and power: 1-Wire (with the ROM search), DHT22,
-  HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge.
+  HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge, DS1302
+  real-time clock, Microwire 93C46 EEPROM.
 - Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone
-  receive.
+  receive, Morse code.
 - Bridges that run with no host in the loop (UART to DMX512, Wiegand to
   UART, NEC infrared to WS2812, DShot telemetry to UART, S.BUS to 14
   servos, UART to IrDA, UART to LCD), a second four-protocols-at-once

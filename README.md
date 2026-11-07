@@ -15,7 +15,7 @@ and moves data through a four-pin SPI port.
 
 **The flexibility result in one line:** the hardware was declared complete
 on 2026-09-27 (D-032) and `src/` has not changed since the freeze candidate
-fdd16ef (2026-10-06). Since then 69 firmware programs for 33 protocols that
+fdd16ef (2026-10-06). Since then 81 firmware programs for 39 protocols that
 nothing in Loom was built for (avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between them)
 have been written and tested on the golden model and on the RTL, each
@@ -39,7 +39,7 @@ how AI was used to build it.
 |---|---|---|
 | Hardened in CI, 8x4 tiles | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
 | Clock | 50 MHz with +5.49 ns of setup slack at the typical corner (the flow's sign-off corner); about 43 MHz at the slow corner (1.08 V, 125 C) | `docs/AREA.md` |
-| Protocols | 84 firmware programs: 15 written with the hardware, 69 after it was complete for 33 protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 814 scenarios in 52 test modules on the model, 343 of them on the RTL in every CI run and the other 471 (slow cases, each with its reason) on the model only (counted 2026-11-07 at e370a14). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
+| Protocols | 96 firmware programs: 15 written with the hardware, 81 after it was complete for 39 protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 883 scenarios in 58 test modules on the model, 384 of them on the RTL in every CI run and the other 499 (slow cases, each with its reason) on the model only (counted 2026-11-07 at 84723d0). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the freeze-time run: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
@@ -172,21 +172,21 @@ header saying what hardware it reuses. From 2026-11-02 the same method
 ran nightly, up to six agents at once, on protocols chosen for being
 unlike anything in the design documents.
 
-All 33 protocols and the bridges, by field (programs in `firmware/`;
+All 39 protocols and the bridges, by field (programs in `firmware/`;
 times to green, words and commits per program in
 [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)):
 
 | Field | Protocols (programs) |
 |---|---|
 | Avionics and military | ARINC 429 (`arinc429_tx`, `arinc429_rx`); MIL-STD-1553B bus controller and remote terminal (`mil1553_bc`, `mil1553_rt`), 1 Mbit/s Manchester with a non-Manchester sync |
-| Automotive | LIN (`lin_master`, `lin_slave`); SENT SAE J2716 (`sent_tx`, `sent_rx`) |
+| Automotive | LIN (`lin_master`, `lin_slave`); SENT SAE J2716 (`sent_tx`, `sent_rx`); PSI5 airbag-sensor interface (`psi5_sensor`, `psi5_ecu`) |
 | Building and lighting | DALI (`dali_controller`, `dali_gear`); KNX TP1 (`knx_device`, two devices from one program); DMX512 (`dmx_controller`, `dmx_fixture`) |
-| Industrial and motion | Modbus RTU (`modbus_client`, `modbus_server`); IO-Link COM2 (`iolink_master`, `iolink_device`); SDI-12 (`sdi12_recorder`, `sdi12_sensor`); MDIO clause 22 (`mdio_manager`, `mdio_phy`); BiSS-C and SSI (`biss_master`, `biss_slave`); quadrature encoder (`quad_decoder`, `quad_generator`) |
+| Industrial and motion | Modbus RTU (`modbus_client`, `modbus_server`); IO-Link COM2 (`iolink_master`, `iolink_device`); SDI-12 (`sdi12_recorder`, `sdi12_sensor`); MDIO clause 22 (`mdio_manager`, `mdio_phy`); BiSS-C and SSI (`biss_master`, `biss_slave`); quadrature encoder (`quad_decoder`, `quad_generator`); Bell 202 FSK modem as used by HART (`bell202_mod`, `bell202_demod`), tones synthesised in firmware |
 | Infrared and optical | NEC (`ir_nec_tx`, `ir_nec_rx`); RC-5 and RC-6 (`ir_rc_tx`, `ir_rc_rx`); Sony SIRC (`ir_sirc_tx`, `ir_sirc_rx`); IrDA SIR (`irda_sir_tx`, `irda_sir_rx`) |
-| RC, drones and models | DShot and bidirectional DShot (`dshot_tx`, `dshot_bidir`); S.BUS (`sbus_rx`, `sbus_tx`); NMRA DCC (`dcc_station`, `dcc_decoder`) |
+| RC, drones and models | DShot and bidirectional DShot (`dshot_tx`, `dshot_bidir`); S.BUS (`sbus_rx`, `sbus_tx`); NMRA DCC (`dcc_station`, `dcc_decoder`); CPPM (`cppm_tx`, `cppm_rx`) |
 | Consumer and retro computers | HDMI-CEC (`cec_initiator`, `cec_follower`); Apple Desktop Bus (`adb_host`, `adb_device`); N64 and GameCube joybus (`joybus_host`, `joybus_device`) |
-| Sensors, displays, power | 1-Wire (`onewire_master`, `onewire_device`); DHT22 (`dht22_host`, `dht22_sensor`); HX711 (`hx711_host`, `hx711_device`); TM1637 (`tm1637_controller`, `tm1637_device`); HD44780 4-bit LCD (`hd44780_4bit`); TI HDQ battery gauge (`hdq_host`, `hdq_gauge`) |
-| Access, framing, audio | Wiegand (`wiegand_reader`, `wiegand_panel`); HDLC (`hdlc_loopback`); I2S transmitter (`i2s_tx`); PDM microphone receiver (`pdm_rx`) |
+| Sensors, displays, power | 1-Wire (`onewire_master`, `onewire_device`); DHT22 (`dht22_host`, `dht22_sensor`); HX711 (`hx711_host`, `hx711_device`); TM1637 (`tm1637_controller`, `tm1637_device`); HD44780 4-bit LCD (`hd44780_4bit`); TI HDQ battery gauge (`hdq_host`, `hdq_gauge`); DS1302 real-time clock (`ds1302_host`, `ds1302_device`); Microwire 93C46 EEPROM (`microwire_host`, `microwire_device`) |
+| Access, framing, audio | Wiegand (`wiegand_reader`, `wiegand_panel`); HDLC (`hdlc_loopback`); I2S transmitter (`i2s_tx`); PDM microphone receiver (`pdm_rx`); Morse code to ITU-R M.1677-1 (`morse_tx`, `morse_rx`), speed-adaptive |
 | Bridges and system demos, no host in the loop | UART to DMX512, Wiegand to UART, NEC IR to WS2812, DShot telemetry to UART, S.BUS to 14 servos, UART to IrDA, UART to LCD (`bridge_*`); a second four-at-once demo made only of post-hardware protocols; live reprogramming of one thread while three keep running (`hot_swap_dshot`) |
 
 The first seven, in detail:
