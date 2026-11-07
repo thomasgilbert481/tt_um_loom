@@ -392,6 +392,16 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `test_microwire_host_and_device_together` (3.49 ms for the two): 2 of
   2, 28 minutes; the groups two at a time beside the tools suite. 7 of 7,
   and 77 of 77 in all, none failing.
+  Extended 2026-11-07 (daytime) for the programs written that day, same
+  netlist and SDF: `baudot_tx` `test_baudot_tx_to_model` and `x10_tx`
+  `test_x10_tx_sends_each_command_as_a_pair` (4.23 ms for the two): 2 of
+  2, 36 minutes; `snes_host` `test_snes_host_fastest_clock` and
+  `pocsag_tx` `test_pocsag_tx_to_model_decoder` (4.72 ms): 2 of 2, 51
+  minutes; `em4100_tag` with `em4100_reader`
+  `test_em4100_tag_and_reader_on_one_chip_rate_32` (4.52 ms, the latched
+  field clock, the Manchester encoder and the reader on one chip): 1 of
+  1, 68 minutes; beside firmware agents and the tools suite. 5 of 5, and
+  82 of 82 in all, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
