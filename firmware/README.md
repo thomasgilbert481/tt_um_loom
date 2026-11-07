@@ -163,6 +163,8 @@ own from the bit rate it measures on every sync byte.
 | `iec62056_client` | 0 | TX = OUT0, RX = IN0 | 24 clocks (1/8 bit at the fastest rate used) | 174 (127 at 0x000, 47 at 0x100) | FIFO, BE manual, DMEM; writes its own TICK_INT/TICK_FRAC after the host's 300-baud value |
 | `iec62056_meter` | 1 | TX = OUT1, RX = IN1 | 24 clocks | 226 (123 at 0x080, 103 at 0x12F..0x1FF) | FIFO, BE manual, DMEM; the same |
 | `dtmf_gen.loom` | TX = OUT0 | 125 (61 code and data, 64 sine table) | 144 clocks per sample | 0 clocks | 125 000 samples/s: TICK 144 at 18 MHz (model and RTL); TICK 400 at 50 MHz by the header's arithmetic |
+| `swim_host.loom` | 0, SWIM = BIDIR0 (open drain) | 210 (117 + 93 at 0x100) | 12.5 clocks (2 SWIM clocks of 8 MHz); 2 us during the entry | STM8 SWIM debug host: entry and sync, comm reset, SRST, ROTF, WOTF at low speed, ACK/NACK with 4 tries |
+| `swim_target.loom` | 1, SWIM = BIDIR1 (open drain) | 197 (incl. 17 data; 86 at 0x180) | set by the host word (12.5 clocks nominal) | STM8-style SWIM target: entry detection, sync, SRST/ROTF/WOTF on 16 bytes of RAM and SWIM_CSR, NACK of bad frames, comm reset |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -7631,12 +7633,88 @@ detectors of decoders such as the MT8870). The generator was kept.
 Wall clock on 2026-11-07: dtmf_gen.loom, first line 11:39 ET, assembled
 clean with `--strict` 11:43, green on the model 12:08 and on the RTL 12:12.
 
+## ST SWIM
+
+### swim_host.loom and swim_target.loom: ST SWIM (STM8 debug wire)
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). SWIM is ST's single-wire debug
+interface for the STM8: one open-drain wire with a pull-up; the host
+enters SWIM mode with a 16 us low and a train of four 1 kHz and four 2 kHz
+pulses, the target answers with a synchronisation frame of 128 SWIM clocks
+low, and then every bit is a return-to-zero low counted in the target's
+own 8 MHz SWIM clock (HSI/2): at the low speed 2 low and 20 high for a 1,
+20 low and 2 high for a 0. A frame is a header bit (0 from the host, 1
+from the target), a 3-bit command or a data byte MSB first, an even-XOR
+parity bit, and an ACK (1) or NACK (0) from the receiver. Source: ST
+UM0470, DocID14024 Rev 4, sections 3.2 to 3.10 (cited line by line in both
+headers and in `tools/protomodels/swim.py`).
+
+Hardware used, and what it was built for:
+
+- the open-drain BIDIR pin (`OD_MASK`), built for I2C: one pin per thread;
+  the bench joins the two pads into one wire with its pull-up;
+- the deadline-latched pin write (`SETP ... D`, SEMANTICS 6.10), built for
+  ws2812: every fall, every 0's release and every entry edge lands on the
+  clock of its tick, so a 0's low is exactly 20 SWIM clocks (125 clocks);
+- the fractional tick (SEMANTICS 4), built for UART baud rates: one tick is
+  two SWIM clocks, 12.5 clocks at 50 MHz; the host switches to a 2 us tick
+  at run time for the entry's 500 us and 250 us halves; the target takes
+  its tick from the host, which is how a test puts its "HSI" 2 % off;
+- the bit engine's `SHI` (SEMANTICS 6.9), built for clocked serial
+  protocols, sampling bits MSB first at a point the firmware picks after
+  each fall; `PAR` for the parity; `LD`/`ST` (6.11) for the target's memory.
+
+What the firmware does that no hardware does: the entry pulse train and
+its detection, the sync frame and its measurement, the bit cells and the
+1/0 decision by a sample 5 ticks after each fall (9.4 to 12.3 SWIM clocks,
+between a 1's end and a 0's), frames, parity, ACK/NACK and the retries,
+the command decoder and the address map (16 bytes of RAM at 0x000000 and
+SWIM_CSR at 0x007F80, SWIM_DM gating), the communication reset (a low over
+64 SWIM clocks) and every timeout.
+
+Weaker than a dedicated SWIM peripheral, honestly:
+
+- **Low speed only.** The high speed (10-clock bits) fits the slot budget
+  but needs a second copy of the bit loops; both programs already spill
+  into a second quarter (QUESTIONS.md item 4). The host never sets HS.
+- **24-clock cells.** The 0 low is exact, but the cell is 24 SWIM clocks,
+  not 22, so the next fall has two ticks to be latched exactly (item 3):
+  9 % slower than the nominal bit rate; receivers resync on every fall.
+- **A 1's low** is an ordinary `SETP` two slots after the fall: 10 to 13
+  clocks (1.6 to 2.1 SWIM clocks for a nominal 2), inside Table 3.
+- **No clock recalibration.** The host measures the sync (`0x41ss`, ss in
+  ticks: 64 nominal) and reports it but keeps its nominal tick; the
+  receive sample point has room for far more than the 2 % tested.
+- **Listening latency.** After a NACK the host listens again 145 clocks
+  after the NACK's fall; a target resending within one SWIM clock of the
+  NACK's cell end would be missed (item 5). After an ACK it is back within
+  about 10 slots.
+- The target is a firmware model of an STM8's SWIM side: SRST is reported,
+  not a CPU reset; SWIM_CSR bits other than SWIM_DM have no effect.
+
+Memory: the two programs together take 407 of the 512 words: host 117 at
+0x000 and 93 at 0x100, target 111 at 0x080 (17 of them data at 0x0EF) and
+86 at 0x180; threads 2 and 3 must not be started with this image.
+
+Host words, results and target reports: see the program headers
+(`0x08xx` ENTRY, `0x09xx` COMM RESET, `0x00xx` SRST, `0x01NN E HL` ROTF,
+`0x02NN E HL d...` WOTF; results `0x00dd`, `0x4000` DONE, `0x41ss` SYNC,
+`0x8001`..`0x8005`; the target's first host word is its tick, `0x0C80`;
+reports `0x5000` SRST, `0x6000` WOTF done).
+
+Tests: `tools/tests/test_fw_swim.py` (results in PROGRESS.md). PHY-GL-SDF
+candidate: `test_swim_host_and_target_together` (both programs, one wire,
+every command, about 182 k clocks, 57 s on the RTL here).
+
+Time from blank file to green (2026-11-07, Eastern): see PROGRESS.md.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks

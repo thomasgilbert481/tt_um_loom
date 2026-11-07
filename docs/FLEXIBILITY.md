@@ -116,6 +116,13 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `hub75` | 2026-11-07 | 11:40 | 11:41 | 11:49 | 9 min | 457 (384 of them the frame buffer) | 116dfb6 |
 | `vga_bars` | 2026-11-07 | 11:36 | 11:37 | 11:52 | 16 min | 147 (64 of them tables) | 81d5b32 |
 | `vga_sync` | 2026-11-07 | 11:38 | 11:39 | 11:52 | 14 min | 49 | 81d5b32 |
+| `iec62056_client` | 2026-11-07 | 11:41 | 11:50 | 12:10 | 29 min | 174 | b4a1a14 |
+| `iec62056_meter` | 2026-11-07 | 11:53 | 11:56 | 12:10 | 17 min | 226 | b4a1a14 |
+| `lego_pf_tx` | 2026-11-07 | 11:37 | 11:39 | 12:03 | 26 min | 92 | 921f371 |
+| `lego_pf_rx` | 2026-11-07 | 11:39 | 11:41 | 12:03 | 24 min | 82 | 921f371 |
+| `dtmf_gen` | 2026-11-07 | 11:39 | 11:43 | 12:12 (model 12:08) | 33 min | 125 (64 of them the sine table) | 48230c6 |
+| `swim_host` | 2026-11-07 | 11:48 | 11:51 | 12:24 (model 12:20) | 36 min | 210 | bd452c8 |
+| `swim_target` | 2026-11-07 | 11:51 | 11:53 | 12:24 (model 12:20) | 33 min | 197 (17 of them data) | bd452c8 |
 
 Reading the table:
 
