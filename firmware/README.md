@@ -140,6 +140,9 @@ own from the bit rate it measures on every sync byte.
 | `morse_rx.loom` | RX = IN0 (low = key down) | 80 + a 64-word table at 384 | 16 clocks (the RTL tests' tick); no deadline pairs | no deadline pairs; durations exact to one tick | TICK 16, dots of 256 and 448 clocks from one 16-tick start; +-20 % jitter on every element; speed steps of 4/3 faster and 1.5 slower mid-message |
 | `microwire_host.loom` | CS = OUT0, SK = OUT1, DI = OUT2 (push-pull, idle low), DO = IN0 | 87 | 16 clocks per half SK period (1.56 MHz at 50 MHz) | 0 clocks | TICK_INT 16 (1.56 MHz, high and low 320 ns) against a part with TPD 240 ns, checked against the 2.5..4.5 V row; TICK_INT 50 (500 kHz) with the device program, checked against the 1.8..2.5 V row |
 | `microwire_device.loom` | CS = IN1, SK = IN2, DI = IN3, DO = BIDIR0 (push-pull while talking, released otherwise) | 127 + the 64-word array at 0x180..0x1BF | none: no `WAITD`, no tick; it follows SK by its levels | no deadline pairs; at most 12 slots between two waits | 500 kHz (1 us high and low) from a model host and from the host program; DO 8 to 19 clocks after the rise, TPD 400 ns (1.8..2.5 V row) |
+| `baudot_tx.loom` | TX = OUT0 (1 = condition Z, mark, idle) | 24 | 12 clocks (1/32 unit) | 4 clocks | TICK_INT 16 (512 clocks a unit) on both backends; 45.45, 50, 75 bauds by arithmetic |
+| `baudot_rx.loom` | RX = IN0 | 33 | 4 clocks (1/32 unit) | 60 clocks | TICK_INT 16 on both backends; senders 2 % fast and slow; 1, 1.25, 1.5, 2-unit stops (model) |
+| `bridge_uart_baudot.loom` | RX = IN0 (8N1), TX = OUT0, CTS_N = OUT1 | 259: thread 0 84 (0x000..0x053), thread 1 45 (0x080..0x0AC), table 128 (0x100..0x17F), HEAD/TAIL 2 (0x180..0x181); ring 64 unloaded (0x182..0x1C1) | thread 0 32 clocks (UART 1/8 bit), thread 1 16 clocks (1/32 unit) | 84 and 12 clocks | UART 256 clocks a bit, teleprinter 512 clocks a unit, both backends; flood with and without CTS_N, teleprinter at 2048 clocks a unit (model) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -6437,12 +6440,132 @@ wires, EWEN, a write with its ready/busy poll, a sequential read across
 the wrap, EWDS and a refused write, every edge on the device's pads
 checked against the 1.8..2.5 V row.
 
+## Baudot (ITA2) teleprinter
+
+### Teleprinters: baudot_tx.loom, baudot_rx.loom and bridge_uart_baudot.loom
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): start-stop telegraphy with
+International Telegraph Alphabet No. 2 is in no design document. A
+character is a start element (condition A, start polarity), five code
+elements, code element 1 first, and a stop element (condition Z, stop
+polarity, the idle level) of 1.5 units: the 7.5-unit character of telex at
+50 bauds and of amateur radioteletype at 45.45 bauds (22 ms a unit). ITA2
+has 32 combinations and two cases: LTRS and FIGS switch the meaning of
+every following combination, so "E" and "3" are the same code, and a
+sender must insert the shifts and a receiver track them.
+
+**Sources.** ITU-T S.1 (03/93), read from the ITU PDF on 2026-11-07: Table
+1/S.1 (the 32 combinations, letter and figure case), 3.2 (A = start
+polarity = 0, Z = stop polarity = 1), the note under Table 1 (element 1
+sent first), 4.1 (figure D, who are you?), 4.2 (figure F, G, H not defined
+internationally), 4.3 (figure J, audible signal), 4.4 (the shift rules;
+the first combination transmitted shall be a shift), 4.7.2 (combination
+32 not used during a call), Table 2 (CR, LF, the shifts and space are
+"either" case). CCITT R.103 (Melbourne 1988), Blue Book text: section 1
+(50 bauds, 7.5 units with a 1.5-unit stop element), 2.2, 3.3 (a telex
+output releases at least 1.25 units of stop), 2.6 (start element rejected
+under 0.4 unit, accepted over 0.6). The 2.1 rate tolerance is illegible in
+the copy read: unchecked. 45.45 bauds and the 22 ms unit come from
+amateur-radio references only (electronics-notes.com "What is RTTY", the
+minimodem RTTY page): secondary.
+
+**What hardware it uses.** The M2 core: pins, the deadline schedule
+(`WAITD`), INQ and OUTQ, and the deadline-latched pin write (`SETP ... D`,
+SEMANTICS 6.10), built so that UART and timer edges land on the exact
+clock of their tick. The bridge also uses thread 0's bit engine in manual
+mode (`SHI`, 6.9, built for the synchronous serial programs) for its UART
+and LD/ST to data memory (6.11, built so that device emulators can keep a
+register file) for the translation table and the queue between threads.
+**What the firmware does that no hardware does:** the five-unit frame,
+the 1.5-unit stop element (every shipped UART, firmware or bit engine, has
+whole stop bits; here it is a deadline of 48 ticks of 1/32 unit), the ITA2
+code, the shift insertion and the queue with flow control.
+
+**The rate** is the host's: one tick is 1/32 unit, set before RUN.
+TICK_INT is 16 bits (SEMANTICS 5), so a 22 ms unit (1.1 M clocks at 50
+MHz) cannot be one tick; 32 ticks a unit is the smallest power of two
+that fits all three common rates.
+
+| Rate | Unit | TICK_INT, TICK_FRAC | Error |
+|---|---|---|---|
+| 45.45 bauds | 22 ms | 34375, 0 | exact |
+| 50 bauds | 20 ms | 31250, 0 | exact |
+| 75 bauds | 13.33 ms | 20833, 85 | -0.6 ppm |
+| the RTL tests | 10.24 us | 16, 0 | 512 clocks |
+
+- **`baudot_tx.loom`** (thread 0, TX = OUT0). Host words: bits 4:0 one
+  combination, element 1 in bit 0 (E 0x01, T 0x10, CR 0x08, LF 0x02,
+  space 0x04, FIGS 0x1B, LTRS 0x1F), sent as given: the host inserts the
+  shifts (`tools.protomodels.baudot.encode` does it). Every edge is latched,
+  so every element is exactly 32 ticks and, with codes queued, every stop
+  exactly 48, to the clock (measured on both backends). The next code is
+  taken 2 ticks before the stop ends; after an idle line a code starts on
+  the second tick after it is taken, so a stop element is never shorter
+  than 1.5 units (R.103 3.3 asks at least 1.25).
+- **`baudot_rx.loom`** (thread 0, RX = IN0). One OUTQ word a character:
+  bits 4:0 the combination, bit 8 framing error (the stop element at start
+  polarity at its middle; the code is still given), bit 9 overrun. The
+  shift is the host's to track (`baudot.decode`). The start edge is found
+  with `WAITP` and every element sampled at its middle, within -P+12 ..
+  +12 clocks (P the tick: 1/32 unit at 45.45 bauds); a start element back
+  at Z at its middle is a glitch (R.103 2.6). The stop is sampled half a
+  unit in, so any stop from 1 unit up is received back to back (tested 1,
+  1.25, 1.5, 2); a break is one framing error. Senders 2 % fast and slow
+  are received back to back (tested; the limit is about 7 %, estimated).
+- **`bridge_uart_baudot.loom`**: thread 0 receives 8N1 ASCII on IN0 (8
+  ticks a bit: 115200 baud is TICK_INT 54, TICK_FRAC 64), looks each byte
+  up in a 128-word table and writes the codes, with a shift where the case
+  changes, into a 64-entry ring in data memory; thread 1 sends the ring at
+  teleprinter speed with `baudot_tx`'s timing. No host in the loop.
+  - Lower case is sent as upper case. Characters with no ITA2 code are
+    **dropped, not replaced**: ! " # $ % & * ; < > @ [ \ ] ^ _ ` { | } ~,
+    DEL, the control codes other than CR, LF and BEL, bytes 0x80..0xFF,
+    ENQ (it would be WRU and start the far end's answerback) and NUL
+    (all-space). BEL is the audible signal, figure J. A UART frame with a
+    framing error is dropped too.
+  - The first character after start is preceded by a shift (S.1 4.4).
+    After a space sent in figure case the next letter or figure gets its
+    shift again: an S.1 receiver ignores the repeat and a receiver set to
+    unshift-on-space (an amateur convention, not S.1) needs it, so the
+    output prints the same on both.
+  - The ring's HEAD and TAIL are each written by one thread; an entry is
+    written before HEAD is published and read before TAIL is. A character
+    takes one or two entries and goes in whole or not at all.
+  - Flow control: the UART side is about 2000 times faster than 45.45
+    bauds, so the bridge drives CTS_N (OUT1, low = clear to send, the sense
+    of an FTDI CTS# input). Thread 0 raises it when fewer than 16 entries
+    are free, thread 1 lowers it when 32 or more are; both threads write
+    this pin, each only its own value, and the free count cannot cross from
+    one threshold to the other in the slots between a thread's read and its
+    write. A sender that stops within 8 characters loses nothing (tested
+    with 120 characters at full rate); one that ignores CTS_N loses whole
+    characters, and what comes out still decodes to a subsequence of the
+    text (tested).
+
+**Weaker than a dedicated teleprinter interface.** The line is a logic
+level on a pin: a 20 or 60 mA current loop or an FSK modem is outside the
+chip. The receiver samples once per element (no majority vote or
+distortion measurement) and does not check the 1.25-unit minimum stop of
+R.103 3.3, only that the stop is at Z half a unit in. The receiver does
+not track the shift; the host does. The bridge has no path back from the
+teleprinter to the UART (half of a full-duplex bridge), sends nothing for
+the characters it drops and does not report drops.
+
+**Timestamps (2026-11-07, Eastern):** baudot_tx first line 10:46,
+assembled clean 10:48, green on both backends (see PROGRESS.md);
+baudot_rx 10:48, 10:49; bridge_uart_baudot 10:49, 10:51.
+
+**PHY-GL-SDF candidate:** `test_baudot_tx_to_model` (87 k clocks): the
+claim to check at gate level is that every element and stop edge lands on
+its exact tick.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
