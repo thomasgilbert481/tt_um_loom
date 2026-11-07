@@ -45,20 +45,37 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-Twenty-six protocol programs come with the design (besides two small UART
-demos from the first milestone), each with a test whose bodies run both on
-the golden model and on the RTL through the real SPI pads: UART transmit
-and receive, SPI master and slave, I2C master, a 24C02-style I2C EEPROM,
-WS2812, PS/2 host, JTAG (IDCODE read), SWD (DPIDR read), a CAN 2.0A node, a
-USB low-speed HID mouse (enumeration and an interrupt IN endpoint) and a
-Manchester loopback. Thirteen more were written after the hardware was
-complete, for protocols Loom was not designed for: an NEC infrared
-transmitter and receiver, a 1-Wire master with the ROM search and a
-DS18B20-style device, a LIN master and an auto-baud LIN slave, an HDLC
-transmitter and receiver, a Wiegand card reader and door panel, a DMX512
-controller and fixture receiver, and a DShot600 transmitter with a
-bidirectional version that decodes the ESC's eRPM telemetry. `firmware/README.md` in the repository lists
-their pins, sizes and rates.
+84 programs come with the design, each with a test whose bodies run both
+on the golden model and on the RTL through the real SPI pads. Thirteen
+were written with the hardware (besides two small UART demos from the
+first milestone): UART transmit and receive, SPI master and slave, I2C
+master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
+SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
+and an interrupt IN endpoint) and a Manchester loopback.
+
+The other 69 were written after the hardware was complete, for 33
+protocols Loom was not designed for, with no change to the RTL:
+
+- Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
+  remote terminal), LIN, SENT.
+- Building, industrial and motion: DALI, KNX TP1, DMX512, Modbus RTU,
+  IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders.
+- Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
+- RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, NMRA
+  DCC.
+- Consumer and retro computers: HDMI-CEC, Apple Desktop Bus, the N64 and
+  GameCube controller bus.
+- Sensors, displays and power: 1-Wire (with the ROM search), DHT22,
+  HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge.
+- Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone
+  receive.
+- Bridges that run with no host in the loop (UART to DMX512, Wiegand to
+  UART, NEC infrared to WS2812, DShot telemetry to UART, S.BUS to 14
+  servos, UART to IrDA, UART to LCD), a second four-protocols-at-once
+  demo, and live reprogramming of one thread while three keep running.
+
+`firmware/README.md` in the repository lists every program's pins, sizes
+and rates.
 
 Clock: 50 MHz at the typical corner. At the slow corner (1.08 V, 125 C) the
 design closes at about 43 MHz.
