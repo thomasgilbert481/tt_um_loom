@@ -381,6 +381,17 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `hd44780_4bit` `test_init_hello_and_a_second_line` (4.50 ms, the
   power-on sequence and two strings): 1 of 1, 67 minutes; the four groups
   in parallel. 7 of 7, and 70 of 70 in all, none failing.
+  Extended 2026-11-07 for the programs of that night, same netlist and
+  SDF: `psi5_sensor` `test_sensor_sync_counter`, parity and CRC (2.22 ms
+  for the two): 2 of 2, 36 minutes; `cppm_rx`
+  `test_cppm_rx_decodes_model_frames` and `bell202_demod`
+  `test_bell202_demod_slow_source` (7.53 ms for the two): 2 of 2, 87
+  minutes; `ds1302_host` `test_host_single_byte_write_and_read` against
+  the model chip (1.11 ms): 1 of 1, 14 minutes; `morse_tx`
+  `test_morse_tx_sidetone` and `microwire_host` with `microwire_device`
+  `test_microwire_host_and_device_together` (3.49 ms for the two): 2 of
+  2, 28 minutes; the groups two at a time beside the tools suite. 7 of 7,
+  and 77 of 77 in all, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
