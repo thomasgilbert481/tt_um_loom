@@ -115,6 +115,11 @@ own from the bit rate it measures on every sync byte.
 | `knx_device.loom` | TX = OUT0 (to a KNX TP1 transceiver's transmit input, 1 = active pulse), RX = IN0 (its receive output, 0 = pulse); thread 1: OUT1, IN1 | 282: 0x000 to 0x11B (thread 1's vector 0x080 is a JMP to the shared code; runs through thread 2's vector), and 2 x 64 words of data at 0x180 | 16 clocks per tick, 32 ticks per bit (host-set) | 4 clocks (the idle looks) | 9600 bit/s at 50 MHz (TICK 162 + 195/256); a 512-clock bit (TICK 16) as the test rate; a sender 2 % slow and 0.5 % fast; a 10 us transceiver delay |
 | `iolink_master.loom` | TX = OUT0, TXEN = OUT1, RX = IN0 (an IO-Link PHY's TXD, TXEN, RXD at the logic level) | 223: 212 at 0x000 (runs 84 words into thread 1's quarter, to 0x0D3), an 11-word buffer at 0x1F5 | 10 clocks per tick, 16 ticks per bit (host-set) | 16 clocks | COM2 (TICK 81 + 97/256: 38,401 bit/s, -0.002 %) and 312.5 kbit/s (TICK 10) as the test rate; PHY delay 0, 3 clocks and 1 us each way; a device at tA 2 to 12 and t2 0 to 5 bit times |
 | `iolink_device.loom` | TX = OUT2, TXEN = OUT3, RX = IN1 (thread 2, beside the master) | 276: 244 at 0x100 (runs 116 words into thread 3's quarter, to 0x1F3), a 16-word block at 0x0E0 and Direct Parameter page 1 at 0x0F0 | 10 clocks per tick, 16 ticks per bit (host-set) | 56 clocks (one `.bounded` POP) | COM2 and 312.5 kbit/s; a wake-up of 49 ticks (79 us at COM2) taken, 36 and 72 ignored; tA 5.5 bit times, t2 0 |
+| `adb_host.loom` | AD = BIDIR0 (open drain, pull-up) | 184: 114 in thread 0's quarter, 70 from 0x180 (thread 3 must not be started) | 250 clocks per tick, 5 us (set by the program: `TICK_INT = 5 x US`); proved at US = 50 and 10 | 246 clocks (46 at US = 10) | ADB at 50 MHz (one Talk on the RTL) and the time-scaled build US = 10 |
+| `adb_device.loom` | AD = BIDIR1 (open drain, pull-up) | 223 from 0x080, into thread 2's quarter (thread 2 must not be started) | 250 clocks per tick, 5 us (set by the program); proved at US = 50 and 10 | 746 clocks (146 at US = 10; two `.bounded`: a PUSH and a POP, each behind a `WAITB ..., T` test) | the time-scaled build US = 10 (model and RTL) |
+| `irda_sir_tx.loom` | TX = OUT0 (high = LED on, to a transceiver's TXD) | 64 | 16 clocks per tick, 1/16 of a bit or of a 115.2 kbit/s bit (host-set) | 24 clocks (one `.bounded` POP) | 115.2 kbit/s (TICK 27 + 33/256) and 9.6 kbit/s (TICK 325 + 133/256, and N = 12 on the 115.2 kbit/s tick) with 3/16 pulses; 1.63 us pulses at 57.6 and 9.6 kbit/s (N = 2, 12, F = 1); every pulse in IrPHY 1.4's tables |
+| `irda_sir_rx.loom` | RX = IN0 (a transceiver's RXD, low = pulse) | 38 | 16 clocks per tick, 1/16 of a bit (host-set); timeouts only | no deadline pairs; pulses seen to a slot | 115.2 kbit/s (TICK 27 + 33/256): a sender +-0.87 % with 1.41 and 2.23 us pulses at the start or the end of their cells; +-4 % (model); 9.6 kbit/s with 1.41, 19.53 and 22.13 us pulses (model); framing errors, missing and misplaced pulses, glitches, overrun |
+| `bridge_uart_irda.loom` | RX = IN0 (thread 0, plain UART), TX = OUT0 (thread 1, SIR) | 129: 59 at 0x000 (with a 16-word ring and its two indices at 0x001), 70 at 0x080 | thread 0: 16 clocks, 8 ticks per bit; thread 1: 16 clocks, as `irda_sir_tx` | 48 clocks (thread 0), 20 clocks (thread 1) | 115200 baud UART to 115.2 kbit/s SIR, eight bytes back to back with no host; framing errors reported on OUTQ[0]; a half-rate SIR side (57.6 kbit/s, 1.63 us) filling the ring (model) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -4869,12 +4874,305 @@ master at COM2 with PHY delays of 0 and 1 us.
 the shortest RTL scenario (112 k clocks): it drives the wake-up pulse,
 TXEN and every character of the master's messages, and samples the reply.
 
+## Apple Desktop Bus: adb_host.loom and adb_device.loom
+
+### adb_host.loom: Apple Desktop Bus host
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): the Apple Desktop Bus, the
+  keyboard and mouse bus of the Macintosh and Apple IIgs, in no design
+  document. One open-drain wire; a bit is a 100 us cell whose low part
+  gives the value (0: 65 us low, 35 high; 1: 35 low, 65 high); a command
+  is an 800 us attention, a 65 us sync, the command byte and a stop bit;
+  the addressed device answers after the stop-to-start time Tlt; any other
+  device may stretch the stop bit to 300 us to ask for service (SRQ).
+  Hardware reused: the open-drain pins (OD_MASK, built for I2C); the
+  deadline-latched pin write (SETP ... D, built for WS2812's clock-exact
+  edges), so every edge the host makes is exact to the clock; the timed
+  waits (built for receive timeouts), so "no reply" is a timeout; the tick
+  restart on a `TICK_INT` write (built for UART receivers locking to a
+  start bit), so each received cell is sampled exactly 50 us after its
+  fall; and the bit engine's `SHI` with `CNT` (built for the serial
+  protocols) as a one-bit sampler and word counter. No hardware codes a bit
+  as the ratio of a cell: the attention, sync, cell coding, stop bit, SRQ
+  test, Tlt, the reply's length (found from where it stops: 8 N + 2 cells
+  with the start and stop bits) and its framing check are firmware.
+- **What it does**: Talk, Listen, Flush, SendReset and the global reset,
+  given by the host; captures a Talk reply of 2 to 8 bytes or reports no
+  reply; reports an SRQ.
+- **Host words** (thread 0). INQ, one word per transaction: bit 15 = 1 is
+  the global reset (3 ms low); otherwise bits 7:0 are the command byte
+  (AAAA 11 RR Talk, AAAA 10 RR Listen, AAAA 0001 Flush, xxxx 0000
+  SendReset; the reserved codes are sent like a Flush), and for a Listen
+  bits 9:8 are W - 1 and W data words follow (2 W bytes, MSB first; taken
+  before the attention, so a Listen never waits for the host on the wire).
+  OUTQ, per transaction: a status word (bits 15:8 the command byte, 7:4 N
+  the reply's bytes, bit 2 reset sent, bit 1 error, bit 0 SRQ) and then
+  (N + 1) / 2 data words in wire order, an odd last byte in the high half.
+- **Timing**: attention 800 us, sync 65, cells 65/35 and 35/65, stop bit
+  65 us low, all exact to the clock (latched); the SRQ test 10 us after the
+  stop bit's release; Listen data Tlt = 200 us after the bus goes high; a
+  reply's start bit within 300 us; each received cell sampled 50 us after
+  its fall (AN591's own threshold), its low ending by about 90 us, the next
+  fall within 90 us of the rise (else the reply has ended); reset 3 ms.
+  An SRQ is reported and the transaction goes on (TMK's reading;
+  `QUESTIONS.md` item 4): the device answers Tlt after the SRQ ends.
+- **Rate**: the program sets its tick, 5 us (`TICK_INT = 5 x US`, US = 50
+  at 50 MHz). Every ADB time is a multiple of 5 us and the attention is
+  160 ticks, inside one `WAITD`. The checker proves the schedule at US =
+  10 too: the tests' time-scaled build.
+- **Memory**: 184 words, over a quarter: 114 at 0x000 and 70 from 0x180
+  (the end of a reply, the report, the reset and the send subroutine), so
+  thread 3 must not be started. The data words of a reply live in a chain
+  of four registers, the shift written out where it is used (a subroutine
+  shared by the timed and untimed code would join their paths for the
+  deadline checker). Loads beside `adb_device` (0x080..0x15E).
+- **Weaker than a dedicated host**: the fixed 50 us sample reads cells
+  whose 0-low is over 50 us and 1-low under, about 77 to 125 us cells at
+  the TMK ratios, not all of the devices' +-30 % (70 to 130 us; a 70 us
+  cell's 0 reads as a 1); a ratio decoder (NOW at each edge, a compare) is
+  feasible and not done. Listen sends an even number of bytes (the
+  registers a host writes, 2 and 3, are two bytes). No autopolling: the
+  SPI host decides what to poll after an SRQ.
+
+### adb_device.loom: an Apple Desktop Bus device
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). A keyboard- or mouse-like
+  ADB device: a default address and handler from the host, register 0
+  reports from the host queue, register 3 with a random address field,
+  the address rules, SRQ and collision detection. Hardware reused: the
+  open-drain pin (OD_MASK, built for I2C); `WAITP` with timeouts (built
+  for receive timeouts), so a command cut short sends it back to idle; the
+  tick restart (built for UART receivers) and `SHI` (the bit engine) to
+  sample each cell 50 us after its fall; the deadline-latched pin write
+  (built for WS2812), so every edge of a reply and the end of an SRQ land
+  on the clock of their deadlines; `WAITB INQ_NE` / `OUTQ_NF` with a
+  reached deadline as tests, so the host queues are never waited on while
+  the bus runs. No hardware does any of ADB's device side: the attention
+  and reset told apart by the length of a low, the command decode, the
+  decision in the stop bit's 65 us low whether to stretch it, Tlt, the
+  65/35 coding, the collision test 50 us into each 1 it sends, and the
+  register 3 rules are firmware.
+- **What it does**: SendReset (low nibble 0000) and a low over 1040 us
+  reset it (register 3 to its default, SRQ enabled, nothing held, no
+  collision). For its own address: Talk register 0 sends the word it holds
+  (silent if none: HW01, "the bus times out"), Talk register 3 sends SRQ
+  enable, a random address field and the handler, Talk 1 and 2 are
+  silent; Listen register 3 with 0xFE moves it unless it saw a collision
+  since its last whole Talk register 3, with 0x00 sets the address and the
+  SRQ enable bit, other values are ignored (one handler); Listen 0 to 2
+  hands the first two bytes to OUTQ (a keyboard's LEDs are register 2);
+  Flush drops the word held. For another address, holding a word with SRQ
+  enabled, it holds the stop bit low until 300 us after its fall.
+- **Host words** (thread 1). INQ: register 3 after a reset (bits 11:8 the
+  default address, 7:0 the handler), then the seed, then one register-0
+  report per word (two bytes, MSB first). The device holds one report at
+  a time and takes the next at a command's stop bit. OUTQ: Listen data,
+  dropped if OUTQ is full.
+- **Timing**: an attention is a low of 560 to 1040 us (TMK), a reset
+  longer; a cell's bit is the line 50 us after its fall; the reply's start
+  bit Tlt = 200 us after the bus goes high as the device saw it, the tick
+  restarted on that rise (201.2 to 201.5 us measured at 10 MHz, the 12 to
+  15 clocks of seeing the rise and restarting), then 100 us cells at 65/35 and
+  35/65 and a 65 us stop bit, exact (latched); an SRQ ends 300 us after
+  the stop bit's fall as seen (300.2 to 301.4 us measured at 10 MHz).
+- **Collisions**: on each 1 it sends the device lets go at 35 us and
+  tests the line at 50; low means another device is sending a 0, and it
+  stops at once, marks the collision and goes idle (AN591, HW01). The
+  random field is a hash of the host-given seed accumulated with `NOW` at
+  each Talk register 3: Loom has no random source, so two Loom devices with
+  one seed started on the same clock would send identical bits and never
+  see their collision; the seeds must differ.
+- **Rate**: as `adb_host`, a 5 us tick set by the program.
+- **Memory**: 223 words from 0x080, through thread 1's quarter and 95
+  words of thread 2's, so thread 2 must not be started. With `adb_host`
+  the two programs leave no room for a second Loom device; the tests'
+  second device is the reference model.
+- **Weaker than a dedicated device**: the fixed 50 us sample (as the
+  host); register 0 is two bytes (a host word); one handler.
+
+### Tests (for the Tests section)
+
+`tools/tests/test_fw_adb.py`, L3-ADB, 41 bodies on the model; four run on
+the RTL as well (about 783000 clocks in all):
+
+- `test_host_talks_to_a_device` (real rate, 50 MHz): the Loom host's Talk
+  register 0 to a model mouse; every command width exact (800, 65, 65/35,
+  35/65) and inside the host's +-3 %; the reply in one word.
+- `test_device_answers_a_host` (US = 10): a model host's Talk register 0
+  and 3 to the Loom device; Tlt 200..202 us, every reply cell exactly 100
+  us with a 35 or 65 us low, the stop bit 65 us; no reply with nothing
+  held. **The PHY-GL-SDF candidate** (about 160000 clocks): it exercises
+  the latched edges, the tick restart and the timed waits on one pin.
+- `test_device_asks_for_service` (US = 10): the SRQ, 300 to 302 us from
+  the stop bit's fall, then the poll that clears it.
+- `test_host_and_device_together_with_srq` (US = 10): both programs under
+  one RUN, pads joined by the bench, with a model keyboard on the same line
+  asking for service; every command and reply inside its windows.
+
+Model only (the reasons are in the marks): replies of 2 to 8 bytes, Listen
+of 1 and 2 words, HW01's address resolution with two model mice at one
+address, SRQ / Flush / SendReset / the 3 ms reset, a bad reply (a 95 us low,
+a missing stop bit), cells across the device tolerance, the register 3
+rules on the device, Listen register 2 to OUTQ, Flush, silence for
+registers 1 and 2 and the reserved codes, bad commands ignored (a 300 us
+low, a 500 us attention, a 95 us low, no stop bit), the Loom device
+colliding with a model device, the two programs at every start phase in
+both orders (BUGS 14), and the reference models alone.
+
+## IrDA SIR: irda_sir_tx.loom, irda_sir_rx.loom and bridge_uart_irda.loom
+
+### IrDA SIR: irda_sir_tx.loom, irda_sir_rx.loom, bridge_uart_irda.loom
+
+IrDA SIR (serial infrared, IrPHY 1.4) is the infrared link of PDAs,
+laptops, printers, meters and dive computers: an ordinary UART character
+at 2.4 to 115.2 kbit/s in which each 0 bit is sent as a short light pulse
+(3/16 of the bit, or the 115.2 kbit/s width 1.63 us at every rate) and each
+1 as no light. The receiver has no level to read between pulses: a 1 is
+the absence of a pulse in its cell. Loom has no IrDA mode; the encoder and
+decoder halves of an ENDEC are firmware.
+
+Sources: IrPHY 1.4 itself (`IrPHY_1p4.pdf`, irda.org) could not be fetched
+on 2026-11-05 (HTTP 522). Every figure is from Vishay application note
+82513, "IrDA Physical Layer", rev. 1.5 (12 Aug 2021), which reproduces
+IrPHY 1.4's tables: table 2 (rates within +-0.87 %; pulses 1.41 us minimum,
+3/16 of a bit nominal, 3/16 plus max(2.5 % of a bit, 0.6 us) maximum) and
+table 3 (rise and fall 600 ns, edge jitter +-6.5 % of the nominal pulse, at
+115.2 kbit/s and below). The polarity and the low-power pulse are from
+Cirrus Logic's EP93xx user's guide (DS785UM1) section 15.2.2. Where a pulse
+sits in its cell is not in either: unchecked (QUESTIONS.md).
+
+### irda_sir_tx.loom: IrDA SIR transmitter
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the M2 core
+  only (pins, the tick generator and `TD`, the FIFOs), built for the UART
+  programs. No hardware knows IrDA: the pulse shaping, the low-power
+  option and the character framing are firmware.
+- **What it does**: host bytes out as SIR on TX = OUT0, high while the LED
+  is on (a transceiver's TXD, Vishay TFDU4101 and its kin).
+- **Host command** (push to thread 0): bit 15 = 0, a byte in 7:0; bit 15 =
+  1, a configuration word applied before the next byte: N in 3:0 (16 * N
+  ticks a bit, 0 reads as 1) and F in bit 4 (1: every pulse 3 ticks; 0:
+  3 * N ticks, 3/16 of the bit). Reset: N = 1, F = 0. Nothing comes back.
+- **Rate**: either a tick of 1/16 of the bit with N = 1 (any rate; TICK 27
+  + 33/256 at 115.2 kbit/s, 325 + 133/256 at 9.6 kbit/s, at 50 MHz), or the
+  115.2 kbit/s tick with N = 115200 / rate (1, 2, 3, 6, 12) and F = 1 for
+  1.63 us pulses at every rate, the low-power mode the EP93xx UART has.
+  2.4 kbit/s needs the first way (N = 48 does not fit the field).
+- **Timing**: each pulse starts 7 * N ticks into its cell (centred for
+  3/16 pulses). Every edge is the instruction after the `WAITD` that times
+  it, so it is 0 to 3 clocks after its tick; the cells never drift. Queued
+  bytes go out back to back (a non-blocking `WAITB INQ_NE, T` after the
+  stop cell); after an idle `POP`, `SETD 1` makes the start cell whole.
+- **Memory**: 64 words of thread 0's quarter; no data memory.
+- **Measured** on the model (the RTL scenarios check the same against the
+  same limits): at 115.2 kbit/s every pulse 80 or 84 clocks (1.60 to
+  1.68 us; table 2: 1.41 to 2.23, nominal 1.63) and every pulse start
+  within -2.4 .. +3.8 clocks of its place counted from the frame's start
+  pulse (table 3's jitter: +-5.3 clocks); at 9.6 kbit/s 976 or 980 clocks
+  (19.52 to 19.60 us; nominal 19.53, maximum 22.13); 1.63 us option at 57.6
+  and 9.6 kbit/s: 80 or 84 clocks. `violations` finds nothing in any run.
+- **Weaker than a dedicated ENDEC**: edges sit on the 4-clock slot grid
+  (80 ns at 50 MHz, 5 % of a 1.63 us pulse, inside table 3's 6.5 %); the
+  1.63 us option is exact only on the 115.2 kbit/s tick grid; rise, fall
+  and optical power are the transceiver's.
+- **PHY-GL-SDF candidate**: `test_tx_3_16_pulses_at_115200` (three bytes,
+  about 17 k clocks): every pulse width and position on the pin against
+  IrPHY's table, at the rate where the widths are tightest.
+
+### irda_sir_rx.loom: IrDA SIR receiver
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the edge
+  wait with a deadline timeout (`WAITE ... T`) and a run-time `TD`
+  (`CSRW TD`), built for the timeouts of the I2C, PS/2 and NEC programs,
+  and the FIFOs. No hardware knows IrDA: the pulse-to-bit decoding, the
+  windows and the framing check are firmware.
+- **What it does**: RX = IN0 (a transceiver's RXD, low for each pulse) into
+  bytes on OUTQ[0]: bits 7:0 the byte, bit 8 framing error (a pulse in the
+  stop cell; the byte is still given), bit 9 overrun (earlier frames were
+  dropped while OUTQ was full). Nothing is read from INQ.
+- **How**: the falling edge of the start pulse is the reference (`NOW` read
+  one slot after the `WAITE`); a pulse already over by then (under about 2
+  slots) is a glitch. Each later bit has a one-bit window centred one bit
+  after the last pulse; `WAITE RX, FALL, T` against the window's end says 0
+  or 1. A 0 re-anchors the next window on its own pulse, so a rate error
+  adds up only over runs of 1s. The windows are contiguous, so the sender
+  may put its pulses anywhere in the cell, as long as it is consistent.
+- **Rate**: 16 ticks a bit, host-set (TICK 27 + 33/256 at 115.2 kbit/s,
+  325 + 133/256 at 9.6 kbit/s). No deadline pairs, timeouts only. Margin: a
+  frame of 0xFF puts its stop window 9 bits from the start pulse, so a
+  sender within about +-5 % is read (tested at +-4 %), against table 2's
+  +-0.87 %. Back-to-back frames: the start-pulse wait is back 7 slots
+  after the stop window, inside the half bit a back-to-back frame leaves.
+- **Memory**: 38 words of thread 0's quarter (tested on thread 1 too).
+- **Measured**: every byte at 115.2 kbit/s with the sender at +-0.87 % and
+  pulses of 1.41 and 2.23 us (table 2's limits) at the start of the cell
+  and ending at its end, on the model and the RTL; +-4 % on the model; at
+  9.6 kbit/s 1.41, 19.53 and 22.13 us pulses (model); a stray pulse in a
+  stop cell gives bit 8, a missing pulse and a pulse 0.6 bit late give the
+  byte the spec's decoder gives, a 3-clock glitch on the idle line is
+  ignored, and after six unread frames (OUTQ holds four) the next one
+  carries the overrun bit.
+- **Weaker than a dedicated ENDEC**: a pulse under one slot (4 clocks) can
+  be missed (SEMANTICS 6.4), far below IrPHY's 1.41 us (70 clocks); the
+  reference lags the edge by up to a tick and a slot, the same for every
+  pulse, so it shifts the windows, not their width.
+- **PHY-GL-SDF candidate**: `test_rx_at_the_115200_limits` with the sender
+  0.87 % fast and 1.41 us pulses at the start of the cell (four bytes,
+  about 22 k clocks): the shortest pulse the spec allows on the input pad.
+
+### bridge_uart_irda.loom: UART to IrDA SIR bridge
+
+- **Written** 2026-11-05, as above (D-032, D-035). Hardware reused: the M2
+  core and `LD`/`ST` to data memory (SEMANTICS 6.11, built so device
+  emulators can keep a register file), here the hand-off between two
+  threads. Thread 0 is `uart_rx`'s receiver (its slow entry), thread 1 is
+  `irda_sir_tx` with its INQ replaced by the ring.
+- **What it does**: an IrDA dongle with no host in the data path. Plain
+  8N1 in on RX = IN0 (thread 0), SIR out on TX = OUT0 (thread 1), the same
+  bit rate both sides. The host loads the image, sets both ticks (thread
+  0: 1/8 of the bit, TICK 54 + 64/256 at 115200 baud; thread 1 as
+  `irda_sir_tx`), may push one configuration word (`irda_sir_tx`'s format)
+  to INQ[1] before RUN, and starts threads 0 and 1.
+- **The ring**: 16 words at 0x001 (15 bytes usable), HEAD at 0x011 written
+  by thread 0 only, TAIL at 0x012 by thread 1 only, each published after
+  the data word it covers. It stays near empty at equal rates; a UART
+  sender 0.87 % fast fills it after about 1,700 unbroken characters.
+- **Errors** (OUTQ[0]): a byte with a low stop bit (bit 8) or one that found
+  the ring full (bit 10) is not sent; its word is pushed if OUTQ has room.
+- **Memory**: 59 words at 0x000 and 70 at 0x080; threads 2 and 3 are free
+  (an SIR-to-UART direction would fit there: `irda_sir_rx` and
+  `uart_tx_fifo` with a second ring; not written, see PROGRESS.md).
+- **Measured**: eight bytes back to back at 115200 baud go out as SIR with
+  every pulse in IrPHY's tables (model and RTL); a framing error is
+  reported and the bytes around it sent (model and RTL); with the SIR side
+  at half rate the first 17 bytes all go out and every byte not sent is
+  reported, in order (model).
+- **PHY-GL-SDF candidate**: none beyond `irda_sir_tx`'s; the bridge's SIR
+  side is the same code.
+
+### L3 scenarios (tools/tests/test_fw_irda.py)
+
+On the RTL (13, about 2.5 minutes of Icarus): `test_tx_3_16_pulses_at_115200`,
+`test_tx_fixed_1_63_us_pulses_at_57600`, `test_tx_back_to_back_and_after_idle`,
+`test_rx_at_the_115200_limits` (4), `test_rx_framing_error_missing_and_misplaced_pulses`,
+`test_rx_overrun`, `test_tx_looped_to_rx_on_two_threads` (2: 115.2 kbit/s
+3/16, 57.6 kbit/s 1.63 us), `test_bridge_uart_to_sir_at_115200`,
+`test_bridge_framing_error_is_reported_not_sent`. Model only (9.6 kbit/s
+and long streams): `test_tx_3_16_pulses_at_9600` (2),
+`test_tx_fixed_1_63_us_pulses_at_9600`, `test_rx_beyond_the_rate_tolerance`
+(4), `test_rx_at_9600` (3), `test_bridge_ring_full_at_half_rate`. Build
+checks: the three programs' `--strict` reports.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
