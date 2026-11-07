@@ -128,6 +128,12 @@ own from the bit rate it measures on every sync byte.
 | `cec_follower.loom` | 1; CEC = BIDIR1, open drain | 153 (0x080-0x118) + 16 data (0x1F0) | 50 us from the host (32 clocks) | HDMI-CEC follower: start-bit and bit timing checks, address filter, ACK on time, frames and errors to OUTQ |
 | `hd44780_4bit.loom` | D4..D7 = BIDIR0..3 (driven, released for the busy flag), RS = OUT0, R/W = OUT1, E = OUT2 | 181: 110 at 0x000, 71 at 0x180 (thread 3's quarter) | 1 us = US clocks (set by the program; US 50 at 50 MHz); proved for 12 clocks or more | 38 clocks | the HD44780U 4-bit bus at 50, 25 and 12 MHz builds (US 50, 25, 12): E 0.96 us high, t_cycE 1.92 us or more, against p.49's 2.7 to 4.5 V column; LCDs at 190, 270-scaled and 350 kHz; busy-flag and timed paths |
 | `bridge_uart_lcd.loom` | thread 0 as `hd44780_4bit`; thread 1 RX = IN0 | 244: thread 0 107 at 0x000 and 71 at 0x180, a 34-word ring at 0x1DE; thread 1 32 at 0x080 | thread 0: 1 us (set by the program); thread 1: 16 clocks per tick, 8 ticks per bit (host-set) | 38 clocks (thread 0), 48 clocks (thread 1) | 115200 baud bytes back to back into a 2x16 LCD at 190 and 350 kHz; a Clear display (2.16 ms) absorbed by the ring |
+| `psi5_sensor.loom` | DATA = OUT0 (to a PSI5 current-modulator PHY), SYNC = IN1 (from the PHY's sync comparator) | 96 | 42 clocks per tick, one tick per half-bit (189 kbit/s on a 16 MHz board; the pairs hold for every tick from 42) | 27 clocks (one `.bounded` POP) | 125 kbit/s (TICK 64) on a 16 MHz board, synchronous (parity and CRC) and asynchronous (228 us, CRC), counter and host data, every bit exactly 128 clocks; 189 kbit/s at 50 MHz (TICK 132 + 72/256, model) |
+| `psi5_ecu.loom` | SYNC = OUT1 (thread 0, to the PHY's sync driver), DATA = IN0 (thread 1, from the PHY's current comparator) | 125 (threads 0 and 1) | thread 0: 16 clocks per tick (1 us on a 16 MHz board); thread 1: no deadline pair (windows from `SETD` and timed waits) | 4 clocks (thread 0) | 500 us sync period, 16 us pulse, exact; one and two slots, parity and CRC, from model sensors, from the Loom sensor and from two Loom sensors; every fault flagged; sensors 10 % slow and fast (model); 189 kbit/s at 50 MHz (model) |
+| `cppm_tx.loom` | PPM = OUT0 (push-pull) | 128 (thread 0's quarter, full; data at 0x1E0 .. 0x1F7) | 1 us (TICK_INT 50 at 50 MHz); proved for 4 clocks or more | 4 clocks (one `.bounded` POP) | up to 8 channels, 750 .. 2250 us each, separator 250 .. 500 us, frame period up to 30 ms with a 3 ms sync minimum, either polarity; every edge on the exact tick (latched); new channel sets only at a frame boundary |
+| `cppm_rx.loom` | RX = IN0 | 93 (92 from 0x080, LOSS at 0x0FF) | the same 1 us tick, as the unit of its time stamps | no deadline pairs (edge-driven; longest path 42 slots, 168 clocks) | 1 .. 8 channels, sync at 2700 us, valid 750 .. 2250 us (Betaflight), either polarity with no setting; channels within one tick; wrong count, out-of-range, missing sync, signal loss and dropped words reported |
+| `bell202_mod.loom` | TX = OUT0 (logic-level square wave; an external filter makes the sine) | 41 | 100 clocks per tick (host-set; 315 + 168/256 at 50 MHz, 1/132 of a bit) | 0 clocks (one `.bounded` POP) | 1200 baud at 50 MHz and on a 16.47 MHz board (tick 104): 8N1 and 8O1, back to back, idle mark; every steady half-period within one clock of 1/2400 s or 1/4400 s, every edge within two clocks of an ideal continuous-phase modulator's (measured 0.02 us at 50 MHz) |
+| `bell202_demod.loom` | RX = IN0 (a limiter's output: the zero crossings) | 81 | the same tick, as the unit of its time stamps | no deadline pairs (edge-driven; longest path 56 slots, 224 clocks) | 1200 baud, 8N1 and 8O1, from a source at +1 % and -1 % (HART's limits) with and without +-10 us of edge jitter; framing and parity errors reported; a HART preamble of five 0xFF; and from bell202_mod on the same chip |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -5678,12 +5684,394 @@ the module: the slowest-LCD busy-flag case, the timed path, the
 out-of-spec 175 kHz LCD, no LCD, the cold start, the instruction set and
 the bridge's long stream.
 
+## PSI5 sensor and ECU receiver
+
+### psi5_sensor.loom: a PSI5 sensor
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): PSI5, Peripheral Sensor
+  Interface 5, the two-wire bus of airbag and powertrain sensors. On the
+  wire a sensor modulates its supply current and the ECU sends voltage
+  sync pulses; at logic level (our mapping, stated in the header) DATA = 1
+  is the high current and SYNC = 1 is the pulse, and a PHY does the
+  analogue part. Hardware reused: the bit engine's Manchester encoder
+  (`ENC = 2`, built for the Manchester loopback) with `INV`, which turns
+  its IEEE 802.3 polarity into PSI5's G.E. Thomas one (a 0 is a rising
+  middle); and the CRC unit, built for USB and CAN, which makes PSI5's
+  3-bit CRC (x^3 + x + 1, seed 111): the program shifts the data word
+  through the engine in NRZ to pin index 31, which no pin write reaches
+  (SEMANTICS 6.3), so the CRC sees the ten bits and no pad moves, then
+  `STCRC` and `REV` put C2 C1 C0 in sending order. No hardware knows PSI5:
+  the frame layout (S1 S2 = 0 0, D0..D9 LSB first, then the even parity
+  from `PAR` or the CRC, all in one 15-bit `LDSR`), the time slot after the
+  sync (the tick grid restarted on the sync edge with a `TICK_INT` write,
+  then a counted wait) and the asynchronous period are firmware.
+- **What it does**: synchronous mode sends one frame per sync pulse, its
+  S1 starting the host's slot offset (half-bit ticks) after the pulse's
+  rising edge; asynchronous mode sends one frame per period with no sync.
+  Data is a 10-bit counter or the host's words; parity or CRC selectable.
+- **Host words** (thread 0): the configuration (bit 0 asynchronous, bit 1
+  CRC, bit 2 host data), the offset or the period in half-bit ticks, then
+  data words (bits 9:0). The first data word is waited for; afterwards a
+  frame is prepared as soon as the previous one ends, from the next word
+  if one is queued, else the last again. Nothing comes back.
+- **Timing**: one tick a half-bit, every edge the slot after its `WAITD`,
+  so with a tick that is a multiple of 4 clocks every half-bit is exactly
+  one tick and the frame does not drift. S1 starts offset ticks plus 1 to
+  16 clocks after the sync edge (the synchroniser, the slot grid, the
+  restart: measured 640 + 1..16 on the 16 MHz board, see the tests).
+  The asynchronous period is exact, at least 2n + 14 half-bits (40 with
+  parity, 44 with the CRC). 125 kbit/s is TICK 200 at 50 MHz and 64 at 16
+  MHz; 189 kbit/s is 132 + 72/256 at 50 MHz (bits of 264 or 268 clocks
+  against 264.55: the slot grid).
+- **Memory**: 96 words of one quarter; runs on any thread (tested on 0, 2
+  and 3; a second sensor needs only its `.pins` and `DATA_IX` changed).
+- **Weaker than a dedicated PSI5 sensor**: 10 data bits only, no
+  messaging bits (M0 M1), frame control or status fields, no daisy-chain
+  addressing, and the word is taken when the previous frame ends, not at
+  the sync. The CRC covers D0..D9 only, a reading the vendor notes do not
+  settle (QUESTIONS 1).
+
+### psi5_ecu.loom: a PSI5 ECU, sync pulses and a two-slot receiver
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the
+  deadline latch (`SETP ... D`, built for clock-exact UART and WS2812
+  edges) for sync pulses whose edges land on the exact clock edge of their
+  tick; the shared flags, to tell the receiver thread when a sync went
+  out; the bit engine's shifter (`SHI` in NRZ with `INV`) to turn each
+  mid-bit edge's level into its bit; and the CRC unit, which checks the
+  CRC by shifting the received D0..D9 and C2 C1 C0 through itself to pin
+  index 31: a correct CRC leaves the register 0. No hardware knows PSI5:
+  the slot windows and the Manchester decoder are firmware.
+- **Why not the engine's Manchester decoder**: it samples on a fixed tick
+  grid from one start edge, which is right for the loopback but drifts
+  against a sensor on its own oscillator. This receiver restarts its
+  window on every mid-bit edge: after each edge it ignores the line for
+  5/8 to 6/8 of a bit (the boundary edge, at 4/8, falls there) and then
+  waits up to 10/8 for the next edge, whose direction is the bit. The
+  error does not add up; on the 16 MHz board a sensor bit up to 12 % long
+  or 20 % short is read (tested at +-10 %, model).
+- **Threads**: thread 0 sends the sync pulses (host words: the period and
+  the width, in its ticks, 1 us suggested) and `SIG 0` at each rising
+  edge; thread 1 waits for flag 0 and decodes slot 1 and, if configured,
+  slot 2 (host words: the configuration, bit 0 CRC and bit 1 two slots,
+  and two windows, earliest and latest start of S1's middle edge in bits
+  after the sync, 8 bits each).
+- **Report** (OUTQ[1]), one word a slot and period: D9..D0 in bits 15:6,
+  the slot in bit 0, then flags: check error (parity or CRC) bit 1, S2 not
+  0 bit 2, Manchester error (a bit with no middle edge in its window;
+  reading stops) bit 3, no frame in the window bit 4.
+- **Timing**: the sync period and width exact (8000 and 256 clocks on the
+  16 MHz board for 500 us and 16 us); the receiver's tick 1/8 bit (16
+  clocks at 125 kbit/s on 16 MHz, 50 at 50 MHz, 33 + 18/256 for 189 kbit/s
+  at 50 MHz).
+- **Memory**: 125 words over threads 0 and 1 (thread 0 is 21, thread 1
+  104). With two sensors on threads 2 and 3 the four threads hold 317 of
+  the 512 words.
+- **The checker**: thread 0 has 7 pairs, worst slack 4 clocks. Thread 1 has
+  none by design: its windows are `SETD` plus timed `WAITE`s, re-anchored
+  at every edge, the way `spi_slave` follows its master.
+- **Weaker than a dedicated PSI5 receiver**: no current sensing (the
+  PHY's), no time stamps, 10-bit data, two slots, no messaging or
+  frame-control fields, and a frame outside its window is reported as no
+  frame rather than as late.
+
+### Tests: `tools/tests/test_fw_psi5.py`
+
+Model `tools/protomodels/psi5.py`: constants with their sources, parity,
+`crc3`, frame and half-bit levels, a model `Sensor` with faults (a data bit
+flipped, a wrong check, S2 = 1, a missing mid-bit edge, a late slot), the
+`Bus` (the OR of every sender, as the summed current is), `decode` with the
+start-bit, Manchester and check tests, `check_timing`, `pulses`.
+
+- **PHY-GL-SDF candidate**: `test_sensor_sync_counter` with `crc=False`:
+  three sync periods on the 16 MHz board (about 26,000 clocks), the sensor's
+  restart on the sync edge and its Manchester loop with `INV`.
+- **RTL scenario**: `test_together_two_loom_sensors`, all four threads: the
+  ECU, two Loom sensors with the CRC in two slots, the bus the OR of two
+  chip pins.
+
+- **Results**: model 19 passed (56 s); RTL 9 of 9 (669,000 clocks, 438 s).
+  Model and RTL agree; no divergence.
+
+## CPPM encoder and decoder
+
+### cppm_tx.loom: CPPM (PPM sum) encoder
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names
+CPPM. CPPM ("combined PPM", "PPM sum") is the one-wire signal of an RC
+transmitter's trainer port and of a receiver's PPM output: up to 8 or more
+channels as a train of fixed-width separator pulses, each channel the time
+from one separator's start to the next (about 1.0 to 2.0 ms), and a frame
+ending in a sync gap longer than any channel. There is no formal standard.
+Every figure comes from public secondary sources, read 2026-11-07 and
+cited in the program headers and `tools/protomodels/cppm.py`, none checked
+against a transmitter on the bench: EdgeTX's PPM output (separator 300 us
+by default in 50 us steps, 22.5 ms default frame, at least 3 ms of rest
+after the last pulse, centre 1500 us +- 512 us, selectable polarity),
+Betaflight's PPM input (rising-edge capture, valid 750 .. 2250 us, sync at
+2700 us or more, 4 channels at least) and ArduPilot's PPMSum decoder (sync
+at 2700 us, valid over 700 and under 2300 us).
+
+Nothing in Loom was built for it. The encoder uses the deadline-latched
+`SETP ... D` (built for clock-exact UART and SPI edges) for every edge; the
+deadline register written at run time (`CSRW TD`, built for receive
+timeouts) for waits longer than a `WAITD` holds, in the
+`bridge_sbus_servo` idiom (`WAITD 200`, `TD = target - 8`, stage the
+write, `WAITD 8`; the write is staged only after the intermediate deadline
+so it cannot fire there); and the FIFOs and data memory (built for device
+emulation) for a double-buffered channel table. What the firmware does
+that no hardware does: the frame layout, the sync time (FRAME less the
+channels, never under 3 ms), the clamps, and the hand-over of a new
+channel set at the frame boundary.
+
+- **Host commands** (push to thread 0): at start SEP, FRAME, POL (the idle
+  level: 0 idle low with high separators, 1 idle high); then loads,
+  `0x8000 | N` and N values in microseconds. A load is staged in the
+  buffer not being sent and becomes active at the next sync gap after its
+  last value, so no frame mixes two sets. N = 0 stops the pulses.
+- **Results**: none.
+- **Clamps**: channels to 750 .. 2250 us (Betaflight's window, so both
+  decoders accept every channel sent), SEP to 250 .. 500 us, FRAME to 30
+  ms (TD's 2^15 half-window bounds the longest wait), N to 8.
+- **Timing**: every edge is a staged write landing on a tick, so a
+  separator is 300 us to the clock and a channel its value in ticks
+  exactly (the tests check every edge, at 4 and at 50 clocks a tick).
+- **Deadlines**: four pairs, all proved at `.tick 4`; the worst is the
+  anchor (`SETD 1` to `WAITD 1`, 4 clocks of slack); the edge pair
+  (`WAITD 200` to `WAITD 8`) has 12 clocks, the long interval 536.
+- **Words**: 128, the whole of thread 0's quarter; the tables are in
+  thread 3's quarter (0x1E0 .. 0x1F7), so the encoder and the decoder
+  (thread 1) run together and leave thread 2 free.
+- **Weaker than a peripheral**: the host loads one INQ word per edge (at
+  least about 1,000 a second while pulsing; every 250 us while idle), so
+  an 8-channel load takes up to about 5 ms to arrive; the edges sit on the
+  tick grid (1 us at 50 MHz; a timer's output compare at 2 MHz, as EdgeTX
+  uses, is finer); a channel set must be sent whole (no single-channel
+  update); 8 channels at most (some receivers send 12 or 16).
+
+### cppm_rx.loom: CPPM (PPM sum) decoder
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). It decodes what
+`cppm_tx.loom` sends, or a receiver's or trainer port's PPM output, on
+IN0. It uses the edge wait with a timeout (`WAITE RX, RISE, T` against a
+`TD` written at run time, built for PS/2 and I2C clock-stretch timeouts)
+and `NOW` read as a time stamp, as `quad_decoder.loom` and
+`ir_sirc_rx.loom` do. What the firmware does that no hardware does: the
+interval arithmetic, the sync threshold, the range check, the channel
+count, the loss-of-signal timeout and the report format. No polarity
+setting is needed: the separators all have one width, so the intervals
+between rising edges are the channel values whether a rising edge starts
+a separator (idle low) or ends one (idle high).
+
+- **Host commands** (push to thread 1): N, the channel count expected
+  (1 .. 8; 0 accepts any count), and LOSS, the ticks without a rising edge
+  that mean the signal is lost (at most 32000; above the longest sync gap).
+- **Results** (OUTQ[1]): a channel word per channel as it ends, bits 14:12
+  the index and 11:0 the width in ticks; and a status word per frame, bit
+  15 set, bit 14 "words were dropped", bits 13:12 the kind (0 a frame, 1
+  the wrong count, 2 no sync: a ninth channel, the frame void, 3 the signal
+  lost), bits 11:8 the count, 7:0 the out-of-range mask (750 .. 2250 us).
+  A good frame of N channels is `0x8N00`. Nothing is reported until the
+  first sync gap, nor after kinds 2 and 3 until the next.
+- **Pushes never wait**: a word that finds OUTQ full is dropped and the
+  next status sets bit 14; a host that reads once a millisecond loses
+  nothing (a channel is at least 750 us).
+- **Resolution**: an edge is stamped to the tick (1 us at 50 MHz), late by
+  a constant and 0 .. 3 clocks of the slot grid, so a channel reads within
+  one tick of the wire, as with Betaflight's 1 MHz capture timer.
+- **Deadlines**: none (no `WAITD`); the timeouts are deadlines in `TD`.
+  The longest path from an edge back to the `WAITE` is 42 slots, 168
+  clocks (3.4 us at 50 MHz), so a rising edge closer than that to the one
+  before is not seen.
+- **Words**: 93 (92 from 0x080 in thread 1's quarter, LOSS at 0x0FF).
+- **Weaker than a peripheral**: no glitch filter (a glitch adds an edge,
+  so its frame is rejected, flagged out of range and with the wrong count,
+  rather than repaired); a glitch within 168 clocks of an edge is not seen
+  at all; no "stable frames" requirement before trusting the signal (the
+  host can count good statuses, as Betaflight's 25-frame rule does); the
+  host must drain OUTQ about every 3 ms (four words) or lose words, which
+  are reported but not recovered.
+
+### Running both together
+
+`cppm_tx` at 0x000 (thread 0, 128 words, tables at 0x1E0) and `cppm_rx`
+at 0x080 (thread 1, 93 words) fit together in the 512-word memory, with
+the bench's wire from OUT0 to IN0 (`test_cppm_tx_and_rx_together`, idle
+high, and `test_cppm_real_rate` at 50 MHz). On a board, a jumper from OUT0
+to IN0. Thread 2's quarter is free.
+
+### Tests
+
+`tools/tests/test_fw_cppm.py`: the build test and 11 backend bodies with
+their parameters, all on the model; 4 on the RTL (2026-11-07, all pass,
+631.7 k clocks in all, 384 s wall time on a shared machine):
+
+| RTL scenario | clocks |
+|---|---|
+| `test_cppm_rx_decodes_model_frames` (model encoder, three frames, two reported good) | 139.7 k |
+| `test_cppm_rx_rejects_malformed_frames` (a glitch and a short frame rejected, the next frame good) | 170.2 k |
+| `test_cppm_tx_and_rx_together` (OUT0 wired to IN0, idle high, two good frames) | 174.1 k |
+| `test_cppm_tx_update_mid_frame_applies_next_frame` (no torn frame; every edge to the clock) | 147.8 k |
+
+The RTL and most model bodies run a 4-clock tick, a "microsecond" of 4
+clocks, which scales every time by 4/50 and keeps the protocol's ratios;
+frames are kept short the way the sources allow: four channels
+(Betaflight's minimum) and EdgeTX's 3 ms sync minimum, about 8.7 k ticks a
+frame. On the model only: 8 channels in EdgeTX's default 22.5 ms frame in
+both polarities, the TX clamps and the N = 0 stop, a missed sync gap, the
+loss of signal, dropped words, the idle-high line and N = 0 on the
+receiver, and the real rate (`test_cppm_real_rate`: 50 MHz, TICK_INT 50,
+about 0.8 M clocks, about a minute on the model). Expected values come from
+the reference model (`tools/protomodels/cppm.py`) and the headers; pin
+timing is checked edge by edge against the sources' windows.
+
+### PHY-GL-SDF candidate
+
+`test_cppm_rx_decodes_model_frames`: the encoder model drives IN0 and only
+the receiver runs; three frames, 139.7 k clocks, and eight channel words
+and two status words to compare. It exercises the edge path (`WAITE ... T`,
+`CSRR NOW`, the interval arithmetic) and the non-blocking push.
+(`test_cppm_tx_update_mid_frame_applies_next_frame` is the alternative for
+the latched-edge path, 147.8 k clocks, every edge checked to the clock.)
+
+## Bell 202 FSK modem
+
+### bell202_mod.loom: Bell 202 FSK modulator
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Bell 202 is not a digital line
+code but frequency-shift keying: a 1 (mark) is 1200 Hz, a 0 (space) 2200
+Hz, at 1200 baud, with the phase continuous where the tone changes (Bell
+PUB 41212; HART's FSK physical layer, HCF_SPEC-54, which allows +-1 % on
+each). It carries HART on 4-20 mA field instruments, caller ID (Telcordia
+GR-30-CORE) and APRS packet radio. Sources and what could not be checked:
+`tools/protomodels/bell202.py`.
+
+Nothing in Loom was built for it: there is no oscillator, synthesiser or
+modem. The modulator uses the fractional tick built for UART baud rates,
+set so that a bit is exactly 132 ticks, a mark half-period 66 and a space
+half-period 36 (at 50 MHz TICK_INT 315 and TICK_FRAC 168, 1.0 ppm fast);
+a `WAITD 1` loop the checker proves; and the deadline-latched `SETP ... D`
+built for clock-exact UART and WS2812 edges. What the firmware does that no
+hardware does: a numerically controlled oscillator in software (the phase
+still to go in the half-cycle, in 1/396 half-cycle units, falls by 6 a
+tick for mark and 11 for space; passing zero toggles the pin and keeps the
+remainder, so the tone changes at a bit boundary without a phase jump),
+the asynchronous framing, HART's odd parity (`PAR`) and the idle mark tone.
+
+- **Host commands** (push to thread 0): one word a character, bits 7:0 the
+  byte, bit 8 set for 8O1 (HART), clear for 8N1.
+- **Results**: none.
+- **Signal**: a logic-level square wave. An external filter (a two-pole
+  low-pass near 2.5 kHz, or a HART modem's transmit filter) makes the
+  sine, and the analog levels belong to that front end. The square wave's
+  harmonics start at 3.6 kHz.
+- **Timing**: every edge is a staged write landing on a tick. In a steady
+  tone a half-period is 66 or 36 ticks, so within one clock of exact (the
+  tests check every one). The half-cycle that holds a tone change ends on
+  a tick too: a mark bit is 792 phase units and a space bit 1452, both
+  multiples of 66, which is a whole number of ticks in either tone, so every
+  ideal crossing falls on a tick and the edges match a perfect
+  continuous-phase modulator's to the fractional tick's dither: the
+  tests fit the bit grid to the edges and check all of them. Characters
+  queued back to back have one stop bit between them; an empty queue at a
+  bit boundary sends one more bit of mark.
+- **Deadlines**: two pairs, both proved. The worst tick both ends a
+  half-cycle and starts an 8O1 character: 25 slots = 100 clocks, the
+  `.tick 100` (215 clocks of slack at 50 MHz).
+- **Weaker than a peripheral**: the exactness rests on the tick being a
+  common multiple of both tones' half-periods and the bit, so the program
+  serves one tone pair, fixed by its constants (a hardware NCO with a
+  fine phase accumulator would take any pair); the output is a square
+  wave, not a sine; the edge rate is low enough for a polled loop only
+  because 1200 baud is slow (a tick every 316 clocks); V.23's 1300/2100
+  Hz would need another tick and other steps (QUESTIONS.md); no carrier on/off control (HART switches the
+  carrier off between messages; here the line always carries mark).
+
+### bell202_demod.loom: Bell 202 FSK demodulator
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). It receives what
+`bell202_mod.loom` sends, from a comparator or limiter whose output edges
+are the zero crossings of the line signal (the receive side of a modem
+front end; a band-pass filter in front of it is assumed).
+
+Nothing in Loom was built for it: there is no frequency discriminator, PLL
+or UART receiver. The program uses `WAITE ANY` and `NOW` as a time stamp at
+every edge (the interval idiom of `ir_sirc_rx` and `quad_decoder`), the
+fractional tick only as the unit of those stamps, and OUTQ. It has no
+`WAITD` at all: it is driven by edges, so it has no deadline to miss and
+only has to finish with one edge (56 slots at most) before the next (a
+space half-period, 11 000 clocks at 50 MHz). What the firmware does that no
+hardware does: the tone decision (a half-period of 51 ticks or more is
+mark, the midpoint of 36 and 66), the bit clock recovery, the framing, the
+odd-parity check and the error report.
+
+The bit clock is a small software DPLL. With continuous phase the
+half-period that holds a tone change is a mix of the two tones, and its
+length says where the change fell; with T0 the start of the half-period
+just ended (length L) and P the one before, the change is at
+T0 + 2 (L - 36) - (66 - P) going to space and T0 + (66 - L) - 2 (P - 36)
+going to mark (the exact factors are 66/30 and 36/30; the estimate is
+within 3 ticks). The next sample is put half a bit after it, and every
+edge emits the samples that fell inside the half-period it closed, with
+that half-period's tone, so a sample is never decided before its
+half-period is known.
+
+- **Host commands** (push to thread 0): first, once, the configuration
+  word: bit 0 set for 8O1 (HART), clear for 8N1. The program waits for it.
+- **Results** (OUTQ, one word a character): bits 7:0 the byte, bit 8 a
+  framing error (stop bit 0), bit 9 a parity error (8O1 only).
+- **Tolerances tested**: a source at +1 % and -1 % on both tones and the
+  bit rate (HART's limits), with and without +-10 us of uniform edge
+  jitter; a stop bit of 0 and an even parity bit each reported, and the
+  next character clean; a HART preamble of five 0xFF characters, each a
+  lone start bit in mark, then the delimiter. A probe outside the suite
+  (scratch margin.py, 2026-11-07) also decoded 0x00 0x5A in 8O1 at +-3 %
+  and +-5 % and with +-30 and +-40 us of jitter: the margin is wide.
+- **Weaker than a peripheral**: no glitch filter beyond ignoring an edge
+  less than 12 ticks after the last (a glitch inside a half-period can cost
+  its character, reported as an error or not at all); no carrier detect
+  (HART and Bell 202 idle on mark; a carrier that stops leaves the last
+  character undelivered until edges come again); PUSH blocks while OUTQ is
+  full and edges are missed meanwhile, so the host drains within four
+  characters (33 ms at 8N1).
+
+### Running both together
+
+`bell202_mod` at 0x000 (thread 0, 41 words) and `bell202_demod` moved to
+thread 1 (0x080, 81 words) fit together in the 512-word memory, with the
+bench's wire from OUT0 to IN0 (`test_bell202_together`, and the HART
+preamble scenario). On a board, OUT0 to IN0 through a jumper, or through
+the real analog path: filter, line, limiter.
+
+### Tests
+
+`tools/tests/test_fw_bell202.py`: 11 scenarios on the model, 2 of them also on the RTL
+(`test_bell202_demod_slow_source`, `test_bell202_together`)
+(plus 2 pure tests of the reference itself). The RTL runs on a 16.47 MHz board (158 400 Hz x
+104, tick 104 clocks), the same waveform in microseconds as 50 MHz, three
+times fewer clocks.
+
+### PHY-GL-SDF candidate
+
+`test_bell202_demod_slow_source`: one 8N1 character from a source 1 %
+slow into the demodulator, about 0.24 M clocks on the 16.47 MHz board. It
+is the shorter of the two RTL scenarios, exercises the edge timing path
+(WAITE, NOW, the DPLL arithmetic) and has a single word to compare.
+(`test_bell202_together` is the fuller alternative at about 0.38 M clocks:
+staged writes, both threads, the pin-to-pin path.)
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
