@@ -92,6 +92,12 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `cppm_rx` | 2026-11-07 | 01:40 | 01:45 | 02:04 | 24 min | 93 | 69a9faf |
 | `bell202_mod` | 2026-11-07 | 01:34 | 01:36 | 02:08 (model 01:47) | 34 min | 41 | 5213a75 |
 | `bell202_demod` | 2026-11-07 | 01:38 | 01:39 | 02:08 (model 01:47) | 30 min | 81 | 5213a75 |
+| `ds1302_host` | 2026-11-07 | 01:41 | 01:44 | 02:25 | 44 min | 167 | dc82564 |
+| `ds1302_device` | 2026-11-07 | 01:46 | 01:49 (reworked, final form 02:13) | 02:25 | 39 min | 223 | dc82564 |
+| `morse_tx` | 2026-11-07 | 02:59 | 03:02 (final form 03:05) | 03:20 (model 03:06) | 21 min | 170 (48 of them a table) | a23c190 |
+| `morse_rx` | 2026-11-07 | 03:07 | 03:08 | 03:20 (model 03:10) | 13 min | 144 (64 of them a table) | a23c190 |
+| `microwire_host` | 2026-11-07 | 02:57 | 02:59 | 03:21 | 24 min | 87 | 84723d0 |
+| `microwire_device` | 2026-11-07 | 02:59 | 03:00 (redesigned, final form 03:13) | 03:21 | 22 min | 191 (64 of them the array) | 84723d0 |
 
 Reading the table:
 
@@ -132,3 +138,9 @@ Programs written in later nights are added here as they are integrated.
   and TM1637 (2026-11-05, written beside five other agents) took 26 to
   32 minutes, Sony SIRC 11 to 16, the KNX TP1 device 50, IO-Link 33
   and 38 (its specification read in full).
+
+- The 2026-11-07 night: PSI5, CPPM, Bell 202 and DS1302 (four agents
+  started together at about 01:30, beside the integration of six earlier
+  items) took 21 to 44 minutes a program; Morse and Microwire, started
+  at about 02:55, 13 to 24 minutes. Morse was checked against
+  ITU-R M.1677-1 itself; the Microwire data sheet could not be read.
