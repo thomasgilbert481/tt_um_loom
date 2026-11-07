@@ -120,6 +120,14 @@ own from the bit rate it measures on every sync byte.
 | `irda_sir_tx.loom` | TX = OUT0 (high = LED on, to a transceiver's TXD) | 64 | 16 clocks per tick, 1/16 of a bit or of a 115.2 kbit/s bit (host-set) | 24 clocks (one `.bounded` POP) | 115.2 kbit/s (TICK 27 + 33/256) and 9.6 kbit/s (TICK 325 + 133/256, and N = 12 on the 115.2 kbit/s tick) with 3/16 pulses; 1.63 us pulses at 57.6 and 9.6 kbit/s (N = 2, 12, F = 1); every pulse in IrPHY 1.4's tables |
 | `irda_sir_rx.loom` | RX = IN0 (a transceiver's RXD, low = pulse) | 38 | 16 clocks per tick, 1/16 of a bit (host-set); timeouts only | no deadline pairs; pulses seen to a slot | 115.2 kbit/s (TICK 27 + 33/256): a sender +-0.87 % with 1.41 and 2.23 us pulses at the start or the end of their cells; +-4 % (model); 9.6 kbit/s with 1.41, 19.53 and 22.13 us pulses (model); framing errors, missing and misplaced pulses, glitches, overrun |
 | `bridge_uart_irda.loom` | RX = IN0 (thread 0, plain UART), TX = OUT0 (thread 1, SIR) | 129: 59 at 0x000 (with a 16-word ring and its two indices at 0x001), 70 at 0x080 | thread 0: 16 clocks, 8 ticks per bit; thread 1: 16 clocks, as `irda_sir_tx` | 48 clocks (thread 0), 20 clocks (thread 1) | 115200 baud UART to 115.2 kbit/s SIR, eight bytes back to back with no host; framing errors reported on OUTQ[0]; a half-rate SIR side (57.6 kbit/s, 1.63 us) filling the ring (model) |
+| `hdq_host.loom` | HDQ = BIDIR0 (open drain, board pull-up) | 94 | 50 clocks per tick, 1 us (set by the program); also proved at 10 | 402 clocks (42 at a tick of 10) | HDQ at SLUS556D's timing at 50 MHz (cells 205 us, 1 low 25 us, 0 low 115 us, break 250 us, exact to the clock); against gauges at both ends of every t_DW1, t_DW0, t_CYCD and t_RSPS window, and one answering t_RSPS after the R/W cell's end, on a build with a 10-clock tick |
+| `hdq_gauge.loom` | HDQ = BIDIR1 (open drain) | 87: 71 at 0x080, a 16-byte register file at 0x0F0 | 50 clocks per tick, 1 us (set by the program); also proved at 10 | 2038 clocks (398 at 10) | against an HDQ host at SLUS556D's typical times (50 MHz) and at both ends of every t_HW1, t_HW0, t_CYCH, t_B, t_BR window (10-clock build); replies exact: 1 low 41 us, 0 low 112 us, cells 210 us, first fall 265.72 us after the R/W fall (tested bound 265.0 to 266.2) |
+| `joybus_host.loom` | JB = BIDIR0, open drain (board pull-up) | 166: 75 code words in thread 0's quarter (0x000..0x04A), 83 spilled into thread 2's (0x100..0x152), 8-word reply buffer at 0x178 | 10 clocks per tick, 0.2 us (program-set) | 2 clocks, the glitch test after a reply fall (`SETD 0` to `WAITD 2`) | N64 info and poll, GameCube poll at 50 MHz; a device with 1-lows of 0.8 to 1.6 us and 0-lows of 2.4 to 3 us; seven error cases |
+| `joybus_device.loom` | JB = BIDIR1, open drain (board pull-up) | 134: 126 code words (0x080..0x0FD), 8-word table at 0x1F8 in thread 3's quarter | 10 clocks per tick, 0.2 us (program-set) | 30 clocks, the reply's first fall after the turnaround | N64 info (0x00, 0xFF) and poll (0x01), GameCube poll (0x40 a b) and info at 50 MHz; unknown commands, a console glitch and a missing console stop bit |
+| `cec_initiator.loom` | 0; CEC = BIDIR0, open drain | 114 (0x000-0x071) + 16 data (0x1E0) | 50 us from the host (32 clocks) | HDMI-CEC initiator: header and up to 15 data blocks, signal free time, arbitration, ACK check, 5 retransmissions |
+| `cec_follower.loom` | 1; CEC = BIDIR1, open drain | 153 (0x080-0x118) + 16 data (0x1F0) | 50 us from the host (32 clocks) | HDMI-CEC follower: start-bit and bit timing checks, address filter, ACK on time, frames and errors to OUTQ |
+| `hd44780_4bit.loom` | D4..D7 = BIDIR0..3 (driven, released for the busy flag), RS = OUT0, R/W = OUT1, E = OUT2 | 181: 110 at 0x000, 71 at 0x180 (thread 3's quarter) | 1 us = US clocks (set by the program; US 50 at 50 MHz); proved for 12 clocks or more | 38 clocks | the HD44780U 4-bit bus at 50, 25 and 12 MHz builds (US 50, 25, 12): E 0.96 us high, t_cycE 1.92 us or more, against p.49's 2.7 to 4.5 V column; LCDs at 190, 270-scaled and 350 kHz; busy-flag and timed paths |
+| `bridge_uart_lcd.loom` | thread 0 as `hd44780_4bit`; thread 1 RX = IN0 | 244: thread 0 107 at 0x000 and 71 at 0x180, a 34-word ring at 0x1DE; thread 1 32 at 0x080 | thread 0: 1 us (set by the program); thread 1: 16 clocks per tick, 8 ticks per bit (host-set) | 38 clocks (thread 0), 48 clocks (thread 1) | 115200 baud bytes back to back into a 2x16 LCD at 190 and 350 kHz; a Clear display (2.16 ms) absorbed by the ring |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -5167,12 +5175,514 @@ and long streams): `test_tx_3_16_pulses_at_9600` (2),
 (4), `test_rx_at_9600` (3), `test_bridge_ring_full_at_half_rate`. Build
 checks: the three programs' `--strict` reports.
 
+## TI HDQ: hdq_host.loom and hdq_gauge.loom
+
+### hdq_host.loom: an HDQ host for bq27000-style battery gauges
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the
+  open-drain BIDIR pin (built for I2C), the deadline-latched `SETP ... D`
+  (built for clock-exact edges, WS2812), `SHI` (built for the clocked
+  serial protocols) to sample the gauge's bits, and `CSRW TD` to put each
+  timeout on the gauge's own fall. What only the firmware does: the bit
+  cells, whose low time is the bit, the break, the turnaround and the
+  timeouts, and the decision between a gauge 1 and 0.
+- **Not 1-Wire.** No reset or presence pulse: a break (a low of at least
+  190 us) resets the gauge's HDQ engine. Every bit is a fixed cell that
+  starts with a fall, LSB first; the command byte is a 7-bit address with
+  W/R as bit 7 (1 write), the eighth bit on the wire; after a read command
+  the gauge drives the line with its own cells.
+- **Source**: TI SLUS556D (bq27000/bq27200 datasheet, rev. March 2006),
+  page 4 "Standard HDQ serial communication timing (bq27000 only)",
+  Figure 1, and "Communicating with the bq27000 (HDQ interface)", pages
+  24-25. t_B >= 190 us, t_BR >= 40, t_CYCH >= 190, t_HW1 0.5..50, t_HW0
+  86..145, t_RSPS 190..320, t_CYCD 190..250, t_DW1 32..50, t_DW0 80..145.
+- **Pin**: HDQ = BIDIR0, open drain. With `hdq_gauge.loom` on BIDIR1
+  (thread 1) the board joins the two pins into one line.
+- **Host words** (push to thread 0): `1aaaaaaa dddddddd` WRITE (the 16 bits
+  sent: command byte with W/R = 1, then the data byte; no result);
+  `0aaaaaaa 00000000` READ register `a`; `0x0001` (bits 7:0 = 1, bit 15
+  clear) BREAK; anything else is ignored. One break is sent at start.
+- **Results** (one per READ): `0x00dd` the byte; `0x8001` NO ANSWER (no
+  fall within the response window), `0x8002` SHORT BYTE (a later bit's fall
+  missing within t_CYCD), `0x8003` STUCK LOW (a gauge low past t_DW0).
+  After a timeout the host sends a break by itself, as the datasheet asks.
+- **Timing**, every host edge latched and so exact to the clock: 1 low 25
+  us, 0 low 115 us, cell 205 us, break 250 us and the next fall 90 us
+  after it (t_BR >= 40). The gauge's bits are sampled 65 us after each
+  fall is seen (64.0 to 65.3 us after the fall itself): between t_DW1's 50
+  and t_DW0's 80. Timeouts: the first data fall by the R/W fall + 205 +
+  320 + 15 us, each rise by the fall + 160, each next fall by the fall +
+  265; after the eighth bit the host waits to the fall + 250 (the end of
+  the slowest gauge cell) before its next cell.
+- **t_RSPS reading.** The datasheet does not say from which end of the R/W
+  cell t_RSPS runs (QUESTIONS item 1). The host's window covers both
+  readings: a gauge answering 320 us after the end of the host's 205 us
+  cell is read (tested).
+- **Weaker than a dedicated host** (TI's own HDQ peripherals, or a UART
+  wired for HDQ as TI's application notes suggest): one fixed set of times,
+  no per-gauge tuning; no CRC or retry on a bad byte (HDQ has none, a
+  checked read needs the host's own repetition); a READ blocks the thread
+  for about 3.6 ms.
+
+### hdq_gauge.loom: a bq27000-style HDQ gauge with a register file
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the
+  open-drain BIDIR pin (I2C), `SETP ... D` (WS2812) for the gauge's own
+  cells, `SHI` for the host's bits, `CSRW TD` for the break test, and
+  `LD`/`ST` (slice B, built for the I2C EEPROM) for the register file.
+  What only the firmware does: telling a 1, a 0 and a break apart by the
+  length of a low, the command byte, the turnaround and the gauge's cells.
+- **Pin**: HDQ = BIDIR1, open drain.
+- **Register file**: 16 bytes for addresses 0x00..0x0F at 0x0F0..0x0FF (one
+  per word, bits 7:0), initialised by the image (0x11 times the address)
+  and rewritable by the host through the debug space while the thread is
+  halted. A write elsewhere is ignored, a read elsewhere answers 0x00
+  (QUESTIONS item 4). Not a bq27000's register map.
+- **Host words** (read thread 1): after every write, `{command byte, data
+  byte}` if OUTQ has room (tested: a full OUTQ drops the report, never the
+  write, and the gauge stays in step).
+- **Timing** from L, the moment it sees a host fall (2 to 9 clocks after
+  it): each host bit sampled at L + 68 (between t_HW1's 50 and t_HW0's
+  86); a low still there at L + 168 is a break (between t_HW0's 145 and
+  t_B's 190, QUESTIONS item 3), after which the next fall starts a command
+  byte; the reply's first fall at L7 + 266 (t_RSPS 190..320 from the R/W
+  fall), 1 low 41 us, 0 low 112 us, cells 210 us, every edge latched. The
+  line may stay high indefinitely between host bits, so the gauge has no
+  inter-bit timeout.
+- **Break at any time**: every host low is measured, in a command byte or
+  a data byte; and before each of its own falls the gauge looks at the
+  line, so a break laid over its reply stops it (tested: a break starting
+  in the high part of the third cell; no gauge fall after it, the next
+  read answered in full). A break that starts while the gauge holds a 0
+  low is found at its next bit.
+- **Weaker than a bq27000**: no fuel gauging, no EEPROM, no 16-bit
+  register pairs read coherently (the datasheet's high-low-high procedure
+  is the host's business and works on any byte), only 16 registers; the
+  write report is dropped if the host does not pop OUTQ.
+
+### Tests
+
+`tools/tests/test_fw_hdq.py` with `tools.protomodels.hdq`, written from
+SLUS556D: `HdqGauge` (a register file, every host low and cell held to the
+table, its own times settable for error injection: silent, stopping after
+n bits, a stuck low, late), `HdqHost` (a queue of breaks, writes and reads,
+every time settable, `break_after` to cut a byte with a break; every gauge
+cell held to the table), `check_host_pulls` and `check_gauge_pulls` for the
+chip's own pads, on the `OneWireBus` line. 35 scenarios on the model; on
+the RTL five, about 773000 clocks:
+
+- `test_hdq_host_reads_a_gauge_at_the_datasheet_rate` (50 MHz)
+- `test_hdq_gauge_answers_a_host_at_the_datasheet_rate` (50 MHz)
+- `test_hdq_host_times_out_and_breaks` (10-clock build)
+- `test_hdq_gauge_resynchronises_after_a_break_in_mid_byte` (10-clock build)
+- `test_hdq_host_and_gauge_together` (10-clock build, both programs)
+
+The write and read-back against a model gauge, the window edges, the reply faults, the ignored words, the file edges, a
+full OUTQ, the break over a reply and the twelve start phases (BUGS 14)
+are `model_only`. The 10-clock build is the source with `US = 10`: every
+interval the same number of ticks, one fifth as many clocks.
+
+**PHY-GL-SDF candidate**: `test_hdq_host_and_gauge_together`: both
+programs, one line, a write and its read-back, every edge measured,
+about 122000 clocks.
+
+**RTL scenario** for the L3 list: `test_hdq_host_and_gauge_together`
+(hdq_host on thread 0 and hdq_gauge on thread 1, BIDIR0 and BIDIR1 joined).
+
+## N64 / GameCube controller serial: joybus_host.loom and joybus_device.loom
+
+### Joybus: joybus_host.loom and joybus_device.loom
+
+Two programs written on 2026-11-05, after the hardware was complete
+(D-032), for a protocol Loom was not designed for (D-035): the single-wire
+serial bus between a Nintendo 64 or GameCube console and its controllers
+("joybus"). No design document mentions it. The console makers publish no
+specification, so every figure comes from public secondary sources (the
+N64brew wiki "Joybus Protocol" page, raphnet's gc_n64_usb-v3,
+JonnyHaystack's joybus-pio and the int03.co.uk GameCube notes), cited in
+`tools/protomodels/joybus.py` with what two sources agree on and what only
+one gives. The programs are a timing device on an open-drain line: the
+bytes are whatever the host puts in.
+
+The bus is fast and tight: a 4 us cell at 250 kbit/s, a 0 is 3 us low then
+1 us high, a 1 is 1 us low then 3 us high, MSB first, a stop bit after each
+direction, and the device turns the line round within microseconds.
+Nothing in Loom was built for it: there is no pulse-width encoder or
+decoder.
+
+- Every edge the programs make is a **deadline-latched pin write**
+  (`SETP pin, v, D`, SEMANTICS 6.10, built for WS2812) on a 0.2 us tick, so
+  the 1 us and 3 us lows and the 4 us cells are exact to the clock; the
+  test measures every one on the pad.
+- Every bit received is decided by **its low time**: the wait that sees the
+  fall is followed at once by `SETD 0`, which anchors the bit, and the bit
+  engine's **SHI** (SEMANTICS 6.9, built for the serial protocols) samples
+  the line 9 ticks later, about 2 us after the fall, half way between a
+  1's low and a 0's. CNT counts the bits of a word.
+- Every edge awaited has a **timeout** (`WAITP ..., T`, SEMANTICS 6.4,
+  built for frame timeouts), so a silent, stuck or short partner never
+  hangs a thread.
+- **LD/ST** (SEMANTICS 6.11, built for device emulation) hold the host's
+  reply buffer, so a reply is captured whole before the first `PUSH` and a
+  host slow to pop cannot stall the thread mid-reply, and the device's
+  reply table.
+- **OD_MASK** (built for I2C) makes the pin open drain. The bench joins
+  BIDIR0 and BIDIR1 into one wire with its pull-up when both programs run,
+  since two Loom threads never share a pin; both programs set their bit
+  with the BUGS 14 read-back.
+- What the firmware does that no hardware does: the three-to-one bit
+  shapes, both stop bits, the turnaround, the bit decision by low time, the
+  glitch test, the command dispatch, the reply framing and the
+  resynchronisation after a bad frame.
+- **The finding on speed.** The 4 us cells fit at 50 MHz, but not by much.
+  The tightest place is a 0's 1 us high, which is 12 slots of one thread.
+  The word bookkeeping goes between a bit's sample and its rise so that it
+  never lands there. The deadline checker proves every pair at the 0.2 us
+  tick. The worst slack is 2 clocks in the host's glitch test (`SETD 0`,
+  `LDI`, `WAITD 2`) and 30 clocks in the device. The receive margin was
+  measured on the model, sweeping the reply lows and the phase of the
+  reply against the tick and slot grids over ten clock phases. Every low up
+  to 1.84 us reads as a 1 and every low from 2.08 us as a 0, so a 1 us low
+  may grow by 0.84 us and a 3 us low shrink by 0.92 us. Lows under 0.48 us
+  are always flagged as glitches and lows from 0.66 us never are. The weak point is
+  sampling. A fall is seen through the two-flop synchroniser on the
+  thread's 4-clock slot grid, 2 to 6 clocks late, and the sample is on the
+  0.2 us tick, so the decision point wanders over about 0.15 us. A
+  dedicated receiver would time each low with a counter.
+
+### joybus_host.loom: a console-side joybus host
+
+- **Host command** (push to thread 0): word 1 has the command byte in bits
+  15:8, the reply length R in bytes in bits 7:4 (0 to 15; 0 means nothing
+  is awaited) and the command length L in bits 1:0 (1 to 3; 0 is taken as
+  1). When L >= 2, word 2 holds bytes 2 and 3. Examples: N64 info `0x0030`,
+  N64 poll `0x0141`, GameCube poll `0x4083` then `0x0300`.
+- **Results**: ceil(R / 2) words of reply, two bytes a word, first byte
+  high. A word not received is 0. Then a status word: bits 7:0 hold the
+  bytes received whole and bits 11:8 the error code. The codes are
+  1 line low before sending or not released after the stop bit,
+  2 no reply within 64 us (N64brew: "within about 62.5 us"), 3 a low shorter
+  than about 0.5 us (a glitch), 4 a low too long, 5 no next fall within
+  4 us (a short reply), 6 no device stop bit or one held too long.
+- **The command**: each bit is two latched edges and a branch on the bit
+  (`SHLI` into C). A 24-bit shift register {r5, r4} feeds the next byte in
+  the 3 us part of each cell. The console stop bit is 1 us low.
+- **The reply**: the turnaround waits up to 64 us for the first fall, in
+  two `SETD`s because a deadline is 8 bits of 0.2 us ticks. Each bit then
+  gets the glitch test at fall + 2 ticks (`IN`) and the sample at fall + 9
+  ticks (`SHI`), then waits for the rise and the next fall. Each 16-bit
+  word (8 bits for an odd last byte) is stored with `ST` between the
+  sample and the rise, and the report is pushed after the device stop bit.
+- **Memory**: 158 words of code is more than a quarter, so the part from
+  the turnaround on spills into thread 2's quarter, as `lin_slave` and
+  `onewire_master` spill. Thread 2 must not be started.
+- **Weaker than hardware**: longer commands, such
+  as the N64 controller pak write (35 bytes out), need L > 3, which the
+  host word does not carry. Up to 15 bytes come back.
+
+### joybus_device.loom: a joybus controller
+
+- **Host command** (push to thread 1): pairs of words (index 0..7, then
+  value) set an 8-word table. TAB[0] holds info bytes 1 and 2 (reset
+  0x0500, an N64 controller; 0x0900 is a GameCube one), TAB[1] bits 15:8
+  the info status byte, TAB[2..3] the N64 poll's 4 bytes, TAB[2..5] the
+  GameCube poll's 8. INQ is read only while the line is quiet.
+- **Results**: none.
+- **Commands answered**: 0x00 and 0xFF (3 bytes), 0x01 (4), and 0x40 with
+  its two argument bytes (8, the arguments read and ignored). Anything else
+  gets no answer, as official devices do (N64brew), and the program waits
+  for 8 us of quiet line. 0x41 (origin) is not answered: no source fetched
+  gives its reply length (QUESTIONS.md).
+- **Framing**: a frame starts only with a fall after at least 5 us of high
+  line, so a fall in the middle of someone else's frame never starts one.
+  After a 50 us listen timeout the program looks at INQ and goes back to
+  listening without retesting the quiet line, so a frame cannot be lost
+  in that test.
+- **Turnaround**: the reply's first fall lands 10 ticks after the slot that
+  saw the console stop bit's rise, measured at 2.0 to 2.5 us after the rise.
+  No source gives a figure for a controller's delay, so it is marked
+  unchecked. The reply then goes out as the host's command does,
+  every edge latched, with a 1 us device stop bit (joybus-pio).
+- **Memory**: 126 words of code in thread 1's quarter and the table at
+  0x1F8, the end of thread 3's quarter. Thread 3 must not be started. With
+  the host the pair loads together and fills all four quarters.
+
+### Tests (tools/tests/test_fw_joybus.py)
+
+The host runs against the model device (N64 info, N64 poll, GameCube poll;
+no device; error injection: silent, late, no stop bit, a held stop bit, a
+glitch, a truncated reply; a stuck line; R = 0; lows at the edges of the
+decision). The model console runs against the device (N64 info and poll,
+GameCube poll and info, unknown commands, a console glitch, a missing
+console stop bit, a table change between frames). Then the two programs
+together, under one RUN and at every start phase in both orders, and the
+model alone. Every low the chip makes is measured on its pad. Lows are
+exactly 1 or 3 us, cells exactly 4 us and stop bits exactly 1 us, all to
+the clock. The model's windows hold them (+-0.25 us, the model's own,
+since no source gives a tolerance). The error, sweep and phase cases are
+`model_only`.
+
+- **PHY-GL-SDF candidate**: `test_host_and_device_together`. Both programs
+  run under one RUN, N64 info and then the N64 poll, with every edge of
+  both directions exact to the clock and the turnaround 2.0 to 2.5 us.
+  About 109 k clocks with the program load (2.18 ms simulated, 65 s of
+  Icarus).
+- **RTL scenarios**: nine (the together pair, each side against its model
+  at 50 MHz, the host timeout): 12.97 ms simulated, about 648 k clocks, 345 s
+  of Icarus, all pass.
+
+## HDMI-CEC: cec_initiator.loom and cec_follower.loom
+
+### HDMI-CEC (cec_initiator.loom, cec_follower.loom)
+
+Written on 2026-11-05, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): CEC is in no design document.
+CEC is the control bus of HDMI: one open-drain wire shared by every device,
+very slow (a 2.4 ms bit), where a bit is a fall followed by a low whose
+length is the bit (0.6 ms a 1, 1.5 ms a 0), frames start with a 3.7 ms
+start bit, every 8-bit block carries an end-of-message bit and an ACK bit
+that the follower drives inside the initiator's bit, and initiators
+arbitrate bit by bit on the wire.
+
+Hardware used, and what it was built for: an open-drain BIDIR pin
+(OD_MASK, built for I2C); the timed waits and NOW; `WAITP ... T`, the
+conditional wait with a deadline timeout (built for I2C clock stretching),
+which the follower uses to bound every edge it waits for; the tick restart
+on a TICK_INT write (built so a UART receiver can synchronise to its start
+bit), which the follower does at every fall so all its windows are timed
+from the fall; the FIFOs; `LD` and `ST` (built for device emulation, the
+24C02), which hold a message of up to 16 blocks. No hardware knows CEC:
+the bit coding, the start bit, the blocks with EOM and ACK, the signal free
+time, the arbitration, the retransmission, the address filter, the ACK
+timing and the error checks are all firmware, about 270 words.
+
+Where it is weaker than a dedicated CEC controller (an STM32's HDMI-CEC
+peripheral, say): the initiator reads its own bits once, at the 1.05 ms
+sample point, and does not watch the line between samples for a glitch;
+the follower measures each bit with three timed waits (high by 1.8 ms, no
+fall before 2.05 ms, a fall by 2.85 ms) and so does not see a glitch
+between them; both time on a 50 us tick, so the follower's windows are the
+specification's widened by one tick; and the follower reports a frame
+after it has ended, so a host that leaves OUTQ full makes it miss the
+next frame. Messages are limited to the specification's 16 blocks.
+
+#### cec_initiator.loom
+
+Host words (INQ[0]): once, the initiator's logical address (bits 3:0);
+then per message one word with the destination in 11:8 and the number of
+data blocks n in 3:0 (0 is a polling message), then ceil(n / 2) words of
+data, two bytes a word, the first in 15:8. One report per message (OUTQ[0]):
+1:0 = 1 ACKED, 2 NACKED (after 5 retransmissions), 3 LOST (arbitration
+lost; nothing more driven, nothing retried); 7:4 the block the last attempt
+ended in; 10:8 the retransmissions made.
+
+Before every new message the line must be idle for 7 bit periods (the
+specification's figure for the present initiator's next frame, also used
+for the first message, since the figures are minimums), and for 3 before
+a retransmission; the count restarts whenever the line goes low. Every
+edge is on the tick, so each low and each period is exact to the slot
+grid. Every 1 it sends is read back at 1.05 ms: a 0 there is a lost
+arbitration (or, in the ACK bit, the follower's ACK; for a broadcast the
+sense is inverted).
+
+#### cec_follower.loom
+
+Host word (INQ[1]): once, the follower's logical address (0 to 14). It
+reports (OUTQ[1]) every frame sent to it or broadcast, and every frame
+that broke before its header was complete: a status word (4:0 the blocks
+received; 5 BCAST; 6 DIRECT; 7 SHORT, a bit period under 2.05 ms; 8 LONG,
+a bit still low at 1.8 ms; 9 NOEOM, the frame stopped without an EOM; 10
+OVERFLOW, more than 16 blocks), then the bytes, two a word, header first.
+A frame to another device is followed to its end and not reported. For a
+frame sent to it, it pulls the ACK bit low two slots after the bit's fall
+and lets go 1.5 ms after it.
+
+#### Tests (tools/tests/test_fw_cec.py, L3-CEC)
+
+`tools.protomodels.cec` is the reference model, written from the CEC line
+protocol (HDMI 1.3a Supplement 1, not read; every figure marked unchecked,
+QUESTIONS.md item 1): a decoder of the line, `check_frame` against the
+specification's windows, the signal free time between frames, a model
+device that is initiator (free time, arbitration, ACK check,
+retransmission, error injection: a short period, a long low, no EOM, a
+start in the same clock as the chip) and follower (ACK, NACK, broadcast
+rejection), and the wired-AND bus joining the chip's two pins.
+
+On the model and the RTL (test tick 32 clocks, every bus time scaled):
+the initiator to a model TV; NACK and 5 retransmissions of a polling
+message, each 3 bit periods after the last; arbitration lost to a model
+initiator starting in the same clock; a model player's <Active Source> to
+the follower, every ACK held low to 1.5 ms; the two programs together.
+On the model only: broadcast (ACK, and NACK by a rejecting follower);
+the 16-block maximum; the follower's address filter and broadcast; SHORT,
+LONG and NOEOM injection; and the real rate (TICK_INT 2500 at 50 MHz, a
+polling message, 233 s on the model). RTL: 5 scenarios, 768 k clocks.
+
+Measured on the line (test rate, in scaled microseconds): start low 3700,
+start period 4500, a 1's low 600, a 0's low 1500, every bit period 2400,
+the follower's ACK low 1533 (it starts 24 clocks after the fall and ends
+1531 us after it: inside 1300..1700), retransmission free time 3.04 bit
+periods. Every frame of every scenario passes `check_frame`.
+
+PHY-GL-SDF candidate: `test_initiator_to_model_follower` (one two-block
+frame, 2.48 ms of RTL simulated time, about 124 k clocks).
+
+Memory: the two programs together use 0x000-0x071, 0x080-0x118 and
+0x1E0-0x1FF of the 512-word memory; threads 2 and 3 must not run.
+
+## HD44780 LCD: hd44780_4bit.loom and bridge_uart_lcd.loom
+
+### hd44780_4bit.loom: HD44780 character LCD, 4-bit bus
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): the Hitachi HD44780U
+  (LCD-II) bus, the controller of most 16x2 character modules. It is not
+  serial and is in no design document: RS, R/W and an E strobe frame a
+  4-bit nibble, with set-up and hold windows around E, a power-on
+  sequence with millisecond waits, and a busy-flag read that turns the
+  data pins around. Hardware reused: the OUT and IN pin groups (`OUTGRP`,
+  `INGRP`), built to change or read several pins in one slot, as a 4-bit
+  parallel port; `OEP` on the four BIDIR pins for the bus turnaround
+  (`swd_master` does it on one pin); the deadline schedule for E; `DLY`,
+  built for timeouts, for the datasheet's long waits. No hardware knows
+  the bus: the E strobe and its windows, the nibble order, Figure 24's
+  initialization, the busy-flag poll, the timed path's execution times and
+  the DDRAM addressing are firmware.
+- **Source**: HD44780U datasheet ADE-207-272(Z), '99.9, Rev. 0.0, printed
+  pages: bus timing p.49 (VCC 2.7 to 4.5 V, the column used: Loom's I/O
+  is 3.3 V) and p.52 (4.5 to 5.5 V), Figures 25 and 26 (p.58); "Initializing
+  by Instruction", 4-bit, Figure 24 (p.46); Table 6, instructions and
+  execution times (p.24-25); Figure 9, 4-bit transfer (p.22); Figure 10,
+  t_ADD (p.25); Figure 4, 2-line DDRAM (p.11).
+- **Pins**: D4..D7 = BIDIR0..3 (consecutive: one OUT group, one IN
+  group), RS = OUT0, R/W = OUT1, E = OUT2: seven pins, which the budget
+  allows, so R/W is wired and the busy flag is read. A board that ties R/W
+  low uses the timed path (the initialize operation's bit 0). Use a 3.3 V
+  module (or the timed path): a 5 V module drives 5 V into Loom's pins
+  during a read.
+- **Host words** (thread 0): `0x00nm` initialize (m bit 0 timed path, bit 1
+  the supply is already up: skip the 41 ms; n = N, F of the function set,
+  `0x0008` for a 2-line display); `0x1 0ii` instruction; `0x2 0dd` data
+  byte; `0x3` print: bits 11:7 n characters, bits 6:0 the DDRAM address
+  (row r, column c is 0x40 r + c), then ceil(n / 2) words, two characters
+  each, low byte first; `0x4000` read BF and the address counter. One
+  result word per operation: the operation in 15:12, the address counter
+  for a read; bit 15 an error, 11:8 = 0x1 the busy flag never cleared (5
+  ms; the operation's later bytes are skipped, its words still taken),
+  0xF not an operation or not now (anything before the first initialize,
+  a read on the timed path).
+- **Timing**, every figure measured on the pins by the model's checker:
+  one 1 us tick per E phase. E high one tick (0.96 to 1.28 us measured;
+  PW_EH >= 450 ns), rise to rise two ticks or more (1.92 us at 25 MHz;
+  t_cycE >= 1000 ns), RS, R/W and the data set more than a tick before E
+  rises (2.0 us; t_AS >= 60, t_DSW >= 195 ns), nothing changed in the
+  slot that drops E (t_AH 0.88 us and t_H 0.40 us measured at 50 MHz; >=
+  20 and 10 ns). Reads: D4..D7 sampled a tick after E rises, against
+  t_DDR <= 360 ns; driven again a tick after E falls (t_DHR has no
+  maximum in the datasheet). The bus runs at half the speed p.49 allows,
+  which costs nothing beside the LCD's 37 us per instruction.
+- **Initialization** (Figure 24): more than 41 ms, 0x3, more than 4.18
+  ms, 0x3, more than 101 us, 0x3, 61 us, 0x2 (one nibble each, "BF cannot
+  be checked"), 61 us, then 0x2n, display off, clear, entry mode 0x06 with
+  the busy flag (or the timed waits). The display is turned on by the
+  host (`0x100C`).
+- **Timed path**: 61 us after a byte and 2.2 ms after Clear display or
+  Return home: Table 6's 37 us and 1.52 ms at 270 kHz scaled to p.49's
+  slowest oscillator, 190 kHz (52.6 us, plus t_ADD = 1.5 / fOSC = 7.9 us;
+  2.16 ms). Table 6 prints no time for Clear display; the program gives it
+  Return home's (QUESTIONS.md item 1).
+- **Memory**: 181 words, 110 in thread 0's quarter and the byte, nibble
+  and busy-flag subroutines (71) in thread 3's quarter from 0x180, as
+  `tm1637_controller` does; threads 1 and 2 are free (the bridge's
+  receiver uses thread 1's).
+- **Weaker than a dedicated controller**: half the bus speed the
+  datasheet allows (one tick per E phase); the thread polls while the LCD
+  is busy; no data read (RS = 1, R/W = 1) operation and no 8-bit bus (it
+  would need four more pins); the 1 us tick assumes US = the clock in MHz.
+- **Tested** (`tools/tests/test_fw_hd44780.py`): Figure 24 accepted step
+  by step, "HELLO" on row 0 and a second string at row 1, column 3 read
+  back from the model's DDRAM, the address counter read back over the bus;
+  the busy-flag path against the slowest LCD (Clear polled out, 2.16 ms);
+  the timed path with R/W tied low on a 190 kHz LCD; a cold start (41
+  ms) on the 12 MHz build; prints of 0, 1, 3 and 16 characters, Figure
+  4's line end (0x27 to 0x40), Return home, cursor shift; no LCD (BF stuck
+  high: the 5 ms timeout, the host's words kept in step). Three faults
+  caught by the checker when injected: E high for two slots (320 ns <
+  PW_EH), a warm initialize less than 40 ms after power on, and a 175 kHz
+  LCD (below the datasheet) on the timed path still busy with Clear when
+  the next instruction comes (rejected, as p.24 says it would be).
+
+### bridge_uart_lcd.loom: a UART-to-LCD bridge (a small serial terminal)
+
+- **Written** 2026-11-05, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Thread 0 is
+  `hd44780_4bit` (its initialization, byte, nibble and busy-flag code
+  unchanged) with its INQ operations replaced by a terminal; thread 1 is
+  `uart_rx`'s receiver (the slow entry) with its `PUSH` replaced by a
+  store into a ring. Hardware reused beyond `hd44780_4bit`'s: `LD`/`ST`
+  to data memory (SEMANTICS 6.11, built so device emulators can keep a
+  register file) for the ring, and a shared flag (`SIG`, `WAITS`) to wake
+  the LCD thread. No host in the loop after `RUN`.
+- **What it does**: at start Figure 24's initialization from power on
+  (41 ms), display on; then each byte from the UART: 0x20 and up a
+  character at the cursor (after the 16th of a line the cursor moves to
+  the other line first), LF the other line's start, CR this line's start,
+  FF Clear display; other codes ignored.
+- **The ring**: 32 bytes at 0x1E0, HEAD at 0x1DE (thread 1 writes it),
+  TAIL at 0x1DF (thread 0 writes it); thread 1 stores the byte, then HEAD,
+  then `SIG 0`; thread 0 reads both and `WAITS 0` when they are equal, so
+  no wake-up is lost. A byte that finds the ring full is dropped, as is a
+  frame with a low stop bit.
+- **Rate**: thread 1 at 8 ticks a bit (115200 baud at 50 MHz: TICK 54 +
+  64/256), proved for ticks of 16 clocks or more; thread 0 its own 1 us
+  tick. A character costs about 60 us on a 190 kHz LCD against 86.8 us a
+  byte at 115200 baud, so a stream keeps up; the ring takes a Clear
+  display's 2.16 ms (25 bytes).
+- **Memory**: 244 words: thread 0 107 at 0x000, 71 at 0x180 and the
+  34-word ring and indices at 0x1DE; thread 1 32 at 0x080. Threads 2 and
+  3 must not be started.
+- **Tested**: "HELLO", LF, "WORLD", then FF, "AB", CR, "C" (C overwrites
+  A) at 115200 baud (model and RTL); 20 characters back to back wrapping
+  to the second line, a framing error dropped, then FF and 20 characters
+  at once while the LCD is busy clearing, all shown (model, 190 kHz LCD).
+- **Weaker than a terminal chip**: no scrolling (the HD44780 has no
+  vertical scroll: a new line overwrites what was there), no escape
+  sequences, a 32-byte ring with no flow control.
+
+### PHY-GL-SDF candidate
+
+- `hd44780_4bit`: `test_init_hello_and_a_second_line` (about 225 k
+  clocks, most of them the 4.18 ms wait of Figure 24). It has every kind
+  of E pulse, about 250 busy-flag reads, each a turnaround of the four
+  BIDIR output enables with the LCD model driving D4..D7 in between, and
+  the DDRAM read back: a gate-level delay on an output enable would show
+  as contention (`bench.contention_free()`), a late sample as a wrong BF
+  and a rejected byte. No shorter scenario reads the busy flag:
+  `test_checker_catches_a_short_enable_pulse` (about 55 k clocks, most of
+  them the image load) is the fallback if the run is too long, and covers
+  the write strobe only.
+- `bridge_uart_lcd`: `test_bridge_shows_two_lines_from_the_uart`, both
+  threads, the ring in data memory and the shared flag.
+
+### RTL scenarios (test/test_fw.py, LOOM_FW_ONLY=test_fw_hd44780)
+
+Run on the RTL: `test_init_hello_and_a_second_line`,
+`test_checker_catches_a_short_enable_pulse`,
+`test_checker_catches_an_init_too_soon_after_power_on`,
+`test_operations_refused_before_init_and_unknown`,
+`test_bridge_shows_two_lines_from_the_uart`. Model only, with reasons in
+the module: the slowest-LCD busy-flag case, the timed path, the
+out-of-spec 175 kHz LCD, no LCD, the cold start, the instruction set and
+the bridge's long stream.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
