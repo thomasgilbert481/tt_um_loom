@@ -86,6 +86,12 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `adb_device` | 2026-11-05 | 23:34 | 23:36 | 00:19 | 45 min | 223 | e06a5cc |
 | `hd44780_4bit` | 2026-11-05 | 23:31 | 23:33 | 23:47 | 16 min | 181 | 37bf638 |
 | `bridge_uart_lcd` | 2026-11-05 | 23:44 | 23:46 | 23:59 | 15 min | 244 | 37bf638 |
+| `psi5_sensor` | 2026-11-07 | 01:44 | 01:46 (final form 01:55) | 02:07 | 23 min | 96 | ed76d0c |
+| `psi5_ecu` (two threads) | 2026-11-07 | 01:46 | 01:48 (final form 01:57) | 02:07 | 21 min | 125 | ed76d0c |
+| `cppm_tx` | 2026-11-07 | 01:35 | 01:38 | 02:04 (model 01:54) | 29 min | 128 | 69a9faf |
+| `cppm_rx` | 2026-11-07 | 01:40 | 01:45 | 02:04 | 24 min | 93 | 69a9faf |
+| `bell202_mod` | 2026-11-07 | 01:34 | 01:36 | 02:08 (model 01:47) | 34 min | 41 | 5213a75 |
+| `bell202_demod` | 2026-11-07 | 01:38 | 01:39 | 02:08 (model 01:47) | 30 min | 81 | 5213a75 |
 
 Reading the table:
 
