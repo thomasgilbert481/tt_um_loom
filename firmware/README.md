@@ -5502,8 +5502,9 @@ and lets go 1.5 ms after it.
 #### Tests (tools/tests/test_fw_cec.py, L3-CEC)
 
 `tools.protomodels.cec` is the reference model, written from the CEC line
-protocol (HDMI 1.3a Supplement 1, not read; every figure marked unchecked,
-QUESTIONS.md item 1): a decoder of the line, `check_frame` against the
+protocol (HDMI 1.3a Supplement 1, not read; the bit timings checked on
+2026-11-06 against the Linux kernel's cec-pin.c, the rest unchecked):
+a decoder of the line, `check_frame` against the
 specification's windows, the signal free time between frames, a model
 device that is initiator (free time, arbitration, ACK check,
 retransmission, error injection: a short period, a long low, no EOM, a
