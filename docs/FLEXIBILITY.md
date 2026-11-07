@@ -123,6 +123,17 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `dtmf_gen` | 2026-11-07 | 11:39 | 11:43 | 12:12 (model 12:08) | 33 min | 125 (64 of them the sine table) | 48230c6 |
 | `swim_host` | 2026-11-07 | 11:48 | 11:51 | 12:24 (model 12:20) | 36 min | 210 | bd452c8 |
 | `swim_target` | 2026-11-07 | 11:51 | 11:53 | 12:24 (model 12:20) | 33 min | 197 (17 of them data) | bd452c8 |
+| `centronics_host` | 2026-11-07 | about 12:35 | about 12:37 | 12:50 (model about 12:45) | about 15 min | 63 | efa9532 |
+| `centronics_printer` | 2026-11-07 | about 12:37 | about 12:39 | 12:50 | about 13 min | 41 | efa9532 |
+| `gpib_device` | 2026-11-07 | 12:33 | 12:41 | 13:03 (model 12:51) | 30 min | 204 | 7e99b51 |
+| `zxtape_save` | 2026-11-07 | 12:41 | 12:42 | 13:06 | 25 min | 90 (8 of them a table) | 9b9f8fa |
+| `zxtape_load` | 2026-11-07 | 12:44 | 12:45 | 13:06 | 22 min | 94 (8 of them a table) | 9b9f8fa |
+| `cbm_iec_host` | 2026-11-07 | 12:35 | 12:38 | 13:06 (model 13:00) | 31 min | 182 | 328d435 |
+| `cbm_iec_device` | 2026-11-07 | 12:38 | 12:40 | 13:06 (model 13:00) | 28 min | 154 | 328d435 |
+| `irig_b_gen` | 2026-11-07 | 12:45 | 12:47 | 13:10 (model 13:08) | 25 min | 160 (10 of them data) | 81040ed |
+| `irig_b_rx` | 2026-11-07 | 12:46 | 12:48 | 13:10 (model 13:08) | 24 min | 118 | 81040ed |
+| `dcf77_gen` | 2026-11-07 | about 12:35 | about 12:40 | 13:14 | about 39 min | 72 | 980994d |
+| `dcf77_rx` | 2026-11-07 | about 12:41 | 12:45 | 13:14 | about 33 min | 128 | 980994d |
 
 Reading the table:
 

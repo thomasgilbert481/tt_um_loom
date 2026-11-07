@@ -165,6 +165,17 @@ own from the bit rate it measures on every sync byte.
 | `dtmf_gen.loom` | TX = OUT0 | 125 (61 code and data, 64 sine table) | 144 clocks per sample | 0 clocks | 125 000 samples/s: TICK 144 at 18 MHz (model and RTL); TICK 400 at 50 MHz by the header's arithmetic |
 | `swim_host.loom` | 0, SWIM = BIDIR0 (open drain) | 210 (117 + 93 at 0x100) | 12.5 clocks (2 SWIM clocks of 8 MHz); 2 us during the entry | STM8 SWIM debug host: entry and sync, comm reset, SRST, ROTF, WOTF at low speed, ACK/NACK with 4 tries |
 | `swim_target.loom` | 1, SWIM = BIDIR1 (open drain) | 197 (incl. 17 data; 86 at 0x180) | set by the host word (12.5 clocks nominal) | STM8-style SWIM target: entry detection, sync, SRST/ROTF/WOTF on 16 bytes of RAM and SWIM_CSR, NACK of bad frames, comm reset |
+| `centronics_host.loom` | D0..D7 = BIDIR0..7 (push-pull), nSTROBE = OUT0, nINIT = OUT1, nSELECTIN = OUT2, nAUTOFD = OUT3; BUSY = IN0, nACK = IN1, PE = IN2, SELECT = IN3, nERROR = IN4 | 63 | 24 clocks per tick, one tick per handshake phase (host-set; use 28 or more) | 0 clocks | TICK 32 (0.64 us a phase) and 50 (1 us) at 50 MHz; set-up, strobe and hold one tick each, exact at 32; printers answering in 0.1 us and in 40 us; BUSY timeout, paper out, nINIT 60 us |
+| `centronics_printer.loom` | D0..D7 = BIDIR0..7 (inputs), nSTROBE = IN0, nINIT = IN1, nSELECTIN = IN2, nAUTOFD = IN3; BUSY = OUT0, nACK = OUT1, PE = OUT2, SELECT = OUT3, nERROR = OUT4 | 41 | 8 clocks (host-set; nACK width in ticks, polls nINIT every 16) | 0 clocks | TICK 25 (0.5 us) against a host at the 0.5 us minimum of every window, with and without a wait for nACK; BUSY 12 to 26 clocks after the strobe measured (35 worst by count); paper out, buffer full (host bit and full FIFO), nINIT |
+| `gpib_device.loom` | DIO1..8 = BIDIR0..7 (open drain); ATN, DAV, NRFD, NDAC, EOI = IN0..IN4; DAV, NRFD, NDAC, EOI, SRQ drivers = OUT0..OUT4 (through open-collector inverters) | 204 (spills into thread 1's quarter) | 1 clock (reset value); no tick schedule | no deadline pairs (follows the handshake); T1 is a counted loop | listener and talker at 50 MHz: T1 2.64 us, 40 clocks a byte as listener; a 6 us second listener paces the bus; serial poll after SRQ; SDC, GET, DCL; ignores another address |
+| `zxtape_save.loom` | MIC = OUT0 | 90 (82 code, 8 table) | 1 clock per tick (TICK_INT 1, the reset value) | 131 clocks (one `.bounded` POP) | the ROM's timings at 50 MHz, every pulse the nearest whole clock (30971, 9529, 10500, 12214, 24429); at a 3.5 MHz test clock every pulse exactly its T-state count; pilots shortened in the tests |
+| `zxtape_load.loom` | EAR = IN0 | 94 (86 code, 8 table) | none: edges time it, no deadline pairs | no deadline pairs; at most 28 slots (112 clocks) after each edge against at least 600 T to the next | the ROM's timings at 3.5 MHz (TICK 1) and 50 MHz (TICK 14 + 73/256); tape 5 % slow and fast with 40 T of jitter; 0.72 and 1.36 of nominal; pilots shortened |
+| `cbm_iec_host.loom` | ATN = BIDIR0, CLK = BIDIR1, DATA = BIDIR2 (open drain) | 182 (main in thread 0's quarter, subroutines in thread 2's) | 10 clocks per tick (one bus microsecond) | 190 clocks | TICK 50 (the real bus at 50 MHz, model); TICK 10 (five times faster, model and RTL) |
+| `cbm_iec_device.loom` | ATN = BIDIR3 (read only), CLK = BIDIR4, DATA = BIDIR5 (open drain) | 154 (main in thread 1's quarter, subroutines in thread 3's) | 10 clocks per tick | 190 clocks | as the host; against a model controller at 20 us and 42 us bit phases |
+| `irig_b_gen.loom` | TX = OUT0 | 1 ms (40 clocks or more) | 160 (spills 32) | IRIG-B B000..B007 dc level shift generator: a time from the host, its own clock (seconds to years, leap years), BCD and SBS; every edge on its exact clock, Pr to Pr exactly 1 s (D-035) |
+| `irig_b_rx.loom` | RX = IN0, PPS = OUT0 | 0.2 ms (10 clocks or more) | 118 | IRIG-B reader: width decision, P0 Pr search, marker check, the time of each frame to the host, and a 1 PPS pulse 8 to 11 clocks after Pr's leading edge (D-035) |
+| `dcf77_gen.loom` | DCF = OUT0 | 72 | 2 clocks per tick (1 ms) | 180 clocks | scaled: TICK 2 (a minute in 120 k clocks, RTL and model); real seconds: TICK 8 on an 8 kHz board (model); TICK 50000 at 50 MHz by the header, not simulated |
+| `dcf77_rx.loom` | RX = IN0 | 128 | none: timed waits only, TICK 2 or more | no deadline pairs | scaled TICK 2 (RTL and model); real seconds at 8 kHz (model) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -7709,12 +7720,632 @@ every command, about 182 k clocks, 57 s on the RTL here).
 
 Time from blank file to green (2026-11-07, Eastern): see PROGRESS.md.
 
+## Centronics printer port
+
+### centronics_host and centronics_printer
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): the Centronics parallel
+printer port, in the compatibility mode of IEEE 1284-1994 (the original
+byte handshake; no nibble, byte, EPP or ECP mode). It is in no design
+document. The host waits for BUSY low, puts a byte on eight data lines,
+pulses nSTROBE low; the printer raises BUSY, takes the byte, pulses nACK
+and drops BUSY when it can take the next one.
+
+**Pins.** One side of the interface is 8 data lines, 4 host controls
+(nSTROBE, nINIT, nSELECTIN, nAUTOFD) and 5 printer status lines (BUSY,
+nACK, PE, SELECT, nERROR): 17 pads. Loom has 19, so either side fits
+complete, with every status line, and both on one chip (34) do not. The
+host program runs against a model printer and the printer program against
+a model host, in separate scenarios. No reduced pairing (4-bit data, say)
+is offered: it would not be Centronics.
+
+**Hardware used, and what it was built for.**
+
+- The OUT and IN pin groups (`OUTGRP`, `INGRP`), built for parallel buses
+  such as the HD44780's. The host puts D0..D7 on the pads with one `OUT`,
+  so all eight change at one edge, and moves the group for two
+  instructions to set the four controls at one edge; one `IN` reads the
+  five status lines. The printer reads D0..D7 and the four controls with
+  one `IN` of twelve pins, and writes its five status lines with one `OUT`,
+  so nACK rises and BUSY falls at the same edge.
+- The deadline schedule (`WAITD`): in the host, the gap after ready, the
+  data set-up, the strobe width and the hold are one tick each, every edge
+  the first slot after its `WAITD`, so each phase is exactly one tick when
+  the tick is a multiple of 4 clocks (32: measured 32, 32, 32) and within
+  3 clocks otherwise (50: 48 to 52). In the printer, the nACK width.
+- `WAITP` with its timeout, as the printer's strobe detector: a level wait
+  that gives up every 16 ticks so the program can look at nINIT and the
+  host FIFO.
+- The FIFOs, for the bytes, the status words and the commands.
+
+**What the firmware does that no hardware does:** the whole handshake on
+both sides, the BUSY timeout (counted once a tick, up to 65,535 ticks), the
+status report after every byte, the nINIT pulse and the nSELECTIN and
+nAUTOFD levels (host); BUSY, the data sample, the nACK pulse, the
+busy-while-full rule, paper out, offline and fault on PE, SELECT and
+nERROR, and the nINIT report (printer).
+
+**Sources.** IEEE 1284 is not free and was not read. Every window is from
+a secondary source, named in `tools/protomodels/centronics.py`: data set-up
+before nSTROBE (A), nSTROBE width (B) and data hold (C) each >= 0.5 us, from
+the Tektronix wiki page "Parallel port" and table 8-1 of the Lexmark C760
+Technical Reference ("Typical Parallel Interface Timings", the printer's
+Fastbytes protocol; that it is also its compatibility-mode table is not
+stated), which also gives D (nSTROBE low to BUSY high <= 0.5 us), E (nACK
+width >= 0.5 us) and G (BUSY low and nACK high to nSTROBE >= 0.5 us). The
+Solaris `ecpp.conf` driver configuration reads the Centronics specification
+as 1 us of strobe; the host meets that at TICK 50. The nINIT width (50 us)
+is from memory, unchecked.
+
+**Where it is weaker than a dedicated port.**
+
+- Host: one byte takes seven ticks plus the poll, and in the tests a
+  FIFO round trip per byte (a status word comes back for every byte):
+  about 1,540 clocks a byte at TICK 32 through the model's host port,
+  some 32 kbyte/s at 50 MHz. A PC's LPT port in compatibility mode reaches
+  about 150 kbyte/s. The host trusts D: it does not wait for BUSY to rise
+  or for nACK, but looks at BUSY two ticks after nSTROBE fell, as a PC's
+  BIOS routine does; a printer slower than that to raise BUSY could be
+  sent a second byte too early.
+- Printer: a hardware port latches the data on the strobe edge; this one
+  samples them as BUSY rises, 13 to 36 clocks after nSTROBE falls, inside
+  the 50 clocks (B + C at 50 MHz) the host must hold them. BUSY rises 12 to
+  35 clocks (0.24 to 0.70 us) after nSTROBE falls: within D's 0.5 us when
+  the strobe comes while the program sits in its `WAITP` (the usual case,
+  at most 15 clocks), not always when it comes in the five slots of the
+  timeout path (once every 16 ticks) or while a host status word is being
+  applied. D is a property of one printer, not a host requirement in the
+  sources read, and the host program here does not need it, but a host
+  that looks at BUSY 0.5 us after the strobe could. A strobe shorter than
+  24 clocks (0.48 us) can be missed, and one that comes while a status
+  word is applied (about eight more slots) is seen late. nINIT is looked
+  at once every 16 ticks (8 us at TICK 25).
+- Neither side does the IEEE 1284 negotiation or the reverse-channel
+  modes. With 17 pads per side there are not the pads to do both sides at
+  once, nor the nibble mode's reverse use of the status lines on one chip
+  with a second side.
+
+**Tests.** `tools/tests/test_fw_centronics.py`, eleven scenarios, all on
+both backends: the host to a fast printer (eight bytes, every A, B, C, G
+measured) and to a slow one (40 us a byte, BUSY falling before nACK
+rises), the BUSY timeout, paper out, nINIT and the control lines; the
+printer against a model host at the 0.5 us minimum of every window, with
+and without a wait for nACK, paper out, both buffer-full conditions and
+nINIT.
+
+**PHY-GL-SDF candidate:** `test_centronics_host_to_fast_printer`.
+
+## IEEE 488 (GPIB)
+
+### gpib_device.loom: IEEE 488 (GPIB) instrument interface
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): GPIB is in no design document.
+It is the only parallel bus among the programs: eight data lines and an
+interlocked three-wire handshake, where every other program shifts bits.
+It uses the open-drain BIDIR pads (OD_MASK, built for I2C) as DIO1..DIO8,
+so OUT writes the whole byte in one slot; IN with a 13-pin group (built to
+read a group of pins at once) takes DIO, ATN, DAV, NRFD, NDAC and EOI in
+one slot, so a byte and the ATN and EOI that qualify it are read together;
+JP on a pin (built for protocol loops) for every handshake wait; and the
+FIFOs, where a PUSH that stalls while OUTQ is full keeps NRFD asserted, so
+the bus waits for the host: GPIB's own flow control. What the firmware does
+that no hardware does: the source and acceptor handshakes, T1, the command
+decoder, the talker and listener address states, the serial poll state,
+the status byte and the service request.
+
+Loom has 19 pins, so a controller and a device on one chip do not fit; the
+device is on Loom and the controller is in the model
+(`tools/protomodels/gpib.py`).
+
+- **Pins.** DIO1..DIO8 = BIDIR0..BIDIR7, open drain, wired with the bus.
+  Receivers: ATN = IN0, DAV = IN1, NRFD = IN2, NDAC = IN3, EOI = IN4
+  (ui[7]). Drivers: DAV = OUT0, NRFD = OUT1, NDAC = OUT2, EOI = OUT3,
+  SRQ = OUT4, each through an open-collector inverting driver on the board
+  (a 7406 gate or an N-MOSFET): OUT high pulls the line low, "asserted" in
+  GPIB's negative logic, and reset releases every line. OUT5 is free.
+- **Left out.** IFC and REN (no input pin is left: the host resets the
+  thread instead of IFC, and there is no remote/local state); parallel
+  poll (EOI with ATN is ignored); secondary addresses (0x60..0x7F are
+  ignored); the controller function; a talk-only or listen-only mode.
+  Interface functions, as I read the 488.1 subsets (names from memory,
+  unchecked): SH1, AH1, T6, L4, SR1, RL0, PP0, DC1, DT1, C0, E1.
+- **Host words.** First the configuration: bits 4:0 the primary address
+  (0..30), bits 15:8 T1 in units of 8 clocks (0 means 13: 2.08 us of loop,
+  2.64 us DIO to DAV on the pins at 50 MHz). Then `(eoi << 8) | byte`, a
+  byte to talk, and `0x8000 | stb`, the status byte (bit 6, rsv, set
+  asserts SRQ). Words are taken in order; a talk byte waits in a register
+  until a controller reads it.
+- **Results.** `(eoi << 8) | byte` for each byte received as a listener;
+  `0x8000 | cmd` for SDC (0x04) and GET (0x08) when listening and DCL
+  (0x14) always; `0x8100 | stb` when a serial poll read the status byte (if
+  bit 6 was set, SRQ is released and bit 6 cleared).
+- **Commands.** MLA = 0x20 | address (listen, and stop talking), MTA =
+  0x40 | address (talk, and stop listening), another device's talk address
+  and UNT (stop talking), UNL, SPE, SPD; DIO8 is ignored. Codes from NI
+  "GPIB messages"; SDC, GET and DCL from memory, unchecked.
+- **Timing at 50 MHz** (the header derives each from SEMANTICS 2 and 3).
+  ATN to NDAC asserted from idle: 12 to 15 clocks (240 to 300 ns); at worst
+  62 clocks (1.24 us), when ATN comes just as a host word is taken. ATN to
+  DAV released while sourcing: 8 to 15 clocks; everything released within
+  44. A GPIB chip (TMS9914, NAT7210) answers in gates in about 200 ns, the
+  488.1 figure as I remember it (unchecked): **this is where Loom is weaker
+  than a dedicated part**. It is harmless when the controller waits T1
+  after ATN before DAV, as 488.1 controllers do and the model's does; a
+  controller that asserted DAV sooner than 1.24 us after ATN could find the
+  device not yet listening. DIO to DAV: 8 x T1 + 28 clocks (132 at the
+  default: 2.64 us), EOI to DAV 8 x T1 + 16; the 2 us open-collector T1 is
+  from memory, unchecked. A byte takes about 40 clocks as listener and
+  T1 + 40 as talker with a fast partner; the slowest listener sets the pace.
+- **Measured on the pins** (model, the tests' `HandshakeChecker`): device
+  T1 120 (from EOI) and 132 clocks (from DIO), against 100 (2 us); ATN to
+  NDAC 15 to 55 clocks (bound 63 with one clock of board wire); release
+  31 clocks when ATN comes while the device waits for NRFD with a byte on
+  DIO (bound 45; 7 to 8 when ATN comes during the device's own release
+  after a byte); with the 300-clock second listener, DAV to NDAC high 302
+  clocks on every byte; no handshake rule broken. The model's controller
+  holds its NRFD for T1 after ATN when it takes the bus back from a talker
+  (QUESTIONS.md item 4): released together, the device could assert DAV
+  over the first command byte.
+- **Memory.** 204 words from 0x000, into thread 1's quarter (0x080..0x0CB;
+  thread 1 must not be started). It costs nothing: the program takes every
+  BIDIR and IN pin, so nothing else fits beside it; threads 2 and 3 stay
+  free.
+- **Tests** (`tools/tests/test_fw_gpib.py`, model and RTL, all five
+  scenarios on both): the controller writes to the device (EOI on the last
+  byte); reads from it until EOI, and a read cut short by ATN with the byte
+  offered again; a second listener 300 clocks slow, which the handshake
+  waits for in both directions; a serial poll after SRQ, then a second one
+  with bit 6 clear; bytes for address 7, which the device ignores, then
+  DCL, SDC and GET. PHY-GL-SDF candidate:
+  `test_gpib_controller_reads_from_device_with_eoi`.
+- **Time.** First line 12:33, assembled clean 12:41, green on the model
+  12:51, green on the RTL 13:03 (5 of 5, 310 k clocks, 221 s), 2026-11-07
+  Eastern: 30 minutes from the first line to green on both backends.
+
+## ZX Spectrum tape
+
+### ZX Spectrum tape: zxtape_save.loom and zxtape_load.loom
+
+The cassette format of the Sinclair ZX Spectrum (1982): a square wave whose
+pulse widths carry the bits, written by the ROM's SA-BYTES routine to the
+MIC socket and read back from the EAR socket by LD-BYTES, which times each
+pulse with a software loop. No hardware is involved on the Spectrum either,
+which makes it a fair test of what Loom's timing primitives can stand in
+for. Sources, both secondary to Sinclair's ROM, which was not read: the TZX
+format specification (worldofspectrum.net/TZXformat.html, sections 2 and 5,
+blocks ID 10 and 11) and "The Complete Spectrum ROM Disassembly" as
+published by SkoolKit (skoolkid.github.io/rom, pages 04C2 SA-BYTES, 0556
+LD-BYTES, 05E3 LD-EDGE), both read 2026-11-07.
+
+A block: a pilot tone of 2168 T pulses (8063 before a header, flag < 128;
+3223 before data), sync pulses of 667 and 735 T, then every byte, flag
+first and checksum (the XOR of all the others) last, MSB first, each bit
+two equal pulses of 855 T (0) or 1710 T (1). One T-state is 1/3.5 MHz.
+
+#### zxtape_save.loom: the saver
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the
+  deadline-latched pin write (`SETP ... D`, built for WS2812 and UART
+  edges) for every edge; `CSRW TD` (built for receivers timing a silence)
+  to make one deadline of any length up to 32767 ticks; the data memory
+  (`LD`, built for device emulation) for the timing table; the FIFOs. No
+  hardware knows the format: pilot, sync, the pulse-width code, the ROM's
+  pilot-length rule and the checksum are firmware.
+- **What it does**: one block per host command on MIC = OUT0, idle low:
+  the pilot (the flag picks the header or data count, as the ROM does),
+  the two sync pulses, the flag, the data, the checksum it computes. The
+  last pulse is ended by an edge; the line holds that level 1.02 ms and
+  then goes low, as TZX section 2 asks.
+- **Host command** (thread 0): the flag, n (0 to 65534), then n words of
+  data in bits 7:0. The data may stream in while the pilot plays; each byte
+  must be queued when its turn comes (2.9 ms after the one before at ROM
+  speed; INQ holds four). OUTQ gets the checksum when the block is out, or
+  0x8000 on an underrun: the line goes low at once and the block's
+  remaining data words are dropped as they arrive.
+- **Timing table** (eight words of data memory after the code, the TZX ID
+  0x11 fields): pilot, sync 1, sync 2, zero and one pulses in ticks (256 to
+  32767), the two pilot counts, and the hold in steps of 255 ticks. The
+  image holds the 50 MHz values; the host rewrites them for another clock
+  or for a turbo block.
+- **Exact edges**: one T-state is 100/7 clocks at 50 MHz, which no tick
+  divider gives, so the saver ticks once per clock and the table holds
+  clocks. Each edge is `TD = TD + H - 255`, the latched write, `WAITD 255`:
+  the latch fires as NOW ticks to the deadline, so every pulse is exactly
+  H clocks: pilot 30971 (ideal 30971.43, -0.030 T), sync 9529 (+0.030 T)
+  and 10500 (exact), zero 12214 (-0.020 T), one 24429 (+0.030 T); at most
+  45 ppm, and none accumulates. The deadline checker proves the 255-tick
+  interval of every edge (worst slack 131 clocks); the real interval is H.
+- **Memory**: 90 words of a quarter (82 code, 8 table). Runs beside
+  `zxtape_load` (tested with the loader on thread 1).
+- **Measured** (model and RTL, 3.5 MHz board): every pulse of a block
+  exactly its T-state count in clocks, the bytes read back by the model's
+  decoder, the hold; (model, 50 MHz) every pulse exactly the clock counts
+  above.
+- **Weaker than the ROM**: nothing on the wire. The host has to keep up
+  (one byte every 2.9 ms at least), which the ROM, reading its own memory,
+  never has to.
+
+#### zxtape_load.loom: the loader
+
+- **Written** 2026-11-07, as above. Hardware reused: the edge wait with a
+  timeout (`WAITE ... ANY, T`, built for PS/2 and the I2C and SWD timeouts)
+  against a run-time deadline (`CSRW TD`), `NOW` read at every edge, the
+  data memory for its windows, the FIFOs. The pilot count, the sync test,
+  the bit decision, the bytes, the checksum and the end of the block are
+  firmware.
+- **What it does**: hunts for NPIL pilot pulses (PMIN to PMAX), takes the
+  next short pulse (SMIN to SMAX) as sync 1 and the one after as sync 2,
+  then times every bit's two pulses together against BTH (2400 T, the ROM's
+  own threshold), MSB first. Every byte goes to OUTQ as it completes (flag
+  first, checksum last), then an end word: 0x4nnn checksum right, 0x8nnn
+  checksum wrong, 0xCnnn the line went silent inside a byte, 0xEnnn OUTQ
+  full (n the byte count, 13 bits).
+- **Tick**: one T-state, host-set: TICK 14 + 73/256 at 50 MHz (39 ppm
+  short), TICK 1 at 3.5 MHz.
+- **Tolerance**: every pulse 0.71 to 1.38 times nominal (a player 41 %
+  fast to 27 % slow), each independently; limited by a 1 against BTH and
+  the pilot against PMAX. A block ends at a silence of BMAX1 (2500 T,
+  0.7 ms) at a byte boundary.
+- **Windows** (eight words of data memory, host-tunable): PMIN 1300, PMAX
+  3000, NPIL 512 (the ROM's 256 pairs), SMIN 300, SMAX 1100, BMAX1 2500, BTH
+  2400, BMAX2 5000, all in T-states.
+- **Real time**: there is no `WAITD`, so no deadline pair; the argument is
+  by hand. After each edge the longest path to the next `WAITE` is 28
+  slots (112 clocks), against at least 600 T to the next edge (0.71 of an
+  855 T pulse): 600 clocks at 3.5 MHz, 8,600 at 50 MHz.
+- **Memory**: 94 words of a quarter (86 code, 8 table).
+- **Weaker than the ROM**: the ROM is told the block's length and flag by
+  its caller; this loader ends a block on silence, so blocks with no gap
+  between them run together. Like the ROM it has no glitch filter. A 1's
+  pulses fall in the pilot window (they pass the ROM's own leader test
+  too), so a hunt that starts inside a block after a fault can lock onto
+  NPIL of them; at the default NPIL that takes 32 bytes of 0xFF in a row.
+
+#### Tests (`tools/tests/test_fw_zxtape.py`)
+
+The reference is `tools/protomodels/zxtape.py`, written from TZX and the
+ROM disassembly: an encoder (pulse lists, the checksum, the pilot rule), a
+format decoder (each pulse classed by its nominal length), speed error and
+jitter, a tape source, an edge recorder and a wire. The RTL runs a board
+at 3.5 MHz, where one tick of either program is one clock and one T-state;
+every scenario shortens the pilot (8 to 20 pulses, NPIL 12) and the saver's
+hold to 14 x 255 clocks (1.02 ms). A full ROM header pilot is 17.5 M
+clocks even there.
+
+PHY-GL-SDF candidate: `test_zxtape_save_block` (a two-byte data block, the
+pin judged pulse by pulse, about 130 k clocks with the load).
+
+Results (2026-11-07): 13 scenarios pass on the model (pytest, 324 s);
+the 6 that are not `model_only` pass on the RTL (cocotb, Icarus, 17.95 ms
+of simulated time, about 900 k clocks, 699 s on a shared laptop):
+`test_zxtape_save_block`, `test_zxtape_load_block`,
+`test_zxtape_load_bad_checksum`, `test_zxtape_load_tape_speed` (k = 0.95
+and 1.05, 40 T of jitter) and `test_zxtape_save_and_load_together`.
+Model only: the pilot rule, the 50 MHz exact-clock saver, the underrun,
+the 0.72 and 1.36 speed limits, the faults, and the 50 MHz loader.
+
+Wall clock (America/New_York, 2026-11-07): zxtape_save first line 12:41,
+`--strict` clean 12:42, green on both backends 13:06; zxtape_load first
+line 12:44, clean 12:45, green on both 13:06.
+
+## Commodore serial bus
+
+### cbm_iec_host.loom and cbm_iec_device.loom: the Commodore serial (IEC) bus
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): the serial bus of the VIC-20,
+C64 and C128 to their 1541 disk drives and printers is in no Loom design
+document. `cbm_iec_host.loom` is the controller (the computer's side):
+LISTEN, SECOND, data bytes with EOI on the last, UNLISTEN; or TALK, SECOND,
+the turnaround, bytes up to EOI, UNTALK. `cbm_iec_device.loom` is a device
+with a host-given number: it answers every ATN, follows the commands for its
+number, passes what it is sent to the host byte by byte and talks back a
+host-given reply.
+
+Hardware used, and what it was built for: three open-drain BIDIR pins
+(OD_MASK, built for I2C) for ATN, CLK and DATA, the three wired-AND lines of
+the bus; the bit engine's shift register in manual mode (SHO, SHI and CNT,
+built for the synchronous serial programs), which puts each bit on DATA
+through the open-drain rule (a 1 releases the line) and samples DATA when
+the talker lets CLK go, LSB first; WAITP with the deadline timeout for the
+200 us EOI threshold and the three 1 ms limits; and the FIFOs. What the
+firmware does that no hardware does: the ATN command sequence, the CLK/DATA
+byte handshake in both directions, EOI signalled by timing and its
+acknowledge pulse, the frame handshake, the talk turnaround, command
+decoding against a device number, and every timeout. The bus's own
+hold-offs are the flow control: a listener holds DATA and a talker holds
+CLK while its program PUSHes or POPs, so a full OUTQ or an empty INQ only
+makes the other side wait.
+
+Sources: no Commodore standard is published; every timing is secondary and
+the model (`tools/protomodels/cbm_iec.py`) cites each: J. Butterfield, "How
+the VIC/64 Serial Bus Works", COMPUTE! issue 38, July 1983; M. Steil,
+"Commodore Peripheral Bus" part 4 (Standard Serial) and part 2
+(TALK/LISTEN), pagetable.com, 2019. The bit polarity (a 1 is DATA released)
+and the turnaround and ATN-release delays are from memory and unchecked
+(`QUESTIONS.md`).
+
+Timings chosen inside the sources' windows, in ticks of one microsecond (the
+host sets TICK_INT: 50 at 50 MHz for the real bus): both bit phases 64 us
+(Steil: at least 60 for devices, 20 for controllers; Butterfield: set-up at
+most 70), 128 us a bit; CLK pulled 20 us after ready for data (under 200);
+100 us between bytes; the listener's EOI threshold 200 us and acknowledge
+pulse 80 us (at least 60); 1 ms for the ATN response, the frame handshake
+and the turnaround. The tests run the RTL with TICK_INT 10, a bus five times
+faster than the real one with every window scaled with it, to keep the RTL
+time in budget; the model also runs it at the real speed.
+
+Weaker than the real thing, exactly: the device polls ATN. It sees it within
+a few slots while idle, between bytes as a listener and between command
+bytes, but not inside a byte and not while it talks; a 1541 answers ATN at
+any time within 1 ms. Neither program has SRQ, fast serial (JiffyDOS, the
+C128's burst mode) or the empty-stream signal (512 us), and the waits the bus
+allows to be unbounded (ready to send, ready for data) have no timeout, so a
+partner that dies holding a line holds the program too.
+
+Host words: INQ word 0 is TICK_INT; then operations, op in bits 15:12, the
+secondary address in 9:5, the device number in 4:0: op 1 send (followed by
+the data words, a byte in 7:0 and bit 8 on the last), op 2 receive. OUTQ:
+each received byte with 0x100 if it came with EOI, then 0x4000 | op, or an
+error word with the byte it concerns in bits 7:0: 0x81 no device (no DATA
+within 1 ms of ATN, or nobody holding DATA when a byte should start), 0x82 no
+frame handshake within 1 ms, 0x83 no turnaround within 1 ms. After an error
+the bus is released and the rest of a send's data words are dropped. Device
+words: INQ TICK_INT, the device number, then the reply bytes (bit 8 on the
+last); OUTQ 0x2xx for a SECOND, OPEN or CLOSE byte while addressed, each data
+byte with 0x100 for EOI, 0x82xx if its own byte was not acknowledged.
+
+Found by the tests before green: the device read ATN and CLK in different
+slots, so a controller that lets both go at once looked like it was ready to
+send another command byte (it now reads ATN again one slot after CLK); and a
+send to a number no device answers hung in the EOI wait (both programs and
+the model controller now check that a listener holds DATA before ready to
+send, Steil's "device not present").
+
+PHY-GL-SDF candidate: `test_cbm_iec_host_and_device_together` (both
+programs under one RUN, a two-byte send and a two-byte reply).
+
+Wall-clock (Eastern, 2026-11-07), blank file to green: `cbm_iec_host.loom`
+first line 12:35, assembled clean 12:38, green on the model 13:00 and on the
+RTL 13:06; `cbm_iec_device.loom` first line 12:38, assembled clean 12:40,
+green on the model 13:00 and on the RTL 13:06 (the two share one test module
+and went green together). RTL: 5 scenarios, 14.9 ms simulated (about 746 k
+clocks), 543 s of Icarus with other agents on the laptop. Model: 18 tests,
+278 s.
+
+## IRIG-B time code
+
+### IRIG-B time code: `irig_b_gen.loom` and `irig_b_rx.loom` (W-075)
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). IRIG time codes appear in no
+design document. Source: IRIG Standard 200-16, *IRIG Serial Time Code
+Formats* (Range Commanders Council, August 2016), read from the RCC mirror
+at irig106.org; every figure is cited by section in
+`tools/protomodels/irig.py`.
+
+**The code.** IRIG-B sends one frame a second, 100 elements of 10 ms, each
+starting with its leading edge: a 0 (and an index marker) is high for 2 ms,
+a 1 for 5 ms, a position identifier for 8 ms (Table 5-6). A frame starts
+with two 8 ms elements in a row, P0 and Pr, and the leading edge of Pr is
+the on-time point of the second the frame carries (3.4, 5.3, Table 5-4).
+Seconds, minutes, hours and day of year follow in BCD, LSB first, then the
+year (B004..B007), 18 control functions and the straight binary seconds of
+the day (B000, B003, B004, B007).
+
+**What hardware is used, and what it was built for.**
+
+- Generator: the deadline-latched pin write (`SETP pin, v, D`, SEMANTICS
+  6.10, D-016), built for WS2812, lands every edge on the exact clock edge
+  of its tick, so Pr's leading edge *is* the tick that ends the second, not
+  the tick plus a code path; and the data memory (`LD`/`ST`, SEMANTICS 6.11,
+  D-027), built for device emulation, holds the time of year and the wrap
+  table.
+- Reader: the level waits (`WAITP`) and reads of the `NOW` tick counter,
+  built for I2C/SPI pins and as the deadline timebase, measure every pulse;
+  `REV`, built for LSB-first serial protocols, puts the bits in index order.
+
+**What the firmware does that no hardware does.** The whole frame and its
+markers; the BCD time of year with its own clock (a carry that ripples up
+the frame one field per position identifier, each just before it is sent:
+seconds, minutes, hours, day 365 or 366 by the two-digit year, year to
+2099; SBS cleared at 2400); the eight coded expressions; on the reader, the
+width decision, the P0 Pr search, the check that every position identifier
+is in its place, the BCD fields, and the 1 PPS output.
+
+**Timing measured against 200-16.** (Scenario names in
+`tools/tests/test_fw_irig.py`.)
+
+- Generator: every width exactly 2, 5 or 8 ms, every leading edge exactly
+  on the 10 ms grid from Pr, and Pr to Pr exactly 1000 ticks: 0 clocks of
+  error at a whole number of clocks a millisecond (Table C-1 allows 200 ns
+  of pulse-to-pulse jitter; with a fractional `TICK_FRAC` the edges dither
+  by the one clock of the divider, 20 ns at 50 MHz). The first Pr comes 2
+  ms after the last host word; from then on the second is the board
+  crystal's, so Pr is as close to UTC as the host's start and the crystal
+  make it. The generator does not discipline itself to an external PPS.
+- Reader: PPS rises 8 to 11 clocks after the RX pad's rise at Pr (160 to 220
+  ns at 50 MHz): 8 fixed (two synchroniser flops, one slot for the SETP, two
+  clocks to the pad) plus 0 to 3 for the 4-clock slot grid. That one slot
+  is the floor of any Loom input; it is worse than a dedicated capture timer
+  would do, and it is the figure to quote. The PPS pulse is Pr's high time
+  plus the 10 slots of the width decision.
+
+**Weaker than a dedicated part.** The generator sends the CF bits as 0 and
+counts no leap second; the reader reports no CF and needs one whole frame
+after a hunt before its first PPS (it predicts each PPS from the frame
+before, so a Pr that turns out bad has already raised one). No amplitude-
+modulated IRIG-B (B12x): that needs a 1 kHz sine and an envelope detector,
+which Loom's digital pins cannot be.
+
+**Size and running together.** The generator takes 160 words (150 of code,
+10 of data), 32 more than a quarter, so on thread t it uses thread t + 1's
+first 32 words and that thread cannot run (as `lin_slave` and `sent_rx`
+spill). The reader takes 118. Together: generator on thread 0
+(0x000..0x09F), reader on thread 2 (0x100..0x175, its PPS moved to OUT1),
+thread 3 free.
+
+**Schedules.** The generator's 22 deadline pairs are proved for a 1 ms tick
+of 40 clocks or more, worst slack 4 clocks (a marker's 8 ms hold the next
+group's build and its carry, 79 slots with the leap-year test), nothing
+declared bounded. The reader has no `WAITD`; its tightest stretch is the 2
+ms low after a position identifier, 19 slots to be back at the `WAITP`,
+so its 0.2 ms unit must be 8 clocks or more; and a pulse is measured
+between two `NOW` reads at least 7 slots apart, so its shortest visible
+width is 28 clocks and the glitch rule (under 0.6 ms) holds for a unit of
+10 clocks or more (2,000 at 50 MHz).
+
+**Tests.** Scaled time on the RTL: a 40 kHz board (1 ms = 40 clocks, the
+reader's unit 8, a frame 40,000 clocks); only the clocks per tick change,
+every count of ticks is a 50 MHz board's. Real seconds on the model: a 200
+kHz board, three frames (`test_irig_together_real_time`).
+
+**PHY-GL-SDF candidate:** `test_irig_gen_year_end` (two frames, 80,000
+clocks, RTL).
+
+**Wall-clock (2026-11-07, Eastern):** `irig_b_gen.loom` first line 12:45,
+assembled clean 12:47, green on the model 13:08 and the RTL 13:10;
+`irig_b_rx.loom` first line 12:46, assembled clean 12:48, green on the model
+13:08 and the RTL 13:10 (the model `tools/protomodels/irig.py` from 12:42).
+
+## DCF77 time code
+
+### dcf77_gen.loom: DCF77 time code generator
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): DCF77, the German long-wave
+  time signal (77.5 kHz, Mainflingen), as the logic output of a receiver
+  module. Hardware reused: the deadline-latched pin write (`SETP pin, v,
+  D`, SEMANTICS 6.10, D-016), built so that WS2812 pulses land on the exact
+  clock, here landing every second's edges on the exact tick of a 1 ms
+  grid; and the FIFOs. No hardware knows a one-bit-a-second code: the
+  second grid, the 100 / 200 ms widths, the minute marker, the three even
+  parity bits (computed by the program, not taken from the host), the
+  61-second minute of a leap second and the seamless hand-over from one
+  minute to the next are firmware.
+- **What it does**: a DCF77 signal for testing radio clocks and decoders,
+  OUT0 high while the carrier would be reduced (a non-inverted module's
+  output; swap two `.equ`s for the inverted kind).
+- **Host command** (push to thread 0): four words a minute, the 59 bits of
+  seconds 0..58 least significant first (word 0 seconds 0..15, word 1
+  16..31, word 2 32..47, word 3 bits 10:0 seconds 48..58 and bit 11 L, a
+  leap second at the minute's end). Seconds 28, 35 and 58 are ignored: P1,
+  P2, P3 are the program's. The host sends the time of the following
+  minute, as DCF77 does. Nothing comes back.
+- **Timing**, from PTB's description, all exact: a pulse starts every 1000
+  ticks and lasts 100 (a 0) or 200 (a 1) ticks, edge on the exact tick;
+  second 59 has no pulse; with L, second 59 is a 0 and 60 the marker.
+- **A late host**: the next minute's words are popped 200 ms into the
+  marker second before it (so INQ, 4 deep, is free for the following
+  minute from second 0 on). If one is missing then, the signal stops after
+  the marker, as in a transmitter outage, and restarts when the words come:
+  one second with no pulse (at least 1.8 s with none in all), then second 0.
+- **Rate**: one tick a millisecond. At 50 MHz TICK 50000 (exact). Scaled
+  time for simulation: TICK 2, a "millisecond" in 2 clocks, 25,000 times
+  faster than real time at 50 MHz (or real time on a 2 kHz clock); the
+  program is the same and never sees the clock.
+- **Memory**: 72 words of thread 0's quarter. Runs beside `dcf77_rx`
+  (tested with the receiver on thread 1).
+- **Measured** (model and RTL, scaled; model, real seconds at 8 kHz): every
+  rise exactly 2000 clocks (1000 ticks) after the one before, every pulse
+  exactly 200 or 400 clocks, no pulse in the marker second, two minutes
+  back to back with no gap, wrong parity bits from the host corrected; the
+  leap-second minute 61 s with a 0 in second 59; an outage and restart
+  with the first pulse 1.8 s after the words (model).
+- **Weaker than a dedicated generator**: it does not keep time itself. A
+  running clock (BCD carries, month lengths, leap years, the CET/CEST
+  change, the announcement bits) does not fit in what is left of the
+  quarter; the host computes every minute. It makes only the
+  amplitude-modulated code as a logic level, not the 77.5 kHz carrier or
+  its phase-modulated code.
+
+### dcf77_rx.loom: DCF77 time code decoder
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035). Hardware reused: the timed
+  waits (`WAITP ... T`, SEMANTICS 6.4), built for PS/2 and I2C timeouts,
+  against deadlines written at run time (`CSRW TD`, so a window can be
+  2.1 s long), and `DLY` for the glitch filter (DT is separate from TD).
+  No hardware knows DCF77: the windows, the marker search, the parity, M
+  and S checks, the leap second and the report are firmware.
+- **What it does**: decodes a receiver module's logic output on IN0 (high
+  during a pulse) and reports every checked minute, or the fault that
+  ended it.
+- **Report** (pop from thread 0): a minute is four words, dcf77_gen's
+  layout with word 3 first: word A bits 10:0 seconds 48..58, bit 11 L (it
+  had a leap second), bits 15:14 = 01; then seconds 0..15, 16..31, 32..47.
+  It is pushed at the marker, 1.1 s after the minute's last pulse started,
+  and carries the time of the minute that begins at the next pulse. An
+  error is one word, bits 15:14 = 11, the fault in 11:8 (1 pulse under 40
+  ms, 2 over 255 ms, 3 a pulse early, 4 a pulse missing, 5 a parity, 6 M or
+  S wrong, 7 no marker or a leap pulse not a 0) and the second in 5:0.
+  After an error it hunts for the next marker; a minute is reported whole
+  or not at all. The host must read each report within the minute (OUTQ
+  holds one).
+- **Windows**, ms from a pulse's start (chosen, no source gives them): a 0
+  40..150, a 1 150..255, the next pulse 900..1100 after the one before,
+  1900..2100 after a minute's last; hunting, 1500 ms of idle after a pulse
+  is a marker. Spikes under 10 ms are ignored; the windows are measured
+  from the time an edge was first seen, so the filter adds no error.
+- **What it needs to start**: a pulse before a marker. The first minute
+  after the line has been quiet (the generator's first minute in the
+  together test) is not reported: nothing tells which second a pulse after
+  a silence belongs to.
+- **Measurement**: an edge is timed one to two slots late and compared with
+  a deadline on the slot grid; 7 slots of setup follow the end of each
+  window, during which an edge is seen late. At 50 MHz that is under 1 us
+  against windows of tens of ms. At the scaled tick (2 clocks a "ms") it is
+  6 ms and 14 ms, which is why the scaled window-edge tests stay 8 ms
+  (widths) and 20 ms (periods) inside the windows; at 8 kHz 2 ms and 6 ms.
+- **Memory**: 128 words, exactly thread 0's quarter (trimmed from 155:
+  subroutine entries that set TD, error words built with `LDIH`, M and S
+  checked at the marker, the finished words kept as a three-register
+  queue). Moved to thread 1 it stays in 0x080..0x0FF, beside `dcf77_gen`.
+- **Measured** (model; the nominal minute, a parity error and the two
+  minute together run also on the RTL): a minute at nominal timing; ten
+  faults (short and long pulses, a missing and an early pulse, P2, P3, M,
+  S, a pulse in second 59 without A2, a leap pulse of 200 ms) each as its
+  error word, then a good minute; a leap-second minute with L; glitches of
+  5 and 8 ms in pulses, gaps and the marker ignored, a 20 ms drop read as
+  an edge; every width and period at both window edges; one minute in real
+  seconds at 8 kHz; a receiver module 40 ms late and +-40 ms on every pulse.
+- **Weaker than a dedicated decoder**: no BCD range check and no check
+  that consecutive minutes agree (the host has every minute and does
+  both); no use of the phase-modulated code, which a logic-level module
+  does not deliver; the windows are fixed (`.equ`s).
+
+### Sources
+
+PTB, "DCF77 amplitude modulation" and "DCF77 time code" (ptb.de, Fachbereich
+4.4, read 2026-11-07); D. Piester, P. Hetzel, A. Bauch, "Zeit- und
+Normalfrequenzverbreitung mit DCF77", PTB-Mitteilungen 114 (2004) Heft 4,
+section 4.2 and Bild 5. The second numbers follow from that article's
+field order and counts; the weights inside each field (1, 2, 4, 8, 10, 20,
+40, 80) are drawn in Bild 5, which did not extract as text, and were taken
+from Wikipedia "DCF77": UNCHECKED against PTB's figure. The director should
+check Bild 5.
+
+### Gate level
+
+PHY-GL-SDF candidate: `test_dcf77_rx_parity_error` (31 scaled seconds,
+about 62 k clocks; an error word at second 28). It runs on the RTL.
+
+### Wall clock (America/New_York, 2026-11-07)
+
+- `dcf77_gen.loom`: first line about 12:35, assembled clean about 12:40,
+  green on model and RTL 13:14.
+- `dcf77_rx.loom`: first line about 12:41, assembled clean 12:45, green on
+  model and RTL 13:14.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
