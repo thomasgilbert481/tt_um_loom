@@ -160,6 +160,13 @@ Programs written in later nights are added here as they are integrated.
   at about 02:55, 13 to 24 minutes. Morse was checked against
   ITU-R M.1677-1 itself; the Microwire data sheet could not be read.
 
+- The 2026-11-07 daytime batch (Baudot, X10, the SNES and Sega pads,
+  EM4100, AX.25, POCSAG; six agents started together at about 10:40)
+  took 15 to 32 minutes a program from its first line to green on both
+  backends. The two slowest are the two-thread AX.25 transmitter (32)
+  and the POCSAG encoder (26), whose first version did not fit in its
+  words and was rewritten.
+
 ## A restricted-reading trial (2026-11-07, X10)
 
 A judge's objection (`judge/2026-11-07`, change 3) was that every program
