@@ -4,7 +4,9 @@ The competition asks every entry to describe how AI was used. This page
 is that description, and the long form of
 `docs/VERIFICATION_REPORT.md` section 8 (`docs/reviews/m3-review.md` Q6).
 Every date and commit below is from `docs/PLAN.md`'s session log, `git log`
-or `docs/BUGS.md`. Written 2026-11-02, completed 2026-11-07.
+or `docs/BUGS.md`, unless a line names another source. Written 2026-11-02,
+completed 2026-11-07; the sections on Thomas's share, scale, prompts and
+the AI judge were added 2026-11-08.
 
 In one paragraph: Claude models wrote almost all of Loom (architecture,
 RTL, golden model, assembler, tests, formal properties, firmware and
@@ -39,6 +41,60 @@ working as a director session plus background agents:
   ("proceed based off your best judgement"), no slice C (D-032), the 8x4
   move (D-034), D-035 ("whatever you think will win", 2026-10-11), and every
   email and Discord post, which he sent himself.
+
+## What Thomas did himself, and what he did not
+
+Said plainly: the delegation was close to total. Thomas wrote no RTL, no
+model, no assembler code, no test and no firmware program; in particular,
+none of the programs written after the hardware was complete. No line
+in the repository is recorded as written or edited by him, and the
+sources do not record a file he reviewed line by line or an agent output
+he rejected. `git log` cannot show the split either way: all 327 commits
+on this branch (2026-09-17 to 2026-11-07) are under his account, because
+the director session commits as him and his standing rule forbids AI
+attribution trailers. So git authorship is not evidence of hand work.
+
+What he did, each with its date and source:
+
+- **Scope and owner's calls.** Solo entry (D-013, 2026-09-15). No FPGA
+  (D-024, 2026-09-21). D-028 delegated the same day it was proposed
+  (2026-09-22, "proceed based off your best judgement"), with the other
+  two open calls of the M2 review (PLAN, 2026-09-22). No slice C, so the
+  hardware is complete (D-032, 2026-09-27). The M3 review was done at his
+  request (PLAN, 2026-09-28).
+- **The 8x4 call.** He said yes to the trial hardening at 8x4 on a branch
+  (PLAN, 2026-09-28, run 36427897067), then on 2026-10-06 said to treat
+  8x4 as confirmed (D-034, adopted that day).
+- **Bug and batch go-aheads.** BUGS 11 was fixed at his go-ahead (PLAN,
+  2026-10-05 to 2026-10-06). He approved D-035, the post-hardware
+  firmware, on 2026-10-11 ("whatever you think will win", "close all
+  gaps"; quoted in the director's handoff notes). He chose DShot600, DMX512 and Wiegand for the second batch
+  (PLAN, 2026-10-28).
+- **The nightly routine.** On 2026-11-02 he asked to "win the
+  competition" and to "keep it hidden for now", which set the rule "push
+  firmware only": firmware, models and tests go to `main`, the prose stays
+  on an unpushed branch until he publishes it (handoff notes). He resumed
+  the cut-off fourth night by hand at 16:50 on 2026-11-06, and on
+  2026-11-07 asked for a daytime session ("start working now given
+  timeline"; both in the night log).
+- **Outward-facing acts.** He submitted the sign-up form and sent the
+  first Jane Street email (2026-09-17) and the follow-up (2026-09-28),
+  and the repository was published through his account at his request
+  (PLAN, 2026-09-17). He sends every email and Discord post himself; the
+  sessions only draft them.
+- **Runs only he can start.** The director's own `gh workflow run` is
+  refused, so a hardening started by hand is his. The final `gds` run on
+  the freeze commit is his, planned for 2026-11-08 (PLAN, M4).
+
+The restricted-reading trial of 2026-11-07 (W-067, `docs/FLEXIBILITY.md`,
+last section) does not change this. It shows that an agent allowed to
+read only the porting guide, the capability page, the ISA, SEMANTICS and
+the assembler README wrote X10 transmit and receive in 18 and 19 minutes
+and logged 13 points of friction. It does not show that a person can: the
+author was still an AI agent, the reading rule was an instruction that
+nothing enforced, and the log of what it opened is its own. A program
+written by a person outside the agent loop is listed for Thomas and has
+not been done.
 
 ## How the work was split, and why
 
@@ -121,7 +177,11 @@ After the hardware was complete (D-032), D-035 asked AI agents to write
 firmware for protocols in no design document, under the same rules. Each
 agent got a brief and shared rules (`fw6_common`, `fw7_common`), worked in
 its own worktree, and was not allowed to change the hardware, the
-assembler or the model. `docs/FLEXIBILITY.md` gives the times: about an
+assembler or the model. The director changed the assembler once after
+the hardware was complete: 366d8c5 (2026-10-11) added pin overrides so
+the programs build for the Pmod pinouts. `src/`, `info.yaml`, `macro/`
+and the golden model have not changed since 2026-10-06 (e52759a, the
+BUGS 11 fix; fdd16ef, the 8x4 move). `docs/FLEXIBILITY.md` gives the times: about an
 hour per program in the first batch (2026-10-11), about twenty minutes in
 the second (2026-10-28). The director reviewed each program, decided the
 agents' open questions in the program header, re-verified it in `main` on
@@ -135,11 +195,9 @@ The nightly routine, as it ran from 2026-11-02:
   judging criterion it serves, an estimate and a one-line reason, and
   protocols are chosen by a grep showing they appear in no design
   document.
-- Once a week a fresh agent, given only the judging criteria and the
-  repository, reads the entry as a judge would, scores it and lists the
-  five changes that would raise the score most; the backlog is re-ranked
-  from its report. The passes so far: 31 of 40 (2026-11-02) and 34 of 40
-  (2026-11-07).
+- Once a week a fresh agent reads the entry as a judge would. The
+  section "The weekly AI judge" below says how it is briefed and what it
+  changed.
 - Up to six background agents work at once, one item each, in their own
   git worktree, from a brief (archived unchanged in
   [agent-briefs/](agent-briefs/)). They may not change `src/`,
@@ -154,6 +212,101 @@ The nightly routine, as it ran from 2026-11-02:
 - Nothing the agents write is taken on trust: the protocol models are
   written from the standard (or marked secondary, `docs/SOURCES.md`), and
   the agents' `QUESTIONS.md` files record every reading they had to make.
+
+## The weekly AI judge
+
+The entry was tuned against an AI reading of the judging criteria, and a
+judge should know that. Once a week the nightly director launches one
+fresh Opus agent. Its prompt (in the nightly task's instructions, which
+live outside the repository) gives it only the organisers' four judging
+criteria, the write-up requirement and the path of the worktree. It tells
+it to read the entry as a competition judge would, README first, to score
+each criterion from 1 to 10 with reasons, and to list the five changes
+that would raise the score most. It is not told what we think is strong
+or weak. The director then re-ranks the backlog from its report and
+writes down what changed (`BACKLOG.md` in the working scratch directory,
+its change notes for each date).
+
+The three passes so far, with the scores for flexibility, protocols
+shown, architecture, and design and verification:
+
+- **2026-11-02: 31 of 40** (8, 8, 7, 8). AI-use write-up "not met in
+  full": the README had only a placeholder. Changes: new items for live
+  reprogramming, MDIO, a capability table, a porting guide and the
+  secondary-source caveats; the post-hardware four-at-once demo moved up;
+  the AI-use write-up became the top documentation item; real hardware
+  was listed as Thomas's call.
+- **2026-11-07: 34 of 40** (9, 9, 7, 9). AI-use write-up 5 "as
+  published". Changes: the README front-page rewrite moved above the
+  protocol queue; a comparison with RP2040 PIO, TI PRU and XMOS xCORE was
+  added; this page had to be finished and linked; a protocol written by a
+  person outside the agent loop and the video were listed for Thomas. The
+  restricted-reading trial (W-067) answered that point in part.
+- **2026-11-08** (run late on 2026-11-07): **33 of 40** (9, 8, 7, 9).
+  AI-use write-up 8. It found the counts in the README stale and said the
+  public `main` alone, without this page, would score about 26 of 40.
+  Changes: new items for protocol families, a counts script, a final pass
+  on ARCHITECTURE.md, gate-level runs for the newest items and the wave
+  scripts in the repository; fewer new protocols, only ones that need a
+  new idiom. This section and the two after it answer its AI-use points.
+
+Two cautions. An AI judge is not a human judge: it shares the authors'
+training and habits, so it may reward what an AI finds convincing and
+miss what a person would object to. And because each pass also drove the
+backlog, later scores partly measure how well the entry answered the
+earlier passes, not only how good it is.
+
+## Scale
+
+Measured on 2026-11-08 by a script over the agents' `PROGRESS.md` files,
+which log Eastern times (W-111 in the working scratch directory: script
+`scale.py`, per-item table `scale_out.md`). It covers the post-hardware
+items: the two D-035 batches and backlog items W-001 to W-101.
+
+- **Items.** 88 have a scratch directory. 72 have a usable start and end
+  time. 16 do not: two have no `PROGRESS.md`, 13 log clock times without
+  a date, and one has a single time.
+- **Agent wall-clock.** 120.8 hours over the 72, from the first logged
+  time to the last in the same session. Median 78 minutes per item, from
+  6 minutes (a documentation item) to 309 minutes. The first batch
+  (2026-10-11) took 104 to 241 minutes per item, the second (2026-10-28)
+  48 to 59. Waiting counts: an agent that waited for a long simulation, or
+  for the director, is counted for the whole time.
+- **Agents at once.** Up to six by rule. The logged intervals overlap
+  seven deep at most, because an item counts until its last line.
+- **Sessions.** The nightly routine ran five nights (2026-11-02 to
+  2026-11-07) and one day session (2026-11-07, 10:36 to about 21:00);
+  the sixth night is running as this is written. Before it, D-035 ran
+  three nightly sessions (2026-10-24 to 2026-10-29) and one day session
+  (2026-10-11). `docs/PLAN.md`'s session log has 34 director entries from
+  2026-09-14 to 2026-11-07, some covering two days.
+- **Commits.** 327 on this branch, on 27 dates. All are under Thomas's
+  account (see above), so they measure the director's integrations, not
+  a human share.
+
+Not measured: the director sessions' own hours (the session log gives
+dates, not times), the agent hours before the hardware was complete
+(those scratch logs have no common time format), and tokens.
+
+## Prompts
+
+- **Post-hardware work.** The briefs are archived unchanged in
+  [agent-briefs/](agent-briefs/): the shared rules, both D-035 batches and
+  the backlog items to W-058. Briefs from W-059 on are in the working
+  scratch directory and not yet archived.
+- **Core RTL and model work.** `docs/PLAN.md`'s session log records how
+  it was prompted but not the prompts. On 2026-09-17 the director (Fable
+  5.1) wrote `docs/SEMANTICS.md` itself, then launched four Opus agents,
+  each confined to its own paths: the golden model, the assembler, the M1
+  RTL and the SRAM smoke test. The model and RTL agents were told not to
+  read each other's code, and to file spec questions in
+  `docs/spec-questions/`. Slice A (2026-09-22) used the same split. The
+  briefs of the 2026-09-17 agents were not kept. Those of later
+  pre-hardware agents (slices A and B, co-simulation, formal, mutation,
+  the ISO miter, firmware) survive in the working scratch directory but
+  are not in the repository. The architecture and SEMANTICS were written
+  in the director sessions themselves, and those conversations are not
+  archived. We have not reconstructed any prompt.
 
 ## Bug ledger (METH-2)
 
