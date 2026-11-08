@@ -36,6 +36,7 @@ whether a protocol not listed here is in reach.
 | DShot | `dshot_tx`, `dshot_bidir` | DShot600 | 4 + 43/256 a twentieth of a bit |
 | CAN | `can_loopback` | 500 kbit/s | 100 a bit |
 | I2C | `i2c_master`, `i2c_slave_eeprom` | 390.6 kHz and 400 kHz | |
+| Biphase-mark audio (S/PDIF) | `spdif_tx` | 32 kHz at 49.152 MHz, 4.096 M half-cells a second | 12 a half-cell (three slots) |
 
 ## Out of reach, and why
 
@@ -45,6 +46,7 @@ whether a protocol not listed here is in reach.
 | USB full speed | 12 Mbit/s with NRZI and stuffing | about 4.2 clocks a bit: one slot per bit at best, no time to stuff or check |
 | SPI flash at 10 MHz and up | a half clock of 2.5 clocks | as 10BASE-T |
 | MII, RMII | a nibble or two bits on every 25 or 50 MHz clock | more than one bit per clock, against one slot in four |
+| S/PDIF at 44.1 or 48 kHz | 5.64 or 6.14 M half-cells a second | 8.9 or 8.1 clocks a half-cell at 50 MHz: two slots, against the three of `spdif_tx`'s loop. 32 kHz at 50 MHz is 12.2 clocks, and edges on the slot grid jitter 0.36 UI p-p, out of IEC 60958 limits; clean S/PDIF needs a board clock that is a multiple of 512 x fs |
 
 Arithmetic, not attempts: none of these was tried, because the slot rate
 rules them out before any firmware is written. The lines between "tested"

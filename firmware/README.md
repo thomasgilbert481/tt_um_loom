@@ -209,6 +209,10 @@ own from the bit rate it measures on every sync byte.
 | `xy2_ctrl.loom` | 0, 1 | CLK OUT0, SYNC OUT1, X OUT2, Y OUT3 | 93 + 70 | 2 MHz (tick 12 + 128/256), 2.083 MHz (tick 12) | deadline latch, bit engine SHO x2, OUT, WAITP, FIFOs |
 | `xy2_rx.loom` | 2, 3 | CLK IN0, SYNC IN1, X IN2, Y IN3 | 115 + 115 | 2 MHz from a standard sender, 2 MHz from `xy2_ctrl` | bit engine SHI x2, WAITP, FIFOs, SFLAGS |
 | `mstp_master` | BACnet MS/TP master node, token passing on RS-485 (two masters on one chip) | 0 and 2 (one copy of the code) | 363 (351 in thread 0's section, 12 at thread 2's entry) + 2 x 48 data | m0: RX IN0, TX OUT0, DE OUT1; m1: RX IN2, TX OUT2, DE OUT3 | `tools/tests/test_fw_mstp.py` |
+| `composite_ntsc.loom` | SYNC = OUT0, VIDEO = OUT1 (resistor DAC) | 110 | 1 clock (the checker drops TICK_FRAC; the tick is 511/256 clock) | 6 clocks | TICK 1 + 255/256: line 1592 ticks = 63.5556 us, fH -1.09 ppm from 2/455 fsc |
+| `spdif_tx` | 0 (send), 1 (build) | TX = OUT0 | 32 kHz at 49.152 MHz (12 clocks a UI, exact) | 86 + 87 (thread 0: 39 code, 29 data, 16-word ring) |
+| `i3c_controller.loom` | SCL = BIDIR0 (push-pull), SDA = BIDIR1 | 234 (115 in thread 0's quarter, 119 in thread 2's) | 4 clocks per tick, 16 ticks per bit | 0 clocks | 64 clocks/bit (781 kHz, TICK 4) with model targets; 128 clocks/bit (390 kHz, TICK 8) with the Loom target |
+| `i3c_target.loom` | SCL = BIDIR2 (input), SDA = BIDIR3 | 169 (97 in thread 1's quarter, 4 data words at 0x180, 68 in thread 3's quarter at 0x1A0-0x1E3) | none (follows SCL) | - | 390 kHz (controller at TICK 8), model and Loom controller |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -10503,6 +10507,218 @@ and a good header CRC), the host frame and the turnaround.
 two-copy version; the shared-code version at 19:30). Assembled clean
 with `--strict` at 19:35, final at 19:48. Green on the model at 19:52.
 Green on the RTL (3 of 3, 752 k clocks, 133 s) at 19:55.
+
+## composite_ntsc.loom: monochrome composite video, NTSC-M / RS-170A timing
+
+Written on 2026-11-08, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). It uses two features built for
+serial links: the fractional tick of SEMANTICS 4 (built for baud rates that
+are no whole number of clocks), here making the 63.556 us line an exact count
+of 1592 ticks, and the deadline-latched pin write of SEMANTICS 6.10 (built
+for clock-exact serial edges, ws2812 and DShot), here putting every sync and
+picture edge on its tick. No hardware knows television: the line, the
+equalising and broad pulses at half-line spacing, the field order that makes
+the interlace and the picture are all firmware, in 110 words of one thread.
+
+- **Signal**: 525 lines, 2:1 interlace, 59.94 fields a second (SMPTE 170M).
+  Field 1 starts at line 1's H reference with six equalising pulses, six
+  broad (serrated) pulses and six equalising pulses at half-line spacing;
+  lines 10 to 20 carry H sync only; lines 21 to 262 the picture; field 2
+  starts half way through line 263 with the same 18 pulses, then half a line
+  with no pulse, H sync only on 273 to 283, the picture on 284 to 525.
+- **Pins and board**: SYNC (OUT0) through 620 ohm and VIDEO (OUT1) through
+  240 ohm into the set's 75 ohm input make three levels: 0 V sync tip,
+  0.28 V blanking (= black), 1.0 V white (140 IRE = 1 V, 170M Annex B).
+  The levels depend on the resistors and on the pins swinging rail to rail
+  at 3.3 V; nothing on the chip sets them, and the model does not see them.
+- **Timing at 50 MHz** (170M Table 2 and Figure 7): H sync 4.711 us (4.70
+  +-0.10), front porch 1.517 us (1.5 +-0.1), H ref to picture 9.222 us
+  (9.20 +0.20 -0.10), equalising pulse 2.315 us (2.3), serration 4.711 us
+  (4.7), line 63.5556 us. fH is 15734.2485 Hz against 2/455 fsc =
+  15734.2657 Hz: -1.09 ppm, inside the +-2.79 ppm that the subcarrier's
+  +-10 Hz implies (170M 11.1; 170M states no tolerance on fH itself).
+  A tick is 1.996 clocks, so each edge is the first clock edge at or after
+  its ideal time: within one clock (20 ns) of the ideal grid, measured
+  10.0 ns at most from the straight line through a whole frame of edges.
+  There is no slot dither and no drift: every edge is a latched write on
+  an absolute deadline.
+- **Picture**: eight vertical bars, white first, each 165 or 166 ticks
+  (6.6 us) across the 52.856 us window. **Host command** (push to thread 0):
+  one word, a picture row 0 .. 241 of each field (0 is line 21 and line
+  284), drawn white in both fields; 242 or more draws none. The program takes
+  at most one word a frame, at line 1 of field 1 (non-blocking), and keeps
+  the last; send a new row every frame and the line moves. **Results**: none.
+- **What a real set needs that the model does not check**: there is no
+  colour burst, so a colour set shows monochrome (as it should: 170M 8.2
+  puts the burst on every line outside the vertical interval; that a set
+  with no burst turns its colour off is from memory, unchecked). There is no
+  7.5 IRE setup: black is the blanking level, as in NTSC-J.
+  Rise times are the pins' and the resistors' (170M asks 140 +-20 ns; a
+  real board wants a small RC low-pass, about 100 ns, to stop ringing and
+  splatter). The half lines of picture at 263 and 283 are sent black.
+- **Tests** (`tools/tests/test_fw_composite.py`): the monitor
+  (`tools/protomodels/composite.py`) sorts each sync pulse by width, locks
+  to each field from its equalising run, checks every pulse's place against
+  Figure 7 and its width against Table 2, flags any white in the blanking,
+  fits fH, and rebuilds the picture as 64 columns a line. On the RTL: field
+  1's vertical interval and picture lines 21 to 23 (bars, the host's row 1
+  white, bars), 2.13 ms simulated (106 k clocks with the host load), 64 s of
+  Icarus on 2026-11-07. Model only: a whole frame and the start of
+  the next (1.75 M clocks: field 2 starts half a line after line 263's H ref
+  and field 1 a whole line after line 525's; 525 half lines a field; the
+  rebuilt 484-row frame all bars but frame rows 200 and 201; a row sent during
+  frame 1 moves the line in frame 2), no line before a word or for rows 242
+  and 0xFFFF, and row 0.
+- **PHY-GL-SDF candidate**: `test_composite_vertical_interval_and_first_lines`
+  (RTL, 106 k clocks): every pulse kind, the end of blanking, eight bar
+  edges and a host word, with every edge on a latched write.
+- **Wall clock** (2026-11-07/08, Eastern): first line written 23:25,
+  assembled `--strict` clean 23:26, green on the model 23:37, green on the RTL 23:40.
+
+## spdif_tx: S/PDIF (IEC 60958 consumer) transmitter, at the envelope's edge
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Nothing in Loom was built for
+digital audio interfaces or biphase mark code. The program sends
+two-channel 16-bit linear PCM at 32 kHz: biphase mark code, the B, M and W
+preambles (the code violations), V = U = 0, the channel status bit of each
+frame and the even parity, in 192-frame blocks.
+
+Hardware it borrows: the bit engine's NRZI encoder (SEMANTICS 6.9.1, built
+for USB: a 0 toggles the line) sends the code, because biphase mark is NRZI
+of the half-cell symbols 0, ~b for each bit b, and a preamble is a fixed
+toggle pattern (B, M, W are 0xC6, 0x36, 0x96 as eight symbols, LSB first);
+the data memory (LD/ST, 6.11, built for a 24C02) holds a 16-word ring of
+encoded words, a nibble table and the channel status; SIG/WAITS pace the two
+threads. What the firmware does that no hardware does: the biphase mark
+symbols, the preambles, the subframe layout, the parity, the channel status
+block, the block start and the samples (a 500 Hz sawtooth left, a 500 Hz
+square wave of +-0x4000 right).
+
+Thread 0 is the transmitter: 3 slots a half-cell, `SHO`, one spare slot and
+`WAITD 1`, unrolled over a 16-half-cell word, with the next word's `LD`, the
+ring pointer, the `SIG 0` to thread 1 and the `LDSR` in the spare slots. The
+schedule is proved at TICK 12 with zero slack: 14 pairs, worst slack 0, no
+`.bounded`. Thread 1 builds each word (nibble table lookups spread a sample
+byte into symbols) and stores it into the ring slot thread 0 has just freed,
+after a `WAITS 0`; it fills the ring before it starts thread 0 with `SIG 1`.
+It needs at most about 40 of its 48 slots a word.
+
+Rates, reached and refused, in clocks (a UI is a half-cell, 128 a frame):
+
+| Rate | Board clock | Clocks a UI | Result |
+|---|---|---|---|
+| 32 kHz | 49.152 MHz | 12 exactly | reached: every edge exactly 12 clocks after the last (12 is a multiple of the 4-clock slot grid), a whole block checked cell by cell on the model, three frames from the B preamble on the RTL |
+| 32 kHz | 50 MHz | 12 + 53/256 (TICK_FRAC 53) | decodes, rate exact, but not claimed: `SHO` writes on the 4-clock slot grid, so edges sit 0 to 3 clocks after their ticks, 0.36 UI peak to peak measured, against 0.025 UI peak for a transmitter (EBU Tech 3250 6.2.5.1) and 0.25 UI p-p a receiver must take (unchecked) |
+| 32.552 kHz | 50 MHz | 12 | not tested: clean edges but 1.7 % fast, far outside any consumer clock accuracy class |
+| 44.1 kHz | 50 MHz | 8.86 | refused: 2.2 slots a half-cell, under the 3 the loop needs |
+| 48 kHz | 49.152 / 50 MHz | 8 / 8.14 | refused: 2 slots a half-cell; at 12 clocks a UI it needs a 73.7 MHz clock |
+
+Why the deadline-latched pin write (which puts `ltc_gen`'s and `ws2812`'s
+edges on the exact clock) does not rescue 50 MHz: `SETP pin, v, D` takes
+the level as an immediate, so the line level would have to live in the PC,
+a branch every half-cell, four slots or more against three.
+
+Weaker than a dedicated transmitter: the program is tied to a 49.152 MHz
+(or 24.576 x 2) board clock for clean edges; samples come from a built-in
+generator, not the host (64 k words a second through INQ was not
+attempted); the channel status is fixed in data memory (the host can
+rewrite it before RUN); and the copy, category and word-length codes rest
+on public summaries of IEC 60958-3, not on the standard (QUESTIONS.md).
+
+Wall clock: first line written 2026-11-07 23:37, assembled clean 23:38
+(the draft), green on the model 23:42, green on the RTL 23:47 (three frames,
+55,500 clocks with the image load, 36 s of Icarus).
+
+PHY-GL-SDF candidate: `test_spdif_tx_first_frames` (three frames from the B
+preamble, every edge checked on the exact 12-clock grid; it is the scenario
+that runs on the RTL).
+
+## i3c_controller.loom and i3c_target.loom: MIPI I3C Basic, SDR
+
+Written on 2026-11-07/08 after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). I3C is I2C's successor on the
+same two wires, but the controller drives SCL push-pull and switches SDA
+between open drain (the arbitrable address header, its ACK, the 64-bit
+ENTDAA arbitration) and push-pull (CCC and data bytes, with a T-bit in
+place of the ACK) inside one frame. No Loom hardware knows any of that:
+the controller uses the FIFOs and the pins, the target the data memory
+(built for device emulation such as the I2C EEPROM) and the pins.
+
+**The new idiom: open drain and push-pull on one pin, mid-frame, without
+OD_MASK.** `OD_MASK` is one register for all threads and `CSRW` is not
+atomic across them (BUGS 14), so flipping a bit of it mid-frame would race
+the other program on the chip. Both programs leave `OD_MASK` at 0 and keep
+`PIN_OUT[SDA] = 0` in open-drain phases, where `OEP SDA, 1` pulls low and
+`OEP SDA, 0` releases; in push-pull phases `PIN_OE[SDA] = 1` and
+`SETP SDA, b` drives both ways. `OEP` and `SETP` are bit-masked commits
+(SEMANTICS 6.3), so the mode belongs to the pin and the thread. Leaving
+push-pull releases first (`OEP SDA, 0`, then `SETP SDA, 0`), so the line
+never glitches.
+
+What the controller does (thread 0; one host word per operation, results
+in the program header): RSTDAA; ENTDAA, assigning consecutive dynamic
+addresses until a round's 7E/R is NACKed and reporting each target's PID,
+BCR and DCR as the arbitration delivered them (lowest 64-bit value first);
+private writes of 1 to 15 bytes with odd-parity T-bits (a host bit inverts
+the first one, to test a target's check); private reads of up to 15 bytes,
+ending at the target's T = 0, or ending a T = 1 itself by pulling SDA low
+while SCL is high (an Sr) on the last byte the host asked for. A bit is 16
+ticks: SDA changes 6 ticks after the SCL fall, SCL rises 4 later, SDA is
+sampled 2 ticks after the rise and SCL falls 4 later. The deadline checker
+proves the schedule for a 4-clock tick with 0 clocks of slack: every slot
+of the longest path through a bit is used, which is what limits the rate
+to 781 kHz at 50 MHz.
+
+What the target does (thread 1): its PID, BCR and DCR are four words of
+data memory at 0x180, rewritten by the host while the thread is halted to
+give it another identity. It ACKs 7E/W and acts on RSTDAA and ENTDAA; in an
+ENTDAA round it sends its 64 bits open drain and drops out when it sends a
+1 and reads a 0; it checks the parity of the address it is given and ACKs
+it; private writes go into a 15-byte buffer (a bad T-bit refuses the rest
+of the transfer), private reads return the buffer push-pull with T = 1
+until the last byte (and are NACKed while it is empty). Reports go to the
+host at the Sr or P that ends each transfer.
+
+Rates and what limits them. The controller: its own slot count, 781 kHz.
+The target: it has no schedule; it must put the ACK and the read data on
+SDA between the SCL fall it sees and the controller's sample, and must
+sample SDA after a rise before an Sr or P can move it. Measured on the
+model at 390 kHz: the ACK of a read header is on SDA at most 71 clocks
+after the 8th fall (the controller samples at 96), read data at most 53;
+so the target needs the controller at TICK_INT 8 or slower. That is
+thirty times slower than the 12.5 MHz an I3C target should follow, and
+its clock-to-data time (up to 1.4 us) is a hundred times the SDR tSCO; it
+says so in BCR bit 0 ("maximum data speed limitation") but does not answer
+GETMXDS. A dedicated I3C target peripheral would do far better; this is a
+target for a slow controller, honest about it.
+
+Timing against the SDR table: every bit, START, Sr, STOP and bus-free time
+is measured on the wires by `tools.protomodels.i3c.check` in every
+scenario: open-drain tLOW >= 200 ns and the first header's tHIGH >= 200 ns
+(read from the Linux kernel's copy of table 6.2), push-pull tLOW and tHIGH,
+tCAS, tCBP, Sr set-up and hold, tBUF (from memory, unchecked: QUESTIONS.md
+item 1). The checker also flags anyone driving SDA high during an
+open-drain bit, and it caught a real fault during development: the first
+target decoded a read header too slowly, its ACK went out after the
+controller had sampled a NACK, and its later push-pull data collided with
+the controller.
+
+Not done: HDR modes (DDR, ternary, BT), In-Band Interrupts, Hot-Join,
+direct CCCs (GETPID, GETMXDS, SETDASA and the rest), the mixed bus with I2C
+devices (the 41 ns tHIGH ceiling that protects their spike filters cannot
+be met: one slot is 80 ns), target-side error recovery beyond refusing a
+bad T-bit, and any rate near the 12.5 MHz typical SCL.
+
+Wall clock (2026-11-07, Eastern): controller first line 23:28, assembled
+clean 23:31, green on the model 23:41; target first line 23:33, assembled
+clean 23:35 (header decode reworked 23:44), green on the model 23:44;
+green on the RTL 23:55 (6 of 6, both programs).
+
+PHY-GL-SDF candidate: `test_i3c_controller_bad_t_bit_is_refused` (runs on
+the RTL): ENTDAA of one model target, a two-byte write whose first T-bit
+is forced wrong, and the NACKed read after it, at 781 kHz; it crosses every
+open-drain/push-pull switch the controller makes, in about 150 SCL bits.
 
 ## Tests
 

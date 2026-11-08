@@ -169,6 +169,10 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `xy2_ctrl` | 2026-11-07 | 19:26 | 19:33 | 19:44 | 18 min | 163 (2 threads) | 65954d0 |
 | `xy2_rx` | 2026-11-07 | 19:28 | 19:36 | 19:44 | 16 min | 230 (2 threads) | 65954d0 |
 | `mstp_master` | 2026-11-07 | 19:30 (shared-code form) | 19:48 | 19:55 (model 19:52) | 25 min | 363 (two masters, one program) | dc27195 |
+| `composite_ntsc` | 2026-11-07 | 23:25 | 23:26 | 23:40 (model 23:37) | 15 min | 110 | 9bc7cf9 |
+| `spdif_tx` | 2026-11-07 | 23:37 (after the feasibility arithmetic, 23:19 to 23:36) | 23:38 | 23:47 (model 23:42) | 10 min | 173 (2 threads) | 1137959 |
+| `i3c_controller` | 2026-11-07 | 23:28 | 23:31 | 23:55 (model 23:44) | 27 min | 234 | 7f22b58 |
+| `i3c_target` | 2026-11-07 | 23:33 | 23:35 | 23:55 (model 23:44) | 22 min | 169 | 7f22b58 |
 
 Reading the table:
 
