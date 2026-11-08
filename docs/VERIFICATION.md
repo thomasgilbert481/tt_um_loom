@@ -414,6 +414,10 @@ property that only reaches bounded depth is listed as bounded, not proven.
   (1.93 ms): 2 of 2, 33 minutes; `zxtape_save` `test_zxtape_save_block`
   and `dcf77_rx` `test_dcf77_rx_parity_error` (4.84 ms): 2 of 2, 65
   minutes. 10 of 10, and 92 of 92 in all, none failing.
+  Then `cbm_iec_host` with `cbm_iec_device`
+  `test_cbm_iec_host_and_device_together` and `irig_b_gen`
+  `test_irig_gen_year_end` (6.99 ms): 2 of 2, 81 minutes. 94 of 94 in
+  all, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
