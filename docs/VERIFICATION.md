@@ -418,6 +418,9 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `test_cbm_iec_host_and_device_together` and `irig_b_gen`
   `test_irig_gen_year_end` (6.99 ms): 2 of 2, 81 minutes. 94 of 94 in
   all, none failing.
+  Then `ax25_tx` with `ax25_rx` `test_ax25_loopback_short_frame` (a UI
+  frame through HDLC, NRZI and the Bell 202 tones and back, 28.85 ms): 1
+  of 1, about 8 h 10 min. 95 of 95 in all, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
