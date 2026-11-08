@@ -166,6 +166,7 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `sstv_m1` | 2026-11-07 | about 19:22 | about 19:27 | 19:42 (model 19:40) | about 20 min | 128 | 6a581fa |
 | `xy2_ctrl` | 2026-11-07 | 19:26 | 19:33 | 19:44 | 18 min | 163 (2 threads) | 65954d0 |
 | `xy2_rx` | 2026-11-07 | 19:28 | 19:36 | 19:44 | 16 min | 230 (2 threads) | 65954d0 |
+| `mstp_master` | 2026-11-07 | 19:30 (shared-code form) | 19:48 | 19:55 (model 19:52) | 25 min | 363 (two masters, one program) | dc27195 |
 
 Reading the table:
 
