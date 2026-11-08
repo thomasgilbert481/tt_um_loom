@@ -1095,3 +1095,21 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   date and the drift check is clean. Next: CI on 84723d0; the RTL freeze
   run (Thomas, 2026-11-08); the annotated listings; more protocols until
   the firmware freeze on 2026-11-30.
+- 2026-11-07/08 (sixth nightly win-routine run), Opus 5.5 as director:
+  the weekly judge pass scored the win worktree 33 of 40 (flexibility 9,
+  protocols 8, architecture 7, verification 9; AI use 8), held back by
+  stale counts, programs without a gate-level run, no grouping of the
+  programs and a draft ARCHITECTURE.md; public main alone it put near 26.
+  Pushed: tools/waves.py with scripts/waves.sh 5a68aa9 (the demo pictures
+  regenerate byte for byte), tools/counts.py d51ab80, monochrome composite
+  video 9bc7cf9, S/PDIF at 32 kHz 1137959 (12 clocks a half-cell on a
+  49.152 MHz clock; 44.1 and 48 kHz out of reach) and MIPI I3C Basic with
+  ENTDAA 7f22b58 (the specification is not public; values not read are
+  marked). Each was verified in main; tools suite 3,197 passed in eight
+  shards; CI test 708 of 708 (run 42452506959). Write-up: docs/FAMILIES.md
+  (92 protocols in 12 line-discipline families), the README protocol table
+  complete, counts from tools/counts.py, ARCHITECTURE.md as built, AI_USE
+  with scale and the human share, the briefs and the judge prompt
+  archived. PHY-GL-SDF 25 of 25, 120 of 120 in all. Next: Thomas's freeze
+  run today; publishing this branch is his call and the judge's first
+  change; recount at the freeze.
