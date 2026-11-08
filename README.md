@@ -441,6 +441,7 @@ questions and the decisions taken.
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/FAMILIES.md` | the 169 programs in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
+| `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |
 | `firmware/PORTING.md` | the idioms the post-hardware programs reuse: how to write the next one |
 | `docs/SOURCES.md` | which protocol models rest on the standard and which on secondary sources |
 | `docs/writeup/AI_USE.md` | how AI was used: who did what, how the model and RTL were kept independent |
