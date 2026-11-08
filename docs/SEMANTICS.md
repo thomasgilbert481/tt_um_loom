@@ -1,6 +1,6 @@
 # Loom reference semantics (cycle-exact)
 
-Version 1.0-draft, 2026-09-17, Fable 5.1. This document is the contract that
+Version 1.0, 2026-09-17, Fable 5.1, amended by the decisions it cites. This document is the contract that
 both the RTL (`src/`) and the golden model (`tools/loomsim`) implement. They
 are written from this text and from `isa/isa.yaml`, never from each other
 (`docs/VERIFICATION.md`, METH-1). Where `docs/ARCHITECTURE.md` and this file
