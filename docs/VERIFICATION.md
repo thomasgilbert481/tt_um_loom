@@ -421,6 +421,40 @@ property that only reaches bounded depth is listed as bounded, not proven.
   Then `ax25_tx` with `ax25_rx` `test_ax25_loopback_short_frame` (a UI
   frame through HDLC, NRZI and the Bell 202 tones and back, 28.85 ms): 1
   of 1, 8 h 08 min. 95 of 95 in all, none failing.
+  Night of 2026-11-07/08, the 22 daytime programs after DCF77 and the
+  three of that night, same netlist and SDF, up to seven builds at once
+  beside agents and the tools suite: `j1850_vpw`
+  `test_j1850_tx_to_model` and `kline_tester` with `kline_ecu`
+  `test_kline_tester_and_ecu_together` (6.34 ms): 2 of 2, 115 minutes;
+  `j1708_node` `test_j1708_node_sends_fast` and `callerid_rx`
+  `test_callerid_rx_number_only` (7.31 ms): 2 of 2, 104 minutes;
+  `kcs_enc` `test_kcs_enc_cuts` and `bldc_6step`
+  `test_bldc_dead_time_on_a_reversal` (3.47 ms): 2 of 2, 41 minutes;
+  `ltc_gen` with `ltc_rx` `test_ltc_together` and `lanc_ctrl` with
+  `lanc_cam` `test_lanc_ctrl_and_cam_together` (7.31 ms): 2 of 2, 127
+  minutes; `mdb_cashless` `test_mdb_cashless_bad_chk_nak` and
+  `rdm_responder` `test_rdm_dub_answer_and_turnaround` (5.56 ms): 2 of 2,
+  101 minutes; `endat_master` with `endat_encoder`
+  `test_endat_master_reads_encoder_delay_2` and `bridge_nmea_lcd`
+  `test_nmea_rmc_shows_and_a_bad_checksum_is_ignored` (19.00 ms): 2 of 2,
+  235 minutes; `unio_master` `test_unio_master_reads_a_model_device_at_100k`
+  and `mbp_tx` with `mbp_rx` `test_mbp_tx_and_rx_together` (5.21 ms): 2 of
+  2, 91 minutes; `magstripe_emu` `test_magstripe_emu_to_model` and
+  `psk31_tx` `test_psk31_square_text` (9.97 ms): 2 of 2, 122 minutes;
+  `wspr_tx` `test_wspr_rtl_prefix` and `feldhell_tx` `test_feldhell_word`
+  (6.93 ms): 2 of 2, 112 minutes; `sstv_m1` `test_sstv_vis_and_first_line`
+  and `mstp_master`
+  `test_mstp_bad_header_crc_ignored_and_host_frame_waits_for_token`
+  (12.97 ms): 2 of 2, 156 minutes; `xy2_ctrl`
+  `test_xy2_ctrl_frames_reach_the_driver_board_xy2_2mhz` and
+  `tlc5940_host` `test_tlc5940_dc_and_two_frames` (4.61 ms): 2 of 2, 56
+  minutes; `composite_ntsc`
+  `test_composite_vertical_interval_and_first_lines` and `spdif_tx`
+  `test_spdif_tx_first_frames` (3.24 ms): 2 of 2, 46 minutes;
+  `i3c_controller` with `i3c_target`
+  `test_i3c_controller_bad_t_bit_is_refused` (2.49 ms): 1 of 1, 33
+  minutes. 25 of 25, and 120 of 120 in all, none failing. Every PHY-GL-SDF
+  candidate named for a program on main (7f22b58) has now run.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
