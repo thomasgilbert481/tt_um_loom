@@ -207,26 +207,116 @@ header saying what hardware it reuses. From 2026-11-02 the same method
 ran nightly, up to six agents at once, on protocols chosen for being
 unlike anything in the design documents.
 
-The protocols and the bridges by field, a part of them: this table
-does not yet list the later programs. The complete grouping, by line
-discipline and with the first program of each family, is in
-[docs/FAMILIES.md](docs/FAMILIES.md): 12 families, 89 protocols (10 of
-them design targets), 165 programs. All 150 post-hardware programs
-are in `firmware/`, each with a row (times to green, words and commit)
-in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md) (checked at 15c77bd):
+Every post-hardware protocol and bridge is in the table below, one row
+each, grouped by line discipline in the order of
+[docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
+each family and what the later ones reused: 12 families, 89 protocols
+(10 of them design targets, not listed here), 165 programs. All 150
+post-hardware programs are in `firmware/`, each with a row (times to
+green, words and commit) in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)
+(checked at 15c77bd). Families: F1 async start-stop serial, F2
+synchronous serial with a clock line, F3 open-drain two-wire bus, F4
+single-wire open-drain time slots, F5 self-clocking line codes, F6 pulse
+width and position, F7 tones, FSK and PSK, F8 video and display scan,
+F9 parallel strobe and handshake, F10 multi-phase motion, F11 shared bus
+with arbitration or token, F12 bridges and live reprogramming.
 
-| Field | Protocols (programs) |
-|---|---|
-| Avionics and military | ARINC 429 (`arinc429_tx`, `arinc429_rx`); MIL-STD-1553B bus controller and remote terminal (`mil1553_bc`, `mil1553_rt`), 1 Mbit/s Manchester with a non-Manchester sync |
-| Automotive | LIN (`lin_master`, `lin_slave`); SENT SAE J2716 (`sent_tx`, `sent_rx`); PSI5 airbag-sensor interface (`psi5_sensor`, `psi5_ecu`) |
-| Building and lighting | DALI (`dali_controller`, `dali_gear`); KNX TP1 (`knx_device`, two devices from one program); DMX512 (`dmx_controller`, `dmx_fixture`) |
-| Industrial and motion | Modbus RTU (`modbus_client`, `modbus_server`); IO-Link COM2 (`iolink_master`, `iolink_device`); SDI-12 (`sdi12_recorder`, `sdi12_sensor`); MDIO clause 22 (`mdio_manager`, `mdio_phy`); BiSS-C and SSI (`biss_master`, `biss_slave`); quadrature encoder (`quad_decoder`, `quad_generator`); Bell 202 FSK modem as used by HART (`bell202_mod`, `bell202_demod`), tones synthesised in firmware |
-| Infrared and optical | NEC (`ir_nec_tx`, `ir_nec_rx`); RC-5 and RC-6 (`ir_rc_tx`, `ir_rc_rx`); Sony SIRC (`ir_sirc_tx`, `ir_sirc_rx`); IrDA SIR (`irda_sir_tx`, `irda_sir_rx`) |
-| RC, drones and models | DShot and bidirectional DShot (`dshot_tx`, `dshot_bidir`); S.BUS (`sbus_rx`, `sbus_tx`); NMRA DCC (`dcc_station`, `dcc_decoder`); CPPM (`cppm_tx`, `cppm_rx`) |
-| Consumer and retro computers | HDMI-CEC (`cec_initiator`, `cec_follower`); Apple Desktop Bus (`adb_host`, `adb_device`); N64 and GameCube joybus (`joybus_host`, `joybus_device`) |
-| Sensors, displays, power | 1-Wire (`onewire_master`, `onewire_device`); DHT22 (`dht22_host`, `dht22_sensor`); HX711 (`hx711_host`, `hx711_device`); TM1637 (`tm1637_controller`, `tm1637_device`); HD44780 4-bit LCD (`hd44780_4bit`); TI HDQ battery gauge (`hdq_host`, `hdq_gauge`); DS1302 real-time clock (`ds1302_host`, `ds1302_device`); Microwire 93C46 EEPROM (`microwire_host`, `microwire_device`) |
-| Access, framing, audio | Wiegand (`wiegand_reader`, `wiegand_panel`); HDLC (`hdlc_loopback`); I2S transmitter (`i2s_tx`); PDM microphone receiver (`pdm_rx`); Morse code to ITU-R M.1677-1 (`morse_tx`, `morse_rx`), speed-adaptive |
-| Bridges and system demos, no host in the loop | UART to DMX512, Wiegand to UART, NEC IR to WS2812, DShot telemetry to UART, S.BUS to 14 servos, UART to IrDA, UART to LCD (`bridge_*`); a second four-at-once demo made only of post-hardware protocols; live reprogramming of one thread while three keep running (`hot_swap_dshot`) |
+| Family | Protocol | Programs | What is hard about it for Loom |
+|---|---|---|---|
+| F1 | LIN | `lin_master`, `lin_slave` | a 13-bit break, and no baud-rate detector: the slave times the sync byte with timed waits and `NOW` and writes its own `TICK_INT` |
+| F1 | DMX512 | `dmx_controller`, `dmx_fixture` | a break longer than any character, found by its length with timed waits; a host-set window of up to 512 slots |
+| F1 | Modbus RTU | `modbus_client`, `modbus_server` | a frame ends on 3.5 characters of silence, which no UART flags; the memory, not the timing, was the limit |
+| F1 | SDI-12 | `sdi12_recorder`, `sdi12_sensor` | one wire turned round between recorder and sensor, a break before each command; the pair spills into threads 2 and 3 |
+| F1 | S.BUS | `sbus_rx`, `sbus_tx` | inverted 8E2 at 100 kbit/s, frames found only by the gap between them, 16 channels of 11 bits packed across bytes |
+| F1 | IO-Link COM2 | `iolink_master`, `iolink_device` | a wake-up request, then master and device take turns on one line in cycles with checksummed messages (IEC 61131-9) |
+| F1 | IrDA SIR | `irda_sir_tx`, `irda_sir_rx` | UART characters sent as 3/16-bit pulses in place of NRZ levels |
+| F1 | Baudot (ITA2) | `baudot_tx`, `baudot_rx` | five-bit characters with letters and figures shift states and a 1.5-unit stop element |
+| F1 | IEC 62056-21 | `iec62056_client`, `iec62056_meter` | 300 baud 7E1, then both sides change baud rate inside the session (up to 19 200) |
+| F1 | ISO 9141-2 K-line | `kline_tester`, `kline_ecu` | a 5-baud wake-up (2 s for one byte) before 10 400 bit/s traffic and a key-byte handshake |
+| F1 | MDB/ICP | `mdb_ctrl`, `mdb_cashless` | a ninth mode bit on every character marks the address byte |
+| F1 | RDM (ANSI E1.20) | `rdm_responder` | the responder turns the DMX line round and answers inside the standard's 176 us to 2 ms window; built on `dmx_fixture` |
+| F2 | MDIO, clauses 22 and 45 | `mdio_manager`, `mdio_phy` | the data line changes direction inside a frame on an open-drain pin; the PHY keeps 32 registers with `LD`/`ST` |
+| F2 | I2S | `i2s_tx` | data and word select staged on the bit clock's edges; the late staged edge met with short fractional ticks |
+| F2 | PDM microphone | `pdm_rx` | a one-bit oversampled stream turned into samples by a CIC2 decimator in firmware |
+| F2 | BiSS-C and SSI | `biss_master`, `biss_slave` | position reads clocked by the master, with BiSS-C's acknowledge, start bit and CRC around the data |
+| F2 | HX711 | `hx711_host`, `hx711_device` | half an SPI port and not one: no chip select, no command, the gain set by the count of extra clocks |
+| F2 | Microwire (93C46) | `microwire_host`, `microwire_device` | start bit, opcode and address commands and a ready/busy poll; the device is a register file in `LD`/`ST` |
+| F2 | DS1302 three-wire | `ds1302_host`, `ds1302_device` | the I/O line turns round inside one transaction; a clock-calendar register file on the device side |
+| F2 | SNES pad | `snes_host`, `snes_pad` | a 12 us latch and 16 clocked bits, every LATCH and CLOCK edge deadline-latched, `SHI` sampling the pad |
+| F2 | EnDat 2.2 | `endat_master`, `endat_encoder` | half-duplex DATA: a mode command out, then the encoder's answer after the cable delay, with CRC-5 |
+| F2 | XY2-100 | `xy2_ctrl`, `xy2_rx` | 20-bit galvo frames every 10 us at 2 MHz, SYNC low only for the parity bit, no gap between frames |
+| F3 | TM1637 | `tm1637_controller`, `tm1637_device` | I2C-shaped but not I2C (no address, LSB first); two programs sharing `OD_MASK` need the set-and-read-back rule |
+| F3 | Commodore serial bus | `cbm_iec_host`, `cbm_iec_device` | ATN, CLK and DATA open drain with a handshake per byte, EOI signalled by a delay, and a talk turnaround |
+| F4 | 1-Wire | `onewire_master`, `onewire_device` | reset, presence and timed slots on one open-drain wire, each low exact with `SETP ... D`; CRC-8 on the CRC unit; the ROM search is firmware |
+| F4 | DHT22 (AM2302) | `dht22_host`, `dht22_sensor` | not 1-Wire: one long start low, then the sensor talks alone, a bit being a high pulse's width; brought the `OD_MASK` read-back rule |
+| F4 | Apple Desktop Bus | `adb_host`, `adb_device` | 100 us cells whose low part gives the bit, attention and sync pulses, service requests from the device |
+| F4 | TI HDQ | `hdq_host`, `hdq_gauge` | the host's command and the gauge's answer in timed low pulses on one wire, the answer sampled with `SHI` |
+| F4 | Joybus (N64 / GameCube) | `joybus_host`, `joybus_device` | microsecond bit cells told apart by low width, console and controller on one wire; the host spills past its 128 words |
+| F4 | ST SWIM | `swim_host`, `swim_target` | an entry train of 1 and 2 kHz pulses, a 128-clock sync, then return-to-zero bits in the target's clock, with ACK, NACK and retries |
+| F4 | Sony LANC | `lanc_cam`, `lanc_ctrl` | the camera times the wire: the controller writes bytes 0 and 1 in slots the camera's start bits open, once a field |
+| F5 | HDLC | `hdlc_loopback` | a 0 stuffed after five 1s, a rule the stuffing hardware (USB's, CAN's) does not know; NRZI and FCS-16 reuse the bit engine |
+| F5 | DALI | `dali_controller`, `dali_gear` | half-bits from 333 to 500 us inside one frame, so decoding is by time stamps, not `SHI`; the Manchester coder at 1200 bit/s |
+| F5 | RC-5 and RC-6 | `ir_rc_tx`, `ir_rc_rx` | biphase infrared on the NEC carrier, with RC-6's double-width trailer bit |
+| F5 | MIL-STD-1553B | `mil1553_bc`, `mil1553_rt` | 1 Mbit/s Manchester with a non-Manchester sync; the coder inverted with `INV` and driven through the `DIFF` output built for USB |
+| F5 | PSI5 | `psi5_sensor`, `psi5_ecu` | the airbag-sensor interface: the sensor answers each of the ECU's sync pulses with Manchester data at a stated logic mapping |
+| F5 | EM4100 RFID | `em4100_tag`, `em4100_reader` | the tag is clocked by the reader's 125 kHz field: it counts field cycles with `WAITP` and `DJNZ` to send its 64-bit frame |
+| F5 | SMPTE LTC | `ltc_gen`, `ltc_rx` | biphase-mark 80-bit frames found by their 16-bit sync word, with no hardware coder |
+| F5 | Magnetic stripe F2F | `magstripe_emu`, `magstripe_reader` | Aiken biphase timed transition by transition with `WAITP ... T`, at whatever speed the card is swiped |
+| F5 | IEC 61158-2 MBP | `mbp_tx`, `mbp_rx` | Manchester at 31.25 kbit/s with the non-Manchester N+ and N- symbols in the delimiters |
+| F5 | UNI/O | `unio_master`, `unio_device` | Manchester at a rate the master picks, learnt by the device from the start header; an acknowledge sequence after every byte |
+| F6 | NEC infrared | `ir_nec_tx`, `ir_nec_rx` | no PWM or carrier generator: the 38 kHz carrier from deadline-latched writes on a fractional tick; marks and spaces measured with timed waits |
+| F6 | Wiegand | `wiegand_reader`, `wiegand_panel` | a low pulse on D0 for a 0 and on D1 for a 1, with no pulse counter on two pins and no frame timeout: the frame ends on `NOW` |
+| F6 | DShot | `dshot_tx`, `dshot_bidir` | every pulse from `SETP ... D` on a fractional tick; bidirectional DShot decodes GCR telemetry with the NRZI decoder and a 5b/4b table |
+| F6 | SENT (SAE J2716) | `sent_tx`, `sent_rx` | nibbles as tick counts between falling edges, the tick learnt from a calibration pulse; the receiver spills into thread 2 |
+| F6 | NMRA DCC | `dcc_station`, `dcc_decoder` | bits as half-period widths on the track signal, with no clock; the decoder tells a 1 from a 0 by NMRA S-9.1's windows |
+| F6 | ARINC 429 | `arinc429_tx`, `arinc429_rx` | bipolar return-to-zero with three levels on two pins, 32-bit words |
+| F6 | Sony SIRC | `ir_sirc_tx`, `ir_sirc_rx` | pulse-width coded infrared on the firmware carrier, frames of 12, 15 or 20 bits |
+| F6 | CPPM | `cppm_tx`, `cppm_rx` | channels as the times between fixed-width separator pulses, the frame found by its long sync gap |
+| F6 | Morse (ITU-R M.1677-1) | `morse_tx`, `morse_rx` | speed-adaptive: the receiver learns the dot length from the signal itself |
+| F6 | LEGO Power Functions IR | `lego_pf_tx`, `lego_pf_rx` | short carrier marks with the bits in the gap lengths, on the carrier of `ir_nec_tx` |
+| F6 | ZX Spectrum tape | `zxtape_save`, `zxtape_load` | pilot tone, sync pulses and bits as pulse widths, timed as the Spectrum's ROM timed them with software loops |
+| F6 | IRIG-B | `irig_b_gen`, `irig_b_rx` | 2, 5 and 8 ms pulses for 0, 1 and position marker, a BCD time frame each second; the generator spills past its quarter |
+| F6 | DCF77 | `dcf77_gen`, `dcf77_rx` | 100 or 200 ms pulses once a second, the minute marked by a missing second, a parity per field |
+| F7 | Bell 202 FSK, as used by HART | `bell202_mod`, `bell202_demod` | tones synthesised in firmware: edges deadline-latched on a tick of 1/132 bit; the demodulator tells the tones apart by edge intervals |
+| F7 | Caller ID | `callerid_gen`, `callerid_rx` | channel seizure, a mark signal and 8N1 MDMF messages at 1200 baud over Bell 202, between two rings |
+| F7 | Kansas City Standard | `kcs_enc`, `kcs_dec` | 300 baud cassette: a 0 is four cycles of 1200 Hz, a 1 eight of 2400 Hz, decoded by edge intervals |
+| F7 | AX.25 (AFSK) | `ax25_tx`, `ax25_rx` | a stack on two threads: UI frame, FCS, zero-bit insertion, NRZI and phase-continuous AFSK at once |
+| F7 | POCSAG | `pocsag_tx`, `pocsag_rx` | BCH(31,21) codewords in batches after a 576-bit preamble; the receiver recovers the clock from NRZ with no start bits |
+| F7 | X10 powerline | `x10_tx`, `x10_rx` | 1 ms bursts of 120 kHz gated to the mains zero crossings |
+| F7 | DTMF | `dtmf_gen` | two summed sine waves with no DAC: two numerically controlled oscillators, a sine table and a sigma-delta modulator on one pin |
+| F7 | WSPR | `wspr_tx` | 162 four-level symbols over 110.6 s, after a rate 1/2, constraint-length 32 convolutional code computed in firmware |
+| F7 | PSK31 | `psk31_tx` | varicode text as cosine-shaped phase reversals of an audio tone at 31.25 baud |
+| F7 | Feld-Hell | `feldhell_tx` | text as a fax: each character's bitmap sent column by column as an on-off keyed tone |
+| F7 | SSTV Martin M1 | `sstv_m1` | a picture as a tone whose frequency is the brightness, phase continuous at segment boundaries, with no frame buffer |
+| F8 | HUB75 LED matrix | `hub75` | two threads split one interface: one shifts the next bit plane while the other keeps the current one lit, `OE` edges exact to the clock |
+| F8 | VGA 640x480 at 60 Hz | `vga_sync`, `vga_bars` | a fixed schedule of lines, porches and sync pulses for ever, every HSYNC and VSYNC edge on its exact clock |
+| F8 | TI TLC5940 | `tlc5940_host` | a 4096-pulse grey-scale clock and `BLANK` schedule kept running on one thread while another loads the serial data |
+| F9 | HD44780 LCD, 4-bit | `hd44780_4bit` | a nibble out and the busy flag read back on four pins, handed to the LCD with the per-pin output enable `OEP` |
+| F9 | Sega 6-button pad | `sega6_host`, `sega6_pad` | a multiplexer: the pad counts `TH` pulses with a timeout to choose which buttons go on the lines |
+| F9 | Centronics printer port | `centronics_host`, `centronics_printer` | eight data lines and the nSTROBE, BUSY and nACK handshake of IEEE 1284 compatibility mode |
+| F9 | IEEE 488 (GPIB) | `gpib_device` | eight open-drain data lines and the interlocked three-wire handshake; device side only |
+| F10 | Quadrature encoder | `quad_decoder`, `quad_generator` | no counter or capture unit: each state is a two-instruction poll loop, so the program counter is the state |
+| F10 | BLDC six-step commutation | `bldc_6step` | not a protocol: commutation from Hall sensors, a PWM schedule with dead time and an invalid-state trip, with no PWM unit |
+| F11 | KNX TP1 | `knx_device` | arbitration with no bit engine: it reads back every 1 it sends and stops at the first it loses; two devices from one program |
+| F11 | HDMI-CEC | `cec_initiator`, `cec_follower` | a 2.4 ms bit whose low length is the value, on one wire every device shares, with arbitration |
+| F11 | SAE J1708 | `j1708_node` | bus access by idle times alone: a collision found bit by bit, then a priority-dependent wait |
+| F11 | SAE J1850 VPW | `j1850_vpw` | a symbol's level and its length together give the bit, and the active level wins arbitration |
+| F11 | BACnet MS/TP | `mstp_master` | token passing on half-duplex RS-485: masters pass the token round a ring that has to find its own members |
+| F12 | UART to DMX512 | `bridge_uart_dmx` | the first hand-off between threads with no host: frames pass through triple-buffered data memory |
+| F12 | Live reprogramming | `hot_swap_dshot` | one thread takes a new program through its `INQ` and writes it over itself while three keep running |
+| F12 | Wiegand to UART | `bridge_wiegand_uart` | a card reader's frames turned into UART text by a second thread |
+| F12 | NEC infrared to WS2812 | `bridge_ir_ws2812` | a remote's keys drive a LED strip, receiver and strip driver on two threads |
+| F12 | DShot telemetry to UART | `bridge_dshot_uart` | the ESC's eRPM telemetry decoded on one thread and printed by another |
+| F12 | S.BUS to servos | `bridge_sbus_servo` | an S.BUS frame becomes 14 servo pulses |
+| F12 | UART to IrDA SIR | `bridge_uart_irda` | `uart_rx` and `irda_sir_tx` joined on two threads |
+| F12 | UART to LCD | `bridge_uart_lcd` | characters from a UART written to the HD44780 |
+| F12 | UART to Baudot | `bridge_uart_baudot` | 8N1 characters to a teleprinter through a code table and a ring, with `CTS_N` flow control |
+| F12 | NMEA 0183 to LCD | `bridge_nmea_lcd` | GPS sentences parsed into data memory and shown on the HD44780 |
+
+A second four-at-once demo is made only of post-hardware programs, run
+unchanged on the four threads (`dmx_fixture`, `dshot_tx`, `ir_nec_tx`,
+`wiegand_reader`; `firmware/README.md`, "Four at once, from protocols
+Loom was not designed for").
 
 The first seven, in detail:
 
