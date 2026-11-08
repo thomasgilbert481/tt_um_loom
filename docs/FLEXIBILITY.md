@@ -1,5 +1,7 @@
 # Flexibility evidence: time from a blank file to green
 
+For the same programs grouped by line discipline, with the first program of each family and the idiom it needed, see [FAMILIES.md](FAMILIES.md).
+
 The judges' first question is whether Loom can be reprogrammed for
 protocols it was not designed for. The hardware was declared complete on
 2026-09-27 (D-032); the freeze candidate fdd16ef is from 2026-10-06. Every program below was written after that, for a

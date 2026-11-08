@@ -21,7 +21,15 @@ nothing in Loom was built for (avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between them)
 have been written and tested on the golden model and on the RTL, each
 protocol with a scenario on the gate-level netlist with cell delays, with
-no RTL change. Most took 15 to 70
+no RTL change. Grouped by line discipline rather than by application,
+they are 79 protocols in 12 families (async start-stop serial, clocked
+serial, open-drain two-wire, single-wire time slots, Manchester and
+biphase, pulse width and position, tone and FSK synthesis, video timing,
+parallel handshake, multi-phase motion, arbitrating buses, two-thread
+bridges); five of the families contain no design target at all
+([docs/FAMILIES.md](docs/FAMILIES.md) gives each family's first program
+and the idiom it needed, and says which programs are near-duplicates).
+Most took 15 to 70
 minutes from a blank file to green on both backends
 ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). The full list is in
 [Protocols written after the hardware was complete](#protocols-written-after-the-hardware-was-complete).
@@ -73,6 +81,8 @@ are not in the tree and are given to it with their source. At 15c77bd
 | cocotb tests in CI's `test` job | 662, 662 passed | run 42429178441 on main 790f513 |
 | Python tests in the `tools` suite | 3,187 collected | `pytest --collect-only tools` |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 94 of 94 | `docs/VERIFICATION.md` |
+| protocols (a transmitter and its receiver count once) | 89 (10 design targets, 79 post-hardware) | `docs/FAMILIES.md`, by hand |
+| line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
 Some findings changed the design along the way:
 
@@ -198,7 +208,10 @@ ran nightly, up to six agents at once, on protocols chosen for being
 unlike anything in the design documents.
 
 The protocols and the bridges by field, a part of them: this table
-does not yet list the later programs. All 150 post-hardware programs
+does not yet list the later programs. The complete grouping, by line
+discipline and with the first program of each family, is in
+[docs/FAMILIES.md](docs/FAMILIES.md): 12 families, 89 protocols (10 of
+them design targets), 165 programs. All 150 post-hardware programs
 are in `firmware/`, each with a row (times to green, words and commit)
 in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md) (checked at 15c77bd):
 
@@ -333,6 +346,7 @@ questions and the decisions taken.
 | `docs/demo/LISTINGS.md` | three real assembler listings annotated: the slot grid, `SETP ... D`, and the slack the checker proves |
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
+| `docs/FAMILIES.md` | the 165 programs in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `firmware/PORTING.md` | the idioms the post-hardware programs reuse: how to write the next one |
 | `docs/SOURCES.md` | which protocol models rest on the standard and which on secondary sources |

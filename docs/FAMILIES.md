@@ -1,0 +1,494 @@
+# Protocol families: what kinds of line discipline Loom was reprogrammed for
+
+`firmware/` holds 165 programs. A count of programs says little on its own:
+a transmitter and its receiver are two programs, and many protocols share
+their bit-level discipline with an earlier one. This page groups the
+programs by **line discipline** (how bits are put on and taken off the
+wire), not by application domain, and names for each family the first
+program that needed a new idiom and what the later members reused.
+
+## How these numbers were measured
+
+- Measured on 2026-11-07 (America/New_York) at commit `15c77bd` of branch
+  `win`, from the files in `firmware/*.loom`, not from memory, and checked
+  again at `9c5b468` (no change under `firmware/` between the two).
+- The date of a program is the author date of the commit that added the
+  file: `git log --diff-filter=A --format=%aI -- firmware/<p>.loom`. A
+  header's "Written on" date can be earlier, because programs were written
+  in worktrees and integrated later (for example `lin_slave.loom` says
+  2026-10-11 and was added on 2026-10-25).
+- **Design target**: one of the fifteen programs in the repository before
+  D-035 (2026-10-11), the protocols the hardware was designed around
+  (D-035: "every shipped program was a target"). All fifteen were added
+  between 2026-09-17 and 2026-09-24, before the hardware was declared
+  complete (D-032, 2026-09-27). **Post-hardware**: every other program;
+  the 150 were added between 2026-10-12 and 2026-11-07.
+- A **protocol** is one row in the family tables: a transmitter and its
+  receiver, or a master and its device, count once. The bridges and the
+  live-reprogramming demonstration are counted as programs, not protocols.
+- Every program is in exactly one family and one protocol row. Where a
+  program would fit two families (an arbitrating bus that is also pulse
+  coded), it is in the family whose idiom it needed most, and the other is
+  named in the text.
+
+## Summary
+
+| # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
+|---|---|---|---|---|---|
+| F1 | Async start-stop character serial | 27 (4 / 23) | 13 (1 / 12) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F3 | Open-drain two-wire clocked bus | 7 (3 / 4) | 4 (2 / 2) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
+| F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 21 (2 / 19) | 12 (2 / 10) | `hdlc_loopback` | 2026-10-27 |
+| F6 | Pulse width, pulse distance and pulse position | 27 (1 / 26) | 14 (1 / 13) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F7 | Tone, FSK and PSK synthesis and detection | 17 (0 / 17) | 11 (0 / 11) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F8 | Video and display scan timing | 4 (0 / 4) | 3 (0 / 3) | `hub75` | 2026-11-07 |
+| F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
+| F10 | Multi-phase motion signals | 3 (0 / 3) | 2 (0 / 2) | `quad_decoder`, `quad_generator` | 2026-11-03 |
+| F11 | Shared bus with arbitration, collision or token | 7 (1 / 6) | 6 (1 / 5) | `knx_device` | 2026-11-05 |
+| F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
+| | **Total** | **165 (15 / 150)** | **89 (10 / 79)** | | |
+
+In one line: **12 families, 89 protocols (79 of them post-hardware), 165
+programs.** Five families (F4, F7, F8, F9, F10) have no design target in
+them at all: every program there is a kind of line Loom was not built for.
+The bridges add no protocol; they show two protocols running on two threads
+with no host in the data path.
+
+## F1. Async start-stop character serial
+
+A character starts with an edge the receiver did not schedule, and the
+receiver times every bit from that edge. No clock line.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| UART (design target) | `uart_tx`, `uart_hello`, `uart_rx`, `uart_tx_fifo` | 2026-09-17, 09-18 |
+| LIN 2.x | `lin_master`, `lin_slave` | 2026-10-25 |
+| DMX512 (ANSI E1.11) | `dmx_controller`, `dmx_fixture` | 2026-10-29 |
+| Modbus RTU | `modbus_client`, `modbus_server` | 2026-11-03 |
+| SDI-12 | `sdi12_recorder`, `sdi12_sensor` | 2026-11-03 |
+| S.BUS | `sbus_rx`, `sbus_tx` | 2026-11-05 |
+| IO-Link COM2 | `iolink_master`, `iolink_device` | 2026-11-05 |
+| IrDA SIR | `irda_sir_tx`, `irda_sir_rx` | 2026-11-07 |
+| Baudot (ITA2) | `baudot_tx`, `baudot_rx` | 2026-11-07 |
+| IEC 62056-21 | `iec62056_client`, `iec62056_meter` | 2026-11-07 |
+| ISO 9141-2 K-line | `kline_tester`, `kline_ecu` | 2026-11-07 |
+| MDB/ICP | `mdb_ctrl`, `mdb_cashless` | 2026-11-07 |
+| RDM (ANSI E1.20) | `rdm_responder` | 2026-11-07 |
+
+- **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
+- **Idiom it needed first:** clock recovery in firmware. Loom has no
+  baud-rate detector; `lin_slave.loom` times the master's sync field with
+  timed waits and `NOW` and writes its own `TICK_INT` from the measurement
+  (header of `lin_slave.loom`). With `onewire_master` (F4) it is the
+  precedent later programs cite for spilling past a 128-word quarter into
+  the next thread's words (`sent_rx`, `joybus_host`, `irig_b_gen`; words
+  as the usual limit: `firmware/PORTING.md` section 1).
+- **What later members reused:** the receive loop of the design target
+  `uart_rx.loom`, which `dmx_fixture`, `modbus_server`, `sbus_rx`,
+  `baudot_rx` and `bridge_uart_irda` cite as their base; `uart_tx.loom` for
+  `baudot_tx`. The members differ above the bit level: breaks and
+  marks-after-break (DMX, LIN, SDI-12), inter-character silence as the
+  frame delimiter (Modbus RTU), a ninth mode bit (MDB), a 5-baud wake-up
+  (K-line), 3/16-bit pulses in place of NRZ levels (IrDA SIR), five-bit
+  characters with shift states (Baudot), and the RS-485 turnaround of a
+  half-duplex responder (RDM, built on `dmx_fixture`).
+
+## F2. Synchronous serial with a separate clock line
+
+One side drives a clock; data is valid on its edges. The receiver never
+recovers timing.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| SPI (design target) | `spi_master`, `spi_slave` | 2026-09-18, 09-19 |
+| JTAG (design target) | `jtag_master` | 2026-09-22 |
+| SWD (design target) | `swd_master` | 2026-09-22 |
+| MDIO (IEEE 802.3 clauses 22, 45) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| I2S | `i2s_tx` | 2026-11-03 |
+| PDM microphone | `pdm_rx` | 2026-11-03 |
+| BiSS-C and SSI | `biss_master`, `biss_slave` | 2026-11-05 |
+| HX711 | `hx711_host`, `hx711_device` | 2026-11-05 |
+| Microwire (93C46) | `microwire_host`, `microwire_device` | 2026-11-07 |
+| DS1302 three-wire | `ds1302_host`, `ds1302_device` | 2026-11-07 |
+| SNES pad | `snes_host`, `snes_pad` | 2026-11-07 |
+| EnDat 2.2 | `endat_master`, `endat_encoder` | 2026-11-07 |
+| XY2-100 | `xy2_ctrl`, `xy2_rx` | 2026-11-07 |
+
+- **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
+- **Idiom it needed first:** a data line that changes direction inside
+  one frame on an open-drain pin. `mdio_manager.loom` runs the bit engine
+  in manual mode (`SHO`, `SHI`, built for SPI, UART and CAN) on an
+  open-drain BIDIR pin (built for I2C), so a released line reads as 1
+  through the preamble and the read turnaround (its header). `mdio_phy`
+  keeps its 32 registers with `LD`/`ST`, the idiom of the design target
+  `i2c_slave_eeprom.loom`, which it cites.
+- **What later members reused:** the same register-file device pattern
+  (`microwire_device`, `ds1302_device`, both citing `i2c_slave_eeprom`);
+  the direction turnaround (`ds1302_host`, `endat_master`). `i2s_tx` met
+  the late staged edge with short fractional ticks
+  (`firmware/PORTING.md` section 5). `endat_master` cites `biss_master`;
+  `ds1302_host` cites `spi_master`.
+
+## F3. Open-drain two-wire clocked bus
+
+Clock and data are both open drain with pull-ups; either side can hold a
+line low, and the bus states (start, stop, acknowledge, handshake) are the
+order in which the two lines change.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| I2C (design target) | `i2c_master`, `i2c_slave_eeprom` | 2026-09-18, 09-24 |
+| PS/2 (design target) | `ps2_host` | 2026-09-22 |
+| TM1637 | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
+| Commodore serial bus | `cbm_iec_host`, `cbm_iec_device` | 2026-11-07 |
+
+- **First post-hardware:** `tm1637_controller` and `tm1637_device`
+  (2026-11-05).
+- **Idiom it needed first:** an I2C-shaped bus that is not I2C (no
+  address, bytes LSB first; datasheet V2.4 p.3, quoted in the header of
+  `tm1637_controller.loom`), so `i2c_master.loom` could not be reused as
+  it is; and two programs started together that both set bits in the one
+  shared `OD_MASK`. `tm1637_controller` sets its bits, reads them back three
+  slots later and sets them again if lost, the rule `dht22_host` (F4)
+  brought in the batch before it (`firmware/PORTING.md` section 4, BUGS 14).
+- **What later members reused:** `cbm_iec_host` cites
+  `tm1637_controller` for the same `OD_MASK` read-back.
+
+## F4. Single-wire open-drain time slots
+
+One wire carries both directions. The master starts every bit slot by
+pulling the line low, and a bit is a low time or a sample point inside the
+slot; the other side answers by holding the line low.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| 1-Wire | `onewire_master`, `onewire_device` | 2026-10-25 |
+| DHT22 (AM2302) | `dht22_host`, `dht22_sensor` | 2026-11-05 |
+| Apple Desktop Bus | `adb_host`, `adb_device` | 2026-11-07 |
+| TI HDQ | `hdq_host`, `hdq_gauge` | 2026-11-07 |
+| Joybus (N64 / GameCube) | `joybus_host`, `joybus_device` | 2026-11-07 |
+| ST SWIM | `swim_host`, `swim_target` | 2026-11-07 |
+| Sony LANC | `lanc_cam`, `lanc_ctrl` | 2026-11-07 |
+
+- **First post-hardware:** `onewire_master` and `onewire_device`
+  (2026-10-25). No design target is in this family.
+- **Idiom it needed first:** exact low times on a shared wire. The master
+  drives an open-drain BIDIR pin (built for I2C) and places every edge with
+  the deadline-latched write `SETP ... D` (built for WS2812), so each low
+  time is exact to 20 ns; the bit engine's `SHI` and the CRC unit (built for
+  CAN and USB) take the bits and the CRC-8 (header of
+  `onewire_master.loom`). The family's second idiom came with `dht22_host`
+  (2026-11-05): `OD_MASK` set first and read back, because `CSRR`, `ORI`,
+  `CSRW` is not atomic across threads (`firmware/PORTING.md` section 4,
+  BUGS 14).
+- **What later members reused:** the deadline-latched slot edges
+  (`adb_*`, `hdq_*`, `joybus_*`, `swim_*`, `lanc_cam`, each citing
+  `ws2812`); the `OD_MASK` read-back of `dht22_host` (`adb_host`,
+  `hdq_host`, `joybus_host`, and `cec_*` and `unio_master` in other
+  families); the word spill into the next thread (`joybus_host` cites
+  `onewire_master`). LANC carries UART-like bytes, but the camera and the
+  controller take turns on one open-collector wire inside a frame the
+  camera times, which is why it is here and not in F1.
+
+## F5. Self-clocking line codes: Manchester, biphase, NRZI
+
+The bit timing is carried in the data: a transition in every bit
+(Manchester, biphase) or on every 0 with stuffing to bound the runs
+(NRZI). The receiver re-phases on transitions.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| Manchester, IEEE 802.3 sense (design target) | `manchester_loopback` | 2026-09-24 |
+| USB low speed (design target) | `usb_ls_device` | 2026-09-24 |
+| HDLC (ISO/IEC 13239) | `hdlc_loopback` | 2026-10-27 |
+| DALI (IEC 62386) | `dali_controller`, `dali_gear` | 2026-11-03 |
+| RC-5 and RC-6 infrared | `ir_rc_tx`, `ir_rc_rx` | 2026-11-03 |
+| MIL-STD-1553B | `mil1553_bc`, `mil1553_rt` | 2026-11-05 |
+| PSI5 | `psi5_sensor`, `psi5_ecu` | 2026-11-07 |
+| EM4100 RFID | `em4100_tag`, `em4100_reader` | 2026-11-07 |
+| SMPTE LTC | `ltc_gen`, `ltc_rx` | 2026-11-07 |
+| Magnetic stripe F2F (ISO/IEC 7811) | `magstripe_emu`, `magstripe_reader` | 2026-11-07 |
+| IEC 61158-2 MBP | `mbp_tx`, `mbp_rx` | 2026-11-07 |
+| UNI/O | `unio_master`, `unio_device` | 2026-11-07 |
+
+- **First post-hardware:** `hdlc_loopback` (2026-10-27).
+- **Idiom it needed first:** a stuffing rule the hardware does not know.
+  The bit engine's NRZI coder (built for USB) and CRC unit (FCS-16) are
+  reused as they are, and the zero-bit insertion and deletion (a 0 after
+  five 1s, where USB's stuffer inserts after six) are firmware (header of
+  `hdlc_loopback.loom`).
+- **What later members reused:** the Manchester coder of the design
+  target (`ENC = 2`, D-026) at rates far from its 2 Mbit/s: DALI at 1200
+  bit/s, and MIL-STD-1553B inverted with `INV` and driven out through the
+  `DIFF` output built for USB (headers of `dali_controller.loom` and
+  `mil1553_bc.loom`). DALI brought the second idiom: decoding by time
+  stamps instead of `SHI`, because a DALI half-bit may run 333 to 500 us
+  inside one frame and `SHI` samples on a fixed grid. RC-5/RC-6 reuse the
+  carrier of `ir_nec_tx` (F6). Biphase-mark codes with no hardware coder at
+  all (LTC, F2F) are firmware throughout; `em4100_tag` counts the reader's
+  field cycles with `WAITP` and `DJNZ`, the edge-counting idea it cites
+  from `quad_decoder` (F10). `ax25_tx` (F7) reuses `hdlc_loopback`'s
+  transmitter whole.
+
+## F6. Pulse width, pulse distance and pulse position
+
+A symbol is a duration: the width of a pulse, the gap after it, or the
+time between two pulses. The receiver measures intervals; the transmitter
+places edges on exact ticks.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| WS2812 (design target) | `ws2812` | 2026-09-22 |
+| NEC infrared | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| Wiegand | `wiegand_reader`, `wiegand_panel` | 2026-10-29 |
+| DShot | `dshot_tx`, `dshot_bidir` | 2026-10-29 |
+| SENT (SAE J2716) | `sent_tx`, `sent_rx` | 2026-11-03 |
+| NMRA DCC | `dcc_station`, `dcc_decoder` | 2026-11-03 |
+| ARINC 429 | `arinc429_tx`, `arinc429_rx` | 2026-11-05 |
+| Sony SIRC | `ir_sirc_tx`, `ir_sirc_rx` | 2026-11-05 |
+| CPPM | `cppm_tx`, `cppm_rx` | 2026-11-07 |
+| Morse (ITU-R M.1677-1) | `morse_tx`, `morse_rx` | 2026-11-07 |
+| LEGO Power Functions IR | `lego_pf_tx`, `lego_pf_rx` | 2026-11-07 |
+| ZX Spectrum tape | `zxtape_save`, `zxtape_load` | 2026-11-07 |
+| IRIG-B | `irig_b_gen`, `irig_b_rx` | 2026-11-07 |
+| DCF77 | `dcf77_gen`, `dcf77_rx` | 2026-11-07 |
+
+- **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
+  first program written for D-035.
+- **Idiom it needed first:** a carrier made by firmware. There is no PWM
+  and no carrier generator; `ir_nec_tx.loom` makes the 38 kHz carrier from
+  the deadline-latched write (built for WS2812) on a fractional tick (built
+  for UART rates), every carrier edge on its exact clock, and the NEC
+  envelope is a count of those ticks. `ir_nec_rx.loom` measures marks and
+  spaces with timed waits (built for PS/2 and I2C timeouts) and restarts
+  its tick on every accepted edge.
+- **What later members reused:** the carrier (`ir_sirc_tx`, `lego_pf_tx`,
+  and `ir_rc_tx` in F5, each citing `ir_nec_tx`); edge time stamps from
+  `WAITE` and the `NOW` counter, with the bit period learnt from a sync
+  pulse (`sent_rx`; the interval idiom `cppm_rx`, `bell202_demod` and
+  `kcs_dec` cite from `ir_sirc_rx` and `quad_decoder`). The other members
+  differ in what the duration carries: one bit on one of two wires
+  (Wiegand), fractional-clock bit cells and a reply on the same wire
+  (DShot, `dshot_bidir`), nibbles as tick counts (SENT), bipolar
+  return-to-zero on two pins (ARINC 429), and pulse widths of milliseconds
+  to hundreds of milliseconds (IRIG-B, DCF77, Morse).
+
+## F7. Tone, FSK and PSK synthesis and detection
+
+The wire carries audio or radio-baseband frequencies, not bits: the
+information is which tone, which phase, or whether a carrier is present.
+Loom has no oscillator, no DAC and no PWM unit.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| Bell 202 FSK | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| Caller ID (Bell 202 FSK) | `callerid_gen`, `callerid_rx` | 2026-11-07 |
+| Kansas City Standard | `kcs_enc`, `kcs_dec` | 2026-11-07 |
+| AX.25 (AFSK) | `ax25_tx`, `ax25_rx` | 2026-11-07 |
+| POCSAG | `pocsag_tx`, `pocsag_rx` | 2026-11-07 |
+| X10 powerline | `x10_tx`, `x10_rx` | 2026-11-07 |
+| DTMF | `dtmf_gen` | 2026-11-07 |
+| WSPR | `wspr_tx` | 2026-11-07 |
+| PSK31 | `psk31_tx` | 2026-11-07 |
+| Feld-Hell | `feldhell_tx` | 2026-11-07 |
+| SSTV Martin M1 | `sstv_m1` | 2026-11-07 |
+
+- **First post-hardware:** `bell202_mod` and `bell202_demod`
+  (2026-11-07, 02:47). No design target is in this family.
+- **Idiom it needed first:** tone synthesis from edges. `bell202_mod.loom`
+  sets the fractional tick to 1/132 of a bit so both tones and the bit are
+  whole numbers of ticks, and stages every square-wave edge with the
+  deadline-latched write; `bell202_demod.loom` time-stamps edges and
+  decides the tone from the interval (headers).
+- **Second idiom:** `dtmf_gen` (12:31 the same day): two numerically
+  controlled oscillators, a sine table, and a first-order sigma-delta
+  modulator whose carry is the output bit, written through a one-pin
+  `OUTGRP` so every sample lands the same number of clocks after its tick.
+  `psk31_tx` and `feldhell_tx` cite it.
+- **What later members reused:** `callerid_gen` extends `bell202_mod`
+  (its oscillator copied unchanged) and `callerid_rx` cites
+  `bell202_demod`; `kcs_dec` cites `bell202_demod`; `ax25_tx` runs
+  `hdlc_loopback`'s transmitter and `bell202_mod`'s oscillator on two
+  threads; `sstv_m1` keeps a phase accumulator whose top bit is the square
+  wave, with phase-continuous changes at segment boundaries.
+  `pocsag_tx` puts NRZ data on the data input of an external FSK
+  transmitter, so POCSAG is here for its radio framing; its receiver's new
+  work is clock recovery on every edge of an NRZ stream with no start bits.
+  X10 gates 120 kHz bursts to the mains zero crossings.
+
+## F8. Video and display scan timing
+
+A frame is a fixed schedule of lines, porches and sync pulses (or bit
+planes and blanking), repeated forever, with the pixels or grey levels
+timed inside it.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| HUB75 LED matrix | `hub75` | 2026-11-07 |
+| VGA 640x480 at 60 Hz | `vga_sync`, `vga_bars` | 2026-11-07 |
+| TI TLC5940 | `tlc5940_host` | 2026-11-07 |
+
+- **First post-hardware:** `hub75` (2026-11-07, 12:11). No design target.
+- **Idiom it needed first:** two threads splitting one interface. Thread 0
+  shifts the next bit plane while thread 1 keeps the current one lit, with
+  a two-flag handshake on the shared flags; both `OE` edges of every plane
+  are deadline-latched so the 1:2:4 plane weights are exact to the clock;
+  the frame buffer is 384 words of instruction memory through `LD`/`ST`
+  (header of `hub75.loom`).
+- **What later members reused:** the deadline-latched sync edges
+  (`vga_sync`, `vga_bars`, citing `ws2812`). `tlc5940_host` is here for its
+  4096-pulse grey-scale cycle and `BLANK` schedule; its data path is a
+  clocked serial load (F2).
+
+## F9. Parallel strobe and handshake
+
+Several data lines change together and a strobe, a select line or a
+three-wire handshake says when they are valid. Not serial at all.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| HD44780 LCD, 4-bit | `hd44780_4bit` | 2026-11-07 |
+| Sega 6-button pad | `sega6_host`, `sega6_pad` | 2026-11-07 |
+| Centronics printer port | `centronics_host`, `centronics_printer` | 2026-11-07 |
+| IEEE 488 (GPIB) | `gpib_device` | 2026-11-07 |
+
+- **First post-hardware:** `hd44780_4bit` (2026-11-07, 01:38). No design
+  target.
+- **Idiom it needed first:** a parallel port with turnaround. The `OUT`
+  and `IN` pin groups (built so `spi_master` can change three pins in one
+  slot) put a nibble on D4..D7 and read one back in one slot; `OEP`, the
+  per-pin output enable, hands the four pins to the LCD for the busy-flag
+  read, the turnaround `swd_master` does on one pin, four pins wide
+  (header of `hd44780_4bit.loom`).
+- **What later members reused:** the grouped pins. The Centronics and GPIB
+  programs add the handshakes themselves (strobe, BUSY and nACK; the
+  three-wire source and acceptor handshake), and `sega6_pad` is a
+  multiplexer that counts `TH` pulses with a timeout.
+
+## F10. Multi-phase motion signals
+
+Two or three levels whose order of change is the information: no frame,
+no bit and no clock.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| Quadrature encoder | `quad_decoder`, `quad_generator` | 2026-11-03 |
+| BLDC six-step commutation | `bldc_6step` | 2026-11-07 |
+
+- **First post-hardware:** `quad_decoder` and `quad_generator`
+  (2026-11-03). No design target.
+- **Idiom it needed first:** the program counter as the state. Each
+  quadrature state is a two-instruction `JP` poll loop, so a transition
+  costs no table look-up, and the count lives in a data-memory word the
+  host can read (header of `quad_decoder.loom`). `quad_generator` found the
+  early staged edge after a short `SETD` (`firmware/PORTING.md` section 5).
+- **What later members reused:** the edge-counting and interval idioms,
+  cited outside the family by `em4100_tag`, `cppm_rx` and `bell202_demod`.
+  `bldc_6step` adds a commutation table, a PWM schedule with dead time and
+  an invalid-state trip.
+
+## F11. Shared bus with arbitration, collision or token
+
+Several nodes may start at once. A node reads back what it sends and
+stops when it loses (bitwise arbitration), backs off on a collision, or
+waits for a token.
+
+| Protocol | Programs | Added |
+|---|---|---|
+| CAN 2.0A (design target) | `can_loopback` | 2026-09-24 |
+| KNX TP1 | `knx_device` | 2026-11-05 |
+| HDMI-CEC | `cec_initiator`, `cec_follower` | 2026-11-07 |
+| SAE J1708 | `j1708_node` | 2026-11-07 |
+| SAE J1850 VPW | `j1850_vpw` | 2026-11-07 |
+| BACnet MS/TP | `mstp_master` | 2026-11-07 |
+
+- **First post-hardware:** `knx_device` (2026-11-05).
+- **Idiom it needed first:** arbitration with no bit engine. KNX's 0 is a
+  short pulse inside the bit and a 1 is no pulse; `knx_device.loom` reads
+  back every 1 it sends and stops at the first it loses, on the M2 core
+  only (pin groups, timed waits, `NOW`, `PAR`). Its header says where it is
+  weaker than a dedicated transceiver: one sample per bit, no pulse-width
+  rejection.
+- **What later members reused:** read-back arbitration (`cec_initiator`,
+  `j1850_vpw`, and `j1708_node`, which finds a collision bit by bit and
+  waits a priority-dependent idle time); `cec_*` also take the `OD_MASK`
+  read-back of `dht22_host`. `mstp_master` is the one token-passing
+  member. By line coding CEC and J1850 VPW are pulse-width codes (F6) and
+  J1708 and MS/TP are UART characters (F1); they are here because
+  arbitration or bus access was the new work.
+
+## F12. Two-thread bridges and live reprogramming
+
+Not a line discipline: two protocols from the families above on two
+threads, with the data handed between threads and no host in the path;
+and one thread replacing its own program while the others run.
+
+| Program | Joins | Added |
+|---|---|---|
+| `bridge_uart_dmx` | UART (F1) to DMX512 (F1) | 2026-11-03 |
+| `hot_swap_dshot` | live reprogramming of one thread (DShot, F6) | 2026-11-03 |
+| `bridge_wiegand_uart` | Wiegand (F6) to UART (F1) | 2026-11-03 |
+| `bridge_ir_ws2812` | NEC infrared (F6) to WS2812 (F6) | 2026-11-03 |
+| `bridge_dshot_uart` | DShot telemetry (F6) to UART (F1) | 2026-11-05 |
+| `bridge_sbus_servo` | S.BUS (F1) to servo pulses (F6) | 2026-11-05 |
+| `bridge_uart_irda` | UART (F1) to IrDA SIR (F1) | 2026-11-07 |
+| `bridge_uart_lcd` | UART (F1) to HD44780 (F9) | 2026-11-07 |
+| `bridge_uart_baudot` | UART (F1) to Baudot (F1) | 2026-11-07 |
+| `bridge_nmea_lcd` | NMEA 0183 over UART (F1) to HD44780 (F9) | 2026-11-07 |
+
+- **First:** `bridge_uart_dmx` (2026-11-03).
+- **Idiom it needed first:** a hand-off between threads with no host. Each
+  thread runs its own bit engine in manual mode, and the received frame
+  passes to the transmitting thread through triple-buffered data memory
+  (`LD`/`ST`); thread 1 is `dmx_controller.loom` with its `INQ` replaced by
+  the buffers and thread 0 is `uart_rx.loom`'s receiver (header of
+  `bridge_uart_dmx.loom`; `firmware/PORTING.md` section 7).
+  `hot_swap_dshot` needed the other one: thread 3 takes a new program
+  through its `INQ` and writes it over itself with `ST` while threads 0 to
+  2 keep running; the swap is cooperative (`docs/CAPABILITY.md`,
+  Reprogramming).
+- **What later members reused:** the later bridges cite the programs they
+  are built from (`bridge_sbus_servo` thread 0 is `sbus_rx`;
+  `bridge_uart_irda` cites `uart_rx` and `irda_sir_tx`);
+  `bridge_dshot_uart` cites `bridge_wiegand_uart`, `bridge_uart_baudot`
+  cites `bridge_uart_dmx`, and `bridge_nmea_lcd` cites `bridge_uart_lcd`.
+
+## Families with one or two members
+
+F10 (multi-phase motion) has two protocols and three programs, and
+`bldc_6step` is the only motor-drive program. F8 (video and display) has
+three protocols, and `tlc5940_host` is there for its grey-scale schedule
+rather than a raster. F3 has only two post-hardware protocols (TM1637 and
+the Commodore serial bus) beside the two design targets, and in F9 GPIB
+has only the device side. These families show that the discipline is in
+reach, not that it has been explored in depth. Five transmitters in F7
+(`dtmf_gen`, `wspr_tx`, `psk31_tx`, `feldhell_tx`, `sstv_m1`) have no
+receiver: Loom's input is a digital pin, and decoding audio tones beyond
+counting edges (as `bell202_demod` and `kcs_dec` do) is not attempted.
+
+## Near-duplicates
+
+Some programs are close to others, and a reader should not count them as
+separate kinds of work. `vga_bars` and `vga_sync` share the 640x480
+timing; `vga_bars` adds the colour picture. `callerid_gen` and
+`callerid_rx` are Bell 202 FSK with a message layer on top, the oscillator
+copied from `bell202_mod`; `kcs_enc` and `kcs_dec` are the same edge-timed
+FSK at other tones. `ax25_tx` and `ax25_rx` compose HDLC with Bell 202 on
+two threads. `ir_sirc_tx`, `lego_pf_tx` and `ir_rc_tx` reuse the NEC
+carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
+`hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
+`bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
+design targets, `uart_hello` is the M1 acceptance program and repeats
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12)
+is the same UART bit timing with a different frame and link layer above
+it: real protocols with their own timing rules (silences, breaks, a
+ninth bit), but not a new line discipline.
+
+## Recounting
+
+The family and protocol lists above were checked by a script against
+`ls firmware/*.loom` at `15c77bd`: 165 files, each in exactly one family
+and one protocol row, none missing, none listed twice. A program added
+later belongs in one row of one table, and the summary's counts change
+with it.
