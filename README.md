@@ -42,6 +42,27 @@ The RTL freezes on 2026-11-08, after which it changes only for a bug.
 the reasons for each choice, and [docs/writeup/AI_USE.md](docs/writeup/AI_USE.md)
 how AI was used to build it.
 
+## Try it yourself
+
+From a fresh clone (Linux, macOS or WSL, Python 3.10 or later):
+
+```
+./scripts/quickstart.sh
+```
+
+It runs a program on the golden model and prints PASS, in about half a
+minute. Then write a protocol of your own:
+
+```
+source .venv/bin/activate
+python -m tools.loomnew blink
+python -m tools.loomasm --strict firmware/blink.loom -o firmware/build/blink.json --listing
+python -m pytest -q tools/tests/test_fw_blink.py
+```
+
+[docs/TRY_IT.md](docs/TRY_IT.md) walks through a real one from the
+scaffold, step by step.
+
 ## Results
 
 | What | Result | Where |
