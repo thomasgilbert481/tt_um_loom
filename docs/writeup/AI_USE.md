@@ -292,8 +292,9 @@ dates, not times), the agent hours before the hardware was complete
 
 - **Post-hardware work.** The briefs are archived unchanged in
   [agent-briefs/](agent-briefs/): the shared rules, both D-035 batches and
-  the backlog items to W-058. Briefs from W-059 on are in the working
-  scratch directory and not yet archived.
+  every backlog item with a brief (to W-058 on 2026-11-07, the rest on
+  2026-11-08), the day and night addenda, and how the judge pass is
+  briefed (`JUDGE.md`).
 - **Core RTL and model work.** `docs/PLAN.md`'s session log records how
   it was prompted but not the prompts. On 2026-09-17 the director (Fable
   5.1) wrote `docs/SEMANTICS.md` itself, then launched four Opus agents,
