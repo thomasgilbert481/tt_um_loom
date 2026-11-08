@@ -161,6 +161,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `psk31_tx` | 2026-11-07 | about 18:07 | about 18:12 | 18:48 | about 41 min | 354 (128 of them the varicode table) | 6332c67 |
 | `unio_master` | 2026-11-07 | 18:12 | about 18:18 | 19:10 | 58 min | 204 | deef68c |
 | `unio_device` | 2026-11-07 | about 18:19 | about 18:22 | 19:10 | about 51 min | 238 | deef68c |
+| `tlc5940_host` | 2026-11-07 | 19:17 | 19:20 | 19:27 (model 19:24) | 10 min | 55 | 15e915c |
+| `feldhell_tx` | 2026-11-07 | about 19:15 | 19:21 | 19:31 (model 19:25) | about 16 min | 260 (192 of them the font) | ce31da5 |
+| `sstv_m1` | 2026-11-07 | about 19:22 | about 19:27 | 19:42 (model 19:40) | about 20 min | 128 | 6a581fa |
+| `xy2_ctrl` | 2026-11-07 | 19:26 | 19:33 | 19:44 | 18 min | 163 (2 threads) | 65954d0 |
+| `xy2_rx` | 2026-11-07 | 19:28 | 19:36 | 19:44 | 16 min | 230 (2 threads) | 65954d0 |
 
 Reading the table:
 
