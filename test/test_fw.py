@@ -102,6 +102,46 @@ from tools.tests import test_fw_bell202                           # noqa: E402
 from tools.tests import test_fw_ds1302                            # noqa: E402
 from tools.tests import test_fw_morse                             # noqa: E402
 from tools.tests import test_fw_microwire                         # noqa: E402
+from tools.tests import test_fw_baudot                            # noqa: E402
+from tools.tests import test_fw_x10                               # noqa: E402
+from tools.tests import test_fw_padctl                            # noqa: E402
+from tools.tests import test_fw_em4100                            # noqa: E402
+from tools.tests import test_fw_ax25                              # noqa: E402
+from tools.tests import test_fw_pocsag                            # noqa: E402
+from tools.tests import test_fw_hub75                             # noqa: E402
+from tools.tests import test_fw_vga                               # noqa: E402
+from tools.tests import test_fw_iec62056                          # noqa: E402
+from tools.tests import test_fw_lego_pf                           # noqa: E402
+from tools.tests import test_fw_dtmf                              # noqa: E402
+from tools.tests import test_fw_swim                              # noqa: E402
+from tools.tests import test_fw_centronics                        # noqa: E402
+from tools.tests import test_fw_gpib                              # noqa: E402
+from tools.tests import test_fw_zxtape                            # noqa: E402
+from tools.tests import test_fw_cbm_iec                           # noqa: E402
+from tools.tests import test_fw_irig                              # noqa: E402
+from tools.tests import test_fw_dcf77                             # noqa: E402
+from tools.tests import test_fw_kcs                               # noqa: E402
+from tools.tests import test_fw_j1708                             # noqa: E402
+from tools.tests import test_fw_bldc                              # noqa: E402
+from tools.tests import test_fw_j1850                             # noqa: E402
+from tools.tests import test_fw_callerid                          # noqa: E402
+from tools.tests import test_fw_lanc                              # noqa: E402
+from tools.tests import test_fw_rdm                               # noqa: E402
+from tools.tests import test_fw_ltc                               # noqa: E402
+from tools.tests import test_fw_endat                             # noqa: E402
+from tools.tests import test_fw_mdb                               # noqa: E402
+from tools.tests import test_fw_kline                             # noqa: E402
+from tools.tests import test_fw_nmea                              # noqa: E402
+from tools.tests import test_fw_mbp                               # noqa: E402
+from tools.tests import test_fw_magstripe                         # noqa: E402
+from tools.tests import test_fw_wspr                              # noqa: E402
+from tools.tests import test_fw_psk31                             # noqa: E402
+from tools.tests import test_fw_unio                              # noqa: E402
+from tools.tests import test_fw_tlc5940                           # noqa: E402
+from tools.tests import test_fw_feldhell                          # noqa: E402
+from tools.tests import test_fw_sstv                              # noqa: E402
+from tools.tests import test_fw_xy2                               # noqa: E402
+from tools.tests import test_fw_mstp                              # noqa: E402
 from tools.tests.fw_backend import scenarios                      # noqa: E402
 
 MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
@@ -121,7 +161,17 @@ MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
            test_fw_knx, test_fw_iolink, test_fw_adb, test_fw_irda,
            test_fw_hdq, test_fw_joybus, test_fw_cec, test_fw_hd44780,
            test_fw_psi5, test_fw_cppm, test_fw_bell202, test_fw_ds1302,
-           test_fw_morse, test_fw_microwire)
+           test_fw_morse, test_fw_microwire, test_fw_baudot, test_fw_x10,
+           test_fw_padctl, test_fw_em4100, test_fw_ax25, test_fw_pocsag,
+           test_fw_hub75, test_fw_vga, test_fw_iec62056, test_fw_lego_pf,
+           test_fw_dtmf, test_fw_swim, test_fw_centronics, test_fw_gpib,
+           test_fw_zxtape, test_fw_cbm_iec, test_fw_irig, test_fw_dcf77,
+           test_fw_kcs, test_fw_j1708, test_fw_bldc, test_fw_j1850,
+           test_fw_callerid, test_fw_lanc, test_fw_rdm, test_fw_ltc,
+           test_fw_endat, test_fw_mdb, test_fw_kline, test_fw_nmea,
+           test_fw_mbp, test_fw_magstripe, test_fw_wspr, test_fw_psk31,
+           test_fw_unio, test_fw_tlc5940, test_fw_feldhell, test_fw_sstv,
+           test_fw_xy2, test_fw_mstp)
 
 
 def _make(scenario):
