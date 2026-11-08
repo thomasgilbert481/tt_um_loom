@@ -8,9 +8,9 @@ change of `ui_in`, `uio` and `uo_out[5:0]`. The scenarios themselves are
 unchanged. Each one also passes on the RTL in every CI run (for example
 run 42356974706 on 84723d0). These pictures are therefore what those tests
 check; they are not a separate measurement. The recorder and renderer are
-`waves.py`, `wave_cap.sh` and `wave_draw.sh` in the director's scratch
-directory, outside the repository. Times on the axes are microseconds
-from reset.
+`tools/waves.py` (5a68aa9); `scripts/waves.sh` captures and draws this
+whole set, and on 2026-11-07 at 5a68aa9 it regenerated every SVG here
+byte for byte. Times on the axes are microseconds from reset.
 
 ## 1. Four post-hardware protocols on four threads
 
