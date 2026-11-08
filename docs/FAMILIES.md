@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 165 programs. A count of programs says little on its own:
+`firmware/` holds 169 programs. A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
 programs by **line discipline** (how bits are put on and taken off the
@@ -37,19 +37,19 @@ program that needed a new idiom and what the later members reused.
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 27 (4 / 23) | 13 (1 / 12) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
-| F3 | Open-drain two-wire clocked bus | 7 (3 / 4) | 4 (2 / 2) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
+| F3 | Open-drain two-wire clocked bus | 9 (3 / 6) | 5 (2 / 3) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 21 (2 / 19) | 12 (2 / 10) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 22 (2 / 20) | 13 (2 / 11) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 27 (1 / 26) | 14 (1 / 13) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 17 (0 / 17) | 11 (0 / 11) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
-| F8 | Video and display scan timing | 4 (0 / 4) | 3 (0 / 3) | `hub75` | 2026-11-07 |
+| F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 3 (0 / 3) | 2 (0 / 2) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 7 (1 / 6) | 6 (1 / 5) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **165 (15 / 150)** | **89 (10 / 79)** | | |
+| | **Total** | **169 (15 / 154)** | **92 (10 / 82)** | | |
 
-In one line: **12 families, 89 protocols (79 of them post-hardware), 165
+In one line: **12 families, 92 protocols (82 of them post-hardware), 169
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -142,6 +142,7 @@ order in which the two lines change.
 | PS/2 (design target) | `ps2_host` | 2026-09-22 |
 | TM1637 | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | Commodore serial bus | `cbm_iec_host`, `cbm_iec_device` | 2026-11-07 |
+| MIPI I3C Basic, SDR | `i3c_controller`, `i3c_target` | 2026-11-08 |
 
 - **First post-hardware:** `tm1637_controller` and `tm1637_device`
   (2026-11-05).
@@ -153,7 +154,11 @@ order in which the two lines change.
   slots later and sets them again if lost, the rule `dht22_host` (F4)
   brought in the batch before it (`firmware/PORTING.md` section 4, BUGS 14).
 - **What later members reused:** `cbm_iec_host` cites
-  `tm1637_controller` for the same `OD_MASK` read-back.
+  `tm1637_controller` for the same `OD_MASK` read-back. `i3c_controller`
+  and `i3c_target` (2026-11-08) go the other way: they leave the shared
+  `OD_MASK` alone and switch SDA between open drain and push-pull inside a
+  frame with per-pin `OEP` and `SETP`, a new idiom (header of
+  `i3c_controller.loom`).
 
 ## F4. Single-wire open-drain time slots
 
@@ -211,6 +216,7 @@ The bit timing is carried in the data: a transition in every bit
 | Magnetic stripe F2F (ISO/IEC 7811) | `magstripe_emu`, `magstripe_reader` | 2026-11-07 |
 | IEC 61158-2 MBP | `mbp_tx`, `mbp_rx` | 2026-11-07 |
 | UNI/O | `unio_master`, `unio_device` | 2026-11-07 |
+| S/PDIF (IEC 60958), 32 kHz | `spdif_tx` | 2026-11-08 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -328,6 +334,7 @@ timed inside it.
 | HUB75 LED matrix | `hub75` | 2026-11-07 |
 | VGA 640x480 at 60 Hz | `vga_sync`, `vga_bars` | 2026-11-07 |
 | TI TLC5940 | `tlc5940_host` | 2026-11-07 |
+| Monochrome composite video (NTSC-M timing) | `composite_ntsc` | 2026-11-08 |
 
 - **First post-hardware:** `hub75` (2026-11-07, 12:11). No design target.
 - **Idiom it needed first:** two threads splitting one interface. Thread 0
@@ -492,3 +499,8 @@ The family and protocol lists above were checked by a script against
 and one protocol row, none missing, none listed twice. A program added
 later belongs in one row of one table, and the summary's counts change
 with it.
+
+Added 2026-11-08 at 7f22b58 (four programs, three protocols):
+`composite_ntsc` (F8), `spdif_tx` (F5: biphase mark through the bit
+engine's NRZI coder, at the edge of the slot rate) and `i3c_controller`
+with `i3c_target` (F3). 169 files, each still in exactly one row.

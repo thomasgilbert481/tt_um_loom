@@ -15,14 +15,14 @@ and moves data through a four-pin SPI port.
 
 **The flexibility result in one line:** the hardware was declared complete
 on 2026-09-27 (D-032) and `src/` has not changed since the freeze candidate
-fdd16ef (2026-10-06). Since then 150 firmware programs (counted at 15c77bd
+fdd16ef (2026-10-06). Since then 154 firmware programs (counted at cd4e1d0
 by `tools/counts.py`, table below) for protocols that
 nothing in Loom was built for (avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between them)
 have been written and tested on the golden model and on the RTL, each
 protocol with a scenario on the gate-level netlist with cell delays, with
 no RTL change. Grouped by line discipline rather than by application,
-they are 79 protocols in 12 families (async start-stop serial, clocked
+they are 82 protocols in 12 families (async start-stop serial, clocked
 serial, open-drain two-wire, single-wire time slots, Manchester and
 biphase, pulse width and position, tone and FSK synthesis, video timing,
 parallel handshake, multi-phase motion, arbitrating buses, two-thread
@@ -48,11 +48,11 @@ how AI was used to build it.
 |---|---|---|
 | Hardened in CI, 8x4 tiles | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
 | Clock | 50 MHz with +5.49 ns of setup slack at the typical corner (the flow's sign-off corner); about 43 MHz at the slow corner (1.08 V, 125 C) | `docs/AREA.md` |
-| Protocols | 165 firmware programs: 15 written with the hardware, 150 after it was complete for protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,377 scenarios in 98 test modules on the model, 583 of them on the RTL in every CI run and the other 794 (slow cases, each with its reason) on the model only (counted at 15c77bd by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
+| Protocols | 169 firmware programs: 15 written with the hardware, 154 after it was complete for protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,390 scenarios in 101 test modules on the model, 591 of them on the RTL in every CI run and the other 799 (slow cases, each with its reason) on the model only (counted at cd4e1d0 by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the freeze-time run: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
-| Test counts | 662 cocotb tests on the RTL, most of them through the pins (CI `test` run 42429178441 on main 790f513, an ancestor of 15c77bd: 662 passed); 3,187 Python tests on the tools and the golden model (collected at 15c77bd; the last full pass, 2,609 of 2,609, was at 84723d0 on 2026-11-07) | `test/`, `tools/tests/` |
+| Test counts | 700 cocotb tests on the RTL, most of them through the pins (CI `test` run 42446898699 on main 5a68aa9: 700 passed; the three programs pushed after it add 8 RTL scenarios, passed locally); 3,197 Python tests on the tools and the golden model passed, 1 skipped (eight shards on main on 2026-11-08, with composite video and S/PDIF; the I3C module's 7 passed beside it) | `test/`, `tools/tests/` |
 | IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
 
 `docs/VERIFICATION_REPORT.md` puts the evidence together, with what each
@@ -63,25 +63,25 @@ layer would miss.
 Every count in this README, `docs/info.md` and
 `docs/VERIFICATION_REPORT.md` comes from one script,
 `python -m tools.counts`, which measures the tree; the last three rows
-are not in the tree and are given to it with their source. At 15c77bd
+are not in the tree and are given to it with their source. At cd4e1d0
 (2026-11-08):
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 165 | measured |
+| `.loom` programs in `firmware/` | 169 | measured |
 | written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
-| written after the hardware was complete | 150 | measured |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 98 | measured |
-| L3 scenarios on the model | 1,377 | measured |
-| of them on the RTL in every CI run | 583 | measured |
-| on the model only (`model_only`, each with its reason) | 794 | measured |
-| `.bounded` declarations | 92 | measured |
-| programs using `.bounded` (design targets among them) | 60 (2) | measured |
+| written after the hardware was complete | 154 | measured |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 101 | measured |
+| L3 scenarios on the model | 1,390 | measured |
+| of them on the RTL in every CI run | 591 | measured |
+| on the model only (`model_only`, each with its reason) | 799 | measured |
+| `.bounded` declarations | 93 | measured |
+| programs using `.bounded` (design targets among them) | 61 (2) | measured |
 | rows in `docs/BUGS.md` | 14 | measured |
-| cocotb tests in CI's `test` job | 662, 662 passed | run 42429178441 on main 790f513 |
-| Python tests in the `tools` suite | 3,187 collected | `pytest --collect-only tools` |
+| cocotb tests in CI's `test` job | 700, 700 passed | run 42446898699 on main 5a68aa9 |
+| Python tests in the `tools` suite | 3,197 passed, 1 skipped, plus 7 (I3C) | eight shards on main, 2026-11-08 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 94 of 94 | `docs/VERIFICATION.md` |
-| protocols (a transmitter and its receiver count once) | 89 (10 design targets, 79 post-hardware) | `docs/FAMILIES.md`, by hand |
+| protocols (a transmitter and its receiver count once) | 92 (10 design targets, 82 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
 Some findings changed the design along the way:
@@ -210,11 +210,11 @@ unlike anything in the design documents.
 Every post-hardware protocol and bridge is in the table below, one row
 each, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
-each family and what the later ones reused: 12 families, 89 protocols
-(10 of them design targets, not listed here), 165 programs. All 150
+each family and what the later ones reused: 12 families, 92 protocols
+(10 of them design targets, not listed here), 169 programs. All 154
 post-hardware programs are in `firmware/`, each with a row (times to
 green, words and commit) in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)
-(checked at 15c77bd). Families: F1 async start-stop serial, F2
+(checked at 15c77bd; the three protocols of 2026-11-08 added by hand). Families: F1 async start-stop serial, F2
 synchronous serial with a clock line, F3 open-drain two-wire bus, F4
 single-wire open-drain time slots, F5 self-clocking line codes, F6 pulse
 width and position, F7 tones, FSK and PSK, F8 video and display scan,
@@ -246,6 +246,7 @@ with arbitration or token, F12 bridges and live reprogramming.
 | F2 | EnDat 2.2 | `endat_master`, `endat_encoder` | half-duplex DATA: a mode command out, then the encoder's answer after the cable delay, with CRC-5 |
 | F2 | XY2-100 | `xy2_ctrl`, `xy2_rx` | 20-bit galvo frames every 10 us at 2 MHz, SYNC low only for the parity bit, no gap between frames |
 | F3 | TM1637 | `tm1637_controller`, `tm1637_device` | I2C-shaped but not I2C (no address, LSB first); two programs sharing `OD_MASK` need the set-and-read-back rule |
+| F3 | MIPI I3C Basic, SDR | `i3c_controller`, `i3c_target` | SDA switched between open drain and push-pull inside a frame with per-pin `OEP`/`SETP`; 48-bit ID arbitration in ENTDAA |
 | F3 | Commodore serial bus | `cbm_iec_host`, `cbm_iec_device` | ATN, CLK and DATA open drain with a handshake per byte, EOI signalled by a delay, and a talk turnaround |
 | F4 | 1-Wire | `onewire_master`, `onewire_device` | reset, presence and timed slots on one open-drain wire, each low exact with `SETP ... D`; CRC-8 on the CRC unit; the ROM search is firmware |
 | F4 | DHT22 (AM2302) | `dht22_host`, `dht22_sensor` | not 1-Wire: one long start low, then the sensor talks alone, a bit being a high pulse's width; brought the `OD_MASK` read-back rule |
@@ -263,6 +264,7 @@ with arbitration or token, F12 bridges and live reprogramming.
 | F5 | SMPTE LTC | `ltc_gen`, `ltc_rx` | biphase-mark 80-bit frames found by their 16-bit sync word, with no hardware coder |
 | F5 | Magnetic stripe F2F | `magstripe_emu`, `magstripe_reader` | Aiken biphase timed transition by transition with `WAITP ... T`, at whatever speed the card is swiped |
 | F5 | IEC 61158-2 MBP | `mbp_tx`, `mbp_rx` | Manchester at 31.25 kbit/s with the non-Manchester N+ and N- symbols in the delimiters |
+| F5 | S/PDIF (IEC 60958), 32 kHz | `spdif_tx` | biphase mark at 12 clocks a half-cell, three slots, through the NRZI coder; 44.1 and 48 kHz out of reach |
 | F5 | UNI/O | `unio_master`, `unio_device` | Manchester at a rate the master picks, learnt by the device from the start header; an acknowledge sequence after every byte |
 | F6 | NEC infrared | `ir_nec_tx`, `ir_nec_rx` | no PWM or carrier generator: the 38 kHz carrier from deadline-latched writes on a fractional tick; marks and spaces measured with timed waits |
 | F6 | Wiegand | `wiegand_reader`, `wiegand_panel` | a low pulse on D0 for a 0 and on D1 for a 1, with no pulse counter on two pins and no frame timeout: the frame ends on `NOW` |
@@ -290,6 +292,7 @@ with arbitration or token, F12 bridges and live reprogramming.
 | F7 | SSTV Martin M1 | `sstv_m1` | a picture as a tone whose frequency is the brightness, phase continuous at segment boundaries, with no frame buffer |
 | F8 | HUB75 LED matrix | `hub75` | two threads split one interface: one shifts the next bit plane while the other keeps the current one lit, `OE` edges exact to the clock |
 | F8 | VGA 640x480 at 60 Hz | `vga_sync`, `vga_bars` | a fixed schedule of lines, porches and sync pulses for ever, every HSYNC and VSYNC edge on its exact clock |
+| F8 | Composite video (NTSC-M timing) | `composite_ntsc` | interlaced fields with equalising and serrated sync on a 63.5556 us line, three levels from two pins |
 | F8 | TI TLC5940 | `tlc5940_host` | a 4096-pulse grey-scale clock and `BLANK` schedule kept running on one thread while another loads the serial data |
 | F9 | HD44780 LCD, 4-bit | `hd44780_4bit` | a nibble out and the busy flag read back on four pins, handed to the LCD with the per-pin output enable `OEP` |
 | F9 | Sega 6-button pad | `sega6_host`, `sega6_pad` | a multiplexer: the pad counts `TH` pulses with a timeout to choose which buttons go on the lines |
@@ -405,7 +408,7 @@ questions and the decisions taken.
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
 - "Every deadline proved" has an exception the checker is told about:
-  92 `.bounded` declarations in 60 programs (counted at 15c77bd by
+  93 `.bounded` declarations in 61 programs (counted at cd4e1d0 by
   `tools/counts.py`), most of them a `POP` just after a wait that found the FIFO not empty, where the
   deadline checker believes the declaration rather than proving it. Each
   is justified in its program's header; three of them are in the
@@ -436,7 +439,7 @@ questions and the decisions taken.
 | `docs/demo/LISTINGS.md` | three real assembler listings annotated: the slot grid, `SETP ... D`, and the slack the checker proves |
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
-| `docs/FAMILIES.md` | the 165 programs in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | the 169 programs in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `firmware/PORTING.md` | the idioms the post-hardware programs reuse: how to write the next one |
 | `docs/SOURCES.md` | which protocol models rest on the standard and which on secondary sources |

@@ -45,8 +45,8 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-165 programs come with the design (counted by `tools/counts.py` at
-15c77bd), each with a test whose bodies run both
+169 programs come with the design (counted by `tools/counts.py` at
+cd4e1d0), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -54,9 +54,9 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-The other 150 were written after the hardware was complete, for
+The other 154 were written after the hardware was complete, for
 protocols Loom was not designed for, with no change to the RTL. Among
-them (the repository's `docs/FLEXIBILITY.md` lists all 150):
+them (the repository's `docs/FLEXIBILITY.md` lists all 154):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
   remote terminal), LIN, SENT, PSI5.
@@ -69,9 +69,10 @@ them (the repository's `docs/FLEXIBILITY.md` lists all 150):
   GameCube controller bus.
 - Sensors, displays and power: 1-Wire (with the ROM search), DHT22,
   HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge, DS1302
-  real-time clock, Microwire 93C46 EEPROM.
+  real-time clock, Microwire 93C46 EEPROM, MIPI I3C Basic (controller
+  and target with dynamic address assignment), monochrome composite video.
 - Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone
-  receive, Morse code.
+  receive, S/PDIF transmit at 32 kHz, Morse code.
 - Bridges that run with no host in the loop (UART to DMX512, Wiegand to
   UART, NEC infrared to WS2812, DShot telemetry to UART, S.BUS to 14
   servos, UART to IrDA, UART to LCD), a second four-protocols-at-once
