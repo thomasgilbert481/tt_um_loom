@@ -1,33 +1,88 @@
 # Loom: a barrel-threaded protocol emulator ASIC
 
-Status: v0.1 architecture, 2026-09-14. Direction set by Fable 5.1; implementation
-by Opus 5 with Thomas Gilbert as owner. Everything here is a decision unless it is
-marked OPEN or VERIFY. Change a decision only by adding an entry to
-`docs/DECISIONS.md` first.
+Status: the architecture as built. The hardware has been complete since
+2026-09-27 (D-032) and the RTL freezes on 2026-11-08 (D-030). The first
+version of this file (2026-09-14) set the direction; architecture by
+Fable 5.1, implementation by Opus 5 and Opus 5.5, Thomas Gilbert owner.
+Every change since went through `docs/DECISIONS.md`, and this file names
+the decision where the design moved.
+
+Authorities. This file describes the shape of the machine and why. Where it
+and [`SEMANTICS.md`](SEMANTICS.md) differ, SEMANTICS wins and the difference
+is a bug here. Encodings are in [`ISA.md`](ISA.md), generated from
+`isa/isa.yaml`. Measured area and timing are in [`AREA.md`](AREA.md).
 
 Target: Jane Street protocol emulator ASIC competition, Tiny Tapeout on IHP
 `ihp-sg13cmos5l`, **8x4 tiles** (1724.16 x 710.64 um) since 2026-10-06
 (D-034; until then 6x4, 1289.28 x 710.64 um, which stays the fallback),
-deadline 2027-01-18. See `docs/PLAN.md` and
-`docs/tt_cmos5l_facts.md` (verified 2026-09-15).
+deadline 2027-01-18. See [`PLAN.md`](PLAN.md) and
+[`tt_cmos5l_facts.md`](tt_cmos5l_facts.md) (verified 2026-09-15).
+
+## What is different about Loom
+
+The short version, for a reader scoring the architecture. The comparison
+with RP2040 PIO, TI PRU and XMOS xCORE is in the README
+([How it compares](../README.md#how-it-compares)) and is not repeated here.
+
+- **Time is a per-thread deadline, not a cycle count.** Each thread has a
+  fractional tick divider, a free-running `NOW` and a deadline `TD`.
+  `WAITD k` advances `TD` by `k` ticks from the previous deadline, not from
+  the present, so a schedule never drifts whichever branch ran, and every
+  wait can time out against the same deadline (section 6, D-003).
+- **Edges land on one clock although a thread acts on one clock in four.**
+  A thread has a slot every 4 clocks, so a plain `SETP` lands 0 to 3 clocks
+  after its deadline. `SETP pin, v, D` stages the write instead, and the
+  hardware applies it on the exact clock the deadline is reached, for any
+  tick period, integer or fractional (D-016, SEMANTICS 6.10). The firmware
+  runs at a quarter of the clock; its edges are placed at full clock
+  resolution.
+- **The assembler proves the schedule.** It walks every path between
+  deadline instructions and checks the worst-case slot count against the
+  budget in ticks; under `--strict` a program whose schedule can miss does
+  not assemble (section 6). The exception is said plainly there: a `PUSH`
+  or `POP` marked `.bounded` is taken on the author's word.
+- **Data memory is the instruction memory.** `LD` and `ST` reach the one
+  512-word SRAM macro through the thread's own fetch cycle, two slots each
+  and no cycle of any other thread's (D-027). So a thread can receive a new
+  program through its FIFO and write it over its own code while the other
+  threads keep running (`firmware/hot_swap_dshot.loom`,
+  [`CAPABILITY.md`](CAPABILITY.md) "Reprogramming"); the host itself writes
+  the memory only while no thread runs.
+
+The rest is familiar on purpose. Four threads in a strict round-robin
+barrel is the xCORE and CDC 6600 peripheral-processor pattern, chosen
+because it makes thread timing independent (section 4.1, proved by ISO-1).
+The FIFOs are plain 4 x 16 queues to the host. The bit engine (shift
+register, CRC, NRZI and Manchester coding, USB and CAN stuffing) is a
+conventional accelerator driven one instruction per bit; its autonomous
+mode was not built (D-032), so every bit costs its thread a slot; the
+fastest rate a shipped program was tested at, when D-032 was taken, is the
+Manchester loopback's 2.083 Mbit/s.
 
 ## 1. What it is, in one paragraph
 
 Loom is a tiny I/O processor whose only job is to read pins, write pins, and hit
 timing. Four hardware threads share one 4-stage pipeline in strict round-robin
 (a "barrel" pipeline, like XMOS xCORE or the CDC 6600 peripheral processors,
-shrunk to fit a square millimetre). Every instruction retires in exactly one
-thread slot, there are no caches, no stalls except explicit waits, and no branch
-penalty, so the timing of any program can be read off the listing. Each thread
+shrunk to fit a square millimetre). Every instruction takes one slot of its
+own thread (`LD` and `ST` take two, D-027), there are no caches, no stalls
+except explicit waits, and no branch penalty, so the timing of any program
+can be read off the listing. Each thread
 has a local timebase with a fractional prescaler, a deadline register that makes
 periodic bit timing jitter-free, and a small "bit engine" (shift register,
 programmable CRC, NRZ/NRZI/Manchester encoder, bit-stuffing) that does the
 per-bit work that firmware cannot do fast enough. A SPI slave port lets a host
 load programs, exchange data through per-thread FIFOs, and halt, single-step and
-inspect any thread. The same host protocol drives the golden model, the RTL
-simulation and the silicon (the FPGA prototype was dropped, D-024).
+inspect any thread. The same host protocol drives the golden model and the
+RTL simulation, and will drive the silicon (the FPGA prototype was dropped,
+D-024).
 
 ## 2. Why this and not a PIO clone or a PRU clone
+
+The README's comparison ([How it compares](../README.md#how-it-compares))
+is the maintained one and adds XMOS xCORE. The table below is the
+design-time view of the same question, kept for the rows it adds (timeouts,
+device emulation, debug).
 
 | Property | RP2040 PIO | TI PRU | Loom |
 |---|---|---|---|
@@ -45,20 +100,41 @@ was removed.
 
 ## 3. Top level
 
+Every box is a module in `src/` (section 14), named in brackets.
+
 ```
-              TT pads                       Loom (tt_um_loom)
-  ui_in[5]  HOST_SCK  --+
-  ui_in[6]  HOST_MOSI --+--> SPI slave --> command FSM --> +------------+---------+
-  ui_in[4]  HOST_CS_n --+        ^                         |  control   |  debug  |
-  uo_out[7] HOST_MISO <----------+                         |  regs      |  port   |
-  uo_out[6] HOST_IRQ  <----- irq <-------------------------+-----+------+---------+
-                                                                 |
-  ui_in[3:0],[7] IN0..4 --> sync --> pin unit <--> barrel core (4 threads) <--> imem
-  uo_out[5:0] OUT0..5   <----------- pin unit      |  |  |  |                  (512x16)
-  uio[7:0]    BIDIR0..7 <--oe/out/in-- pin unit    BE BE BE BE  (one bit engine per thread)
-                                                   ^^ ^^ ^^ ^^
-                                             INQ/OUTQ FIFOs per thread <--> host
+ TT pads                 tt_um_loom -> loom_top
+                     +---------------------+     +------------------------------+
+ ui_in[4]  CS_n  --->|                     |     |                              |
+ ui_in[5]  SCK   --->| [loom_spi_host]     |<--->| [loom_host_ctl]              |
+ ui_in[6]  MOSI  --->| SPI slave, sampled  |     | command FSM, CTRL regs,      |
+ uo_out[7] MISO  <---| by clk ([loom_sync])|     | IRQ, debug mux, STEP         |
+                     +---------------------+     |                              |
+ uo_out[6] IRQ   <-------------------------------|                              |
+                                                 +--+-------------+-------------+
+                                         IMEM space |  FIFO, DEBUG|
+                                                    |             v
+                     +---------------------+     +--|---------------------------+
+ ui_in[3:0],[7] ---->| [loom_pins]         |     |  |  [loom_core] 4 threads    |
+   IN0..4            | 13-pin sync         |<--->|  |  F D X W, a slot / 4 clk  |
+ uo_out[5:0] <-------| ([loom_sync]),      |     |  |  [loom_decode] x2         |
+   OUT0..5           | PIN_OUT, PIN_OE,    |     |  |  [loom_regfile] 4x8x16    |
+ uio[7:0]  <-------->| OD_MASK, pad gating |     |  |  [loom_alu]               |
+   BIDIR0..7         +---------------------+     |  |  [loom_timer] NOW, TD     |
+                                                 |  |  [loom_be] x4 (per thread)|
+                                                 |  |  [loom_fifo] x8 INQ, OUTQ |
+                                                 +--|-----------+---------------+
+                                                    |           | fetch, LD/ST
+                                                 +--v-----------v---------------+
+                                                 | [loom_imem] one port ->      |
+                                                 | [loom_imem_macro] 512x16 SRAM|
+                                                 +------------------------------+
 ```
+
+The host's IMEM access and the core's fetch share the macro's single port;
+the host may use it only while no thread runs or steps (SEMANTICS 7). The
+FIFOs and the debug registers live in the core and the host reaches them
+through `loom_host_ctl`.
 
 Single clock domain (`clk`, 50 MHz nominal). Host SCK is sampled, not used as a
 clock; that keeps the whole chip one clock domain, which is what makes formal and
@@ -118,8 +194,12 @@ Register views: `PIN_IN[15:0] = {3'b0, ui_in[7], ui_in[3:0], uio_in[7:0]}`,
   sampled once per slot in stage X, so reaction latency to an external event is
   between 1 and 2 slots, and it is the same every time for a given program.
 - No thread can affect another thread's timing except through explicit shared
-  flags. This is the property the formal testbench proves (see
-  `docs/VERIFICATION.md`, properties SCHED-1..3).
+  state: the shared flags, the pins and the global pin CSRs (SEMANTICS 2,
+  shared state visibility rule). Formal proves it: SCHED-1..3 for the
+  scheduler and ISO-1, a two-copy miter proved unbounded for each thread
+  ([`VERIFICATION.md`](VERIFICATION.md)).
+- `LD` and `ST` are the one exception to "one slot each": they take two
+  slots of their own thread and no cycle of any other's (SEMANTICS 6.11).
 
 ### 4.2 Reset and run control
 
@@ -129,7 +209,7 @@ threads are halted, then sets bits in `RUN`. `HALT` clears the thread's RUN bit
 and raises HOST_IRQ if enabled. The host can also halt, resume and single-step
 (execute exactly one instruction) any thread.
 
-Not built (closed at the M2 review, section 15 item 4; `CAPS[6]` reads 0): a
+Not built (closed at the M2 review, section 15 item 4, D-025; `CAPS[6]` reads 0): a
 16-entry boot ROM selected by IN4 (`ui_in[7]`) high at reset that would
 transmit a fixed string on OUT0 at 115200 baud, so first silicon could be
 checked with nothing but a scope, for about 200 cells. First silicon is
@@ -140,7 +220,7 @@ checked through the host port instead.
 | Name | Width | Meaning |
 |---|---|---|
 | r0..r7 | 16 | general registers; r0 is not special |
-| PC | 10 | instruction address (up to 1024 x 16-bit) |
+| PC | 10 | instruction address; 10 bits allow 1024 words, the macro has 512 (D-020) |
 | Z, C, T | 1 each | zero, carry / not-borrow / shift-out, timeout |
 | RS0, RS1 | 10 each | 2-entry hardware return stack; CALL pushes, RET pops, overflow drops the oldest |
 | NOW | 16 | local time, increments once per tick |
@@ -154,9 +234,14 @@ checked through the host port instead.
 
 Global: `SFLAGS[7:0]` shared flags, `OD_MASK[7:0]` open-drain mode per BIDIR pin,
 `PIN_OUT`, `PIN_OE`, `PIN_IN`, `RUN[3:0]`, `RESET_PC[t]`, `IRQ_EN`, `IRQ_STAT`,
-`ID` (read-only: 0x4C4D "LM" plus a version byte).
+`ID` (read-only, 0x4C4D "LM") and `VERSION` (read-only, `{major, minor}`).
+Full list and reset values: SEMANTICS 5; host addresses:
+[`HOST_PROTOCOL.md`](HOST_PROTOCOL.md).
 
 ### 5.1 CSR map (accessed with `CSRR rd, csr` / `CSRW csr, rs`)
+
+The generated table in [`ISA.md`](ISA.md#csrs) is the authority for numbers
+and widths, and SEMANTICS 6.6 for access rules; this copy adds the meaning.
 
 | # | Name | R/W | Bits | Meaning |
 |---|---|---|---|---|
@@ -220,10 +305,16 @@ Reserved CSR numbers read 0 and ignore writes.
   that cannot be met (the worst-case slot count between an anchor and the next
   `WAITD k` exceeds the budget) is an **error**-level diagnostic; a path with
   an unbounded wait or a loop and no re-anchoring `SETD` is a **warning**. The
-  budget from a `SETD m` anchor to `WAITD k` is `(m + k)` ticks, from a
-  `WAITD` anchor it is `k` ticks, and `WAITD 0` is transparent (it neither
-  starts nor ends an interval). Limits of the analysis are documented in
-  `tools/loomasm/README.md`.
+  budget from a `WAITD` anchor is `k` ticks; from a `SETD m` anchor it is
+  `(m + k)` ticks less the most clocks the `SETD` can run after its tick
+  (tools finding T-1, the rule since 2026-09-25). `WAITD 0` is transparent
+  (it neither starts nor ends an interval). `LD` and `ST` count two slots.
+  `--strict` turns every diagnostic into a failure, so a program that
+  assembles under it has every deadline pair proved. The one exception is a
+  `PUSH` or `POP` marked `.bounded "<reason>"`: the checker counts it as one
+  slot on the author's word, and does not check the reason. The rules and
+  the known limits are in
+  [`tools/loomasm/README.md`](../tools/loomasm/README.md) sections 4 and 7.
 
 ## 7. Pins
 
@@ -235,11 +326,15 @@ Reserved CSR numbers read 0 and ignore writes.
   fixed phase of its slot.
 - Open-drain mode: if `OD_MASK[i]` is set for BIDIR i, writing 1 releases the pin
   (OE=0) and writing 0 drives low (OE=1, OUT=0). I2C firmware then looks exactly
-  like push-pull firmware. Reads always return the pad value.
+  like push-pull firmware. Reads always return the pad value. The pads apply
+  `OD_MASK` as well, so an open-drain pin never drives high whatever order
+  the registers were written in (D-023, SEMANTICS 3).
 - Ownership is by convention, not enforced: two threads writing the same pin get
-  last-writer-wins at clock granularity. Firmware assigns pins to threads; the
-  assembler can check that no two threads' `OUTGRP`/`SETP` sets overlap when
-  given the whole program (M3 nice-to-have).
+  last-writer-wins at clock granularity, so two threads never share one pin
+  as a wired-AND; a bus between two threads uses one pin each, wired
+  together on the board. Firmware assigns pins to threads. A whole-program
+  check in the assembler that no two threads write the same pin was
+  considered and not built.
 - `JP pin, v, rel` branches on a single pin. `WAITP`/`WAITE` wait on a level or
   an edge (rise, fall, any). Pattern waits on a pin *group* (mask + value, for
   I2C START = SDA falling while SCL high) are done with `WAITE` on the edge pin
@@ -254,14 +349,17 @@ built (D-032).
 
 **Manual mode.** `SHO` moves one bit from SR to the BE output pin (through the
 encoder), updates CRC, decrements CNT. `SHI` samples the BE input pin (through
-the decoder), shifts it into SR, updates CRC, decrements CNT. One slot each. With
-`WAITD 1` between bits a thread reaches 6 Mbit/s; USB low-speed at 1.5 Mbit/s
-leaves 6 slots per bit for framing logic.
+the decoder), shifts it into SR, updates CRC, decrements CNT. One slot each.
+Every bit costs its thread at least one slot. The loop `SHO; WAITD 1; BNZ`
+is three slots per bit, a ceiling of about 4.2 Mbit/s at 50 MHz (an
+unrolled `SHO; WAITD 1` pair, 6.25 Mbit/s); the fastest rate a shipped
+program is tested at is the Manchester loopback's 2.083 Mbit/s (D-032).
 
 The encoders (NRZI, Manchester), the stuffers (USB, CAN) and the differential
 output bit belong to manual mode and are M3 slice A (D-026): they are what
-USB low-speed needs, and at 1.5 Mbit/s the manual loop uses three of the
-eight slots per bit. Manchester in manual mode is two `SHO` per bit, one per
+USB low-speed needs. At 1.5 Mbit/s a bit is 33.33 clocks, a little over
+eight slots, and the manual loop uses three of them, which leaves five for
+framing (SEMANTICS 6.9.1). Manchester in manual mode is two `SHO` per bit, one per
 half bit, with the engine tracking the phase.
 
 **Auto mode** (M3 slice C, D-026): **not built (D-032).** What it would
@@ -307,38 +405,44 @@ flag so firmware can detect EOP or a corrupt packet.
 
 Serial LFSR, one data bit per update, `CRC_POLY` programmable, `CRCI` loads
 `CRC_INIT`. Convention: an n-bit CRC is left-aligned in the 16-bit accumulator,
-and so is its polynomial. The assembler ships presets: USB CRC5 (0x05, init
-0x1F), USB CRC16 (0x8005, init 0xFFFF), CAN CRC15 (0x4599), CRC-8 SMBus (0x07).
+and so is its polynomial. `isa.yaml` lists presets: USB CRC5 (0x05, init
+0x1F), USB CRC16 (0x8005, init 0xFFFF), CAN CRC15 (0x4599), CRC-8 SMBus (0x07),
+stored in canonical n-bit form for the program to left-align
+([`ISA.md`](ISA.md#crc-presets), SEMANTICS 6.9).
 Ethernet FCS (CRC-32) is not covered by the 16-bit unit; a shared 32-bit unit
 was not built (section 15, item 5), so the host computes it.
 
 ## 9. FIFOs, shared flags, host interrupt
 
-- INQ and OUTQ are 4 x 16 per thread (depth is a parameter; 8 is the fallback if
-  USB packet handling needs it and area allows). `POP` stalls on empty, `PUSH`
-  stalls on full; `WAITB` lets firmware poll instead.
+- INQ and OUTQ are 4 x 16 per thread. Depth is a build parameter
+  (`FIFO_DEPTH`, a power of two from 2 to 8); it stays 4, because a
+  low-speed USB data packet is at most 8 bytes, four words (M2 review,
+  section 15 item 2, D-025). `POP` stalls on empty, `PUSH` stalls on full;
+  `WAITB` lets firmware poll instead (SEMANTICS 6.7).
 - `SFLAGS[7:0]`: `SIG n` sets, `CLR n` clears, `WAITS n` waits for set and then
   clears atomically. The host can read and write them too. They are the only way
   threads talk to each other; there is no shared register file.
-- HOST_IRQ = `|(IRQ_STAT & IRQ_EN)` where IRQ_STAT bits are: thread halted (4),
-  OUTQ not empty (4), INQ not full (4), SFLAGS (8). Level-sensitive; the host
-  clears the cause.
+- HOST_IRQ is raised by any enabled cause: OUTQ not empty (4), INQ not
+  full (4) and SFLAGS (8) in `IRQ_STAT`, thread halted (4) in `IRQ_STAT2`,
+  and a thread's `CSRW HOST_IRQ` (`SWIRQ`). Level-sensitive; the host
+  clears the cause, not the pin. Exact rule: SEMANTICS 6.8.
 
 ## 10. Host interface
 
 SPI slave, mode 0, MSB first, one transaction per CS_n low period. Every
 transaction is `CMD` (1 byte), `ADDR` (2 bytes), then data words as 2 bytes each,
-address auto-incrementing. Reads insert one dummy byte after ADDR. Full
-definition, register map and worked examples: `docs/HOST_PROTOCOL.md`.
+address auto-incrementing (except in the FIFO space). Reads insert one dummy
+byte after ADDR. Full definition, register map and worked examples:
+[`HOST_PROTOCOL.md`](HOST_PROTOCOL.md), which is the authority.
 
 | CMD[7] | CMD[6:4] space | Contents |
 |---|---|---|
-| 1 = write, 0 = read | 0 CTRL | RUN, RESET_PC, IRQ, SFLAGS, ID, OD_MASK, PIN_* |
-| | 1 IMEM | instruction memory (host writes only while the target thread is halted) |
-| | 2 DMEM | data memory, if present |
-| | 3 FIFO | ADDR[1:0] = thread; write pushes INQ, read pops OUTQ; ADDR[8] = peek status |
+| 1 = write, 0 = read | 0 CTRL | ID, VERSION, RUN, RESET_PC, IRQ, SFLAGS, BADOP, CAPS, OD_MASK, PIN_* |
+| | 1 IMEM | instruction memory, and the data image with it (D-027); only while no thread runs or steps (SEMANTICS 7) |
+| | 2 DMEM | reserved, reads 0: data memory is the instruction memory (D-027) |
+| | 3 FIFO | ADDR[1:0] = thread; write pushes INQ, read pops OUTQ; ADDR[8] = status |
 | | 4 DEBUG | ADDR[9:8] = thread, ADDR[7:0] = register: r0..r7, PC, FLAGS, TD, NOW, SR, CNT, CRC, CSRs |
-| | 5 STEP | write 1 = single-step the thread in ADDR[1:0] |
+| | 5 STEP | write to ADDR = t: thread t runs exactly one slot |
 
 The debug space is readable at any time and writable while the thread is
 halted. This is what lets `tools/loomhost` compare a thread's full architectural
@@ -350,9 +454,12 @@ silicon, with one script (the FPGA prototype was dropped, D-024).
 16-bit instructions. Fields: `rd/ra/rb` = 3-bit register numbers, `imm6/imm8`
 unsigned, `rel6/rel8` signed PC-relative in instructions, `abs10` absolute,
 `pin` = 5-bit pin index, `T` = timeout enable. **`isa/isa.yaml` is the single
-source of truth**; the tables below are the v0.1 proposal that seeds it. The
-codegen (`tools/gen`) produces the Verilog opcode header, the assembler tables,
-the golden model dispatch table and `docs/ISA.md` from that one file.
+source of truth** (D-007), at ISA 0.4.0: 64 instructions. `tools/loomisa`
+generates the Verilog constants header `src/loom_isa.vh`, the decoder, the
+formal decode properties and [`ISA.md`](ISA.md) from it, and CI fails if
+any of them is stale; the assembler and the golden model read it directly.
+The summary below is for orientation; ISA.md has every encoding, flag and
+timing class, and SEMANTICS 6 the cycle-exact behaviour.
 
 ### 11.1 Summary
 
@@ -361,80 +468,58 @@ the golden model dispatch table and `docs/ISA.md` from that one file.
 | ALU rd, ra, rb | ADD SUB AND OR XOR SHL SHR ROR | 1 | Z, C |
 | ALUI rd, imm6 | ADDI SUBI ANDI ORI XORI SHLI SHRI CMPI | 1 | Z, C |
 | Load imm | LDI rd, imm8 (zero-extend); LDIH rd, imm8 (high byte) | 1 | none |
-| Unary | MOV NOT NEG CMP TEST REV PAR SWAP | 1 | Z, C (PAR sets C to even parity) |
+| Unary | MOV NOT NEG CMP TEST REV PAR SWAP | 1 | Z, C, except MOV (none); PAR sets C to 1 when the count of 1s is odd |
 | Control | JMP abs10; CALL abs10; RET; HALT | 1 | none |
 | Cond. branch | BZ BNZ BC BNC BT BNT rel8 | 1 | none |
 | Loop | DJNZ rd, rel8 | 1 | none |
 | Pin branch | JP pin, v, rel6 | 1 | none |
-| Pins | SETP pin, v; OEP pin, v; OUT ra; IN rd | 1 | none |
-| Wait | WAITD imm8; WAITP pin, v [,T]; WAITE pin, e [,T]; WAITS n [,T]; WAITB c [,T]; DLY imm8; SETD imm8; NOP | 1 or more | T |
+| Pins | SETP pin, v [,D]; OEP pin, v; OUT ra; IN rd | 1 | none |
+| Wait | WAITD imm8; WAITP pin, v [,T]; WAITE pin, e [,T]; WAITS n [,T]; WAITB c [,T]; DLY imm8 | 1 or more | T (timed forms) |
+| Time, other | SETD imm8; NOP | 1 | none |
 | Data | PUSH ra; POP rd | 1 or more | none |
-| Bit engine | SHO; SHI; LDSR ra; STSR rd; CRCI; STCRC rd | 1 | T (stuff violation) |
-| CSR | CSRR rd, csr; CSRW csr, rs | 1 | none |
+| Bit engine | SHO; SHI; LDSR ra; STSR rd; CRCI; STCRC rd | 1 | SHO: Z; SHI: Z, T (decode or stuffing violation) |
+| CSR | CSRR rd, csr; CSRW csr, ra | 1 | none (`CSRW FLAGS` writes them) |
 | Flags | SIG n; CLR n | 1 | none |
-| Memory (optional) | LD rd, [ra+imm5]; ST [ra+imm5], rd | 1 | none |
+| Memory (D-027) | LD rd, ra, imm5; ST rd, ra, imm5 (the instruction memory) | 2 | none |
 
-### 11.2 Proposed encoding (top 4 bits select the class)
+### 11.2 Encoding and flag rules
 
-```
-0000 fff ddd aaa bbb   ALU    rd = ra op rb              f: ADD SUB AND OR XOR SHL SHR ROR (amount = rb[3:0])
-0001 fff ddd iiiiii    ALUI   rd = rd op imm6            f: ADDI SUBI ANDI ORI XORI SHLI SHRI CMPI
-0010 0 ddd iiiiiiii    LDI    rd = imm8
-0010 1 ddd iiiiiiii    LDIH   rd[15:8] = imm8
-0011 fff ddd aaa ---   UN     f: MOV NOT NEG CMP TEST REV PAR SWAP   (CMP/TEST: flags only)
-0100 00 aaaaaaaaaa     JMP abs10
-0100 01 aaaaaaaaaa     CALL abs10
-0100 10 ----------     RET
-0100 11 ----------     HALT
-0101 ccc 0 rrrrrrrr    Bcc rel8            c: Z NZ C NC T NT (6,7 reserved)
-0110 0 ddd rrrrrrrr    DJNZ rd, rel8
-0111 v ppppp rrrrrr    JP pin, v, rel6
-1000 00 v ppppp ----   SETP pin, v
-1000 01 v ppppp ----   OEP  pin, v          (pin must be 0..7)
-1000 10 --- aaa ----   OUT ra
-1000 11 --- ddd ----   IN  rd
-1001 000 - iiiiiiii    WAITD imm8
-1001 001 v ppppp T -   WAITP pin, v [,T]
-1001 010 ee ppppp T    WAITE pin, e [,T]    e: 0 rise 1 fall 2 any
-1001 011 nnn T ----    WAITS n [,T]
-1001 100 cc T -----    WAITB c [,T]         c: 0 BE idle, 1 OUTQ not full, 2 INQ not empty, 3 tick
-1001 101 - iiiiiiii    DLY imm8
-1001 110 - iiiiiiii    SETD imm8
-1001 111 ---------     NOP
-1010 00 000 aaa ----   PUSH ra
-1010 00 001 ddd ----   POP  rd
-1010 01 000 --- ----   SHO
-1010 01 001 --- ----   SHI
-1010 10 000 aaa ----   LDSR ra
-1010 10 001 ddd ----   STSR rd
-1010 11 000 --- ----   CRCI
-1010 11 001 ddd ----   STCRC rd
-1011 w ccccc ddd ---   CSRW csr, r (w=1) / CSRR r, csr (w=0)
-1100 s nnn ---------   SIG n (s=1) / CLR n (s=0)
-1101 w ddd aaa iiiii   LD rd,[ra+imm5] (w=0) / ST [ra+imm5], rd (w=1)   (only if DMEM built)
-1110, 1111             reserved: decode as NOP and set a "bad opcode" debug bit
-```
+The top four bits select the class. The encodings are in [`ISA.md`](ISA.md)
+and are not repeated here: the table that stood here was the 2026-09-14
+proposal that seeded `isa.yaml`, and the built encoding differs from it in
+most classes. Every word that matches no instruction executes as `NOP` and
+sets the thread's `BADOP` bit (SEMANTICS 9); 49,664 of the 65,536 words
+decode to an instruction (ISA.md).
 
 Flag rules: ADD sets C = carry out; SUB/CMP set C = 1 when there is no borrow
 (ra >= rb unsigned); shifts set C to the last bit shifted out; logic ops clear
 C. Z is set whenever the 16-bit result is zero. Only instructions marked as
-setting flags touch them. `T` is set or cleared only by timed waits and by
-stuffing violations.
+setting flags touch them. `T` is set or cleared by timed waits, set by a
+stuffing or Manchester violation in `SHI`, and written by `CSRW FLAGS`
+(SEMANTICS 6.4, 6.9.1). These rules are the ones L1-ALU checks
+([`VERIFICATION.md`](VERIFICATION.md)); ISA.md has them per instruction.
 
 ### 11.3 Assembler pseudo-ops and directives
 
 Not listed here, to avoid a third copy: pseudo-ops (`MOV16`, `BRA`, `INC`,
 `DEC`) and the symbolic operand names (`RISE/FALL/ANY`, `BE_IDLE/OUTQ_NF/
-INQ_NE/TICK`) live in `isa/isa.yaml` and appear in `docs/ISA.md`; directives
-(`.thread`, `.org`, `.equ`, `.pins`, `.word`, `.csr`, `.tick`,
-`.deadline_check`) and the full language are defined in
-`tools/loomasm/README.md`. `.crc <preset>` and tick-unit literals arrive with
-the bit engine at M2.
+INQ_NE/TICK`) live in `isa/isa.yaml` and appear in [`ISA.md`](ISA.md); directives
+(`.imem`, `.thread`, `.org`, `.equ`, `.pins`, `.word`, `.csr`, `.tick`,
+`.deadline_check`, `.bounded`) and the full language are defined in
+[`tools/loomasm/README.md`](../tools/loomasm/README.md). The CRC presets
+are a reference table in `isa.yaml` (ISA.md, "CRC presets"); a program
+writes the left-aligned value itself with `.csr CRC_POLY, ...`, as
+`firmware/can_loopback.loom` does. There is no `.crc` directive and no
+tick-unit literal; both were planned and not needed.
 
 ## 12. Instruction and data memory: implementation options
 
-Instruction memory is the single biggest area item. Decision gate at PLAN M2
-(2026-10-26). Options, in order of preference:
+Instruction memory is the single biggest area item. The choice was a gate
+planned for M2 (2026-10-26) and taken early, on 2026-09-18: **option 1, the
+512 x 16 SRAM macro, is built** (D-020), after a smoke test took it through
+the whole Tiny Tapeout cmos5l flow and precheck. Data memory is the same
+macro (D-027, below). The options as they were weighed, kept because the
+RTL and D-020 refer to them by number:
 
 1. **IHP SRAM macro.** The cmos5l PDK re-exports the SG13G2 macros
    (`sg13cmos5l_sram` is a symlink to `sg13g2_sram`), and two of them are
@@ -445,11 +530,14 @@ Instruction memory is the single biggest area item. Decision gate at PLAN M2
    happen only while all threads are halted, which is already the rule. The
    1024x8 sibling has worked in SG13G2 silicon (Tiny Tapeout `tt_um_urish_sram_test`,
    2x2) and its LEF uses only Metal1..Metal4, which fits the cmos5l stack; but
-   **no SRAM macro has been taped out on cmos5l yet**, and integration needs the
-   `MACROS` block, a custom `pdn_cfg.tcl` (macro power pins on Metal4), abstract
-   cells for LVS and Magic DRC disabled for the macro, as in that project's
-   `src/config.json`. Details and sources: `docs/tt_cmos5l_facts.md` section 3.
-   Data memory would be a 256x8 or 512x8 macro, or flops.
+   no SRAM macro had been taped out on cmos5l (as of 2026-09-15), and
+   integration needs the `MACROS` block, a custom `pdn_cfg.tcl` (macro power
+   pins on Metal4), abstract cells for LVS and Magic DRC disabled for the
+   macro, as in that project's `src/config.json`. Details and sources:
+   `docs/tt_cmos5l_facts.md` sections 3 and 11. **Built**: the 512 x 16
+   macro (D-020, recipe D-021), 45,309 um² in every hardening since
+   2026-09-19 (`docs/AREA.md`). Data memory was to be a second, 8-bit macro
+   or flops; D-027 made it the same macro instead.
 2. **Flip-flop array, 256 x 16** (built at M1). Measured: about half of the
    710K um² of placed cells and 68 percent of the flops, which puts the block
    at 79 percent utilisation with no M2 features yet (`docs/AREA.md`). Each bit
@@ -460,24 +548,28 @@ Instruction memory is the single biggest area item. Decision gate at PLAN M2
    `dlhq_1` latch (30.8 um²) with no per-bit mux. Storage drops from about
    275K um² to about 135K um², roughly 15 percent of the core. Costs: latch
    timing in STA, a hold-safe write scheme, and Verilator/TT-lint waivers for
-   intentional latches inside `loom_imem.v` only. Fallback if the macro fails
-   the precheck.
+   intentional latches inside `loom_imem.v` only. It was the fallback had
+   the macro failed the precheck; not built (D-020).
 4. **Flop array 128 x 16** as the emergency fallback. Enough for UART, SPI, I2C
-   and one stretch protocol at a time.
+   and one stretch protocol at a time. Not built.
 
-The macro is the preferred path because it turns the biggest area item into
-the smallest; the risk is entirely in flow and foundry acceptance, which is why
-the M2 gate runs a real hardening of both options and Thomas asks Jane Street
-and Tiny Tapeout whether macros are acceptable on the March 2027 shuttle.
-Update 2026-09-15: a Tiny Tapeout Discord reply reports a community member
-has a macro working on cmos5l by matching the PDN stripe pitch to the macro's
-power pins, and expects TT to accept DRC-clean macros; macros currently fail
-the TT precheck, so the gate requires a precheck-clean run (D-014,
-`docs/tt_cmos5l_facts.md` section 9).
+Why the macro: it turns the biggest area item into the smallest (stdcell
+area fell from 710,760 to 419,165 um² and typical slack rose from +1.45 to
++6.21 ns, `docs/AREA.md`, 2026-09-18 and 2026-09-19 rows). The risk was in
+flow and foundry acceptance. D-014 kept the macro preferred but gated it on
+a precheck-clean run; the smoke test of D-020 (run 35377845679) gave one,
+and the organisers confirmed on 2026-09-28 that a design with the IHP SRAM
+macro can go on the shuttle (D-020, "Condition met"). Every hardening since
+has passed precheck with it.
 
-`loom_imem.v` wraps all four behind one interface (`addr`, `rdata` one cycle
-later, host `we/waddr/wdata`), selected by a parameter, so the choice never
-leaks into the core.
+`loom_imem.v` puts the two built backends, `MACRO` (default) and `FLOPS`
+(option 2, kept for a test build), behind one interface (`addr`, `rdata`
+one cycle later, host `we/waddr/wdata`), selected by the `IMPL` parameter,
+so the choice never leaks into the core. Data memory is reached through the
+same port: `LD` and `ST` borrow their own thread's fetch cycle (D-027,
+SEMANTICS 6.11), so there is no second memory and no arbitration. Because
+the data is in the instruction memory, a thread can rewrite code that runs
+next, and the host loads a data image the way it loads a program.
 
 ## 13. Clock and area budget
 
@@ -488,16 +580,25 @@ the typical corner; the slow corner (1.08 V, 125 C) closes at about 43 MHz
 prefers 48 MHz (32 clocks per bit); the fractional tick divider makes 50 MHz
 acceptable.
 
-Area, first-order estimate in standard cells, from before M1 (the measured
-numbers are in `docs/AREA.md`). The 6x4
+As built: 31,268 standard cells after placement plus the macro, 41.1 per
+cent utilisation on the 8x4 block (main fdd16ef, run 37547764383,
+2026-10-07; D-034), against 54.8 per cent for the same design at 6x4 (run
+37475045879). At 6x4, routing time rather than area bounded the design
+(D-025). The FIFOs stayed 4 deep, data memory is the instruction memory
+(D-027), and the boot ROM and the CRC-32 unit were not built (section 15).
+`docs/AREA.md` has every hardening.
+
+The rest of this section is the first-order estimate made before M1, kept
+as the record of the budget the design was planned to. The 6x4
 block is 1289.28 x 710.64 um = 0.916 mm² of die area; at the flow's 60 percent
 placement density that is about 550K um² of cells. The competition brief
 budgets roughly 1K cells per tile, so about 24K cells for 24 tiles before
 routing and clock-tree overhead. cmos5l gives user projects one fewer routing
 layer than SG13G2 (`RT_MAX_LAYER = Metal4`; TopMetal1 belongs to the TT mux),
-so keep density at or below 60 percent and avoid wide buses. Plan: no more than
-16K logic cells plus the macro, or no more than 20K cells all-flops with the
-trims listed under section 12. Table entries are for the flop option:
+so keep density at or below 60 percent and avoid wide buses. The plan was
+no more than 16K logic cells plus the macro, or no more than 20K cells
+all-flops with the trims listed under section 12. Table entries are for the
+flop option:
 
 | Block | Flops | Cells (est.) |
 |---|---|---|
@@ -515,68 +616,81 @@ trims listed under section 12. Table entries are for the flop option:
 | Instruction memory, flop option 256 x 16 | 4096 | ~9500 |
 | Total, flop option | ~6200 | ~18600 |
 
-If a macro is available the logic total is about 9K cells plus the macro, which
-leaves room for 8-deep FIFOs, data memory, the boot ROM and the CRC-32 unit.
+With the macro the estimate was about 9K logic cells, which looked like room
+for 8-deep FIFOs, data memory, the boot ROM and the CRC-32 unit. The
+estimate was low: the M1 build with the flop memory synthesised to 30,988
+cells against the 18,600 above (`docs/AREA.md`, 2026-09-18), the built
+design has 31,268 plus the macro against about 9K, and from M2 on routing time,
+not cells, was the limit (D-025), so those extras were dropped or folded in
+as the first paragraph of this section says.
 
-As built: 31,268 standard cells after placement plus the macro, on the 8x4
-block since 2026-10-06 (D-034; 41 per cent utilisation, 55 at 6x4), and at
-6x4 routing time rather than area bounded the design (D-025). The
-FIFOs stayed 4 deep, data memory is the instruction memory (D-027), and the
-boot ROM and the CRC-32 unit were not built (section 15).
+## 14. Module hierarchy
 
-## 14. Module hierarchy (for the implementer)
+As built in `src/` (checked against the instantiations on 2026-11-07):
 
 ```
 tt_um_loom.v            TT wrapper: pad mapping, host pin split, unused-signal hygiene
   loom_top.v            instantiates everything below; all parameters live here
-    loom_sync.v         2-FF synchronisers for ui_in / uio_in and the SPI pins
     loom_spi_host.v     SPI slave bit layer -> byte stream with CS framing
-    loom_host_ctl.v     command FSM, address spaces, control regs, IRQ, debug mux
-    loom_imem.v         parameterised memory wrapper (MACRO | FLOPS | SMALL)
-      loom_imem_macro.v the 512x16 SRAM macro behind one port (MACRO, D-020)
-    loom_core.v         barrel pipeline: scheduler, fetch, decode, X, W
+      loom_sync.v       2-FF synchronisers for CS_n, SCK, MOSI (x3)
+    loom_pins.v         pin index space, OD mode, OE, the global pin registers
+      loom_sync.v       2-FF synchroniser for the 13 input pins
+    loom_imem.v         memory wrapper, IMPL = MACRO (built) | FLOPS (test build)
+      loom_imem_macro.v the 512x16 SRAM macro behind one port (D-020)
+        RM_IHPSG13_1P_512x16_c2_bm_bist  IHP macro (behavioural model for simulation)
+    loom_core.v         barrel pipeline: scheduler, fetch, X, W, return stacks, data access
+      loom_decode.v     generated decoder (x2: D stage and X stage)
       loom_regfile.v    4 x 8 x 16, 2 read ports, 1 write port (thread-indexed)
       loom_alu.v        16-bit ALU + shifter + REV/PAR/SWAP
-      loom_timer.v      per-thread tick divider, NOW, TD, reached logic
-      loom_be.v         bit engine (x4), encoder/decoder, stuffing, CRC
-      loom_fifo.v       parameterised sync FIFO (used 8 times)
-    loom_pins.v         pin index space, groups, OD mode, OE, edge registers
-    loom_bootrom.v      optional (M3)
+      loom_timer.v      the four timebases: tick divider, NOW, TD, DT, reached logic
+      loom_fifo.v       one 16-bit FIFO (x8: INQ and OUTQ per thread)
+      loom_be.v         the four bit engines: SR, CNT, CRC, encoders, stuffing
+    loom_host_ctl.v     command FSM, address spaces, control regs, IRQ, debug mux
 ```
 
-Interfaces are recorded in `docs/INTERFACES.md` as they are implemented (Opus
-writes this file as part of M1; every port list there must match the RTL, and a
-CI lint compares them).
+`loom_isa.vh` is the generated constants header. No boot ROM module exists
+(section 15 item 4). Every port is described in
+[`INTERFACES.md`](INTERFACES.md), which must match the RTL; that is kept by
+review, not by a CI check.
 
-Coding rules: Verilog-2005 subset that Icarus 14, Verilator 5, Yosys 0.63 and the
-TT LibreLane flow all accept without special flags. `default_nettype none`. No
-latches unless in `loom_imem.v` behind the LATCH option. One always block per
-register group, synchronous reset, no initial blocks in synthesizable code.
-Parameters, never macros, for sizes. Every module has a header comment stating
-its timing contract (which cycle outputs change relative to inputs).
+Coding rules: Verilog-2005 subset that Icarus, Verilator, Yosys and the
+TT LibreLane flow all accept without special flags. `default_nettype none`.
+No latches. One always block per register group, synchronous reset, no
+initial blocks in synthesizable code. Parameters, never macros, for sizes.
+Every module has a header comment stating its timing contract (which cycle
+outputs change relative to inputs).
 
-## 15. Open questions (owner: Thomas, unless noted)
+## 15. Questions raised at design time, and their answers
 
-1. RESOLVED 2026-09-15: SRAM macros are reachable in `ihp-sg13cmos5l` (symlink
-   to the SG13G2 set) and the TT flow passes `MACROS` through to LibreLane, but
-   none has been taped out on cmos5l. Decision still at M2, from a real
-   hardening of both options plus Jane Street's and Tiny Tapeout's answer on
-   macro acceptance.
-7. RESOLVED 2026-10-06 (D-034): the cmos5l tools have had an `8x4` tile
-   since 2026-09-21. The organisers said on 2026-09-28 to keep designing to
-   6x4 and treat 8x4 as an upgrade, and Thomas took that as the
-   confirmation. The switch was the one-line `info.yaml` change with the
-   design unchanged, and its hardening passed every job (run 37547764383).
-   6x4 stays the fallback: the same design passed every job there (run
-   37475045879).
-2. RESOLVED 2026-09-22 (M2 review): FIFO depth stays 4. A low-speed USB data
-   packet is at most 8 bytes, four words, and depth is wiring (D-025).
-3. RESOLVED 2026-09-22 (D-027): data memory is the instruction memory,
-   reached by `LD`/`ST` as two-slot instructions through the thread's own
-   fetch cycle. No second macro, no flop array.
-4. CLOSED 2026-09-22: no boot ROM. It is not a protocol, it is wiring
-   (D-025), and the host loads programs.
-5. CLOSED 2026-09-22: no group-match wait and no CRC-32 (D-025).
-6. Name: "Loom" (threads, weaving, and a Tiny Tapeout shuttle). Change before the
-   first public push if you want something else; it is only in `info.yaml`,
-   the module prefix and the docs.
+Every question this file opened on 2026-09-14 is closed. The numbers are
+kept because other text cites them ("section 15 item 4").
+
+1. Instruction memory: SRAM macro or flops? **Closed by D-020**
+   (2026-09-18): the 512 x 16 macro, after the smoke test passed the whole
+   cmos5l flow and precheck (run 35377845679); the organisers accepted the
+   macro on 2026-09-28. Section 12.
+2. FIFO depth, 4 or 8? **Closed at the M2 review** (2026-09-22, D-025): 4.
+   A low-speed USB data packet is at most 8 bytes, four words, and depth is
+   wiring.
+3. Data memory: a second macro, flops, or none? **Closed by D-027**
+   (2026-09-22): data memory is the instruction memory, reached by `LD`/`ST`
+   as two-slot instructions through the thread's own fetch cycle. No second
+   macro, no flop array.
+4. Boot ROM for a scope-only first check? **Closed at the M2 review**
+   (2026-09-22, D-025): not built. It is not a protocol, it is wiring, and
+   the host loads programs. `CAPS[6]` reads 0.
+5. Group-match wait and a shared CRC-32 unit? **Closed at the M2 review**
+   (2026-09-22, D-025): neither is built. Group patterns are `WAITE` plus
+   `JP` (section 7); CRC-32 is computed by the host (section 8.2).
+6. 6x4 or 8x4 tiles? **Closed by D-034** (adopted 2026-10-06): 8x4. The
+   organisers said on 2026-09-28 to keep designing to 6x4 and treat 8x4 as
+   an upgrade, and Thomas took that as the confirmation. The switch was the
+   one-line `info.yaml` change with the design unchanged, and its hardening
+   passed every job (run 37547764383). 6x4 stays the fallback: the same
+   design passed every job there (run 37475045879).
+7. Name? **Closed**: "Loom" (threads, weaving, and a Tiny Tapeout shuttle),
+   in `info.yaml`, the module prefix and the docs.
+
+Still open, and not an architecture question: the comparison of D-021's
+macro placement and PDN recipe against Tiny Tapeout's reference template
+for macros on cmos5l, once that template is public (D-020).
