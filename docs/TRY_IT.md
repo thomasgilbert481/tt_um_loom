@@ -1,0 +1,302 @@
+# Try Loom: one command, then your own protocol
+
+Loom is a chip you program for protocols it was not built for. This page
+lets you check that claim yourself. First one command runs a program from
+a fresh clone. Then you write a small protocol of your own, test it on
+the golden model, and run the same test on the RTL. It takes about 15
+minutes.
+
+## 1. The one command
+
+You need Linux, macOS or WSL, Python 3.10 or later, and git. Nothing is
+installed outside the clone and nothing needs sudo.
+
+```
+git clone https://github.com/thomasgilbert481/tt_um_loom
+cd tt_um_loom
+./scripts/quickstart.sh
+```
+
+(`bash scripts/quickstart.sh` does the same.) It does three things:
+
+1. It makes a venv in `.venv` and installs PyYAML and pytest into it.
+2. It assembles `firmware/uart_tx_fifo.loom` with `--strict`, loads it into
+   the golden model through the host API, sends `Hello, judge` as UART on
+   pin OUT0, decodes the pin, and prints the first byte as a trace:
+
+   ```
+                           S       0       1       2       3       4       5       6       7       P
+           ________________                                 _______                 _______         _______
+      OUT0                 |_______________________________|       |_______________|       |_______|       |_______
+      edge to edge, clocks: [128, 32, 64, 32, 32] (every one a multiple of 32: exact)
+   PASS: 12 bytes sent and decoded, every edge on the bit grid
+   ```
+
+   The whole trace is also drawn as `firmware/build/quickstart_uart.svg`.
+3. It runs the tests of the new-protocol scaffold and of the worked example
+   below. If `iverilog` is on your PATH, it adds cocotb to the venv and runs
+   one worked-example scenario on the RTL, through the chip's real SPI pads.
+   Without Icarus it skips that step and says so. `--no-rtl` skips it too.
+
+Measured on 2026-11-08 from a fresh clone in WSL Ubuntu 24.04 (Python
+3.12.3, Icarus Verilog 12.0 from apt): 26 seconds in all (58 on a busy laptop), including the
+venv, the downloads and the RTL scenario. To get Icarus: `sudo apt install
+iverilog` on Debian or Ubuntu, `brew install icarus-verilog` on macOS. The
+tests are known to pass with Icarus 12 (CI) and 14.
+
+On Windows, clone inside WSL (for example in your WSL home directory), not
+under `/mnt/c`. The same command took 177 seconds on `/mnt/c`, because
+every small file goes through the Windows file system.
+
+### No Linux machine: the devcontainer and Codespaces
+
+The repository has a devcontainer (`.devcontainer/`, Ubuntu 24.04 with
+Python, Icarus Verilog from apt and the Tiny Tapeout tools). On GitHub,
+choose **Code, Codespaces, Create codespace on main**, wait for the
+container to build, and type `./scripts/quickstart.sh` in its terminal.
+The container has what the command needs: `python3` (3.12, from the
+container's own venv), the venv module and `iverilog`. The first build
+takes a while, because the container also installs LibreLane and the
+Tiny Tapeout support tools, which this page does not use. Pick a machine
+with at least 4 cores: the container asks for 10 GB of memory.
+
+This was checked against the Dockerfile, not yet by building the
+container: its apt packages give the same Python and Icarus versions as
+the WSL run measured above.
+
+## 2. Write your own protocol in 15 minutes
+
+### Start from the scaffold
+
+```
+python -m tools.loomnew blink
+```
+
+Run this inside the venv (`source .venv/bin/activate` first). It writes three
+files that work as they are:
+
+| File | What it holds |
+|---|---|
+| `firmware/blink.loom` | the header every program carries, `.imem 512`, one pin, one host command, one report, and a timed loop: a square wave on OUT0 |
+| `tools/protomodels/blink.py` | the model stub: `EdgeLog`, which records a pin's edges, and `check_square`, which says what the wave must be, edge by edge |
+| `tools/tests/test_fw_blink.py` | the test: `--strict` is clean, and eight periods at a 25-clock half period (1 MHz at 50 MHz) come out with every edge exactly 25 clocks after the last |
+
+Options: `--pin OUT3` for another pin, `--tick 50` for the test's half
+period, `--force` to overwrite. The name must be lower case.
+
+Then "edit, assemble, test" is three commands:
+
+```
+$EDITOR firmware/blink.loom
+python -m tools.loomasm --strict firmware/blink.loom -o firmware/build/blink.json --listing
+python -m pytest -q tools/tests/test_fw_blink.py
+```
+
+And on the RTL, with Icarus Verilog and cocotb (the quickstart installs
+cocotb in the venv when it finds Icarus):
+
+```
+bash scripts/try_rtl.sh test_fw_blink
+```
+
+Measured in the fresh clone: the scaffold 0.1 s, the assembly 0.1 s,
+pytest 0.5 s, the RTL run 3 s.
+
+### The worked example: a stepper motor's STEP/DIR input
+
+`firmware/stepper_step_dir.loom` is the scaffold grown into a real
+interface: the STEP and DIR inputs of a stepper driver such as the
+Allegro A4988. Nothing in Loom was built for it. The host sends a step
+period and a signed step count; the program sets DIR, sends that many
+pulses on STEP and reports the position. Its model,
+`tools/protomodels/stepper.py`, is written from the A4988 datasheet
+(A4988-DS Rev. 8, Figure 1 and its table on page 6): STEP high and low at
+least 1 us (tA, tB), DIR set up at least 200 ns before a STEP rise (tC)
+and held 200 ns after it (tD). Here is the path from the scaffold, step
+by step.
+
+1. **Pins.** One line in the source names them:
+   `.pins STEP = OUT0, DIR = OUT1`.
+2. **Commands.** The scaffold pops one word. The stepper pops two: the
+   half period P, then the count S. P is raised to 50 clocks if it is
+   lower, because 50 clocks is 1 us at 50 MHz. That clamp is what keeps
+   tA and tB whatever the host sends.
+
+   ```
+   cmd:    POP     r3                      ; P
+           CMPI    r3, PMIN                ; C = (P >= PMIN)
+           BC      pok
+           LDI     r3, PMIN
+   pok:    POP     r1                      ; S
+   ```
+3. **Direction.** The sign of S picks DIR, with an ordinary `SETP`
+   before the move is anchored, so DIR is set up three ticks (at least
+   150 clocks) before the first STEP rise: tC is kept by the structure.
+4. **Rate.** `CSRW TICK_INT, r3` makes the tick the half period, and
+   restarts the tick grid at that edge. Then `SETD 2` anchors the move.
+5. **The loop is the scaffold's loop**, on STEP instead of WAVE:
+
+   ```
+   pulse:  SETP    STEP, 1, D              ; staged: lands on the next deadline
+           WAITD   1
+           SETP    STEP, 0, D
+           WAITD   1
+           DJNZ    r1, pulse
+   done:   PUSH    r0                      ; report the position
+   ```
+6. **The model** replaces `EdgeLog` with `StepDirDriver`: it counts the
+   position on each STEP rise from the DIR level, keeps every pulse, and
+   lists every violation of tA, tB, tC and tD at the board clock it is
+   given.
+7. **The test** (`tools/tests/test_fw_stepper.py`) moves five steps
+   forward and three back at the clamp (500 k steps a second) and checks
+   every pulse: high exactly P clocks, low exactly P clocks, the right
+   DIR, the position reports 5 and then 2, and no datasheet violation.
+   Other scenarios: a short P raised to the clamp, a zero-step move, a
+   slow move, and a check that the reference flags a pulse that is too
+   short.
+
+The result: 27 words, `--strict` clean at a 50-clock tick, 7 scenarios
+green on the model and the 3 that are not `model_only` green on the RTL.
+Writing it took about ten minutes, most of them on the datasheet and the
+model.
+
+Ideas of the same size for your own: a 74HC595 driving a 7-segment
+digit, a buzzer melody from a table of notes, or a
+Manchester or pulse-width code you know.
+
+## 3. What you need to know while you write
+
+### The host API
+
+A test drives the chip through `tools.loomhost.Loom`, the same class the
+demo board's bridge uses. `backend.loom(bench, isa=ISA)` gives you one on
+either backend.
+
+| Call | What it does | Cost on the model |
+|---|---|---|
+| `loom.load(prog)` | writes the image while every thread is halted, then reads it back | about 9,400 clocks for 27 words (4,900 with `verify=False`) |
+| `loom.write_csr(t, "TICK_INT", n)` | sets a CSR of thread `t` through the debug space, before or after `run` | about 740 clocks |
+| `loom.run(t)` | starts thread `t` (or a list of threads) | about 740 clocks |
+| `loom.push(t, words)` | pushes words (or the bytes of a `bytes`) into thread `t`'s INQ, waiting while it is full | about 740 clocks a transaction |
+| `loom.pop(t, n, max_polls=None)` | pops exactly `n` words from OUTQ, polling for them | 400 clocks a poll |
+| `loom.pop_available(t)` | whatever OUTQ holds now, possibly nothing | one poll |
+
+`pop` gives up with `LoomTimeout` after `max_polls` empty polls: 10,000 on
+the model (about 4 M clocks, over a minute of Python), 200 on the RTL. If
+a reply may not come, pass a small `max_polls`. `loom.read_reg(t, "r3")`
+reads 0 for `r0` to `r7` while the thread runs, so debug a running program
+with a `PUSH` of the register you want to see, not with register reads.
+
+The bench is `backend.bench(...)`. On the model, name the hardware the
+program uses: `features=("FIFO", "SETPD")` for FIFOs and `SETP ... D`, add
+`"BE"` for the bit engine and `"DMEM"` for `LD` and `ST`, and pass
+`imem_words=512`. The RTL has everything built in, so its bench takes no
+arguments; the scaffold's `bench_for` shows the pattern. `bench.add(model)`
+puts a pin model on the bench, `bench.step(n)` runs `n` clocks, and
+`bench.cycle` is the current clock.
+
+### Where `.tick` goes
+
+`.tick N` tells the deadline checker the shortest tick, in clocks, that
+the thread will run at. It emits nothing and belongs to the current
+thread, so put it after `.thread N`. Placed before `.thread 1`, it belongs
+to thread 0, and thread 1 is reported with "tick period unknown". A
+`.csr TICK_INT, <constant>` declares the tick too. If the host sets the
+rate, declare the shortest rate the program supports, and clamp in the
+program (as the stepper does) or say the limit in the header.
+
+### Reading the `--strict` report
+
+`--listing` prints each thread's deadline analysis. The stepper's:
+
+```
+thread 0 deadline analysis (tick period 50 clocks)
+  from                   to                      slots   clocks  ticks    budget     slack
+  0x013 SETD 2           0x015 WAITD 1               2        8      3       151       143  (SETD phase <= 2)
+  0x015 WAITD            0x017 WAITD 1               2        8      1        50        42
+  0x017 WAITD            0x015 WAITD 1               3       12      1        50        38
+  3 deadline pairs, 0 unbounded, 0 infeasible, worst slack 38 clocks
+```
+
+Each row is a pair: from one deadline instruction to the next. `slots` is
+the instructions strictly between them plus the target, and `clocks` is
+slots times 4, since a thread issues once every 4 clocks. `ticks` is how
+far the target moves the deadline, and `budget` is the time that gives:
+ticks times the tick for a pair that starts at a `WAITD`. A pair that
+starts at `SETD m` counts the `m` ticks too, minus how late in its tick
+the `SETD` can run (the `SETD phase` the row prints) plus 3 clocks of
+grace, so here 3 x 50 - 2 + 3 = 151 (`tools/loomasm/README.md`, section 7).
+`slack` is
+budget minus clocks: it must not be negative. `--strict` fails on any
+infeasible pair (negative slack) and on any unbounded one, a `PUSH` or
+`POP` between two deadlines that could stall. Move such a `PUSH` or `POP`
+outside the pair, or guard it and declare it with `.bounded "<reason>"`
+(`tools/loomasm/README.md`, section 4).
+
+### The early staged edge
+
+`SETP pin, v, D` does not write the pin. It stages the write, and the
+write lands on the thread's next deadline, whichever instruction set that
+deadline (SEMANTICS 6.10). That is why every edge of the scaffold is
+exact. It also hides one trap, which has bitten more than one program.
+
+After `SETD m` the deadline is `m` ticks ahead. If that deadline arrives
+before the `WAITD` after your staged `SETP` has issued, the staged write
+lands on the `SETD`'s own deadline, one tick early, and the checker still
+proves the interval. The general rule: count the clocks from the `SETD`
+to the issue of the `WAITD` that follows the staged `SETP`; they must be
+fewer than `(m - 1)` ticks, because the first of the `m` ticks can come at
+once after the `SETD`. So `SETD 1` is never safe in front of a staged
+edge, and `SETD 2` is safe when the stretch to the `WAITD` is shorter than
+one tick. The scaffold has 2 slots (8 clocks) there, safe for any tick of
+16 clocks or more. Whatever you choose, measure the first edge after every
+anchor on the pins: the scaffold's test does, since it checks every edge
+from the first.
+
+### Scaling time for the RTL
+
+Icarus runs about 6,400 clocks a second, so one millisecond of chip time
+at 50 MHz is about eight seconds of simulation. Keep a module's RTL
+scenarios to about two minutes in all (about 770 k clocks). Three ways to
+stay inside it:
+
+- **Run the fast case on the RTL and the rest on the model.** Mark a body
+  `@model_only("<reason>")` (from `tools.tests.fw_backend`): pytest still
+  runs it, the RTL run skips it and prints the reason. The stepper runs
+  its 500 k steps a second case on the RTL and its 10 k steps a second
+  case on the model only.
+- **Put the board clock in the model.** Write the model's windows in
+  seconds and give it `clock_hz`, as `StepDirDriver` does. A test can
+  then run the program at a short tick against a slower board clock, so
+  the same windows hold in fewer clocks. The stepper's last scenario uses
+  this to check that the reference flags a short pulse.
+- **Scale a slow protocol by its tick.** Most programs take the rate from
+  the host (`TICK_INT`), so the RTL can run them at a much shorter tick
+  than the real one, with the real rate checked on the model only. Say so
+  in the test's docstring.
+
+`bash scripts/try_rtl.sh test_fw_<name> <substring>` runs only the
+scenarios whose name contains the substring, and `LOOM_FW_SET=all` runs
+the `model_only` ones on the RTL too, when you have the time.
+
+### Into CI, and the rules the shipped programs keep
+
+`scripts/try_rtl.sh` runs one module on the RTL without touching
+`test/test_fw.py`. To make a module part of every CI run, add it to
+`MODULES` there. Every shipped program also keeps these rules
+(the porting guide, `firmware/PORTING.md`, has the long form):
+
+- the header says what hardware the program uses and what that hardware
+  was built for, and every timing cites its source;
+- the model is written from the specification, never from the firmware,
+  and the tests' expected values come from the specification too;
+- scenario names start with the protocol's name, since CI loads every
+  module together and refuses a duplicate;
+- two Loom threads never share one pin as a wired-AND: give each thread
+  its own pin and let the bench wire them.
+
+To see a scenario as a timing diagram:
+`python -m tools.waves capture test_fw_stepper test_stepper_moves_forward_then_back /tmp/s.json`,
+then `python -m tools.waves draw /tmp/s.json /tmp/s.svg 220 280 STEP=OUT0 DIR=OUT1`
+(times in microseconds; this scenario's moves start about 224 us in, after the load).
