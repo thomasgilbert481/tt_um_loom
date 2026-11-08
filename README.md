@@ -52,7 +52,7 @@ how AI was used to build it.
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the freeze-time run: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
-| Test counts | 700 cocotb tests on the RTL, most of them through the pins (CI `test` run 42446898699 on main 5a68aa9: 700 passed; the three programs pushed after it add 8 RTL scenarios, passed locally); 3,197 Python tests on the tools and the golden model passed, 1 skipped (eight shards on main on 2026-11-08, with composite video and S/PDIF; the I3C module's 7 passed beside it) | `test/`, `tools/tests/` |
+| Test counts | 708 cocotb tests on the RTL, most of them through the pins (CI `test` run 42452506959 on main 7f22b58: 708 passed); 3,197 Python tests on the tools and the golden model passed, 1 skipped (eight shards on main on 2026-11-08, with composite video and S/PDIF; the I3C module's 7 passed beside it) | `test/`, `tools/tests/` |
 | IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
 
 `docs/VERIFICATION_REPORT.md` puts the evidence together, with what each
@@ -78,7 +78,7 @@ are not in the tree and are given to it with their source. At cd4e1d0
 | `.bounded` declarations | 93 | measured |
 | programs using `.bounded` (design targets among them) | 61 (2) | measured |
 | rows in `docs/BUGS.md` | 14 | measured |
-| cocotb tests in CI's `test` job | 700, 700 passed | run 42446898699 on main 5a68aa9 |
+| cocotb tests in CI's `test` job | 708, 708 passed | run 42452506959 on main 7f22b58 |
 | Python tests in the `tools` suite | 3,197 passed, 1 skipped, plus 7 (I3C) | eight shards on main, 2026-11-08 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 120 of 120 | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 92 (10 design targets, 82 post-hardware) | `docs/FAMILIES.md`, by hand |

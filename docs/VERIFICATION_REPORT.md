@@ -73,11 +73,11 @@ measured, with its date.
 
 - L0 static: Verilator `-Wall` lint on the TT top and the generated decoder;
   Yosys synthesis sanity; generated-file freshness; interface lists checked.
-- L1 unit: CI's `test` job ran 700 cocotb tests on main 5a68aa9, 700
-  passed (run 42446898699, 2026-11-08, 3 h 04 min): 114 in the unit and integration modules (`test_alu`,
+- L1 unit: CI's `test` job ran 708 cocotb tests on main 7f22b58, 708
+  passed (run 42452506959, 2026-11-08, 3 h 06 min): 114 in the unit and integration modules (`test_alu`,
   `test_be`, `test_ctrl`, `test_fifo`, `test_flops`, `test_host`,
   `test_irq`, `test_mem`, `test_pins`, `test_setpd`, `test_timing`,
-  `test_uart`), 3 co-simulation and 583 firmware scenarios. The tools and
+  `test_uart`), 3 co-simulation and 591 firmware scenarios. The tools and
   the golden model have 3,197 Python tests that passed, 1 skipped, in eight shards on
   main on 2026-11-08 (with the composite video and S/PDIF modules; the
   I3C module's 7 passed beside it). Every count in this report comes from `python -m tools.counts`
