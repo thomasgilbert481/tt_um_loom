@@ -153,6 +153,14 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `kline_tester` | 2026-11-07 | 13:28 | 15:34 (a usage-limit pause of about two hours inside it) | 16:10 | about 1 h of work | 152 | 54ebf0a |
 | `kline_ecu` | 2026-11-07 | 15:33 | 15:37 | 16:10 | 37 min | 210 | 54ebf0a |
 | `bridge_nmea_lcd` | 2026-11-07 | about 17:28 | about 17:35 | 17:51 (model about 17:47) | about 23 min | 423 (78 of them buffers) | 790f513 |
+| `mbp_tx` | 2026-11-07 | 18:07 | by 18:14 | 18:21 (model 18:14) | 14 min | 97 | c4bc31c |
+| `mbp_rx` | 2026-11-07 | about 18:09 | by 18:14 | 18:21 (model 18:17) | about 12 min | 127 | c4bc31c |
+| `magstripe_reader` | 2026-11-07 | 18:05 | 18:07 | 18:23 (model 18:16) | 18 min | 192 | 8d16786 |
+| `magstripe_emu` | 2026-11-07 | 18:08 | 18:12 | 18:23 (model 18:16) | 15 min | 107 | 8d16786 |
+| `wspr_tx` | 2026-11-07 | about 18:05 | about 18:15 | 18:40 (model about 18:30) | about 35 min | 226 | b2fa282 |
+| `psk31_tx` | 2026-11-07 | about 18:07 | about 18:12 | 18:48 | about 41 min | 354 (128 of them the varicode table) | 6332c67 |
+| `unio_master` | 2026-11-07 | 18:12 | about 18:18 | 19:10 | 58 min | 204 | deef68c |
+| `unio_device` | 2026-11-07 | about 18:19 | about 18:22 | 19:10 | about 51 min | 238 | deef68c |
 
 Reading the table:
 

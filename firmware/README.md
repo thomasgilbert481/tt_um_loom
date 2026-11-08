@@ -199,6 +199,16 @@ own from the bit rate it measures on every sync byte.
 | `mbp_rx.loom` | RX = IN0 (from the MAU) | 127 | 100 clocks per tick, a quarter bit (host-set; 400 at 50 MHz) | 16 clocks (one `.bounded` PUSH) | 31.25 kbit/s: a sender +-0.2 % off with +-1.0 us jitter, 64 octets at 50 MHz; +-3.2 us jitter; bad FCS, a corrupted SD and ED, OUTQ overrun; with `mbp_tx` through the MAU echo |
 | `magstripe_reader.loom` | 0; RX = IN0 (level toggling per flux transition) | 192 (184 code, 8 data; spills 64 into thread 1's quarter) + a 40-word bit buffer the host places (tests: 192..231) | no WAITD (`.tick 8`, nothing to prove) | ISO/IEC 7811 F2F reader: cell time from the clocking zeros, followed through a hand swipe; start sentinel, odd parity, end sentinel, LRC; either direction; track 2 or track 1 by host settings; characters as ASCII then a status word to OUTQ |
 | `magstripe_emu.loom` | any; TX = OUT0 (coil-current direction as a level) | 107 (65 code, 42 data) | 80 clocks a half cell, 27 pairs proved, no `.bounded` | plays a host-given track 2 as one swipe at a set speed: clocking zeros, `;`, characters LSB first with odd parity, `?`, LRC, zeros |
+| `wspr_tx.loom` | TONE = OUT0, SYM = OUT1 (TONE + 1), PTT = OUT2 | 248 (0x000..0x0F7; 226 emitted, 22 data words written before they are read) | 152 clocks per sample (144 proves every deadline; 149 needed for the exact PTT edge) | 8 clocks | 152 clocks/sample (14.6 MHz board at 96 kHz); 520 + 213/256 (50 MHz, 96 kHz) by arithmetic only |
+| `psk31_tx.loom` | PSK31 transmitter: host text, varicode, BPSK at 31.25 baud on a square-wave carrier or with cosine-shaped reversals by sigma-delta | tick (sample clock), deadline schedule, LD/ST tables, OUT via OUTGRP | 354 words, threads 0-2's quarters | `tools/tests/test_fw_psk31.py` |
+| `unio_master.loom` | 0, SCIO = BIDIR0 (open drain) | 204 (0x000, spills to 0x180; buffer 0x1F0) | Microchip UNI/O master (11AA02E48 serial EEPROM): standby, start header, READ 1..16 bytes, WREN + WRITE of a page + RDSR poll, RDSR; MAK/SAK after every byte, a missing SAK reported; 10..100 kbit/s from a host RATE word |
+| `unio_device.loom` | 1, SCIO = BIDIR1 (open drain) | 238 (0x080, spills to 0x100; array 0x170) | UNI/O slave like the 11AA02E48: measures the master's rate on every header, address 0xA0, READ / WRITE (page buffer, WEL) / WREN / RDSR from a 16-byte array, write cycle with WIP |
+| `tlc5940_host.loom` | thread 0: GSCLK = OUT5, BLANK = BIDIR0 (board pull-up); thread 1: SIN = OUT0, SCLK = OUT1, XLAT = OUT2, VPRG = OUT3, DCPRG = OUT4 | 55: 17 at 0x000 (thread 0), 38 at 0x080 (thread 1) | none: no deadline pairs (thread 0 `.tick 1`, the reset value) | n/a | one TLC5940, 4096 GSCLK pulses of 12 clocks a PWM cycle: 49,176 clocks, 1,016.8 Hz at 50 MHz; 16 x 6-bit dot correction, 16 x 12-bit frames from INQ[1], each output on for exactly its value in GSCLK periods |
+| `feldhell_tx.loom` | KEY = OUT0 (the keying envelope, high = on), TONE = OUT1 (the keyed square carrier, to an audio input through a low-pass) | 260: 68 of code at 0x000, a 192-word font at 0x140 .. 0x1FF (the top half of thread 2's quarter and all of thread 3's) | 64 clocks per tick, half a carrier period, 16 ticks a pixel (host-set) | 4 clocks | Feld-Hell at 50 MHz (TICK 25510 + 52/256: a 980 Hz carrier, 122.5 pixels a second, 400 ms a character) and at TICK 64; bitmaps rebuilt from the tone pin, key edges on the pixel grid to the clock, column grid kept across idle time |
+| `sstv_m1.loom` | SSTV transmitter, Martin M1: VIS header and N lines of EBU 100/75 colour bars as a phase-continuous square wave | TX = OUT0 | 128 words (thread 0's whole quarter) | `tools/tests/test_fw_sstv.py` |
+| `xy2_ctrl.loom` | 0, 1 | CLK OUT0, SYNC OUT1, X OUT2, Y OUT3 | 93 + 70 | 2 MHz (tick 12 + 128/256), 2.083 MHz (tick 12) | deadline latch, bit engine SHO x2, OUT, WAITP, FIFOs |
+| `xy2_rx.loom` | 2, 3 | CLK IN0, SYNC IN1, X IN2, Y IN3 | 115 + 115 | 2 MHz from a standard sender, 2 MHz from `xy2_ctrl` | bit engine SHI x2, WAITP, FIFOs, SFLAGS |
+| `mstp_master` | BACnet MS/TP master node, token passing on RS-485 (two masters on one chip) | 0 and 2 (one copy of the code) | 363 (351 in thread 0's section, 12 at thread 2's entry) + 2 x 48 data | m0: RX IN0, TX OUT0, DE OUT1; m1: RX IN2, TX OUT2, DE OUT3 | `tools/tests/test_fw_mstp.py` |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -9633,12 +9643,873 @@ emulator's second swipe with a 40-character card.
 **PHY-GL-SDF candidate:** `test_magstripe_emu_to_model` (one swipe,
 about 93,000 clocks on the RTL, every transition checked on its exact clock).
 
+## WSPR beacon
+
+### wspr_tx: a WSPR beacon source (encoder and 4-FSK tone generator)
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). WSPR (K1JT's Weak Signal
+Propagation Reporter) sends a callsign, a four-character locator and a
+power in dBm as 162 four-level symbols over 110.6 s. For each message the
+host queues, the program packs the 50 source bits, codes them with the
+rate 1/2, constraint-length 32 convolutional code (polynomials
+0xF2D05351 and 0xE4613C47), interleaves the 162 coded bits by 8-bit
+address reversal, merges them with the 162-bit sync vector (Symbol =
+Sync + 2 Data) and sends the symbols as a phase-continuous 4-FSK square
+wave at an audio offset, with a push-to-talk line around the transmission
+and a symbol marker. Source: A. Talbot G4JNT, "The WSPR Coding Process"
+(2009), a description of K1JT's encoder; `tools/protomodels/wspr.py`
+cites it section by section.
+
+**Hardware it uses, and what that was built for.** The per-thread tick
+(built for UART baud rates) as a 96 kHz sample clock; the deadline
+schedule, `WAITD 1` every sample; the deadline-latched `SETP` (D-016,
+built for clock-exact line-code edges) for PTT, which rises and falls on
+the exact tick; `OUT` through a two-pin `OUTGRP` group (built for
+parallel buses) so TONE and SYM change at one edge; `REV` (built for
+LSB/MSB-first conversion) for the interleaver's address reversal; `PAR`
+(built for parity bits) for the parity of each half of register AND
+polynomial; the data memory (`LD`/`ST`, built for device-emulation
+tables) for the sync vector, the tone steps, the packed message and the
+interleaved bits.
+
+**What the firmware does that no hardware does.** The character mapping
+and the callsign alignment (" G4JNT"), the source packing (N, 28 bits, by
+Horner's rule on a 32-bit register pair with a repeated-addition
+multiply-accumulate: Loom has no multiplier and no add-with-carry), a
+32-bit shift register in two 16-bit words with the carry moved by hand,
+the two 32-bit tap masks, the interleaver (coding and interleaving are one
+loop over I = 0..255, so no array of the 162 coded bits exists), the sync
+merge, the phase accumulator and the symbol timing.
+
+**Tones, resolution and error.** At fs = 96 000 Hz the 16-bit phase
+accumulator's step 1 is fs / 65536 = 1.46484375 Hz, which is exactly
+WSPR's tone spacing 12000 / 8192 Hz, and a symbol (8192 / 12000 s) is
+exactly 65 536 samples. The host sets the base step B (the audio offset
+is B x 1.46484375 Hz: B = 1024 is 1500.000 Hz, the 200 Hz WSPR window
+1400..1600 Hz is B = 956..1092), the spacing step S = 1 and L = 65 536
+samples a symbol (written 0). The mean frequency of tone k is
+(B + k S) fs / 65536 exactly; the resolution is 1.4648 Hz for the offset
+and nothing is lost on the spacing. The only errors are the board clock's
+(e ppm moves every tone and the symbol length by e ppm) and the tick's
+rounding: at 50 MHz, TICK_INT = 520, TICK_FRAC = 213 is 520.832 clocks
+against 520.833, +2.6 ppm, 0.004 Hz at 1500 Hz. Each half-period is a
+whole number of samples, so the cycle-to-cycle jitter is one sample
+(10.4 us) around an exact mean. The output is a square wave: its third
+harmonic (4.2..4.8 kHz) is outside an SSB transmitter's audio passband,
+and the transmitter, not Loom, turns it into a sine. That is weaker than
+a DDS with a sine table and a DAC, which a dedicated beacon would use.
+
+**Scaled timing for simulation.** Every interval is counted in ticks and
+L is a host word, so the tests run the same program at 2 to 512 samples a
+symbol and with spacing steps of 256 to 8192 (tones far enough apart to
+tell in a few cycles).
+
+**Host interface (thread 0).** INQ, once: B, S, L. Then eleven words a
+message: the six callsign characters (ASCII upper case, left-justified,
+space padded), the four locator characters, the power in dBm. Encoding
+takes about 34 000 clocks (0.7 ms at 50 MHz) after the eleventh word; the
+host keeps WSPR's schedule (start one second into an even UTC minute).
+Messages queue. Type 1 messages only.
+
+**Memory and co-residency.** 0x000..0x0F7: thread 0's quarter and 120
+words of thread 1's. Run as thread 0, alone or with threads 2 and 3;
+thread 1 must not be started. Data is reached by absolute `imm5` offsets,
+so the program does not move to another quarter.
+
+**Deadlines.** 3 pairs, 0 unbounded, 0 infeasible; the longest path is the
+last sample of a symbol, which sets up the next: 36 slots, 144 clocks. The
+latched PTT write lands on the exact tick only if that path's `WAITD`
+commits by the tick (SEMANTICS 6.10 rule 1), which needs 149 clocks; the
+program declares 152.
+
+**Tests** (`tools/tests/test_fw_wspr.py`): the reference encoder against
+two published symbol lists (G1ABC IO83 37 and KA1BCD AA00 33, from the
+Rust crate `wspr`, an independent implementation of the G4JNT text: not
+from K1JT's `wsprcode`, which was not read); on the pin, all 162 symbols
+of both messages read back from TONE and every TONE sample equal to the
+accumulator's (model), a 24-symbol prefix (RTL), the callsign alignment,
+the four tones' frequencies within one sample of edge quantisation, the
+real steps B = 1024, S = 1 on a short prefix, PTT high exactly 162 L
+ticks, SYM changing at every symbol boundary at a constant lag, two
+queued messages.
+
+**PHY-GL-SDF candidate:** `test_wspr_rtl_prefix` (24 symbols, about
+0.1 M clocks).
+
+## PSK31
+
+### psk31_tx.loom: PSK31 transmitter
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). PSK31 (Peter Martinez G3PLX,
+1998) is the amateur-radio keyboard mode: text in varicode, binary
+phase-shift keying of an audio tone at 31.25 baud, a 0 a phase reversal
+and a 1 none, the reversals cosine-shaped so the signal is about as wide
+as the baud rate. Nothing in Loom was built for it: there is no
+oscillator, no DAC, no modulator and no multiplier.
+
+**Hardware used, and what it was built for.** The per-thread fractional
+tick (built for UART baud rates) is the sample clock, one output bit per
+tick; the deadline schedule (WAITD 1 every sample, proved by the checker);
+the data memory through LD/ST (built for device-emulation tables) for the
+128-entry varicode table, a 64-entry sine table and the transmitter's
+state; OUT through a one-pin OUTGRP group, so every sample lands the same
+number of clocks after its tick.
+
+**What the firmware does that no hardware does.** The varicode, the
+carrier NCO, the BPSK, the cosine shaping, a first-order sigma-delta
+modulator, the preamble, the idle between characters, the postamble and
+the key-up and key-down ramps.
+
+**The shaping without a multiplier.** A cosine-shaped reversal is
+cos(pi t/T) sin(wc t), which is half the sum of two tones at fc +- baud/2
+(G3PLX's own picture of PSK31). The program keeps a carrier phase th_c and
+a modulation phase th_m and outputs sin(th_c + th_m) + sin(th_c - th_m) =
+2 sin(th_c) cos(th_m): two table look-ups and an add. th_m resting at 0 or
+half a cycle is the carrier with either sign; th_m moving half a cycle
+over one symbol is a shaped reversal; th_m at a quarter cycle is no
+carrier, which gives clean cosine key-up and key-down ramps for free.
+
+**Two modes (MODE bit 0).** Square: the pin is the sign of the carrier and
+a reversal is an abrupt half-cycle jump exactly at the symbol boundary.
+This is honest square-wave BPSK and it is wide: during idle the sideband
+pair at fc +- 3/2 baud is only 8.8 dB below the main pair (the textbook
+value, matched to 0.5 dB), plus the square wave's odd harmonics. Shaped:
+the sigma-delta stream, for an RC low-pass (for example 1 kohm, 47 nF).
+Ideally only the two tones at fc +- baud/2 remain. What is left is the
+first-order sigma-delta's idle tones, which land on the very lines PSK31
+programs read as "IMD": at 32 samples a carrier cycle the m = 3, 5, 7 lines
+are measured at -22.7, -30.3, -25.2 dB, at 128 samples a cycle at -59.2,
+-50.2, -51.9 dB (the usual PSK31 yardstick is -25 dB, from memory,
+unchecked). So shaped
+mode should run at fs = 128 kHz (TICK_INT 390, TICK_FRAC 160 at 50 MHz,
+N 4096, STEP 512 for 1000 Hz). A second-order modulator or dither would
+need a register the loop does not have; an LFSR dither, simulated, gained
+only about 5 dB. That is the weak point against a dedicated DSP
+transmitter, and it is stated, not hidden.
+
+**Rates.** A symbol is N samples (a power of two, host word) and the
+carrier STEP/65536 cycles a sample, so both the 31.25 baud and the carrier
+are exact to the board clock. At 50 MHz, for 1000 Hz:
+fs 32 kHz (TICK_INT 1562, TICK_FRAC 128, N 1024, STEP 2048) or fs 128 kHz
+(390, 160, N 4096, STEP 512). The schedule is proved for any tick of 300
+clocks or more.
+
+**Host interface.** Five configuration words (STEP, N, MODE, PRE, POST),
+then one word a character (bits 6:0; bit 8 = end of message). A word
+queued while off keys up: a reference symbol (square) or a half-symbol
+cosine ramp-up (shaped), PRE symbols of idle zeros, the text (each
+character's varicode then "00"), idle zeros whenever the queue is empty,
+and after an end word POST symbols of steady carrier, then key-down (square:
+at once, pin low; shaped: a half-symbol cosine ramp-down, then the pin
+alternating 1, 0, the filter's mid level). The ARRL description gives the
+preamble's and postamble's content but not their length, so both are host
+words.
+
+**Sources.** ARRL "PSK31 Spec" page (N5SK, after G3PLX); the varicode
+table from fldigi's `pskvaricode.cxx`, checked row by row against the ARRL
+table (the ARRL table has rows 90..96 shifted by one: its Z repeats Y);
+G3PLX's RadCom article (Dec 1998 / Jan 1999) could not be read and is
+cited unchecked. Details in `tools/protomodels/psk31.py`.
+
+**Memory and deadlines.** 354 words in 0x000..0x16F: threads 1 and 2
+cannot run beside it, thread 3 can. The varicode table is 128 of those
+words. Ten deadline pairs, all proved; one POP bounded by declaration
+(after a WAITB INQ_NE, T that completed by its condition). The worst path,
+75 slots = 300 clocks, is a shaped sample whose decision ends the preamble
+and pops and looks up the first character.
+
+**Tests** (`tools/tests/test_fw_psk31.py`, reference receiver
+`tools/protomodels/psk31.py`, which recovers carrier, phase, the symbol
+grid and the bits from the pin alone): square "te" and shaped "e" decode
+to themselves with exactly the expected bit streams, every reversal on one
+fitted grid, rate and carrier exact, on the model and the RTL (scaled
+symbols: N 64 and 128); at the real rate (31.25 baud, 1000 Hz, the 32 kHz
+setting sample for sample) and the idle spectra on the model only. In
+square mode the pin is checked edge by edge: every edge on the carrier's
+half-period grid and every reversal a missing edge exactly at key-up + m N.
+
+**PHY-GL-SDF candidate:** `test_psk31_square_text` (RTL, 8.1 ms of simulated time, about
+405 k clocks with the host transfer; every pin edge is checked exactly).
+
+**Wall clock (2026-11-07, Eastern):** first line about 18:07, assembled
+clean with `--strict` about 18:12, green on both backends 18:48 (first RTL
+pass; re-run with trimmed margins green at 19:03). Brief started 17:57.
+
+## UNI/O EEPROM bus
+
+### unio_master.loom and unio_device.loom: Microchip UNI/O
+
+(Written 2026-11-07, W-092, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). UNI/O appears in no design
+document.)
+
+UNI/O is Microchip's one-wire bus for its 11AAxxx serial EEPROMs: one line,
+Manchester coded at a rate the master chooses between 10 and 100 kbit/s, a
+start header the slave measures the rate on, and an acknowledge sequence
+(MAK from the master, SAK from the slave) after every byte, where a slave
+that is absent or out of step shows as a SAK bit with no middle edge.
+Source: Microchip DS20002122B (the 11AA02E48 data sheet), Table 1-2 and
+sections 3 and 4.
+
+**Hardware used, and what it was built for.** The bit engine's Manchester
+encoder and decoder (`BE_CFG.ENC = 2`, SEMANTICS 6.9.1, built for the
+Manchester loopback and IEEE 802.3 framing; UNI/O happens to use the same
+polarity): `SHO` sends each half bit, `SHI` samples each half and sets `T`
+when a bit has no middle edge, which is UNI/O's NoSAK on the master and
+the "missed edge" that sends the slave to Idle. The tick restart on a
+`TICK_INT` write (SEMANTICS 4, built for the UART receivers' start bit):
+the device rewrites `TICK_INT` on every MAK's middle edge, which is exactly
+the re-synchronisation the data sheet describes (3.8). `TICK_FRAC` (built
+for 115200 baud from 50 MHz) keeps the half clock of the measured quarter
+bit. The open-drain BIDIR pins (built for I2C), the deadline-latched pin
+write (built for ws2812) for the header's fall and the SAK edges, and the
+data memory (LD/ST) for the master's 16-word buffer and the device's array.
+
+**What the firmware does that no hardware does.** The standby pulse, TSS
+and the header; the rate measurement (a two-slot counting loop over four
+bit periods of the header: 8 clocks a count, so a quarter bit is count / 2
+clocks, good to 0.4 % at 100 kbit/s); the acknowledge sequence and its
+check; the instruction set, the write-enable latch, the page buffer (the
+upper byte of each array word, committed at the NoMAK only if WEL), the
+write cycle and the WIP poll.
+
+**Weaker than a dedicated part.** The device serves 16 bytes, not 256 (the
+word address is taken modulo 16), and answers READ, WRITE, WREN and RDSR
+only (CRRD, WRDI, WRSR, ERAL and SETAL get a NoSAK). Its write cycle is 196
+ticks of the measured rate (0.49 ms at 100 kbit/s, 4.9 ms at 10 kbit/s),
+inside TWC. Both programs run open drain and need the board's pull-up, where the
+11AA02E48 drives push-pull (QUESTIONS item 3). The master samples the
+slave's halves at 0.25 and 0.75 UI, which is the only choice TOJIT's +-0.25
+UI leaves and has zero margin at its limit.
+
+**Memory.** Neither program fits its quarter. The master takes 0x000..0x07B
+and 0x180..0x1CF (thread 3's quarter) plus a 16-word buffer at 0x1F0 that
+is written before it is read; the device takes 0x080..0x15B (thread 2's
+quarter) and its array at 0x170..0x17F. Together they use threads 0 and 1
+and fill the memory: threads 2 and 3 must not be started.
+
+**Timing on the pins** (tools/tests/test_fw_unio.py, against Table 1-2).
+Master, tick = a quarter bit set by the host (125 clocks = 100 kbit/s,
+1250 = 10 kbit/s): every edge is the same 4 to 7 clocks after its tick, so
+the bit period on the pad is exactly 4q (TE = 500.0 clocks measured by the
+model device at 100 kbit/s, its middle edges 0.0000 UI off the fitted
+grid, TIJIT allows 0.06); THDR 4 quarters plus the 6 to 9 clocks of the SHO
+that ends it (10 us at 100 kbit/s, >= 5); TSS at least 7 quarters (>= 10
+us); standby 250 quarters (625 us at 100 kbit/s, >= 600). Device: TE
+measured to one 8-clock count over 4 TE, the grid restarted on every MAK;
+its SAK and data edges 12 to 22 clocks after the ideal edge (0.024 to
+0.044 UI at 100 kbit/s, TOJIT allows 0.25).
+
+**Tests.** 32 bodies on the golden model (one per program for `--strict`,
+master against the model device at 100 kbit/s and, time-scaled, 10 kbit/s,
+the page write with its poll, the missing device, the standby after an
+error; the device against the model master at 100 and 10 kbit/s, a master
+at TIJIT's edge and at 27 kbit/s, the page write after WREN, the write
+refused without WREN, the refusals and the recovery; both together, and at
+every start phase; the models alone). On the RTL: the master's read at 100
+and at 10 kbit/s, the missing device, the device's read and the two
+together (WREN, write, poll, read-back).
+
+**PHY-GL-SDF candidate:** `test_unio_master_reads_a_model_device_at_100k`
+(one READ of four bytes: the header, Manchester both ways, MAK/SAK, about
+135 k clocks).
+
+**Wall clock (Eastern, 2026-11-07).** unio_master.loom: first line 18:12,
+assembled clean about 18:18, green on both backends 19:10 (58 min).
+unio_device.loom: first line about 18:19, assembled clean about 18:22,
+green on both backends 19:10 (51 min). Both on one laptop shared with five
+other agents; the final RTL run of five scenarios is 825 k simulated clocks
+(16.5 ms, image loads included), 579 s.
+
+## TI TLC5940 LED driver
+
+### tlc5940_host.loom: TI TLC5940 16-channel grayscale PWM LED driver, host
+
+- **Written** 2026-11-07, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): the host side of the TI
+  TLC5940, which needs both a serial data load and a continuous grayscale
+  clock from its controller. Hardware reused: the barrel (two threads, one
+  per half of the job, neither stalling the other); the shared flags (6.5),
+  built for thread hand-offs, here a three-flag handshake (READY, GO,
+  DONE) that puts every XLAT inside a BLANK pulse; INQ (6.7), built for
+  the host link, for the dot correction and grayscale words; `OUT` on a
+  one-pin group with `ROR`, one MSB-first bit on SIN per slot. No bit
+  engine, no deadline-latched write, no data memory. No hardware knows the
+  chip: the 4096-pulse PWM cycle and its BLANK, the 96-bit and 192-bit
+  packets, the VPRG mode switch, the extra SCLK after the first grayscale
+  latch that follows dot correction, and the tear-free frame update are
+  firmware.
+- **What it does**: thread 0 holds BLANK high until the first frame is in,
+  then loops forever: BLANK low, 4096 GSCLK pulses (`SETP 1`, `SETP 0`,
+  `DJNZ`: 12 clocks, high 4), BLANK high, and a non-blocking test of shared
+  flag READY (`SETD 0`; `WAITS READY, T`); if a frame is waiting it sets GO
+  and waits for DONE before BLANK falls again. Thread 1 drives DCPRG high
+  (outputs use the DC register, Table 3), sets VPRG high, shifts the 16
+  dot correction values (96 bits, OUT15's MSB first), pulses XLAT, sets
+  VPRG low, then for each frame shifts 192 bits (OUT15's MSB first, 5
+  slots a bit), sets READY, waits for GO (BLANK is then high), pulses
+  XLAT, gives the extra SCLK once (8.4.3), sets DONE.
+- **Host words** (INQ[1]): first 16 dot correction words (bits 5:0, OUT15
+  first), then frames of 16 grayscale words (bits 11:0, OUT15 first);
+  higher bits are ignored. A frame is shown from the first PWM cycle
+  after it is shifted in; a host that keeps INQ fed changes the image
+  every cycle (a frame shifts in about 3,900 clocks, a cycle is 49,176).
+  Until the first frame BLANK stays high. Nothing comes back on OUTQ.
+- **Rate**: no tick; everything scales with the clock. At 50 MHz GSCLK is
+  4.17 MHz, a PWM cycle with no new frame is 12,294 slots = 49,176 clocks
+  (1,016.8 Hz; BLANK high 16 clocks), one that latches a frame 32 clocks
+  longer (BLANK high 48 clocks). SCLK runs at 2.5 MHz (20 clocks a bit).
+- **Memory**: thread 0 17 words at 0x000, thread 1 38 at 0x080: 55 of 512.
+  Threads 2 and 3 are free (their 128-word quarters are untouched), so it
+  combines with any two other single-thread programs that fit and use
+  neither these pins, INQ[1] nor shared flags 0 to 2.
+- **Measured** (model, DC plus two frames, from the chip model's pins;
+  6.3 minimums in brackets): SCLK high 80 ns (16), low at least 320 ns
+  (16), period at least 400 ns (33 at 30 MHz); SIN setup 80 ns (5), hold
+  at least 320 ns (3); GSCLK high 80 ns (16), low at least 160 ns (16),
+  period 240 ns (33); XLAT high 80 ns (20); BLANK high at least 320 ns
+  (20); SCLK falling to XLAT at least 320 ns (10); XLAT falling to SCLK
+  at least 240 ns (10); VPRG to SCLK at least 11.2 us (10 ns), SCLK to
+  VPRG 560 ns (10), VPRG to XLAT at least 93 us (10 ns), XLAT to VPRG 80
+  ns (10); BLANK falling to the first GSCLK 160 ns (10); XLAT to GSCLK at
+  least 620 ns (30); last GSCLK to BLANK 240 ns (10). Every output on for
+  exactly GS x 12 clocks; every XLAT with BLANK high. RTL: the same scenario passes (one cocotb test, 177,834 clocks).
+- **Weaker than a dedicated driver**: GSCLK 4.17 MHz where the chip takes
+  30 MHz, so the cycle is 1.02 kHz instead of the 7.3 kHz a 30 MHz GSCLK
+  would give (fine for LEDs, low for video or camera-facing lighting);
+  one chip, no cascade (the code is the same with a longer count, n x 16
+  words a frame); SOUT (LED-open and thermal status) and XERR are not
+  read; no EEPROM programming (22 V on VPRG). A frame update makes that
+  one cycle 32 clocks longer, so the PWM period jitters by 0.07 % when
+  the image changes; the on-time in GSCLK periods never changes.
+- **Readings** (QUESTIONS.md): on-time = GS GSCLK periods from the first
+  GSCLK after BLANK falls (Equations 8 and 9; the figures were not read);
+  the extra SCLK is given right after the first grayscale XLAT, before
+  BLANK falls.
+- **Sources**: TI TLC5940 data sheet, SLVS515D (December 2004, revised
+  November 2015): 6.3 Recommended Operating Conditions (AC timing), 8.3.1
+  Serial Interface, 8.3.6 Output Enable, 8.4.1 Table 3, 8.4.2 Setting DOT
+  Correction, 8.4.3 Setting Grayscale, 8.4.5 Grayscale PWM Operation,
+  9.2.2.1 Equation 9.
+- **Tests**: `tools/tests/test_fw_tlc5940.py`, model `tools/protomodels/tlc5940.py`.
+  The RTL runs the full 4096-pulse cycle (no shortened cycle):
+  `test_tlc5940_dc_and_two_frames`, three cycles. Model only: five idle
+  cycles (exact 49,176-clock spacing), four random frames, high bits
+  ignored, and the model's own checks.
+- **PHY-GL-SDF candidate**: `test_tlc5940_dc_and_two_frames` (about 160 k
+  clocks; 104 s of Icarus): DC, the deferred first update, two frames,
+  every interval checked.
+- **Wall clock** (Eastern, 2026-11-07): first line 19:17, assembled clean
+  19:20, green on the model 19:24, green on the RTL 19:27.
+
+## Feld-Hell
+
+### feldhell_tx.loom: Feld-Hell (Hellschreiber) transmitter
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Feld-Hell is not a code at all
+but a fax of text: each character is a small bitmap, scanned column by
+column from the bottom and sent pixel by pixel as an on/off keyed tone; the
+receiver is a person reading the pixels painted on a scrolling display. No
+design document names it. The program uses the deadline-latched pin write
+(`SETP pin, v, D`, built so WS2812 pulses land on the exact clock) for every
+key edge, the tick divider (built for UART baud rates) as the carrier's half
+period, and the data memory (`LD`, built for device emulation) for the font.
+What the firmware does that no hardware does: the font look-up, the column
+scan, the pixel clock derived from the carrier, the carrier and its keying,
+the blank columns between letters, and keeping the column grid through idle
+time.
+
+- **Format** (secondary sources, as `tools/protomodels/feldhell.py` cites
+  them: M. Greenman ZL1BPU, "Feld-Hell", qsl.net/zl1bpu; Wikipedia,
+  "Hellschreiber"). A character is 7 columns of 7 pixels: 5 of glyph and 2
+  blank. The scan goes up each column from the bottom, columns left to
+  right. Each pixel is two equal half-pixels (the two-pixel rule), so no key
+  pulse is under 8 ms. 122.5 pixels a second: 8.163 ms a pixel, 57.1 ms a
+  column, 400 ms a character, 2.5 characters a second.
+- **Host words** (push to thread 0): one a character, bits 7:0 ASCII. 0x20 ..
+  0x5F are drawn; 0x60 .. 0x7F are drawn as 0x40 .. 0x5F (lower case as
+  upper). Any other byte (control characters, CR and LF, over 0x7F) is sent
+  as a space.
+- **Results**: 0xC0cc for a byte cc with no glyph, only if OUTQ has room (a
+  report that finds OUTQ full is dropped, so the line never stops).
+- **Timing.** One tick is half a carrier period; a pixel is 16 ticks (8
+  carrier cycles), so the pixel rate is f_tone / 8, and 980 Hz gives exactly
+  122.5 pixels a second (TICK_INT 25510, TICK_FRAC 52 at 50 MHz, -0.04 ppm).
+  Every KEY edge is staged in a pixel's last tick and lands on the next
+  pixel's first tick, exact to the clock. TONE edges are ordinary writes one
+  slot after their ticks: high in the even ticks of an on pixel, low in the
+  odd ones, so each on pixel is 8 whole carrier cycles starting with a rise.
+- **The column grid.** After a glyph, the two blank columns (224 ticks) are
+  where the next character is taken and looked up. If INQ is empty the line
+  stays blank one more column at a time. Every character therefore starts a
+  whole number of columns after the one before. A Feld-Hell receiver is not
+  synchronised: it paints at its own column rate, so a gap that is not a
+  whole column would shift the text after it up or down on the screen.
+- **Hard keying, and what shaping would cost.** The keying is on/off at the
+  pixel boundary. Greenman ("Dot Shaping") gives the cost: hard keying at
+  122.5 baud spreads keying sidebands some 500 Hz from the carrier, while
+  raised-cosine dot shaping keeps the signal to about 245 Hz (300 Hz at
+  30 dB down). Those are the source's figures, not measured here. Shaping
+  needs an amplitude, so the carrier would have to be a sigma-delta stream
+  at a high sample rate (as `dtmf_gen.loom` makes its tones) with a
+  raised-cosine ramp table, computed sample by sample. That is possible on
+  one thread, but the program would then be a sine synthesiser with no key
+  latch, and its RTL test would be far slower. On the bench the cheap
+  answer is analogue: the square carrier needs an audio low-pass anyway for
+  its odd harmonics (2940 Hz, 4900 Hz), and a CW transmitter keyed from KEY
+  shapes its own edges. A dedicated Hellschreiber peripheral would shape
+  in hardware; this program does not, and says so.
+- **Size.** 68 words of code in thread 0's quarter; the font is 64 glyphs of
+  3 words (columns 0 and 1, columns 2 and 3, column 4, 7 bits each with a
+  marker 1 above the word's last pixel) at 320 .. 511. Thread 1's quarter
+  and the low 64 words of thread 2's stay free. It cannot run beside
+  `morse_tx` or `morse_rx`, whose tables are at 384 .. 495.
+- **The font** is a plain 5 x 7 dot-matrix font drawn for the model, not
+  the historical Hell glyphs (QUESTIONS.md item 3). `font_words` in the
+  model generates the table.
+- **Tests** (`tools/tests/test_fw_feldhell.py`, both backends at TICK 64, a
+  pixel of 1024 clocks): "HI" rebuilt from the TONE pin by the model's
+  receiver (tone energy in each half-pixel slot, both halves alike), every
+  KEY edge on the pixel grid to the clock, 8 carrier periods of 128 clocks
+  a pixel each high 64, the I 7 columns after the H; a BEL sent as a space
+  and reported 0xC007, lower-case o drawn as O; "E", idle, "L", the L a whole
+  number of columns after the E. On the model only: a 19-character pangram.
+  Plain pytest: the 50 MHz arithmetic, the font in the image, the model's
+  receiver on a synthetic carrier.
+- **PHY-GL-SDF candidate**: `test_feldhell_word` ("HI", RTL).
+
+The test word as the model's receiver rebuilt it from the TONE pin (the
+RTL run prints the same):
+
+```
+#...#...###...
+#...#....#....
+#...#....#....
+#####....#....
+#...#....#....
+#...#....#....
+#...#...###...
+```
+
+and the pangram on the model:
+
+```
+#####..#...#..#####..........###...#...#...###....###...#...#.........####...####....###...#...#..#...#.........#####...###...#...#..
+..#....#...#..#.............#...#..#...#....#....#...#..#..#..........#...#..#...#..#...#..#...#..#...#.........#......#...#..#...#..
+..#....#...#..#.............#...#..#...#....#....#......#.#...........#...#..#...#..#...#..#...#..##..#.........#......#...#...#.#...
+..#....#####..####..........#...#..#...#....#....#......##............####...####...#...#..#.#.#..#.#.#.........####...#...#....#....
+..#....#...#..#.............#.#.#..#...#....#....#......#.#...........#...#..#.#....#...#..#.#.#..#..##.........#......#...#...#.#...
+..#....#...#..#.............#..#...#...#....#....#...#..#..#..........#...#..#..#...#...#..#.#.#..#...#.........#......#...#..#...#..
+..#....#...#..#####..........##.#...###....###....###...#...#.........####...#...#...###....#.#...#...#.........#.......###...#...#..
+```
+
+Wall clock (2026-11-07, Eastern): first line 19:15, assembled clean 19:21,
+green on the model 19:25, green on the RTL 19:31 (3 scenarios, 287 s wall, 238 s simulated by cocotb).
+
+## SSTV Martin M1
+
+### sstv_m1.loom: slow-scan television, Martin M1, a colour-bar test pattern
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Slow-scan television sends a
+picture as an audio tone whose frequency is the brightness, 1500 Hz black
+to 2300 Hz white, and nothing in Loom was built for it: there is no
+oscillator, no DAC and no frame buffer. The program uses the per-thread
+tick (TICK_INT, built for UART baud rates) as the sample clock of a
+numerically controlled oscillator, the deadline schedule (one `WAITD 1` a
+sample, proved by the checker) so no duration drifts, `OUT` through a
+one-pin `OUTGRP` group so the oscillator's top bit reaches the pin in the
+same slot of every sample, `PAR` (built for UART and 1-Wire parity) for the
+VIS parity bit, and the data memory (`LD`) for the bar table. The firmware
+does what no hardware does: the oscillator itself (a 16-bit phase
+accumulator; its top bit is the square wave), phase-continuous frequency
+changes, the VIS code and parity, the Martin M1 line schedule and the
+picture.
+
+**The wire.** The VIS header (1900 Hz leader 300 ms, 1200 Hz break 10 ms,
+leader 300 ms, 1200 Hz start bit, code 44 LSB first in 30 ms bits of 1100
+Hz for 1 and 1300 Hz for 0, even parity, 1200 Hz stop bit), then each line:
+1200 Hz sync 4.862 ms, 1500 Hz porch 0.572 ms, green, blue and red scans of
+146.432 ms (320 pixels), each followed by a 1500 Hz separator of 0.572 ms:
+446.446 ms a line. Sources: Wikipedia "Slow-scan television" (secondary)
+for the VIS; Barber's Dayton 2000 proposal for the line, **from memory,
+unchecked** (the document could not be fetched; `QUESTIONS.md`).
+
+**Sample rate and timing error.** At 50 MHz the pixel (22 880 clocks), the
+sync (243 100) and the porch (28 600) share the divisor 2860 clocks, so
+with the host's rate S = 0, 1, 2 and TICK_INT = 2860 >> S (fs = 17.48,
+34.97, 69.93 kHz) every line element is a whole number of samples: the
+line is 7805 x 2^S samples, **exactly 446.446 ms, zero timing error per
+line** (each pin edge is then late by a constant 0..3 clocks, SEMANTICS
+2). The VIS bits are truncated to a sample: at S = 0 a 30 ms bit is 524
+samples (29.97 ms, -0.09 %), the 300 ms leader 5244 (299.95 ms). At
+another clock the host sets TICK_INT and TICK_FRAC to clock / fs.
+
+**Frequency resolution.** The phase steps are stored for S = 2,
+round(f x 65536 / 69 930), and shifted left at lower S, so the frequencies
+are the same at every rate: resolution 1.067 Hz, a third of a grey level
+(800 Hz / 255 = 3.14 Hz). Worst error 0.51 Hz (2300 -> 2299.49 Hz); 1200 Hz
+comes out 1200.43, 1900 Hz 1900.41, 1100 / 1300 Hz 1100.13 / 1299.67.
+
+**What is weaker than a dedicated source.** The pin carries a square wave,
+not a sine: its third harmonic (3300..6900 Hz) must be filtered before the
+radio (an RC, or the transceiver's audio filter). The edges sit on the
+sample grid, so each zero crossing is late by up to one sample (14.3 us at
+S = 2); the frequency is exact on average and a decoder's FM detector sees
+the grid as phase noise. There is no frame buffer: the picture is computed
+per line (here the same bars on every line), so an arbitrary image would
+have to come from the host, about 2 words a pixel per 0.46 ms, which INQ
+can carry but this program does not do.
+
+**Host interface** (thread 0): three INQ words a transmission, S (0..2), T
+(time compression, 0 on the air: every duration divided by 2^T, the
+frequencies not, so tests can run a line in a quarter of the samples) and N
+(lines, 0 = VIS only). The pin is low when idle; after the last line it goes
+low and the next three words start a new transmission.
+
+**Deadlines and words.** A sample is 6 slots; the longest path between two
+samples crosses a segment boundary (return, the next step and count, call,
+two shifts): 19 slots, proved for a tick of 76 clocks, worst slack 0. 128
+words, all of thread 0's quarter (`.imem 512`), so it runs alone or beside
+programs on threads 1..3.
+
+**Tests** (`tools/tests/test_fw_sstv.py`, reference `tools/protomodels/sstv.py`).
+The receiver fits the edge index against time per segment (a
+phase-continuous square wave makes it piecewise linear), which gives each
+segment's frequency and each boundary to a few microseconds, decodes the
+VIS and rebuilds the bars. Bodies: `test_sstv_vis_and_first_line` (model
+and RTL: S = 0, T = 2, VIS reads 44 with even parity, bars within 6 levels,
+scan starts within 9 truncated samples, edges on the sample grid);
+`test_sstv_full_length_timing` (model only: T = 0, two lines; scan to scan
+147.004 ms, line to line 446.446 ms, sync 4.862 ms, each within one sample
+plus 20 us, bars within 2 levels; writes a PPM when `LOOM_SSTV_PPM` is set);
+`test_sstv_rate_s2_same_tones` and `test_sstv_vis_only_then_again` (model
+only). **PHY-GL-SDF candidate:** `test_sstv_vis_and_first_line`.
+
+## XY2-100 galvo scanner
+
+### xy2_ctrl.loom: XY2-100 galvanometer scanner controller
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). XY2-100 is the de-facto
+interface of laser galvo heads: CLOCK, SYNC and one data line per axis, a
+20-bit frame (control bits 001, a 16-bit position MSB first, even parity)
+every 10 us at 2 MHz, data changing on the rising edge and sampled on the
+falling one, SYNC high for 19 bits and low for the parity bit. There is no
+public standard; the program and `tools/protomodels/xy2.py` cite a public
+implementation (L. Lisseck's XY2_100 Teensy library, MIT, 2018) as a
+secondary source.
+
+Hardware used and what it was built for: the deadline-latched pin write
+(`SETP ... D`, built for clock-exact UART and WS2812 edges) for every CLOCK
+edge; the bit engine's manual shifter (`SHO`, built for SPI, UART and CAN)
+for X on thread 0 and for Y on thread 1; `OUT` to change SYNC and X in one
+write; `WAITP` (built for receivers) on the CLOCK OUT pin to pace thread 1
+from thread 0's clock. What no hardware does: the continuous clock, the
+frame layout, SYNC, the parity (`PAR` into C, `CSRR FLAGS` to move it into
+the OUT word) and the lock-step of two threads on one clock are firmware.
+
+The rate arithmetic. 2 MHz at 50 MHz is 25 clocks a bit, 12.5 a half, 6.25
+slots a bit for one thread (SEMANTICS 2). The `i2s_tx` half bit, `WAITD;
+op; SETP CLK, v, D`, is 3 slots = 12 clocks, so one thread gets two free
+ops a bit: X takes one, the frame work (SR load, parity, POP, loop) the
+other. Y needs one more op a bit, so it runs on thread 1, paced by
+`WAITP CLK, 1 / WAITP CLK, 0` (2 slots a half, inside 12). The full 2 MHz
+fits with half a clock to spare per half bit (the deadline checker proves
+every pair for `.tick 12`). The mean rate is exact: deadlines are
+absolute, a frame is 40 ticks = 500 clocks = 10.000 us, and 500 clocks are
+125 slots, so every frame repeats the same edge pattern. The edges
+themselves spread over a band of 3.5 clocks (70 ns) around the ideal
+12.5-clock grid (measured -2.5 to +1.0; CLOCK high 12 clocks, low 13),
+because below a 17-clock tick a staged edge lands at its `WAITD`'s commit
+when that `WAITD` issued late (SEMANTICS 6.10 rule 2). Clock-exact edges
+need a tick of 17 clocks or more (1.47 MHz); the fastest tick, 12 clocks
+(2.083 MHz), is exactly periodic on the slot grid.
+
+Weaker than a dedicated core, said plainly: the data and SYNC do not change
+on the rising edge itself but one slot after it, measured 4 clocks (X,
+SYNC) and 9 clocks (Y, from the second thread) after it, so the set-up
+before the sampling edge is 3 clocks (60 ns) at 2 MHz against 250 ns from a
+hardware shifter; the hold is 16 clocks or more. The CLOCK edges jitter
+within 70 ns. No Z axis and no 18- or 20-bit extended modes; no status
+channel back from the head.
+
+Host interface: X positions to `INQ[0]`, Y to `INQ[1]`, one word per frame;
+queue the first pair before RUN (each thread POPs its first word, thread 1
+raises SFLAGS 0, thread 0 waits for it, raises SFLAGS 1 and starts the
+clock). Thread 0's tick is set through the debug space before RUN
+(`TICK_INT 12, TICK_FRAC 128` for 2 MHz). Underrun: a pair not queued by
+bit 5 (X) or bit 7 (Y) of the frame before is not taken, and the last
+position is sent again, so the head holds still and the clock never
+stops. The host must therefore deliver 100 k words/s per axis to move the
+beam every frame; the 4-word INQ gives it 40 us of slack.
+
+Words: thread 0 93, thread 1 70 (163 of 512; with `xy2_rx` 393).
+
+### xy2_rx.loom: XY2-100 receiver (the galvo driver's end)
+
+Written on 2026-11-07 under D-032 / D-035, the driver's side of the same
+interface: two threads, one per axis, each with its bit engine's shifter in
+receive (`SHI`, built for SPI, UART and CAN) and pin waits on CLOCK and
+SYNC. A bit is `WAITP CLK, 1; <1 to 3 ops>; WAITP CLK, 0; SHI`, paced by
+CLOCK alone (no tick), so it follows any sender up to 2.083 MHz. `SHI`
+samples 5 to 8 clocks after the falling edge with one op in the high half
+(up to 12 with three), inside the 12.5 clocks a standard sender holds the
+data.
+
+What no hardware does: the 20-bit frame does not fit the 16-bit shift
+register, so the firmware reads it out three times (after bit 15 for the
+control bits, after bit 18 for the position, after bit 19 for the parity
+bit), checks even parity with `PAR` over position ^ control ^ parity, checks
+the control bits, checks SYNC, and reports. Because `SHI` sets Z from CNT,
+every decision is carried in C from one bit to the next.
+
+Reports: a position goes to `OUTQ[2]` (X) or `OUTQ[3]` (Y) when it differs
+from the last one reported (a still beam costs the host nothing); a full
+OUTQ drops it and it is offered again next frame, so the host always ends up
+with the newest position. Errors are sticky SFLAGS: thread 2 ERRP 2, ERRC 3,
+ERRS 4; thread 3 ERRP 5, ERRC 6, ERRS 7. A frame with an error is not
+reported. Lock: SYNC high, then low, then CLOCK low; the first frame after
+it is used to align.
+
+Limits: SYNC is checked high in bit 1 and waited for low in bit 19; a SYNC
+that falls early elsewhere ends that frame unnoticed, and a SYNC that never
+falls stalls the receiver until the next one, which re-aligns it. The first
+frame after the lock is not reported if it equals the last one reported (0
+after start).
+
+Words: 115 per thread, 230 of 512.
+
+### Tests (tools/tests/test_fw_xy2.py)
+
+| Scenario | Backend | What it proves |
+|---|---|---|
+| `test_xy2_ctrl_frames_reach_the_driver[xy2_2mhz]` | model + RTL | six pairs in order, ctrl 001, even parity, SYNC framing, clock band, frame = 500 clocks, set-up >= 2 / hold >= 12 |
+| `test_xy2_ctrl_frames_reach_the_driver[xy2_tick12]` | model + RTL | the same at 2.083 MHz, edges exactly periodic, frame = 480 |
+| `test_xy2_ctrl_underrun_repeats_the_last_position` | model + RTL | the last pair repeats, the clock keeps its grid, a late pair comes out next |
+| `test_xy2_rx_reports_each_new_position` | model + RTL | standard sender (data on the rising edge), each new position once, no flag |
+| `test_xy2_rx_flags_a_parity_error` | model + RTL | ERRP of X only, the bad X not reported, Y in the same frame reported |
+| `test_xy2_rx_flags_sync_lost_and_relocks` | model only | ERRS on both axes, relock, later positions reported |
+| `test_xy2_rx_flags_wrong_control_bits` | model only | ERRC of Y only, that Y not reported |
+| `test_xy2_ctrl_to_rx_together` | model + RTL | ctrl wired to rx: every pair reaches OUTQ[2]/[3], no flag, wire checks pass |
+
+PHY-GL-SDF candidate: `test_xy2_ctrl_frames_reach_the_driver[xy2_2mhz]`
+(about 6 frames, the staged CLOCK edges at the fractional tick are where
+gate delays would show).
+
+## BACnet MS/TP
+
+### mstp_master: BACnet MS/TP master node
+
+Written on 2026-11-07, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). BACnet MS/TP (ANSI/ASHRAE 135
+clause 9) is the master-slave/token-passing data link of BACnet, the
+building-automation protocol, on an RS-485 half-duplex bus at 9600 to
+115200 baud. Masters at addresses 0 to Nmax_master pass a token round a
+ring. Only the token holder may send data, and the ring has to find
+itself: Poll For Master finds a successor, and a lost token is replaced
+after a silence. That master node state machine is the point of this
+program. No MS/TP or UART hardware exists on Loom.
+
+**One program, two masters.** Threads 0 and 2 run the same code, each
+with its own pins and its own data in memory. The code names no pin.
+TX and DE are written by `OUT` through the thread's `OUTGRP` (TX is bit
+0, DE is bit 1, the pin after TX). Data bits leave by `SHO` and enter by
+`SHI` through the thread's `BE_PINS`. The start bit is found by `IN`
+through its `INGRP`, sampled once a tick (eight times a bit, as a UART
+does). Each thread's entry, 0x000 for thread 0 and 0x100 for thread 2,
+sets those three CSRs and r1, the address of its data, and the rest is
+shared. This was forced by the budget: one master with pin names came to
+293 words, and two copies of that plus their data do not fit in 512.
+
+**Hardware it reuses, and what that hardware was built for.**
+
+- The bit engine in manual mode (SEMANTICS 6.9), built for USB and CAN,
+  shifts the data bits, and its CRC unit computes both MS/TP CRCs. The
+  unit was built for USB's CRC5/CRC16 and CAN's CRC15. The header CRC-8
+  (x^8 + x^7 + 1, CRC_POLY 0x8100, preset 0xFF) and the data CRC-16
+  (x^16 + x^12 + x^5 + 1, CRC_POLY 0x1021, preset 0xFFFF) are both
+  reflected CRCs. The unit is MSB first. Feeding it the bits LSB first,
+  in line order, and bit-reversing the register with `REV` is the same
+  arithmetic. So each frame reloads the unit between header and data. A
+  transmitter sends the complement of `REV(CRC)`. A receiver checks the
+  register after the CRC octets against the residue: 0xAA00 is rev8(0x55)
+  and 0x1D0F is rev16(0xF0B8).
+- `OUTGRP`/`INGRP` were built for parallel buses (HD44780, Centronics).
+  Here they make the code pin-free, so two threads can share it.
+- `LD`/`ST` (slice B), built for the I2C EEPROM's array and USB's
+  descriptors, hold each master's data: the settings, the ring state (NS,
+  PS, TokenCount, the retry count), the received header and the frame to
+  send. The data sits in thread 3's quarter, 0x1A0 and 0x1D0.
+- The deadline grid and timed waits handle the bit timing, every
+  timeout, and the turnaround.
+
+**What the firmware does that no hardware does.** All of the following
+is firmware:
+
+- the 8N1 characters and the start-bit search
+- the preamble hunt (octets before 0x55 0xFF are eaten)
+- the frame format: length most significant octet first, data CRC least
+  significant octet first
+- both CRCs' complement and residue check, and the reload between them
+- Tframe_abort between octets
+- the DE turnaround: on at least 40 bit times after the last stop bit
+  received (Tturnaround), one bit before the preamble, and off at the end
+  of the last stop bit
+
+The master node state machine, after mstp.c's MSTP_Master_Node_FSM, is
+firmware too:
+
+- IDLE: answers Poll For Master; takes a Token for itself; reports data
+  frames for itself or broadcast. The lost-token wait Tno_token + TS *
+  Tslot is NO_TOKEN folded into IDLE's timeout.
+- USE_TOKEN: at most one host frame, a BACnet Data Not Expecting Reply,
+  per token.
+- DONE_WITH_TOKEN: polls from TS + 1 while no successor is known, and
+  makes a maintenance poll of one address between TS and NS every Npoll
+  tokens.
+- PASS_TOKEN: waits Tusage_timeout for the successor to start sending,
+  retries once (Nretry_token 1), then gives the successor up and polls
+  from NS + 1.
+- POLL_FOR_MASTER: takes a Reply To Poll For Master as the new successor.
+  When it finds nobody, the master becomes the sole master, uses the
+  token, and polls again.
+
+Because `rxframe` is entered by `JMP` with a state word and returns
+through a `DJNZ` dispatch, the deadline checker sees no `RET` loop (see
+the finding below).
+
+**Weaker than a full clause 9 node (said in the header too):**
+
+- No Data Expecting Reply is sent or answered: there is no
+  ANSWER_DATA_REQUEST and no Reply Postponed, so a requester times out.
+- Test_Request is not answered.
+- Nmax_info_frames is 1.
+- Host frames are 1 to 29 data bytes. Received frames may be any
+  length.
+- Received stop bits are not checked; the CRCs are.
+- The start bit is found on the tick grid, so bits are sampled 0 to 1
+  tick (an eighth of a bit) before their middles.
+- A frame that follows the previous one with little idle is received
+  only if the master is back listening, and sees the line at mark, before
+  the frame's first start bit. The tests send one bit of idle at 192
+  clocks a bit (a model master's data frame, then its Token). No idle at
+  all is not tested. A frame after a turnaround is always seen.
+- The host must push a whole frame into INQ promptly once the token is
+  held. The bus is silent while the master waits for it.
+- A byte or status that finds OUTQ full is dropped.
+
+**Pins and settings.** See the program header:
+
+- Master 0: RX IN0, TX OUT0, DE OUT1. Master 1: RX IN2, TX OUT2, DE OUT3.
+  All move with `--pin`, but DE must stay the pin after TX.
+- Seven setting words per master, in ticks of an eighth of a bit: TS,
+  Nmax_master, Tusage_timeout, Tno_token + TS * Tslot (as NL periods of
+  TL ticks, so 500 ms fits at any rate), Tframe_abort and Npoll.
+- Host frame: a word holding DA | n << 8, then n bytes.
+- Report words: 0x40dd when a frame has been sent to dd; 0x00bb for each
+  data byte received; a status of 0x8000 | bad-CRC << 14 | type << 8 | SA.
+
+**Memory.** 363 words of code:
+
+- Thread 0's section: 0x000..0x0FF and 0x110..0x16E.
+- Thread 2's entry: 0x100..0x10B.
+- Data: 0x1A0..0x1CF and 0x1D0..0x1FF.
+
+Threads 1 and 3 must not be started. The program uses all of the memory
+except about 50 words, so nothing else runs beside it. Two masters cost
+12 words more than one.
+
+**Timing, measured on the pins** (model, Loom master against a model
+master; the RTL runs the same checks):
+
+| Quantity | Clause 9 / bacnet-stack | Fast rate (192 clocks/bit) | 115200 baud (434.03 clocks/bit, tick 54.25) |
+|---|---|---|---|
+| Tturnaround (DE on after the last stop bit received) | >= 40 bit times | 41.02 .. 41.77 | 40.93 .. 41.39 |
+| DE on before the first start bit | (DE before data) | 0.98 bit | 0.99 .. 1.00 bit |
+| DE off after the last stop bit | <= Tpostdrive, 15 bit times | 0 clocks | 0 clocks |
+| Bit edges off the bit grid | (8N1) | 0 clocks | at most 2 clocks |
+| Idle between octets of a frame | <= Tframe_gap, 20 bit times | 0 | 0 |
+
+The checks are in `mstp.frame_violations`. The token rules are in
+`mstp.token_violations`: only the holder sends a Token, a Poll For Master
+or data, and a Reply To Poll For Master answers a poll. Every test also
+checks that no two drivers are on the bus at once. The millisecond timers
+are scaled to bit times in the tests (Tusage_timeout 60, Tno_token 150,
+Tslot 64). The bit-time rules are the stack's.
+
+**Deadline proof.** `--strict` passes with no diagnostic: 32 pairs, 0
+unbounded, 0 infeasible, worst slack 4 clocks, and 4 `.bounded`
+declarations. Each declaration is a `PUSH` or `POP` guarded by a `WAITB
+..., T` that has just completed by its condition. The pairs are proved
+for ticks of 24 clocks or more. The 4-clock slack is the start-bit search
+loop: 5 slots against one tick.
+
+**Finding (the deadline checker and nested calls).** The checker returns
+every `RET` to every `CALL` in the thread (tools/loomasm/README.md 7).
+With more than one level of subroutines, that closes spurious loops that
+have no deadline on them, such as `rxframe`'s `RET` back to after a
+`CALL rxbyte` inside `rxframe`, and the checker reports them as
+unbounded. The first build had 15 to 20 such warnings. They were removed
+by entering `rxframe` with `JMP` and a state word in memory, and by
+inlining `nextps` and the CRC set-ups. This is not a checker bug: the
+checker is sound and pessimistic, as documented. But it does shape how a
+program of this size is written. A per-call-site return analysis would
+remove the need.
+
+**Sources.** Clause 9 is not free. The frame format, both CRCs (crc.c's
+`CRC_Calc_Header` and `CRC_Calc_Data`, copied into the model), the
+residues, the constants and both state machines are from the open-source
+BACnet stack (bacnet-stack, `src/bacnet/datalink/mstp.c`, `mstp.h`,
+`mstpdef.h`, `crc.c`, read 2026-11-07). That is a secondary source. The
+polynomial names are from memory and unchecked: crc.c names none. The
+test `test_mstp_crcs_are_the_named_polynomials` shows that crc.c's code
+equals the reflected LFSRs of those polynomials, so the firmware stands
+on crc.c either way.
+
+**Tests** (`tools/tests/test_fw_mstp.py`):
+
+On both backends:
+
+- Two Loom masters form the ring and pass the token both ways. Master 1
+  sends a host frame while it holds the token.
+- A Loom master and a model master. The model sends a data frame and then
+  the Token back to back, with one bit idle.
+- A Token with a bad header CRC is ignored. The host frame waits for a
+  good Token and goes out first.
+
+Model only:
+
+- The same Loom and model pair at 115200 baud, on a fractional tick.
+- The successor goes away: a retry after Tusage_timeout, then polling
+  from NS + 1, then sole master.
+- The Npoll maintenance poll.
+
+Pure model:
+
+- The CRC polynomials.
+- Frames and residues.
+- Two model masters form a ring.
+
+**PHY-GL-SDF candidate:**
+`test_mstp_bad_header_crc_ignored_and_host_frame_waits_for_token`, the
+shortest scenario that runs on the RTL. It covers the receiver (a bad
+and a good header CRC), the host frame and the turnaround.
+
+**Wall clock (2026-11-07, Eastern):** first line written 19:24 (the
+two-copy version; the shared-code version at 19:30). Assembled clean
+with `--strict` at 19:35, final at 19:48. Green on the model at 19:52.
+Green on the RTL (3 of 3, 752 k clocks, 133 s) at 19:55.
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks

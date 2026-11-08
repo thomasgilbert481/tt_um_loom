@@ -402,6 +402,18 @@ property that only reaches bounded depth is listed as bounded, not proven.
   field clock, the Manchester encoder and the reader on one chip): 1 of
   1, 68 minutes; beside firmware agents and the tools suite. 5 of 5, and
   82 of 82 in all, none failing.
+  Then the second and third daytime batches: `hub75`
+  `test_hub75_one_row_pair` and `vga_sync`
+  `test_vga_sync_vsync_and_display_enable` (4.35 ms): 2 of 2, 64 minutes;
+  `lego_pf_tx` `test_lego_tx_message_mode_combo_direct` and `dtmf_gen`
+  `test_dtmf_short_tone` (6.87 ms): 2 of 2, 92 minutes; `iec62056_client`
+  `test_iec62056_client_reads_model_meter` and `swim_host` with
+  `swim_target` `test_swim_host_and_target_together` (9.35 ms): 2 of 2,
+  120 minutes; `centronics_host` `test_centronics_host_to_fast_printer`
+  and `gpib_device` `test_gpib_controller_reads_from_device_with_eoi`
+  (1.93 ms): 2 of 2, 33 minutes; `zxtape_save` `test_zxtape_save_block`
+  and `dcf77_rx` `test_dcf77_rx_parity_error` (4.84 ms): 2 of 2, 65
+  minutes. 10 of 10, and 92 of 92 in all, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
