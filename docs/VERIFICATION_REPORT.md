@@ -73,24 +73,30 @@ measured, with its date.
 
 - L0 static: Verilator `-Wall` lint on the TT top and the generated decoder;
   Yosys synthesis sanity; generated-file freshness; interface lists checked.
-- L1 unit: 92 cocotb tests on the RTL modules, all of which also run on the
-  netlist in CI's `gl_test`. With the co-simulation and firmware modules,
-  CI's `test` job ran 501 cocotb tests on main 84723d0, 501 passed (run
-  42356974706, 2026-11-07); the tools and the golden model have 2,609
-  Python tests (2026-11-07 at 84723d0, all passed in eight shards).
+- L1 unit: CI's `test` job ran 662 cocotb tests on main 790f513, 662
+  passed (run 42429178441, 2026-11-08; 790f513 is an ancestor of
+  15c77bd): 114 in the unit and integration modules (`test_alu`,
+  `test_be`, `test_ctrl`, `test_fifo`, `test_flops`, `test_host`,
+  `test_irq`, `test_mem`, `test_pins`, `test_setpd`, `test_timing`,
+  `test_uart`), 3 co-simulation and 545 firmware scenarios. The tools and
+  the golden model have 3,187 Python tests (collected at 15c77bd; the last
+  full pass, 2,609 of 2,609, was at 84723d0 on 2026-11-07, in eight
+  shards). Every count in this report comes from `python -m tools.counts`
+  (README.md, Counts).
 - L2 co-simulation: lockstep on every cycle (retire record, pads, `HOST_IRQ`,
   guard registers, periodic full state), both sides built from `CTRL.CAPS`
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 883 scenarios on the model and 384 of them on the RTL in
-  every CI run, in 58 test modules over 96 programs (15 written with the
-  hardware, two of them small UART demos, and 81 after it was complete for protocols Loom was not designed
+- L3 protocol: 1,377 scenarios on the model and 583 of them on the RTL in
+  every CI run, in 98 test modules over 165 programs (counted at 15c77bd;
+  15 written with the
+  hardware, two of them small UART demos, and 150 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
   with design targets, `test_fw_four_at_once_d035` with post-hardware
-  programs only: ISO-1 on the pins). The 499 left out of the routine RTL
+  programs only: ISO-1 on the pins). The 794 left out of the routine RTL
   run are slow cases, each marked with the reason: 115200-baud UART reception, most of the SPI mode
   sweep, the longest PS/2 frames, the USB host at +-0.25 per cent of the bit
   rate, the 257-byte EEPROM read, and the long cases of the later programs;
@@ -130,8 +136,10 @@ measured, with its date.
   common-settings gaps changed; 22 of 22 for D-035 by 2026-10-29; 13 of 13
   for the programs of 2026-11-02/03 and 13 of 13 run on 2026-11-05 (those
   of 2026-11-04/05 and `bridge_ir_ws2812`), and the post-hardware
-  four-at-once demo on 2026-11-06, each candidate scenario named in
-  `docs/VERIFICATION.md` (PHY-GL-SDF): 63 of 63 in all, none failing.
+  four-at-once demo on 2026-11-06, and the later batches through
+  2026-11-07, each candidate scenario named in
+  `docs/VERIFICATION.md` (PHY-GL-SDF): 94 of 94 in all, none failing
+  (that section's running total at 15c77bd).
 - L7 mutation: the M2 pass, 823 mutants, 99.7 per cent killed with 44
   documented equivalents set aside (`tools/mutate/equivalents.json` gives
   each its reason). The freeze-time run on d1ea0ac (2026-09-29, D-033): 911
@@ -272,7 +280,7 @@ a race between two threads' open-drain setup passed its shipped test
 because the test hit the one start phase that works; an audit found it.
 
 **METH-2, the bug ledger by what found each bug** (`docs/BUGS.md`, 14 rows
-on 2026-11-05): a firmware author's question about the checker, 4 (T-1 and
+on 2026-11-05, still 14 at 15c77bd): a firmware author's question about the checker, 4 (T-1 and
 the three faults it exposed); review, 3 (the RTL implementation review, the
 ISO-1 miter's author, the review of the organisers' common settings);
 gate-level simulation, 2; lint, 1; formal, 1; mutation, 1; a protocol test,
@@ -305,3 +313,5 @@ bash scripts/harden_report.sh <run id>       # reads a CI hardening
 - 2026-10-07: section 6 and the L5 line describe the 8x4 hardening,
   37547764383, and the L5 line the SDF subset on its netlist.
 - 2026-10-27: the L3 and L5 lines follow D-035 (seven programs, the recounts, PHY-GL-SDF 16 of 16).
+- 2026-11-08: the L1, L3 and L5 counts refreshed from `python -m tools.counts`
+  at 15c77bd and CI run 42429178441 (W-106).

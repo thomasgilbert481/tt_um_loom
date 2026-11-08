@@ -15,7 +15,8 @@ and moves data through a four-pin SPI port.
 
 **The flexibility result in one line:** the hardware was declared complete
 on 2026-09-27 (D-032) and `src/` has not changed since the freeze candidate
-fdd16ef (2026-10-06). Since then 81 firmware programs for 39 protocols that
+fdd16ef (2026-10-06). Since then 150 firmware programs (counted at 15c77bd
+by `tools/counts.py`, table below) for protocols that
 nothing in Loom was built for (avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between them)
 have been written and tested on the golden model and on the RTL, each
@@ -39,15 +40,39 @@ how AI was used to build it.
 |---|---|---|
 | Hardened in CI, 8x4 tiles | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
 | Clock | 50 MHz with +5.49 ns of setup slack at the typical corner (the flow's sign-off corner); about 43 MHz at the slow corner (1.08 V, 125 C) | `docs/AREA.md` |
-| Protocols | 96 firmware programs: 15 written with the hardware, 81 after it was complete for 39 protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 883 scenarios in 58 test modules on the model, 384 of them on the RTL in every CI run and the other 499 (slow cases, each with its reason) on the model only (counted 2026-11-07 at 84723d0). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
+| Protocols | 165 firmware programs: 15 written with the hardware, 150 after it was complete for protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,377 scenarios in 98 test modules on the model, 583 of them on the RTL in every CI run and the other 794 (slow cases, each with its reason) on the model only (counted at 15c77bd by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the freeze-time run: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
-| Test counts | 501 cocotb tests on the RTL, most of them through the pins (CI run 42356974706 on 84723d0, 501 passed); 2,609 Python tests on the tools and the golden model (2026-11-07 at 84723d0, all passed) | `test/`, `tools/tests/` |
+| Test counts | 662 cocotb tests on the RTL, most of them through the pins (CI `test` run 42429178441 on main 790f513, an ancestor of 15c77bd: 662 passed); 3,187 Python tests on the tools and the golden model (collected at 15c77bd; the last full pass, 2,609 of 2,609, was at 84723d0 on 2026-11-07) | `test/`, `tools/tests/` |
 | IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
 
 `docs/VERIFICATION_REPORT.md` puts the evidence together, with what each
 layer would miss.
+
+### Counts
+
+Every count in this README, `docs/info.md` and
+`docs/VERIFICATION_REPORT.md` comes from one script,
+`python -m tools.counts`, which measures the tree; the last three rows
+are not in the tree and are given to it with their source. At 15c77bd
+(2026-11-08):
+
+| What | Count | Source |
+|---|---|---|
+| `.loom` programs in `firmware/` | 165 | measured |
+| written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
+| written after the hardware was complete | 150 | measured |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 98 | measured |
+| L3 scenarios on the model | 1,377 | measured |
+| of them on the RTL in every CI run | 583 | measured |
+| on the model only (`model_only`, each with its reason) | 794 | measured |
+| `.bounded` declarations | 92 | measured |
+| programs using `.bounded` (design targets among them) | 60 (2) | measured |
+| rows in `docs/BUGS.md` | 14 | measured |
+| cocotb tests in CI's `test` job | 662, 662 passed | run 42429178441 on main 790f513 |
+| Python tests in the `tools` suite | 3,187 collected | `pytest --collect-only tools` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 94 of 94 | `docs/VERIFICATION.md` |
 
 Some findings changed the design along the way:
 
@@ -172,9 +197,10 @@ header saying what hardware it reuses. From 2026-11-02 the same method
 ran nightly, up to six agents at once, on protocols chosen for being
 unlike anything in the design documents.
 
-All 39 protocols and the bridges, by field (programs in `firmware/`;
-times to green, words and commits per program in
-[docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)):
+The protocols and the bridges by field, a part of them: this table
+does not yet list the later programs. All 150 post-hardware programs
+are in `firmware/`, each with a row (times to green, words and commit)
+in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md) (checked at 15c77bd):
 
 | Field | Protocols (programs) |
 |---|---|
@@ -276,8 +302,8 @@ questions and the decisions taken.
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
 - "Every deadline proved" has an exception the checker is told about:
-  42 `.bounded` declarations in 30 programs (counted 2026-11-07 at 84723d0), almost
-  all a `POP` just after a wait that found the FIFO not empty, where the
+  92 `.bounded` declarations in 60 programs (counted at 15c77bd by
+  `tools/counts.py`), most of them a `POP` just after a wait that found the FIFO not empty, where the
   deadline checker believes the declaration rather than proving it. Each
   is justified in its program's header; three of them are in the
   design-time programs (`ws2812`, `uart_tx_fifo`).

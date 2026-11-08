@@ -45,7 +45,8 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-96 programs come with the design, each with a test whose bodies run both
+165 programs come with the design (counted by `tools/counts.py` at
+15c77bd), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -53,8 +54,9 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-The other 81 were written after the hardware was complete, for 39
-protocols Loom was not designed for, with no change to the RTL:
+The other 150 were written after the hardware was complete, for
+protocols Loom was not designed for, with no change to the RTL. Among
+them (the repository's `docs/FLEXIBILITY.md` lists all 150):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
   remote terminal), LIN, SENT, PSI5.
