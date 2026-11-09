@@ -213,6 +213,9 @@ own from the bit rate it measures on every sync byte.
 | `spdif_tx` | 0 (send), 1 (build) | TX = OUT0 | 32 kHz at 49.152 MHz (12 clocks a UI, exact) | 86 + 87 (thread 0: 39 code, 29 data, 16-word ring) |
 | `i3c_controller.loom` | SCL = BIDIR0 (push-pull), SDA = BIDIR1 | 234 (115 in thread 0's quarter, 119 in thread 2's) | 4 clocks per tick, 16 ticks per bit | 0 clocks | 64 clocks/bit (781 kHz, TICK 4) with model targets; 128 clocks/bit (390 kHz, TICK 8) with the Loom target |
 | `i3c_target.loom` | SCL = BIDIR2 (input), SDA = BIDIR3 | 169 (97 in thread 1's quarter, 4 data words at 0x180, 68 in thread 3's quarter at 0x1A0-0x1E3) | none (follows SCL) | - | 390 kHz (controller at TICK 8), model and Loom controller |
+| `tenbaset_link.loom` | TD+ = OUT0, TD- = OUT1 (to a line driver and 10BASE-T magnetics) | 79 | 1 clock per tick (set by the program) | 5 clocks (one `.bounded` POP, in an interval with 98) | NLPs every 240 us (scaled) and 16 ms (N 4000, model); FLP bursts every 2.2 ms (N 550, scaled); 50 MHz |
+| `tenbaset_link_rx.loom` | RD = IN0 (a squelch comparator's output, high = positive pulse) | 88 (thread 1) | 200 clocks per tick, 4 us (set by the program); timeouts only | no deadline pairs; pulses timed to one 4 us tick | NLP link pass / fail with scaled timers (T_MIN 100 us, T_MAX 400 us) and with 300 us / 1 ms; FLP bursts at the window edges (112 / 138 us clocks); loopback from `tenbaset_link` |
+| `stepper_step_dir.loom` | STEP = OUT0, DIR = OUT1 (to an A4988-type driver) | 27 (thread 0) | 50 clocks per tick at the clamp (the half period is the tick, host-set) | 38 clocks (3 deadline pairs, none `.bounded`) | P = 50 (500 k steps a second at 50 MHz), P = 2500, the clamp below 50; signed counts, position reply; the worked example of `docs/TRY_IT.md` |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -10720,12 +10723,124 @@ the RTL): ENTDAA of one model target, a two-byte write whose first T-bit
 is forced wrong, and the NACKed read after it, at 781 kHz; it crosses every
 open-drain/push-pull switch the controller makes, in about 150 SCL bits.
 
+## 10BASE-T link pulses
+
+### 10BASE-T link pulses: tenbaset_link.loom and tenbaset_link_rx.loom
+
+Written on 2026-11-08, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Nothing in Loom was built for
+Ethernet.
+
+**This is the link layer only, not data.** 10BASE-T sends data as
+Manchester at 10 Mbit/s: a half bit is 50 ns, 2.5 clocks at 50 MHz, less
+than one slot of a thread (4 clocks), so no Loom firmware can send or
+receive a 10BASE-T frame (`docs/CAPABILITY.md`). What is slow is the layer
+under the data: while idle, a 10BASE-T port sends one 100 ns normal link
+pulse (NLP) every 16 ms +- 8 ms (clause 14), and an auto-negotiating port
+sends a fast link pulse (FLP) burst every 16 ms instead: 17 clock pulses
+125 us apart with a data position half way between each pair, a pulse for
+a 1, which carries a 16-bit link code word, D0 first (clause 28). A switch
+or a PC turns its link light on when it sees valid NLPs. That is the part
+of Ethernet a Loom on the demo board could show working with real
+equipment, and the part these two programs do.
+
+**Sources.** IEEE 802.3 clauses 14 and 28 could not be read in this
+session (IEEE Xplore refused the fetch tool; the base standard is
+purchase-only on standards.ieee.org). The pulse width, the 16 ms +- 8 ms
+period, the 125 us +- 14 us clock spacing, the 62.5 us data position, the
+D0-first order and the base page layout were read in a secondary source
+(Wikipedia, "Autonegotiation", citing 802.3-2012); the data window
+(55.5-69.5 us), the link integrity timers, lc_max, flp_test_max_timer and
+the 802.3 selector value 00001 are from memory and unchecked.
+`tools/protomodels/tenbaset_link.py` marks each figure.
+
+**The pulse, and what one latch can do.** A pulse is 5 clocks, 100 ns,
+exactly. `SETP .., D` (SEMANTICS 6.10) cannot place both edges: a thread
+has one latch, and a second staged write needs its own `SETP .., D` and a
+`TD` write after the first has landed, two slots at least. So the rise is
+an ordinary `SETP TD+, 1`, on the thread's 4-clock slot grid, and the fall
+is staged: a `SETD 11` one slot before the rise puts `TD` 5 clocks after
+the rise edge, and the staged fall committed one slot after the rise lands
+on it (rule 1). The cost of an ordinary rise is the grid: pulse positions
+can only be multiples of 4 clocks apart, so the program's FLP positions are
+3124 clocks (62.48 us) apart and its clock pulses 6248 (124.96 us), 20 and
+40 ns short of the nominal, inside the 7 us and 14 us windows, the same
+every time, and without drift. NLP and burst periods are N x 4 us exactly
+(N from the host). The bit engine's shifter puts the code word on the pin:
+`LDSR` loads it and one `SHO` per data position writes its next bit as the
+rise (a 0 writes 0 to a low pin), so data and clock positions run the same
+five-slot sequence.
+
+**Pins and board.** A pulse is TD+ high with TD- low; idle is both low.
+TD- is held low throughout (a link pulse is unipolar). A Pmod would need a
+differential line driver able to put about 2.5 V peak into 100 ohms
+through 10BASE-T magnetics (1:1 transformer, common-mode choke, RJ45), and
+for the receiver a comparator behind the receive transformer with a
+squelch threshold (a few hundred mV) giving RD. Not designed or built here.
+
+#### tenbaset_link.loom (thread 0)
+
+- **Host words** (push to thread 0):
+  - **configuration**, bit 15 = 1: bit 14 FLP (1) or NLP (0), bits 13:0 N,
+    the period in 4 us units (16 ms is N = 4000). N = 0 stops after the
+    current pulse or burst. The shortest N is 2 after an NLP and 550 after
+    a burst (a burst lasts 2.0 ms, and 550 leaves 205 us of quiet line
+    after it, longer than a receiver's flp_test_max_timer); shorter is
+    taken as the shortest. The clause wants 8 to 24 ms: the host's choice.
+  - **link code word**, bit 15 = 0: bits 14:0 for the next bursts, NP = 0
+    (next pages are not supported). Reset word 0x0021: selector 802.3,
+    10BASE-T half duplex; 0x0061 adds full duplex; Ack is bit 14.
+- **Results**: none.
+- Running, the program takes at most one word after each NLP or burst
+  (a timed `WAITB INQ_NE, T` and a `.bounded` POP) and applies it from the
+  next period; idle it blocks for a word, and the first pulse rises about 230
+  clocks after a starting configuration is popped. Ability match (three
+  identical words) and the Ack handshake are the host's: it reads the
+  partner's words from the receiver and pushes a new word with Ack.
+- 79 words, thread 0's quarter. Tick 1 clock: every deadline pair is
+  proved, worst slack 5 clocks (the last two WAITDs of the idle wait).
+
+#### tenbaset_link_rx.loom (thread 1)
+
+- **Host words**: at start T_MIN then T_MAX, in 4 us ticks (1000 and 25000
+  are 4 ms and 100 ms, inside link_test_min_timer 2-7 ms and
+  link_loss_timer 50-150 ms; T_MAX under 32768, the reached() half window).
+- **Results** (OUTQ[1]): 0x8001 link pass, 0x8000 link fail; 0xC000 then
+  the code word for a burst with 17 clock pulses; 0x8002 for a burst
+  without.
+- Pulses are cut into groups that end after 48 ticks (192 us) of quiet
+  line. A group of one pulse is an NLP. In a group, a pulse less than 23
+  ticks (92 us) after the last clock pulse is a data 1, a later one the
+  next clock. Link integrity: in link fail, an NLP less than T_MIN after
+  the last pulse sets the count to 0, a burst sets it to 0, T_MAX without
+  a pulse sets it to 0, any other NLP adds one, and 3 in a row is link
+  pass; in link pass, T_MAX without a pulse is link fail. T_MAX is both
+  link_test_max_timer and link_loss_timer. Weaker than a PHY: one timer
+  value for two timers, 4 us timing resolution, and a PUSH that blocks
+  while OUTQ[1] is full (pulses in that time are missed).
+- 88 words, thread 1's quarter. No deadline pairs: it measures, it keeps no
+  schedule.
+- The two programs run together (threads 0 and 1, 167 of 256 words), as
+  the loopback scenarios do.
+
+#### Timings (wall clock, Eastern, 2026-11-08)
+
+| Program | first line | assembled clean | green on both backends |
+|---|---|---|---|
+| `tenbaset_link` | 11:31 | 11:33 | 11:54 |
+| `tenbaset_link_rx` | 11:36 | 11:39 | 11:54 |
+
+PHY-GL-SDF candidate: `test_tenbaset_nlp_width_and_period_exact` (four
+NLPs, 50 k clocks; it checks the 5-clock width, which is the edge pair a
+timing-annotated run should confirm: an ordinary write and a latched one
+5 clocks apart).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -10770,3 +10885,23 @@ its own clock, a settable rate offset and an injectable missing
 transition, plus a decoder that holds the chip's transmitter to its
 half-bit grid). The one `model_only` body among them is the 257-byte sequential read of the whole array (300000 clocks);
 its 12-byte sibling covers the wrap at 0xFF on both backends.
+
+## STEP/DIR stepper input: stepper_step_dir.loom
+
+Written on 2026-11-08, after the hardware was complete (D-032), as an
+interface Loom was not designed for (D-035). It is the worked example of
+`docs/TRY_IT.md`: the square wave that `python -m tools.loomnew` generates,
+grown into the STEP and DIR inputs of an Allegro A4988-type driver. The
+host sends a half period P (clamped to 50 clocks, the 1 us tA and tB of
+A4988-DS Rev. 8, Figure 1, page 6, at 50 MHz) and a signed step count; the
+program sets DIR at least three ticks before the first STEP rise (tC, tD
+kept many times over; page 9: DIR takes effect at the next rise), sends the
+pulses on the deadline-latched pin write, every edge exactly P clocks after
+the one before, and replies with the position. It starts with `SETD 2`,
+not `SETD 1`, so the first staged edge cannot land a tick early (the
+early staged edge, `docs/TRY_IT.md`). Weaker than a peripheral: no ramp
+(the host sends a ramp as short moves) and a fixed 50 % duty.
+
+Reference: `tools/protomodels/stepper.py`, from the same datasheet pages.
+Tests: `tools/tests/test_fw_stepper.py`, 7 scenarios on the golden model
+and 3 on the RTL.
