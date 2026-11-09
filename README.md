@@ -15,7 +15,7 @@ and moves data through a four-pin SPI port.
 
 **The flexibility result in one line:** the hardware was declared complete
 on 2026-09-27 (D-032) and `src/` has not changed since the freeze candidate
-fdd16ef (2026-10-06). Since then 154 firmware programs (counted at cd4e1d0
+fdd16ef (2026-10-06). Since then 157 firmware programs (counted at 0b585d1
 by `tools/counts.py`, table below) for protocols that
 nothing in Loom was built for (avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between them)
@@ -69,11 +69,11 @@ scaffold, step by step.
 |---|---|---|
 | Hardened in CI, 8x4 tiles | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
 | Clock | 50 MHz with +5.49 ns of setup slack at the typical corner (the flow's sign-off corner); about 43 MHz at the slow corner (1.08 V, 125 C) | `docs/AREA.md` |
-| Protocols | 169 firmware programs: 15 written with the hardware, 154 after it was complete for protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,390 scenarios in 101 test modules on the model, 591 of them on the RTL in every CI run and the other 799 (slow cases, each with its reason) on the model only (counted at cd4e1d0 by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
+| Protocols | 172 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,406 scenarios in 103 test modules on the model, 599 of them on the RTL in every CI run and the other 807 (slow cases, each with its reason) on the model only (counted at 0b585d1 by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the freeze-time run: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
-| Test counts | 708 cocotb tests on the RTL, most of them through the pins (CI `test` run 42452506959 on main 7f22b58: 708 passed); 3,197 Python tests on the tools and the golden model passed, 1 skipped (eight shards on main on 2026-11-08, with composite video and S/PDIF; the I3C module's 7 passed beside it) | `test/`, `tools/tests/` |
+| Test counts | 716 cocotb tests on the RTL, most of them through the pins (CI `test` run 42507885699 on main f3935ae: 716 passed); 3,197 Python tests on the tools and the golden model passed, 1 skipped (eight shards on main on 2026-11-08, with composite video and S/PDIF; the I3C module's 7 passed beside it) | `test/`, `tools/tests/` |
 | IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
 
 `docs/VERIFICATION_REPORT.md` puts the evidence together, with what each
@@ -84,22 +84,22 @@ layer would miss.
 Every count in this README, `docs/info.md` and
 `docs/VERIFICATION_REPORT.md` comes from one script,
 `python -m tools.counts`, which measures the tree; the last three rows
-are not in the tree and are given to it with their source. At cd4e1d0
+are not in the tree and are given to it with their source. At 0b585d1
 (2026-11-08):
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 169 | measured |
+| `.loom` programs in `firmware/` | 172 | measured |
 | written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
-| written after the hardware was complete | 154 | measured |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 101 | measured |
-| L3 scenarios on the model | 1,390 | measured |
-| of them on the RTL in every CI run | 591 | measured |
-| on the model only (`model_only`, each with its reason) | 799 | measured |
-| `.bounded` declarations | 93 | measured |
-| programs using `.bounded` (design targets among them) | 61 (2) | measured |
+| written after the hardware was complete | 157 | measured |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 103 | measured |
+| L3 scenarios on the model | 1,406 | measured |
+| of them on the RTL in every CI run | 599 | measured |
+| on the model only (`model_only`, each with its reason) | 807 | measured |
+| `.bounded` declarations | 94 | measured |
+| programs using `.bounded` (design targets among them) | 62 (2) | measured |
 | rows in `docs/BUGS.md` | 14 | measured |
-| cocotb tests in CI's `test` job | 708, 708 passed | run 42452506959 on main 7f22b58 |
+| cocotb tests in CI's `test` job | 716, 716 passed | run 42507885699 on main f3935ae |
 | Python tests in the `tools` suite | 3,197 passed, 1 skipped, plus 7 (I3C) | eight shards on main, 2026-11-08 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 120 of 120 | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 92 (10 design targets, 82 post-hardware) | `docs/FAMILIES.md`, by hand |
@@ -231,8 +231,8 @@ unlike anything in the design documents.
 Every post-hardware protocol and bridge is in the table below, one row
 each, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
-each family and what the later ones reused: 12 families, 92 protocols
-(10 of them design targets, not listed here), 169 programs. All 154
+each family and what the later ones reused: 12 families, 94 protocols
+(10 of them design targets, not listed here), 172 programs. All 157
 post-hardware programs are in `firmware/`, each with a row (times to
 green, words and commit) in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)
 (checked at 15c77bd; the three protocols of 2026-11-08 added by hand). Families: F1 async start-stop serial, F2
@@ -300,6 +300,7 @@ with arbitration or token, F12 bridges and live reprogramming.
 | F6 | ZX Spectrum tape | `zxtape_save`, `zxtape_load` | pilot tone, sync pulses and bits as pulse widths, timed as the Spectrum's ROM timed them with software loops |
 | F6 | IRIG-B | `irig_b_gen`, `irig_b_rx` | 2, 5 and 8 ms pulses for 0, 1 and position marker, a BCD time frame each second; the generator spills past its quarter |
 | F6 | DCF77 | `dcf77_gen`, `dcf77_rx` | 100 or 200 ms pulses once a second, the minute marked by a missing second, a parity per field |
+| F6 | 10BASE-T link pulses | `tenbaset_link`, `tenbaset_link_rx` | 100 ns normal link pulses every 16 ms and auto-negotiation bursts of 17 clock pulses with a 16-bit code word, from the deadline-latched write; link pass / fail by the pulse window (data at 10 Mbit/s is out of reach, `docs/CAPABILITY.md`) |
 | F7 | Bell 202 FSK, as used by HART | `bell202_mod`, `bell202_demod` | tones synthesised in firmware: edges deadline-latched on a tick of 1/132 bit; the demodulator tells the tones apart by edge intervals |
 | F7 | Caller ID | `callerid_gen`, `callerid_rx` | channel seizure, a mark signal and 8N1 MDMF messages at 1200 baud over Bell 202, between two rings |
 | F7 | Kansas City Standard | `kcs_enc`, `kcs_dec` | 300 baud cassette: a 0 is four cycles of 1200 Hz, a 1 eight of 2400 Hz, decoded by edge intervals |
@@ -321,6 +322,7 @@ with arbitration or token, F12 bridges and live reprogramming.
 | F9 | IEEE 488 (GPIB) | `gpib_device` | eight open-drain data lines and the interlocked three-wire handshake; device side only |
 | F10 | Quadrature encoder | `quad_decoder`, `quad_generator` | no counter or capture unit: each state is a two-instruction poll loop, so the program counter is the state |
 | F10 | BLDC six-step commutation | `bldc_6step` | not a protocol: commutation from Hall sensors, a PWM schedule with dead time and an invalid-state trip, with no PWM unit |
+| F10 | STEP/DIR stepper driver input | `stepper_step_dir` | the worked example of `docs/TRY_IT.md`: every STEP edge on its tick from the deadline-latched write, DIR set up three ticks ahead, a clamp to the A4988 pulse widths |
 | F11 | KNX TP1 | `knx_device` | arbitration with no bit engine: it reads back every 1 it sends and stops at the first it loses; two devices from one program |
 | F11 | HDMI-CEC | `cec_initiator`, `cec_follower` | a 2.4 ms bit whose low length is the value, on one wire every device shares, with arbitration |
 | F11 | SAE J1708 | `j1708_node` | bus access by idle times alone: a collision found bit by bit, then a priority-dependent wait |
@@ -429,7 +431,7 @@ questions and the decisions taken.
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
 - "Every deadline proved" has an exception the checker is told about:
-  93 `.bounded` declarations in 61 programs (counted at cd4e1d0 by
+  94 `.bounded` declarations in 62 programs (counted at 0b585d1 by
   `tools/counts.py`), most of them a `POP` just after a wait that found the FIFO not empty, where the
   deadline checker believes the declaration rather than proving it. Each
   is justified in its program's header; three of them are in the
@@ -460,7 +462,7 @@ questions and the decisions taken.
 | `docs/demo/LISTINGS.md` | three real assembler listings annotated: the slot grid, `SETP ... D`, and the slack the checker proves |
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
-| `docs/FAMILIES.md` | the 169 programs in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | the 172 programs in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |
 | `firmware/PORTING.md` | the idioms the post-hardware programs reuse: how to write the next one |

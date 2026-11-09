@@ -73,11 +73,11 @@ measured, with its date.
 
 - L0 static: Verilator `-Wall` lint on the TT top and the generated decoder;
   Yosys synthesis sanity; generated-file freshness; interface lists checked.
-- L1 unit: CI's `test` job ran 708 cocotb tests on main 7f22b58, 708
-  passed (run 42452506959, 2026-11-08, 3 h 06 min): 114 in the unit and integration modules (`test_alu`,
+- L1 unit: CI's `test` job ran 716 cocotb tests on main f3935ae, 716
+  passed (run 42507885699, 2026-11-08, 3 h 07 min): 114 in the unit and integration modules (`test_alu`,
   `test_be`, `test_ctrl`, `test_fifo`, `test_flops`, `test_host`,
   `test_irq`, `test_mem`, `test_pins`, `test_setpd`, `test_timing`,
-  `test_uart`), 3 co-simulation and 591 firmware scenarios. The tools and
+  `test_uart`), 3 co-simulation and 599 firmware scenarios. The tools and
   the golden model have 3,197 Python tests that passed, 1 skipped, in eight shards on
   main on 2026-11-08 (with the composite video and S/PDIF modules; the
   I3C module's 7 passed beside it). Every count in this report comes from `python -m tools.counts`
@@ -87,15 +87,15 @@ measured, with its date.
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 1,390 scenarios on the model and 591 of them on the RTL in
-  every CI run, in 101 test modules over 169 programs (counted at cd4e1d0;
+- L3 protocol: 1,406 scenarios on the model and 599 of them on the RTL in
+  every CI run, in 103 test modules over 172 programs (counted at 0b585d1;
   15 written with the
-  hardware, two of them small UART demos, and 154 after it was complete for protocols Loom was not designed
+  hardware, two of them small UART demos, and 157 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
   with design targets, `test_fw_four_at_once_d035` with post-hardware
-  programs only: ISO-1 on the pins). The 799 left out of the routine RTL
+  programs only: ISO-1 on the pins). The 807 left out of the routine RTL
   run are slow cases, each marked with the reason: 115200-baud UART reception, most of the SPI mode
   sweep, the longest PS/2 frames, the USB host at +-0.25 per cent of the bit
   rate, the 257-byte EEPROM read, and the long cases of the later programs;

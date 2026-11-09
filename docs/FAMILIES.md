@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 169 programs. A count of programs says little on its own:
+`firmware/` holds 172 programs. A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
 programs by **line discipline** (how bits are put on and taken off the
@@ -22,7 +22,7 @@ program that needed a new idiom and what the later members reused.
   (D-035: "every shipped program was a target"). All fifteen were added
   between 2026-09-17 and 2026-09-24, before the hardware was declared
   complete (D-032, 2026-09-27). **Post-hardware**: every other program;
-  the 150 were added between 2026-10-12 and 2026-11-07.
+  the 157 were added between 2026-10-12 and 2026-11-08.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -40,16 +40,16 @@ program that needed a new idiom and what the later members reused.
 | F3 | Open-drain two-wire clocked bus | 9 (3 / 6) | 5 (2 / 3) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 22 (2 / 20) | 13 (2 / 11) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 27 (1 / 26) | 14 (1 / 13) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F6 | Pulse width, pulse distance and pulse position | 29 (1 / 28) | 15 (1 / 14) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 17 (0 / 17) | 11 (0 / 11) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
-| F10 | Multi-phase motion signals | 3 (0 / 3) | 2 (0 / 2) | `quad_decoder`, `quad_generator` | 2026-11-03 |
+| F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 7 (1 / 6) | 6 (1 / 5) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **169 (15 / 154)** | **92 (10 / 82)** | | |
+| | **Total** | **172 (15 / 157)** | **94 (10 / 84)** | | |
 
-In one line: **12 families, 92 protocols (82 of them post-hardware), 169
+In one line: **12 families, 94 protocols (84 of them post-hardware), 172
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -259,6 +259,7 @@ places edges on exact ticks.
 | ZX Spectrum tape | `zxtape_save`, `zxtape_load` | 2026-11-07 |
 | IRIG-B | `irig_b_gen`, `irig_b_rx` | 2026-11-07 |
 | DCF77 | `dcf77_gen`, `dcf77_rx` | 2026-11-07 |
+| 10BASE-T link pulses (NLP, auto-negotiation FLP bursts) | `tenbaset_link`, `tenbaset_link_rx` | 2026-11-08 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -382,6 +383,7 @@ no bit and no clock.
 |---|---|---|
 | Quadrature encoder | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | BLDC six-step commutation | `bldc_6step` | 2026-11-07 |
+| STEP/DIR stepper driver input (A4988 type) | `stepper_step_dir` | 2026-11-08 |
 
 - **First post-hardware:** `quad_decoder` and `quad_generator`
   (2026-11-03). No design target.
@@ -504,3 +506,11 @@ Added 2026-11-08 at 7f22b58 (four programs, three protocols):
 `composite_ntsc` (F8), `spdif_tx` (F5: biphase mark through the bit
 engine's NRZI coder, at the edge of the slot rate) and `i3c_controller`
 with `i3c_target` (F3). 169 files, each still in exactly one row.
+
+Added 2026-11-08 at f3935ae (three programs, two protocols):
+`tenbaset_link` with `tenbaset_link_rx` (F6: the 100 ns link pulses of
+10BASE-T and the pulse-position code of an auto-negotiation burst; data
+at 10 Mbit/s is out of firmware's reach, `docs/CAPABILITY.md`) and
+`stepper_step_dir` (F10: STEP pulses on the deadline-latched write, the
+worked example of `docs/TRY_IT.md`). 172 files, each still in exactly one
+row.

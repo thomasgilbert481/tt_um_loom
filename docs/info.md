@@ -45,8 +45,8 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-169 programs come with the design (counted by `tools/counts.py` at
-cd4e1d0), each with a test whose bodies run both
+172 programs come with the design (counted by `tools/counts.py` at
+0b585d1), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -54,14 +54,17 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-The other 154 were written after the hardware was complete, for
+The other 157 were written after the hardware was complete, for
 protocols Loom was not designed for, with no change to the RTL. Among
-them (the repository's `docs/FLEXIBILITY.md` lists all 154):
+them (the repository's `docs/FLEXIBILITY.md` lists all 157):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
   remote terminal), LIN, SENT, PSI5.
 - Building, industrial and motion: DALI, KNX TP1, DMX512, Modbus RTU,
-  IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a Bell 202 FSK modem (HART).
+  IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a
+  STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), and the
+  10BASE-T link pulses (normal link pulses and auto-negotiation bursts;
+  not Ethernet data, which is out of firmware's reach).
 - Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, NMRA
   DCC, CPPM.

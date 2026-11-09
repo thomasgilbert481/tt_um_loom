@@ -173,6 +173,9 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `spdif_tx` | 2026-11-07 | 23:37 (after the feasibility arithmetic, 23:19 to 23:36) | 23:38 | 23:47 (model 23:42) | 10 min | 173 (2 threads) | 1137959 |
 | `i3c_controller` | 2026-11-07 | 23:28 | 23:31 | 23:55 (model 23:44) | 27 min | 234 | 7f22b58 |
 | `i3c_target` | 2026-11-07 | 23:33 | 23:35 | 23:55 (model 23:44) | 22 min | 169 | 7f22b58 |
+| `tenbaset_link` | 2026-11-08 | 11:31 | 11:33 | 11:54 (model 11:46) | 23 min | 79 | f3935ae |
+| `tenbaset_link_rx` | 2026-11-08 | 11:36 | 11:39 | 11:54 (model 11:46) | 18 min | 88 | f3935ae |
+| `stepper_step_dir` | 2026-11-08 | not logged (written with the scaffold, after 11:32) | about 11:40 (estimated in the log) | about 11:40, RTL by `scripts/try_rtl.sh` | not logged | 27 | 2caa8ca |
 
 Reading the table:
 
