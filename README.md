@@ -101,7 +101,7 @@ are not in the tree and are given to it with their source. At 0b585d1
 | rows in `docs/BUGS.md` | 14 | measured |
 | cocotb tests in CI's `test` job | 716, 716 passed | run 42507885699 on main f3935ae |
 | Python tests in the `tools` suite | 3,197 passed, 1 skipped, plus 7 (I3C) | eight shards on main, 2026-11-08 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 120 of 120 | `docs/VERIFICATION.md` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 92 (10 design targets, 82 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 

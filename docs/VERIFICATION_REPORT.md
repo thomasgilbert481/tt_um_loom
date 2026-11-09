@@ -137,7 +137,7 @@ measured, with its date.
   of 2026-11-04/05 and `bridge_ir_ws2812`), and the post-hardware
   four-at-once demo on 2026-11-06, and the later batches through
   2026-11-07, each candidate scenario named in
-  `docs/VERIFICATION.md` (PHY-GL-SDF): 120 of 120 in all, none failing
+  `docs/VERIFICATION.md` (PHY-GL-SDF): 122 of 122 in all, none failing
   (that section's running total, 2026-11-08 at 7f22b58).
 - L7 mutation: the M2 pass, 823 mutants, 99.7 per cent killed with 44
   documented equivalents set aside (`tools/mutate/equivalents.json` gives

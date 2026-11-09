@@ -455,6 +455,12 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `test_i3c_controller_bad_t_bit_is_refused` (2.49 ms): 1 of 1, 33
   minutes. 25 of 25, and 120 of 120 in all, none failing. Every PHY-GL-SDF
   candidate named for a program on main (7f22b58) has now run.
+- PHY-GL-SDF for the 2026-11-08 day programs (seventh nightly run, same
+  netlist and SDF, one build beside a mutation run): `stepper_step_dir`
+  `test_stepper_moves_forward_then_back` and `tenbaset_link`
+  `test_tenbaset_nlp_width_and_period_exact` (1.70 ms simulated): 2 of 2,
+  37 minutes (23:16 to 23:53 ET). 122 of 122 in all, none failing. Every
+  PHY-GL-SDF candidate named for a program on main (f3935ae) has now run.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench

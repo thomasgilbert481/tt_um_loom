@@ -1113,3 +1113,18 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   archived. PHY-GL-SDF 25 of 25, 120 of 120 in all. Next: Thomas's freeze
   run today; publishing this branch is his call and the judge's first
   change; recount at the freeze.
+- 2026-11-08/09 (seventh nightly win-routine run), Opus 5.5 as director:
+  a short night beside the daytime Ethernet session, which owns branch eth
+  and its mutation and formal runs. No judge pass (the last was
+  2026-11-08), no agents launched and nothing pushed to main: the backlog
+  had no open item, the judge asked for new protocols only with new
+  idioms, and CI's single `test` job already takes 3 h 07 min of GitHub's
+  6 h, so more RTL scenarios wait for the job split. On this branch: main
+  f3935ae merged (the quickstart, the scaffold, the stepper and the
+  10BASE-T link pulses); their firmware/README rows and sections; every
+  count from tools/counts.py at 0b585d1 (172 programs, 157 post-hardware,
+  94 protocols in 12 families, 1,406 scenarios on the model and 599 on the
+  RTL in 103 modules; CI test 716 of 716, run 42507885699); PHY-GL-SDF 2
+  of 2 for the stepper and the link pulses, 122 of 122 in all. Next: the
+  CI test-job split and publishing this branch (Thomas); recount at the
+  freeze; write-up interleaved from 2026-11-20.
