@@ -461,6 +461,43 @@ property that only reaches bounded depth is listed as bounded, not proven.
   `test_tenbaset_nlp_width_and_period_exact` (1.70 ms simulated): 2 of 2,
   37 minutes (23:16 to 23:53 ET). 122 of 122 in all, none failing. Every
   PHY-GL-SDF candidate named for a program on main (f3935ae) has now run.
+- Gate level on the Ethernet netlist (D-036; eighth nightly run,
+  2026-11-12/13). CI's `gl_test` on the first hardening of branch `eth`
+  (run 42552064139, 35fb307) did not test: the Tiny Tapeout action could
+  not download iverilog. The run's `tt_submission` netlist and the
+  typical-corner SDF from its `GDS_logs` artifact (cells only, through
+  `scripts/gl/sdf_filter.py --cells-only`) were run locally instead, on
+  the eth worktree at 069eea9 (no change to `src/`, `info.yaml` or
+  `macro/` since 35fb307).
+  - The `gl_test` equivalent (`make GATES=yes`, the gate-level module
+    list, no SDF): 129 tests, 128 passed, 1 skipped
+    (`test_mem_on_the_flops_backend`, as on every netlist since the
+    macro), 0 failed; 74 minutes.
+  - PHY-GL-SDF, typical corner, cell delays: `eth_tx`
+    `test_eth_tx_arp_request_minimum_frame` (929 us simulated, the
+    60-byte ARP frame decoded at the pads by the reference receiver):
+    1 of 1. `test_etx` chip tests: 5 of 5 passed, but only
+    `test_etx_chip_ids_and_csrs` and
+    `test_etx_chip_waite_on_status_pins_is_never_true` simulate on a
+    netlist; the other three return at once on any netlist, because they
+    compare against the standalone `etx_unit` instance that exists only
+    in the RTL testbench (`skip_gl` in `test/test_etx.py`). So the
+    frame on the gate-level pins is covered by `eth_tx`, not by
+    `test_etx`. Making those three compare against `test/etx_ref.py`
+    instead would close that (a test change, not an RTL change).
+  - PHY-GL-SDF for the existing protocols on the new netlist, 11
+    scenarios from 10 programs across six families: DALI
+    `test_controller_sends_and_reads_a_gear`, IR `test_tx_rc6_frame`,
+    Modbus `test_client_and_server_on_one_bus`, quadrature
+    `test_generator_edges_are_exact`, MIL-STD-1553
+    `test_bc_and_rt_on_one_bus`, BiSS `test_master_reads_slave` (SSI
+    off and on), HUB75 `test_hub75_one_row_pair`, VGA
+    `test_vga_sync_vsync_and_display_enable`, ZX tape
+    `test_zxtape_save_block`, DCF77 `test_dcf77_rx_parity_error`: 11 of
+    11.
+  - In all, 17 of 17 SDF scenarios passed, none failing; two builds at a
+    time, 23:15 to 02:08 ET. Scripts: `.loom_agent_scratch/director/n13/`
+    (not in the repo).
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
