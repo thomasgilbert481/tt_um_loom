@@ -495,7 +495,8 @@ property that only reaches bounded depth is listed as bounded, not proven.
     `test_vga_sync_vsync_and_display_enable`, ZX tape
     `test_zxtape_save_block`, DCF77 `test_dcf77_rx_parity_error`: 11 of
     11.
-  - In all, 17 of 17 SDF scenarios passed, none failing; two builds at a
+  - In all, 17 of 17 SDF tests passed (14 that simulate on a netlist),
+    none failing; two builds at a
     time, 23:15 to 02:08 ET. Scripts: `.loom_agent_scratch/director/n13/`
     (not in the repo).
 - PHY-PRECHECK: TT precheck clean on every push to main.
