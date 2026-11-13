@@ -114,11 +114,11 @@ scaffold, step by step.
 | Hardened in CI with the Ethernet serializer, 8x4 tiles | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. CI's gate-level job could not download iverilog, so the netlist was run locally: 128 of 128 run tests pass, and 17 of 17 tests with typical-corner cell delays | `docs/AREA.md`, `docs/VERIFICATION.md`, run 42552064139 (branch `eth` 35fb307) |
 | Hardened in CI, 8x4 tiles, the fallback fdd16ef | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
 | Clock | 50 MHz with +5.49 ns of setup slack at the typical corner (the flow's sign-off corner); about 43 MHz at the slow corner (1.08 V, 125 C) | `docs/AREA.md` |
-| Protocols | 172 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,406 scenarios in 103 test modules on the model, 599 of them on the RTL in every CI run and the other 807 (slow cases, each with its reason) on the model only (counted at 0b585d1 by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
+| Protocols | 173 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), and `eth_tx` for the Ethernet serializer, each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,414 scenarios in 104 test modules on the model, 605 of them on the RTL in every CI run and the other 809 (slow cases, each with its reason) on the model only (counted at 060094f by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the freeze-time run: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
-| Test counts | 716 cocotb tests on the RTL, most of them through the pins (CI `test` run 42507885699 on main f3935ae: 716 passed); 3,197 Python tests on the tools and the golden model passed, 1 skipped (eight shards on main on 2026-11-08, with composite video and S/PDIF; the I3C module's 7 passed beside it) | `test/`, `tools/tests/` |
+| Test counts | 739 cocotb tests on the RTL with the Ethernet serializer, most of them through the pins (CI `test` run 42643952634 on branch `eth` 069eea9: 739 passed); 3,381 Python tests on the tools and the golden model passed, 1 skipped (eight shards on main 060094f, 2026-11-13) | `test/`, `tools/tests/` |
 | IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
 
 `docs/VERIFICATION_REPORT.md` puts the evidence together, with what each
@@ -129,23 +129,23 @@ layer would miss.
 Every count in this README, `docs/info.md` and
 `docs/VERIFICATION_REPORT.md` comes from one script,
 `python -m tools.counts`, which measures the tree; the last three rows
-are not in the tree and are given to it with their source. At 0b585d1
-(2026-11-08):
+are not in the tree and are given to it with their source. Measured on
+`main` at 060094f, the Ethernet merge (2026-11-13):
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 172 | measured |
+| `.loom` programs in `firmware/` | 173 | measured |
 | written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
-| written after the hardware was complete | 157 | measured |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 103 | measured |
-| L3 scenarios on the model | 1,406 | measured |
-| of them on the RTL in every CI run | 599 | measured |
-| on the model only (`model_only`, each with its reason) | 807 | measured |
-| `.bounded` declarations | 94 | measured |
-| programs using `.bounded` (design targets among them) | 62 (2) | measured |
+| written after the hardware was complete | 158 (157 on the unchanged fdd16ef RTL, plus `eth_tx` for the Ethernet serializer) | measured |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 104 | measured |
+| L3 scenarios on the model | 1,414 | measured |
+| of them on the RTL in every CI run | 605 | measured |
+| on the model only (`model_only`, each with its reason) | 809 | measured |
+| `.bounded` declarations | 96 | measured |
+| programs using `.bounded` (design targets among them) | 63 (2) | measured |
 | rows in `docs/BUGS.md` | 14 | measured |
-| cocotb tests in CI's `test` job | 716, 716 passed | run 42507885699 on main f3935ae |
-| Python tests in the `tools` suite | 3,197 passed, 1 skipped, plus 7 (I3C) | eight shards on main, 2026-11-08 |
+| cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
+| Python tests in the `tools` suite | 3,381 passed, 1 skipped | eight shards on main 060094f, 2026-11-13 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 92 (10 design targets, 82 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
@@ -475,7 +475,7 @@ questions and the decisions taken.
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
 - "Every deadline proved" has an exception the checker is told about:
-  94 `.bounded` declarations in 62 programs (counted at 0b585d1 by
+  96 `.bounded` declarations in 63 programs (counted at 060094f by
   `tools/counts.py`), most of them a `POP` just after a wait that found the FIFO not empty, where the
   deadline checker believes the declaration rather than proving it. Each
   is justified in its program's header; three of them are in the
