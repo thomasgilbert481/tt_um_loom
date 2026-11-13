@@ -1128,3 +1128,23 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   of 2 for the stepper and the link pulses, 122 of 122 in all. Next: the
   CI test-job split and publishing this branch (Thomas); recount at the
   freeze; write-up interleaved from 2026-11-20.
+- 2026-11-12/13 (eighth nightly win-routine run), Opus 5.5 as director:
+  the D-036 plan. Gate level on the Ethernet netlist of run 42552064139,
+  run locally because CI's gl_test could not download iverilog: 128 of
+  128 run tests pass, and 17 of 17 typical-corner SDF tests (the eth_tx
+  ARP frame, the ETX chip tests, 11 scenarios of 10 older programs); three
+  ETX chip tests return at once at gate level (RTL-only reference). The
+  hardening's timing and area went into AREA on eth (fc65770). Branch eth
+  merged into main (060094f, no conflict) after the tools suite (3,381
+  passed, 1 skipped), both lints, the ISA check, test_etx and test_cosim
+  passed on the merge; pushed, which started gds run 43388136956, the new
+  freeze candidate if it passes (Thomas declares the freeze). Main did not
+  merge into this branch: docs/ARCHITECTURE.md conflicts, left for a hand
+  resolution. On this branch: the README front page ("Loom in one
+  minute"), docs/ETHERNET.md, the flexibility claim restated for the
+  Ethernet RTL, AI_USE and VERIFICATION_REPORT for the D-036 method and its
+  failures, counts from tools/counts.py at 060094f. The template check
+  (action tag ttihp27a against our ihp-cmos5l branch) and a one-question
+  email draft are in the night log. Next: the gds, precheck and gl_test
+  result; the ARCHITECTURE merge; eth_tx in FAMILIES, FLEXIBILITY and
+  info.md; the CI test-job split (4 h 45 min of 6 h on eth).
