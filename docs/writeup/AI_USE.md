@@ -39,7 +39,8 @@ working as a director session plus background agents:
   the D-035 batches written after the hardware was complete.
 - **Thomas's calls:** solo (D-013), no FPGA (D-024), D-028 delegated
   ("proceed based off your best judgement"), no slice C (D-032), the 8x4
-  move (D-034), D-035 ("whatever you think will win", 2026-10-11), and every
+  move (D-034), D-035 ("whatever you think will win", 2026-10-11), the
+  Ethernet hardware and the held freeze (D-036, 2026-11-08), and every
   email and Discord post, which he sent himself.
 
 ## What Thomas did himself, and what he did not
@@ -170,6 +171,59 @@ The method had real failures, and they are part of the result:
   night before resumed while the scheduled night's session was running,
   and both began integrating the same six items. The second noticed the
   first's commits in `main`, and they split the work by message.
+
+## The Ethernet serializer (D-036, 2026-11-08 to 2026-11-13)
+
+The one hardware change after the hardware was declared complete. Thomas
+made the call on 2026-11-08: he held the freeze that was due that day,
+asked for a cost study (W-114), then overruled its recommendation of no
+change ("we have till january") and set 10 Mbit Ethernet as a goal, with
+fdd16ef kept as the fallback. He approved every recommendation in the
+spec's question list the same day. The method, in order:
+
+1. **Spec first, and reviewed by a different model.** An Opus 5.5 agent
+   (W-115) wrote the serializer's contract before any code. A Fable 5.1
+   session reviewed it cold and found 4 must-fix and 12 should-fix
+   problems; all were applied in v2 before the spec entered
+   `docs/SEMANTICS.md` 6.12 (W-116).
+2. **Model and RTL by separate agents.** W-117 wrote the golden model and
+   W-118 the RTL, at the same time, in separate worktrees, each forbidden
+   to open the other's code. Questions went to files and were ruled from
+   the text of 6.12 (rulings f24edbd), not by comparing implementations.
+3. **Co-simulation** (W-119): the random generator learned to drive the
+   serializer; 200 seeds compared RTL and model every clock with no
+   divergence.
+4. **Formal** (W-120): ETX-1 to ETX-5 proved, ISO-1 and the scheduler
+   properties re-proved with the block in.
+5. **Mutation** (W-122): 368 mutants, all killed or justified.
+6. **Firmware against an independent receiver** (W-121): `eth_tx`, checked
+   by a reference receiver written from IEEE 802.3, not from 6.12.
+7. **Gate level** on the first hardening's netlist (2026-11-12/13).
+
+What went wrong, said plainly:
+
+- **The standard was not readable at first.** IEEE's site refused the
+  spec agent (HTTP 418) and a secondary source was blocked, so the TP_IDL
+  timing and the clock tolerance went into 6.12 marked "from memory,
+  check". They were checked against IEEE 802.3-2022 afterwards (069eea9);
+  until then the spec carried figures nobody had read.
+- **One proof does not close as written.** ETX-3 with the clock divider
+  left free stalled every engine tried. It is proved as 16 cases, one per
+  divider value, which covers every frame but is not one proof.
+- **Stale generated files turned CI red.** The formal job failed on eth
+  because generated properties were not regenerated after the ISA version
+  changed; every proof itself passed (fixed in 4cd3ce2).
+- **CI's gate-level job never tested the new netlist.** It could not
+  download its simulator. The netlist was run locally instead, and three
+  of the five Ethernet chip tests turned out not to simulate on any
+  netlist, because they compare against an RTL-only reference instance
+  (`docs/VERIFICATION.md`, L5). The frame on the gate-level pins is
+  covered by `eth_tx`.
+- **An agent's log had invented times.** W-121 first wrote its log times
+  as estimates and later corrected them; the rule to read the clock
+  before writing a time was already in the brief.
+- **The CI test job is near GitHub's limit.** With the serializer's tests
+  the job took 4 h 45 min of six hours on branch `eth`.
 
 ## Reprogramming for protocols it was not designed for
 

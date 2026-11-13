@@ -197,6 +197,17 @@ reproduced every one of its numbers exactly: the flow is deterministic for
 identical inputs, and only the runner's speed changed the time (the `gds`
 job took 5 h 11 min against 5 h 02 min).
 
+The Ethernet serializer's first hardening (run 42552064139, branch `eth`
+35fb307, 2026-11-09): 32,231 standard cells (+963, +3.1 per cent), 42.1
+per cent utilisation, DRC, LVS and antenna clean, precheck clean. Timing
+at 20 ns: +4.73 ns typical, +10.10 ns fast, -4.24 ns slow on 71 endpoints
+(about 41 MHz at that corner; Ethernet runs at 40 MHz). Hold +0.09 ns
+worst, no violations. Global-routing overflow 740, detailed routing
+1 h 56 min, the `gds` job 2 h 50 min. CI's `gl_test` could not download
+its simulator; the netlist was run locally: 128 of 128 run tests pass,
+and 17 of 17 typical-corner SDF tests (`docs/VERIFICATION.md` L5). The
+hardening of the merged `main` is the new freeze candidate.
+
 The slow corner was worked on twice. The run of 2026-09-20 (35524275302)
 missed it by 2.48 ns on 23 endpoints behind the deadline-latch fire logic.
 D-028 (run 35779039938) deleted the host's thread decode from that path,
@@ -233,7 +244,9 @@ D-031's run routed in 3 h 54 min, six minutes inside it. The move to 8x4
   at depth 40, not proved unbounded.
 - The slow corner does not close at 20 ns (section 6); the datasheet states
   both clocks.
-- Not attempted: 10 Mbit Ethernet, 10 Mbit Manchester (D-029).
+- 10 Mbit Ethernet is transmit only, in hardware (D-036,
+  `docs/ETHERNET.md`); receive is not attempted. 10 Mbit Manchester from
+  firmware alone is not attempted (D-029).
 - The bit-engine encoders (slice A) and data memory (slice B) are built and
   hardened, and the M3 firmware passes on both backends; auto mode (slice C)
   is not built (D-032): every bit costs its thread at least one slot, and
@@ -278,6 +291,17 @@ M3 review ran in the directing session, so it was not independent. BUGS 14:
 a race between two threads' open-drain setup passed its shipped test
 because the test hit the one start phase that works; an audit found it.
 
+**The Ethernet serializer (D-036).** The one change after the hardware
+was complete followed the same method, with one addition: the spec was
+reviewed by a different model (Fable 5.1, 4 must-fix and 12 should-fix
+findings, all applied) before any code. Model and RTL came from separate
+agents; co-simulation over 200 seeds, formal ETX-1 to ETX-5, 368 mutants
+and an IEEE-based reference receiver checked them. Failures: IEEE figures
+went into the spec unread and were checked only afterwards (069eea9);
+ETX-3 closes only as 16 cases; CI's gate-level job never ran on the new
+netlist, and three Ethernet chip tests do not simulate at gate level
+(`docs/writeup/AI_USE.md`, "The Ethernet serializer").
+
 **METH-2, the bug ledger by what found each bug** (`docs/BUGS.md`, 14 rows
 on 2026-11-05, still 14 at 15c77bd): a firmware author's question about the checker, 4 (T-1 and
 the three faults it exposed); review, 3 (the RTL implementation review, the
@@ -314,3 +338,6 @@ bash scripts/harden_report.sh <run id>       # reads a CI hardening
 - 2026-10-27: the L3 and L5 lines follow D-035 (seven programs, the recounts, PHY-GL-SDF 16 of 16).
 - 2026-11-08: the L1, L3 and L5 counts refreshed from `python -m tools.counts`
   at 15c77bd and CI run 42429178441 (W-106).
+- 2026-11-13: D-036 recorded: section 6 the Ethernet hardening (run
+  42552064139) and its local gate-level runs, section 7 the Ethernet
+  limits, section 8 the method and its failures.

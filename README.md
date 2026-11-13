@@ -13,16 +13,58 @@ timing that is exact and checked before the program is loaded. A host (the
 Tiny Tapeout demo board's microcontroller, or any SPI master) loads programs
 and moves data through a four-pin SPI port.
 
-**The flexibility result in one line:** the hardware was declared complete
-on 2026-09-27 (D-032) and `src/` has not changed since the freeze candidate
-fdd16ef (2026-10-06). Since then 157 firmware programs (counted at 0b585d1
+## Loom in one minute
+
+- **What it is.** A chip that speaks wire protocols in software. You load a
+  short program over SPI and the chip becomes a UART, an I2C device, a
+  USB mouse, a DMX lighting controller, or one of 90-odd others.
+- **Why it is flexible.** Four threads take turns on one pipeline, one
+  slot every four clocks, so a program's timing can be read off its
+  listing. Each thread has a deadline timer that never drifts and a bit
+  engine for the common line codes. The assembler proves every deadline
+  before a program is loaded.
+- **The evidence.** The hardware was finished on 2026-09-27. After that,
+  157 programs were written on the unchanged RTL of fdd16ef, for 84
+  protocols nobody designed Loom for, in 12 line-discipline families
+  ([docs/FAMILIES.md](docs/FAMILIES.md)). Most took 15 to 70 minutes from
+  a blank file to green. One trial gave the author only the porting guide
+  and the ISA, as a newcomer would have; X10 transmit and receive took 19
+  and 18 minutes ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)).
+- **Try it.** One command, `./scripts/quickstart.sh`, runs a program in
+  half a minute; [docs/TRY_IT.md](docs/TRY_IT.md) takes you from there to
+  a protocol of your own.
+- **The stretch goals.** USB low speed runs in firmware (a HID mouse that
+  enumerates). 10 Mbit Ethernet transmit is done in hardware: a small
+  serializer does the preamble, Manchester coding, CRC-32 and end-of-frame
+  idle, and firmware does the rest. Receive is out of reach: at 40 MHz the
+  chip gets two samples a half bit and has no analog squelch, too little
+  to recover the clock ([docs/ETHERNET.md](docs/ETHERNET.md)).
+- **How it is checked.** The RTL and an independent golden model are
+  compared clock by clock on random programs. Formal proofs cover the
+  scheduler, thread isolation and the Ethernet serializer. Mutation
+  testing scores the tests. Every protocol has a scenario run on the
+  gate-level netlist with cell delays.
+- **The limits.** Nothing has run on hardware yet. Each bit costs a thread
+  at least one instruction, so firmware protocols top out at about
+  2 Mbit/s. The slow corner closes at about 41 MHz, not 50.
+
+## The flexibility result in detail
+
+The hardware was declared complete
+on 2026-09-27 (D-032), and `src/` did not change from the freeze candidate
+fdd16ef (2026-10-06) until the Ethernet serializer was added (D-036,
+merged 2026-11-13). In that time 157 firmware programs (counted
 by `tools/counts.py`, table below) for protocols that
 nothing in Loom was built for (avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between them)
 have been written and tested on the golden model and on the RTL, each
 protocol with a scenario on the gate-level netlist with cell delays, with
-no RTL change. Grouped by line discipline rather than by application,
-they are 82 protocols in 12 families (async start-stop serial, clocked
+no RTL change. Every one of them was then run again, unchanged, on the
+RTL with the Ethernet serializer: CI's `test` job on branch `eth` passed
+739 of 739 (run 42643952634), and the merged `main` re-runs it on every
+push. A 158th program, `eth_tx`, is the one program that needed new
+hardware. Grouped by line discipline rather than by application,
+they are 84 protocols in 12 families (async start-stop serial, clocked
 serial, open-drain two-wire, single-wire time slots, Manchester and
 biphase, pulse width and position, tone and FSK synthesis, video timing,
 parallel handshake, multi-phase motion, arbitrating buses, two-thread
@@ -34,10 +76,12 @@ minutes from a blank file to green on both backends
 ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). The full list is in
 [Protocols written after the hardware was complete](#protocols-written-after-the-hardware-was-complete).
 
-**Status (2026-11-07):** the hardware is complete, hardened and verified.
-The one optional feature, an autonomous mode for the bit engine, was left
+**Status (2026-11-13):** the Ethernet serializer (D-036) is merged into
+`main` and verified on its first hardening; the hardening of the merged
+`main` is the new freeze candidate, and Thomas declares the freeze.
+fdd16ef (tag `fallback-fdd16ef`) stays the fallback submission. The one
+optional feature, an autonomous mode for the bit engine, was left
 out (D-032): no program needs it and the routing budget has no room for it.
-The RTL freezes on 2026-11-08, after which it changes only for a bug.
 `docs/PLAN.md` has the milestones and the session log, `docs/DECISIONS.md`
 the reasons for each choice, and [docs/writeup/AI_USE.md](docs/writeup/AI_USE.md)
 how AI was used to build it.
@@ -67,7 +111,8 @@ scaffold, step by step.
 
 | What | Result | Where |
 |---|---|---|
-| Hardened in CI, 8x4 tiles | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
+| Hardened in CI with the Ethernet serializer, 8x4 tiles | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. CI's gate-level job could not download iverilog, so the netlist was run locally: 128 of 128 run tests pass, and 17 of 17 tests with typical-corner cell delays | `docs/AREA.md`, `docs/VERIFICATION.md`, run 42552064139 (branch `eth` 35fb307) |
+| Hardened in CI, 8x4 tiles, the fallback fdd16ef | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
 | Clock | 50 MHz with +5.49 ns of setup slack at the typical corner (the flow's sign-off corner); about 43 MHz at the slow corner (1.08 V, 125 C) | `docs/AREA.md` |
 | Protocols | 172 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,406 scenarios in 103 test modules on the model, 599 of them on the RTL in every CI run and the other 807 (slow cases, each with its reason) on the model only (counted at 0b585d1 by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
@@ -418,7 +463,6 @@ questions and the decisions taken.
   did not fit the board on hand (D-024), so the silicon is the first
   hardware; `docs/VERIFICATION_REPORT.md` section 2 says what stands in for
   a bench.
-- The slow corner closes at about 43 MHz, not 50 MHz.
 - The I/O pads and Tiny Tapeout's multiplexer sit outside the hardened
   tile, so no simulation here includes their delays.
 - The bit engine has no autonomous mode (D-032): every bit costs its thread
@@ -446,7 +490,11 @@ questions and the decisions taken.
   is paid or was not readable (HDMI-CEC, ADB, joybus among them); every
   such figure is marked in the model and listed in
   [docs/SOURCES.md](docs/SOURCES.md).
-- 10 Mbit Manchester and 10 Mbit Ethernet were not attempted (D-029).
+- 10 Mbit Ethernet is transmit only, needs a 40 MHz board clock and
+  off-chip magnetics, and cannot receive (`docs/ETHERNET.md`). 10 Mbit
+  Manchester from firmware alone was not attempted (D-029).
+- The slow corner (1.08 V, 125 C) closes at about 41 MHz with the
+  Ethernet serializer in (about 43 MHz on fdd16ef).
 - The host transfers have run only in simulation: the demo-board helper's
   own code against the RTL, the Pico bridge against a fake serial port.
 
@@ -464,6 +512,7 @@ questions and the decisions taken.
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/FAMILIES.md` | the 172 programs in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
+| `docs/ETHERNET.md` | the 10BASE-T transmit serializer: why hardware, the hardware/firmware split, what it does not do |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |
 | `firmware/PORTING.md` | the idioms the post-hardware programs reuse: how to write the next one |
 | `docs/SOURCES.md` | which protocol models rest on the standard and which on secondary sources |
