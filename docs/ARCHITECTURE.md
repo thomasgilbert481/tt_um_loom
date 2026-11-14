@@ -693,7 +693,8 @@ kept because other text cites them ("section 15 item 4").
    the host loads programs. `CAPS[6]` reads 0.
 5. Group-match wait and a shared CRC-32 unit? **Closed at the M2 review**
    (2026-09-22, D-025): neither is built. Group patterns are `WAITE` plus
-   `JP` (section 7); CRC-32 is computed by the host (section 8.2).
+   `JP` (section 7). The Ethernet serializer added later (D-036) has its own
+   CRC-32 register for the frame FCS; it is not a general unit (section 8.2).
 6. 6x4 or 8x4 tiles? **Closed by D-034** (adopted 2026-10-06): 8x4. The
    organisers said on 2026-09-28 to keep designing to 6x4 and treat 8x4 as
    an upgrade, and Thomas took that as the confirmation. The switch was the
