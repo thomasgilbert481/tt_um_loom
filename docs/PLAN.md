@@ -1148,3 +1148,22 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   email draft are in the night log. Next: the gds, precheck and gl_test
   result; the ARCHITECTURE merge; eth_tx in FAMILIES, FLEXIBILITY and
   info.md; the CI test-job split (4 h 45 min of 6 h on eth).
+- 2026-11-13/14 (ninth nightly win-routine run), Opus 5.5 as director:
+  the freeze candidate's result. Run 43388136956 on main 060094f passed
+  every job: gds 3 h 03 min, gl_test 129 tests (128 passed, the
+  flop-backend memory test skipped, 0 failed) in 56 min, precheck
+  2 h 17 min, viewer; test 43388136808, formal, lint and docs passed on
+  the same commit. Its netlist is byte-identical to run 42552064139's and
+  all 209 metrics are equal, so the local SDF results apply to it.
+  "Freeze candidate 060094f, run 43388136956" is recorded for Thomas, who
+  declares the freeze. Main into this branch: the ARCHITECTURE conflict
+  still stops the routine's merge, so the merge was done on a separate
+  local branch, `win-merge-main`, with this branch's text kept and main's
+  ETX edits added (8.1, 8.2), plus 15.5 corrected (the serializer computes
+  the FCS). On that branch: VERIFICATION, AREA and the README status for
+  the freeze candidate; the serializer and eth_tx in info.md; eth_tx
+  stated outside FAMILIES' count and outside FLEXIBILITY's table, with
+  the re-run on the Ethernet RTL. `win` itself is unchanged; adopting the
+  branch is a fast-forward. No firmware, no push. Next: Thomas reviews
+  and fast-forwards `win`, declares the freeze; the CI test-job split
+  (4 h 49 min of 6 h on main); judge pass due from 2026-11-15.
