@@ -1,6 +1,7 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 172 programs. A count of programs says little on its own:
+`firmware/` holds 173 programs: the 172 counted on this page, and
+`eth_tx`, which is outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
 programs by **line discipline** (how bits are put on and taken off the
@@ -514,3 +515,13 @@ at 10 Mbit/s is out of firmware's reach, `docs/CAPABILITY.md`) and
 `stepper_step_dir` (F10: STEP pulses on the deadline-latched write, the
 worked example of `docs/TRY_IT.md`). 172 files, each still in exactly one
 row.
+
+Outside the count (2026-11-13, main 060094f): `eth_tx`, 10BASE-T
+Ethernet frames (IEEE 802.3 clause 14). It is not a design target and not
+a program for the unchanged RTL: it drives the Ethernet serializer that
+D-036 added after the 157 post-hardware programs were written
+(`docs/ETHERNET.md`). The serializer does the preamble, the Manchester
+line code (F5's discipline), the CRC-32 and the end-of-frame idle; the
+program feeds the frame bytes, pads short frames, keeps the interframe gap
+and sends the link pulses between frames with `tenbaset_link`'s idiom.
+173 files.

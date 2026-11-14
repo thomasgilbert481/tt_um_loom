@@ -499,6 +499,14 @@ property that only reaches bounded depth is listed as bounded, not proven.
     none failing; two builds at a
     time, 23:15 to 02:08 ET. Scripts: `.loom_agent_scratch/director/n13/`
     (not in the repo).
+- Gate level in CI on the merged `main` (060094f, run 43388136956, the
+  freeze candidate, 2026-11-13): `gds`, `precheck`, `gl_test` and
+  `viewer` all passed. `gl_test`: 129 tests, 128 passed, 1 skipped
+  (`test_mem_on_the_flops_backend`), 0 failed (the run's
+  `gatelevel_test_results` artifact). The netlist `tt_um_loom.v` in the
+  run's `tt_submission` is byte-identical to run 42552064139's (same
+  SHA-256), and all 209 values in `stats/metrics.csv` are equal, so the
+  local SDF results above are results on the freeze candidate's netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench

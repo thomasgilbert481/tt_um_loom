@@ -265,3 +265,18 @@ cost time were these:
 
 Its six suggested additions to PORTING.md are in
 `.loom_agent_scratch/win/W-067/PROGRESS.md`.
+
+## After the Ethernet serializer (D-036, 2026-11-13)
+
+Every program in the table above was written for the unchanged RTL of
+fdd16ef. D-036 then added one block, the Ethernet serializer, and changed
+nothing the programs use. They were re-run on the RTL with the
+serializer: CI's `test` job passed 739 of 739 on branch `eth`
+(run 42643952634, 069eea9) and passed again on the merged `main`
+(run 43388136808, 060094f). The 2026-11-13 hardening of that `main`
+(run 43388136956) passed its gate-level job too (`docs/VERIFICATION.md`).
+
+`eth_tx`, the program that sends Ethernet frames through the serializer,
+has no row here: it was written together with the block it drives, so it
+is not evidence that Loom can be reprogrammed for a protocol it was not
+designed for. `docs/ETHERNET.md` says how it was built.

@@ -32,6 +32,12 @@ timing exact and checkable before it runs.
   register with a bit counter, a programmable CRC of up to 16 bits,
   NRZ/NRZI/Manchester coding, USB and CAN bit stuffing with a violation
   flag, and a differential output for USB's D+ and D-.
+- **An Ethernet serializer** shared by the threads (added for 10BASE-T,
+  D-036): it adds the preamble, Manchester-codes the bytes a thread feeds
+  it 16 bits at a time, appends the CRC-32 frame check sequence and ends
+  the frame with the idle pulse. It drives TD+ and TD- on `uo[0]` and
+  `uo[1]` while a frame is on the line and gives them back to the thread
+  between frames. It only transmits.
 - **Memory and FIFOs**: a 512 x 16 SRAM holds the four threads' programs and
   their data (`LD`/`ST`); each thread has a four-word input and output FIFO
   to the host.
@@ -45,8 +51,8 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-172 programs come with the design (counted by `tools/counts.py` at
-0b585d1), each with a test whose bodies run both
+173 programs come with the design (counted by `tools/counts.py` at
+060094f), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -54,8 +60,11 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-The other 157 were written after the hardware was complete, for
-protocols Loom was not designed for, with no change to the RTL. Among
+157 more were written after the hardware was complete, for protocols
+Loom was not designed for, with no change to the RTL. The last one,
+`eth_tx`, sends Ethernet frames through the serializer that was added
+after them; the 157 were re-run on the RTL with the serializer and still
+pass. Among
 them (the repository's `docs/FLEXIBILITY.md` lists all 157):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -64,7 +73,7 @@ them (the repository's `docs/FLEXIBILITY.md` lists all 157):
   IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a
   STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), and the
   10BASE-T link pulses (normal link pulses and auto-negotiation bursts;
-  not Ethernet data, which is out of firmware's reach).
+  the frames themselves need the serializer, `eth_tx`).
 - Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, NMRA
   DCC, CPPM.
@@ -85,7 +94,8 @@ them (the repository's `docs/FLEXIBILITY.md` lists all 157):
 and rates.
 
 Clock: 50 MHz at the typical corner. At the slow corner (1.08 V, 125 C) the
-design closes at about 43 MHz.
+design closes at about 41 MHz. Ethernet transmit at exactly 10 Mbit/s
+needs a 40 MHz clock (two clocks a half bit).
 
 ## How to test
 
@@ -153,6 +163,8 @@ protocol programs, as wanted:
   fixture or a controller.
 - DShot: an ESC's signal input on OUT0, or on BIDIR0 with a pull-up for
   bidirectional DShot.
+- 10BASE-T transmit (`eth_tx`): a 40 MHz clock, and a line driver, the
+  10BASE-T filter, magnetics and an RJ45 on `uo[0]` and `uo[1]`.
 - A logic analyser to watch it all.
 
 Each program sets its pins in its source; `firmware/README.md` lists them.

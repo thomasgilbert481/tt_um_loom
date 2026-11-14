@@ -76,9 +76,10 @@ minutes from a blank file to green on both backends
 ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). The full list is in
 [Protocols written after the hardware was complete](#protocols-written-after-the-hardware-was-complete).
 
-**Status (2026-11-13):** the Ethernet serializer (D-036) is merged into
-`main` and verified on its first hardening; the hardening of the merged
-`main` is the new freeze candidate, and Thomas declares the freeze.
+**Status (2026-11-14):** the Ethernet serializer (D-036) is merged into
+`main` (060094f). Its hardening, run 43388136956, passed every job
+(build, precheck, gate-level tests, viewer) and is the new freeze
+candidate; Thomas declares the freeze.
 fdd16ef (tag `fallback-fdd16ef`) stays the fallback submission. The one
 optional feature, an autonomous mode for the bit engine, was left
 out (D-032): no program needs it and the routing budget has no room for it.
@@ -111,7 +112,7 @@ scaffold, step by step.
 
 | What | Result | Where |
 |---|---|---|
-| Hardened in CI with the Ethernet serializer, 8x4 tiles | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. CI's gate-level job could not download iverilog, so the netlist was run locally: 128 of 128 run tests pass, and 17 of 17 tests with typical-corner cell delays | `docs/AREA.md`, `docs/VERIFICATION.md`, run 42552064139 (branch `eth` 35fb307) |
+| Hardened in CI with the Ethernet serializer, 8x4 tiles | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. Gate-level tests in CI on the merged `main`: 128 of 128 run tests pass (1 skipped); 17 of 17 tests with typical-corner cell delays, run locally on the same netlist | `docs/AREA.md`, `docs/VERIFICATION.md`, runs 42552064139 (branch `eth` 35fb307) and 43388136956 (`main` 060094f, the same netlist) |
 | Hardened in CI, 8x4 tiles, the fallback fdd16ef | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
 | Clock | 50 MHz with +5.49 ns of setup slack at the typical corner (the flow's sign-off corner); about 43 MHz at the slow corner (1.08 V, 125 C) | `docs/AREA.md` |
 | Protocols | 173 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), and `eth_tx` for the Ethernet serializer, each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,414 scenarios in 104 test modules on the model, 605 of them on the RTL in every CI run and the other 809 (slow cases, each with its reason) on the model only (counted at 060094f by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
