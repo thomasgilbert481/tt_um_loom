@@ -48,6 +48,15 @@ and moves data through a four-pin SPI port.
   at least one instruction, so firmware protocols top out at about
   2 Mbit/s. The slow corner closes at about 41 MHz, not 50.
 
+![Loom block diagram: an SPI host port, host control and a 512x16 SRAM around a four-thread barrel pipeline; each thread has registers, a deadline timer, a bit engine and FIFOs; one pin space and the Ethernet serializer drive the pads](docs/demo/loom_block.svg)
+
+Four programs written after the hardware was finished, one per thread, in
+simulation: DShot600 and NEC IR (with its 38 kHz carrier) are sent while
+DMX512 and a Wiegand card are read. Every edge lands on the same clock as
+when that program runs alone ([docs/demo/WAVES.md](docs/demo/WAVES.md)).
+
+![Four protocols on four threads, 1.6 to 1.7 ms](docs/demo/waves/four_zoom.svg)
+
 ## The flexibility result in detail
 
 The hardware was declared complete
