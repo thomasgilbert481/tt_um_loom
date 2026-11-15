@@ -1167,3 +1167,21 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   branch is a fast-forward. No firmware, no push. Next: Thomas reviews
   and fast-forwards `win`, declares the freeze; the CI test-job split
   (4 h 49 min of 6 h on main); judge pass due from 2026-11-15.
+- 2026-11-14/15 (tenth nightly win-routine run), Opus 5.5 as director,
+  on `win-merge-main` again (`win` unchanged, nothing pushed). The weekly
+  judge pass (a fresh agent with only the criteria and this worktree):
+  34 of 40, AI use 8 of 10. Its stale numbers were fixed: 94 protocols,
+  41 MHz with the serializer, 29 formal properties, the
+  VERIFICATION_REPORT counts at 2151ec0, AI_USE for D-036 (the four
+  changed areas named, 372 commits, Thomas obtained IEEE 802.3-2022);
+  CAPABILITY and ARCHITECTURE no longer call 10BASE-T transmit out of
+  reach; two limitation caveats (ETX ownership under ISO-1, the sampled
+  core mutants). New: a block diagram and the four-at-once waveform in
+  the README, a glossary, `loom_etx` in ARCHITECTURE 14, and the D-036
+  evidence (W-114 cost study, W-115 review, spec questions) under
+  docs/. PHY-GL-SDF on the Ethernet netlist: 16 more scenarios, 16 of
+  16, 27 of 122 there in all. The laptop slept from about 03:50 to
+  13:30, so 13 groups did not run. Next: the rest of the PHY-GL-SDF
+  groups on the Ethernet netlist; the three `skip_gl` ETX chip tests
+  against etx_ref.py (a test change on main); Thomas adopts this branch
+  and declares the freeze.
