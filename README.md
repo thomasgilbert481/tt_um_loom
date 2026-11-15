@@ -57,6 +57,22 @@ when that program runs alone ([docs/demo/WAVES.md](docs/demo/WAVES.md)).
 
 ![Four protocols on four threads, 1.6 to 1.7 ms](docs/demo/waves/four_zoom.svg)
 
+### Words used below
+
+- **Slot**: one thread's turn in the pipeline. Each thread gets one every
+  four clocks, 80 ns at 50 MHz.
+- **Golden model**: an independent Python model of the chip
+  (`tools/loomsim`), written from `docs/SEMANTICS.md` and compared with the
+  RTL on every clock.
+- **`.bounded`**: a line in a program telling the deadline checker to
+  accept a stated bound instead of proving it. Each one is justified in
+  the program's header.
+- **PHY-GL-SDF**: a firmware scenario run on the hardened gate-level
+  netlist with typical-corner cell delays (`docs/VERIFICATION.md` L5).
+- **IDs**: D-nnn is a design decision (`docs/DECISIONS.md`), W-nnn a work
+  item given to an agent, F-n a formal finding (`formal/README.md`), T-n a
+  tools finding (`docs/VERIFICATION.md`), BUGS n a row of `docs/BUGS.md`.
+
 ## The flexibility result in detail
 
 The hardware was declared complete
