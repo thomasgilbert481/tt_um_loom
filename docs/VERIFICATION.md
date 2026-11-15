@@ -499,6 +499,22 @@ property that only reaches bounded depth is listed as bounded, not proven.
     none failing; two builds at a
     time, 23:15 to 02:08 ET. Scripts: `.loom_agent_scratch/director/n13/`
     (not in the repo).
+  - PHY-GL-SDF, continued on 2026-11-15 (tenth nightly run) on the same
+    netlist, which is also main 060094f's (identical SHA-256), with run
+    42552064139's typical-corner SDF: 16 more scenarios in 10 groups,
+    16 of 16 passed, none failing. The IR-to-WS2812 bridge (7.24 ms
+    simulated), the four post-hardware programs at once (15.08 ms, every
+    edge on the clock it has alone), DCC and the hot swap, SDI-12 and
+    MDIO, SBUS and DHT22, Sony SIRC, IO-Link, HDQ and joybus (3), the
+    Wiegand-to-UART bridge, the DShot-to-UART bridge and ARINC 429.
+    These are the groups `b1g2 b2g2 b3g1 n2g1 n2g2 n3a n3c n5 n7 n8b` of
+    the fdd16ef runs, with the same filters (`b3g1`'s I2S pattern matches
+    no test there either). With the 11 above, 27 of the 122 PHY-GL-SDF
+    scenarios have now passed on the Ethernet netlist; the other 95 have
+    passed on fdd16ef's netlist only. Not reached because the laptop
+    slept from about 03:50 to 13:30: `n4 n6 n8a n8c n8d d1a-d d2b d2c
+    d3a d3c` and `b3g2`. Scripts: `.loom_agent_scratch/director/n10/`
+    (not in the repo).
 - Gate level in CI on the merged `main` (060094f, run 43388136956, the
   freeze candidate, 2026-11-13): `gds`, `precheck`, `gl_test` and
   `viewer` all passed. `gl_test`: 129 tests, 128 passed, 1 skipped

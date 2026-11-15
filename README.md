@@ -43,7 +43,8 @@ and moves data through a four-pin SPI port.
   compared clock by clock on random programs. Formal proofs cover the
   scheduler, thread isolation and the Ethernet serializer. Mutation
   testing scores the tests. Every protocol has a scenario run on the
-  gate-level netlist with cell delays.
+  gate-level netlist with cell delays (on fdd16ef's netlist; 27 of them so
+  far again on the Ethernet netlist).
 - **The limits.** Nothing has run on hardware yet. Each bit costs a thread
   at least one instruction, so firmware protocols top out at about
   2 Mbit/s. The slow corner closes at about 41 MHz, not 50.
@@ -137,7 +138,7 @@ scaffold, step by step.
 
 | What | Result | Where |
 |---|---|---|
-| Hardened in CI with the Ethernet serializer, 8x4 tiles | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. Gate-level tests in CI on the merged `main`: 128 of 128 run tests pass (1 skipped); 17 of 17 tests with typical-corner cell delays, run locally on the same netlist | `docs/AREA.md`, `docs/VERIFICATION.md`, runs 42552064139 (branch `eth` 35fb307) and 43388136956 (`main` 060094f, the same netlist) |
+| Hardened in CI with the Ethernet serializer, 8x4 tiles | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. Gate-level tests in CI on the merged `main`: 128 of 128 run tests pass (1 skipped); 17 of 17 tests with typical-corner cell delays run locally on the same netlist (14 of them simulate on a netlist), and 16 of 16 more on 2026-11-15 | `docs/AREA.md`, `docs/VERIFICATION.md`, runs 42552064139 (branch `eth` 35fb307) and 43388136956 (`main` 060094f, the same netlist) |
 | Hardened in CI, 8x4 tiles, the fallback fdd16ef | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
 | Clock | 50 MHz with +4.73 ns of setup slack at the typical corner (the flow's sign-off corner); about 41 MHz at the slow corner (1.08 V, 125 C), from -4.24 ns at 20 ns. The fallback fdd16ef had +5.49 ns and about 43 MHz | `docs/AREA.md` |
 | Protocols | 173 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), and `eth_tx` for the Ethernet serializer, each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,414 scenarios in 104 test modules on the model, 605 of them on the RTL in every CI run and the other 809 (slow cases, each with its reason) on the model only (counted at 060094f by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
@@ -172,7 +173,7 @@ are not in the tree and are given to it with their source. Measured on
 | rows in `docs/BUGS.md` | 14 | measured |
 | cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
 | Python tests in the `tools` suite | 3,381 passed, 1 skipped | eight shards on main 060094f, 2026-11-13 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 | `docs/VERIFICATION.md` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 27 of them on the Ethernet netlist (060094f) so far, none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 94 (10 design targets, 84 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
