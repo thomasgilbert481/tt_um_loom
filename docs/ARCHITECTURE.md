@@ -643,7 +643,8 @@ as the first paragraph of this section says.
 
 ## 14. Module hierarchy
 
-As built in `src/` (checked against the instantiations on 2026-11-07):
+As built in `src/` (checked against the instantiations on 2026-11-07;
+`loom_etx` added with D-036, checked on 2026-11-15):
 
 ```
 tt_um_loom.v            TT wrapper: pad mapping, host pin split, unused-signal hygiene
@@ -652,6 +653,7 @@ tt_um_loom.v            TT wrapper: pad mapping, host pin split, unused-signal h
       loom_sync.v       2-FF synchronisers for CS_n, SCK, MOSI (x3)
     loom_pins.v         pin index space, OD mode, OE, the global pin registers
       loom_sync.v       2-FF synchroniser for the 13 input pins
+    loom_etx.v          Ethernet serializer (D-036): words from the ETX CSRs -> preamble, Manchester, FCS, TP_IDL on uo_out[1:0]
     loom_imem.v         memory wrapper, IMPL = MACRO (built) | FLOPS (test build)
       loom_imem_macro.v the 512x16 SRAM macro behind one port (D-020)
         RM_IHPSG13_1P_512x16_c2_bm_bist  IHP macro (behavioural model for simulation)
