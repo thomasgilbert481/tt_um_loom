@@ -50,8 +50,8 @@ model, no assembler code, no test and no firmware program; in particular,
 none of the programs written after the hardware was complete. No line
 in the repository is recorded as written or edited by him, and the
 sources do not record a file he reviewed line by line or an agent output
-he rejected. `git log` cannot show the split either way: all 327 commits
-on this branch (2026-09-17 to 2026-11-07) are under his account, because
+he rejected. `git log` cannot show the split either way: all 372 commits
+on this branch (2026-09-17 to 2026-11-14, 2151ec0) are under his account, because
 the director session commits as him and his standing rule forbids AI
 attribution trailers. So git authorship is not evidence of hand work.
 
@@ -85,12 +85,18 @@ What he did, each with its date and source:
   sessions only draft them.
 - **Runs only he can start.** The director's own `gh workflow run` is
   refused, so a hardening started by hand is his. The final `gds` run on
-  the freeze commit is his, planned for 2026-11-08 (PLAN, M4).
+  the freeze commit was planned as his for 2026-11-08 (PLAN, M4). D-036
+  moved the freeze: the `gds` run on the merged `main` (060094f, run
+  43388136956) was started by the director's push of the merge, which
+  Thomas had approved, and Thomas declares the freeze himself.
+- **The standard.** Thomas obtained IEEE 802.3-2022 when the agents could
+  not read it, and the Ethernet figures were checked against his copy
+  (069eea9).
 
 The restricted-reading trial of 2026-11-07 (W-067, `docs/FLEXIBILITY.md`,
 last section) does not change this. It shows that an agent allowed to
 read only the porting guide, the capability page, the ISA, SEMANTICS and
-the assembler README wrote X10 transmit and receive in 18 and 19 minutes
+the assembler README wrote X10 transmit and receive in 19 and 18 minutes
 and logged 13 points of friction. It does not show that a person can: the
 author was still an AI agent, the reading rule was an instruction that
 nothing enforced, and the log of what it opened is its own. A program
@@ -231,11 +237,15 @@ After the hardware was complete (D-032), D-035 asked AI agents to write
 firmware for protocols in no design document, under the same rules. Each
 agent got a brief and shared rules (`fw6_common`, `fw7_common`), worked in
 its own worktree, and was not allowed to change the hardware, the
-assembler or the model. The director changed the assembler once after
-the hardware was complete: 366d8c5 (2026-10-11) added pin overrides so
-the programs build for the Pmod pinouts. `src/`, `info.yaml`, `macro/`
-and the golden model have not changed since 2026-10-06 (e52759a, the
-BUGS 11 fix; fdd16ef, the 8x4 move). `docs/FLEXIBILITY.md` gives the times: about an
+assembler or the model. Until D-036 the director changed the assembler
+once after the hardware was complete: 366d8c5 (2026-10-11) added pin
+overrides so the programs build for the Pmod pinouts, and `src/`,
+`info.yaml`, `macro/` and the golden model did not change after
+2026-10-06 (e52759a, the BUGS 11 fix; fdd16ef, the 8x4 move). D-036
+changed all four on purpose for the Ethernet serializer: the spec
+(14026d6), the golden model (f73a76d) and the RTL (2ef9be2), merged into
+`main` as 060094f on 2026-11-13. The post-hardware programs were written
+before it, on fdd16ef, and re-run unchanged after it. `docs/FLEXIBILITY.md` gives the times: about an
 hour per program in the first batch (2026-10-11), about twenty minutes in
 the second (2026-10-28). The director reviewed each program, decided the
 agents' open questions in the program header, re-verified it in `main` on
@@ -329,12 +339,12 @@ items: the two D-035 batches and backlog items W-001 to W-101.
 - **Agents at once.** Up to six by rule. The logged intervals overlap
   seven deep at most, because an item counts until its last line.
 - **Sessions.** The nightly routine ran five nights (2026-11-02 to
-  2026-11-07) and one day session (2026-11-07, 10:36 to about 21:00);
-  the sixth night is running as this is written. Before it, D-035 ran
+  2026-11-07) and one day session (2026-11-07, 10:36 to about 21:00)
+  when these figures were taken, and has run nightly since (`docs/PLAN.md`). Before it, D-035 ran
   three nightly sessions (2026-10-24 to 2026-10-29) and one day session
   (2026-10-11). `docs/PLAN.md`'s session log has 34 director entries from
   2026-09-14 to 2026-11-07, some covering two days.
-- **Commits.** 327 on this branch, on 27 dates. All are under Thomas's
+- **Commits.** 372 on this branch to 2026-11-14 (2151ec0), on 31 dates. All are under Thomas's
   account (see above), so they measure the director's integrations, not
   a human share.
 

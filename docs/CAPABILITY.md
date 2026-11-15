@@ -42,7 +42,7 @@ whether a protocol not listed here is in reach.
 
 | Protocol | Needs | Why not |
 |---|---|---|
-| 10BASE-T Ethernet | 20 M half bits a second | 2.5 clocks a half bit, under one slot round (D-029: cut as a target) |
+| 10BASE-T Ethernet from firmware alone | 20 M half bits a second | 2.5 clocks a half bit, under one slot round (D-029: cut as a target). Transmit is now done by the hardware serializer, `loom_etx` (D-036, `docs/ETHERNET.md`); receive stays out of reach |
 | USB full speed | 12 Mbit/s with NRZI and stuffing | about 4.2 clocks a bit: one slot per bit at best, no time to stuff or check |
 | SPI flash at 10 MHz and up | a half clock of 2.5 clocks | as 10BASE-T |
 | MII, RMII | a nibble or two bits on every 25 or 50 MHz clock | more than one bit per clock, against one slot in four |

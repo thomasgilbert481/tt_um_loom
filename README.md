@@ -17,7 +17,7 @@ and moves data through a four-pin SPI port.
 
 - **What it is.** A chip that speaks wire protocols in software. You load a
   short program over SPI and the chip becomes a UART, an I2C device, a
-  USB mouse, a DMX lighting controller, or one of 90-odd others.
+  USB mouse, a DMX lighting controller, or one of the other 94 protocols it has been shown on.
 - **Why it is flexible.** Four threads take turns on one pipeline, one
   slot every four clocks, so a program's timing can be read off its
   listing. Each thread has a deadline timer that never drifts and a bit
@@ -114,7 +114,7 @@ scaffold, step by step.
 |---|---|---|
 | Hardened in CI with the Ethernet serializer, 8x4 tiles | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. Gate-level tests in CI on the merged `main`: 128 of 128 run tests pass (1 skipped); 17 of 17 tests with typical-corner cell delays, run locally on the same netlist | `docs/AREA.md`, `docs/VERIFICATION.md`, runs 42552064139 (branch `eth` 35fb307) and 43388136956 (`main` 060094f, the same netlist) |
 | Hardened in CI, 8x4 tiles, the fallback fdd16ef | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
-| Clock | 50 MHz with +5.49 ns of setup slack at the typical corner (the flow's sign-off corner); about 43 MHz at the slow corner (1.08 V, 125 C) | `docs/AREA.md` |
+| Clock | 50 MHz with +4.73 ns of setup slack at the typical corner (the flow's sign-off corner); about 41 MHz at the slow corner (1.08 V, 125 C), from -4.24 ns at 20 ns. The fallback fdd16ef had +5.49 ns and about 43 MHz | `docs/AREA.md` |
 | Protocols | 173 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), and `eth_tx` for the Ethernet serializer, each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,414 scenarios in 104 test modules on the model, 605 of them on the RTL in every CI run and the other 809 (slow cases, each with its reason) on the model only (counted at 060094f by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
@@ -148,7 +148,7 @@ are not in the tree and are given to it with their source. Measured on
 | cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
 | Python tests in the `tools` suite | 3,381 passed, 1 skipped | eight shards on main 060094f, 2026-11-13 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 | `docs/VERIFICATION.md` |
-| protocols (a transmitter and its receiver count once) | 92 (10 design targets, 82 post-hardware) | `docs/FAMILIES.md`, by hand |
+| protocols (a transmitter and its receiver count once) | 94 (10 design targets, 84 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
 Some findings changed the design along the way:
@@ -346,7 +346,7 @@ with arbitration or token, F12 bridges and live reprogramming.
 | F6 | ZX Spectrum tape | `zxtape_save`, `zxtape_load` | pilot tone, sync pulses and bits as pulse widths, timed as the Spectrum's ROM timed them with software loops |
 | F6 | IRIG-B | `irig_b_gen`, `irig_b_rx` | 2, 5 and 8 ms pulses for 0, 1 and position marker, a BCD time frame each second; the generator spills past its quarter |
 | F6 | DCF77 | `dcf77_gen`, `dcf77_rx` | 100 or 200 ms pulses once a second, the minute marked by a missing second, a parity per field |
-| F6 | 10BASE-T link pulses | `tenbaset_link`, `tenbaset_link_rx` | 100 ns normal link pulses every 16 ms and auto-negotiation bursts of 17 clock pulses with a 16-bit code word, from the deadline-latched write; link pass / fail by the pulse window (data at 10 Mbit/s is out of reach, `docs/CAPABILITY.md`) |
+| F6 | 10BASE-T link pulses | `tenbaset_link`, `tenbaset_link_rx` | 100 ns normal link pulses every 16 ms and auto-negotiation bursts of 17 clock pulses with a 16-bit code word, from the deadline-latched write; link pass / fail by the pulse window (10 Mbit/s data is out of reach of firmware alone; the serializer of `docs/ETHERNET.md` sends it, `eth_tx`) |
 | F7 | Bell 202 FSK, as used by HART | `bell202_mod`, `bell202_demod` | tones synthesised in firmware: edges deadline-latched on a tick of 1/132 bit; the demodulator tells the tones apart by edge intervals |
 | F7 | Caller ID | `callerid_gen`, `callerid_rx` | channel seizure, a mark signal and 8N1 MDMF messages at 1200 baud over Bell 202, between two rings |
 | F7 | Kansas City Standard | `kcs_enc`, `kcs_dec` | 300 baud cassette: a 0 is four cycles of 1200 Hz, a 1 eight of 2400 Hz, decoded by edge intervals |
@@ -472,6 +472,13 @@ questions and the decisions taken.
 - Thread isolation is proved with the host's debug port quiet, and it takes
   as given that no other thread stores into the memory the thread reads.
   With the debug port in use it is false by design: the port is shared (F-4).
+  With the Ethernet serializer it also takes as given that one thread owns
+  the `ETX_*` registers, as `PIN_OUT` is owned by convention (SEMANTICS
+  6.12.7).
+- The freeze-time mutation run took every mutant of the five small
+  modules but a stratified sample of 300 of `loom_core`'s 2,252
+  (`docs/VERIFICATION.md` L7), so its 99.9 % is a sample's score for
+  the core.
 - The USB device fills the whole 512-word memory, so it runs alone. The CAN
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
@@ -511,7 +518,7 @@ questions and the decisions taken.
 | `docs/demo/LISTINGS.md` | three real assembler listings annotated: the slot grid, `SETP ... D`, and the slack the checker proves |
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
-| `docs/FAMILIES.md` | the 172 programs in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | 172 of the 173 programs (all but `eth_tx`, which needed new hardware) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/ETHERNET.md` | the 10BASE-T transmit serializer: why hardware, the hardware/firmware split, what it does not do |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |

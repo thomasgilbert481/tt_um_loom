@@ -282,7 +282,9 @@ Reserved CSR numbers read 0 and ignore writes.
 - Each thread has a tick generator: a 16.8 fixed-point accumulator divider off
   `clk`. `TICK_INT=1, TICK_FRAC=0` gives one tick per clock. Fractional dividers
   let 50 MHz produce a 1.5 Mbit USB bit clock (33.33 clocks) with one clock of
-  jitter, which USB tolerates. 10 Mbit Manchester is not a target (D-029).
+  jitter, which USB tolerates. 10 Mbit Manchester is out of reach of the tick
+  and the slots (D-029); 10BASE-T transmit is done by the serializer of
+  section 15.5 instead (D-036, `docs/ETHERNET.md`).
 - `NOW` increments on every tick and wraps at 2^16.
 - `WAITD k`: `TD <= TD + k`, then stall until `NOW` has reached `TD`. "Reached" is
   the wrap-safe test `(NOW - TD) mod 2^16 < 2^15`. Because the deadline advances
@@ -385,7 +387,8 @@ firmware places the tick with `SETD`. At CNT zero, TX reloads SR from INQ if
 thread's own FIFO port. The thread supervises with `WAITB` and handles
 framing. One engine action per slot, so a tick period of at least 4 clocks:
 12.5 Mbit/s NRZ, about 6 Mbit/s Manchester at 50 MHz. 10 Mbit Manchester is
-not a target (D-029). Slice C was to be built only if the routing budget of
+out of the bit engine's reach (D-029); the Ethernet serializer does it
+(D-036, section 15.5). Slice C was to be built only if the routing budget of
 D-025 allowed it after slices A and B. After D-031 the baseline routed over
 that budget's bar, and no program needs auto mode, so `MODE` reads 0 for
 good (D-032).
@@ -586,15 +589,17 @@ next, and the host loads a data image the way it loads a program.
 ## 13. Clock and area budget
 
 Clock: 50 MHz nominal (`CLOCK_PERIOD` 20 ns in `src/config.json`), signed off at
-the typical corner; the slow corner (1.08 V, 125 C) closes at about 43 MHz
-(the 8x4 hardening of 2026-10-07, `docs/AREA.md`). The first plan, closing at 16.7 ns
+the typical corner; the slow corner (1.08 V, 125 C) closes at about 41 MHz
+with the Ethernet serializer (main 060094f, run 43388136956, `docs/AREA.md`;
+the fallback fdd16ef closed at about 43 MHz). The first plan, closing at 16.7 ns
 (60 MHz) for 10 Mbit Manchester, went with that target (D-029). USB low speed
 prefers 48 MHz (32 clocks per bit); the fractional tick divider makes 50 MHz
 acceptable.
 
-As built: 31,268 standard cells after placement plus the macro, 41.1 per
-cent utilisation on the 8x4 block (main fdd16ef, run 37547764383,
-2026-10-07; D-034), against 54.8 per cent for the same design at 6x4 (run
+As built: 32,231 standard cells after placement plus the macro, 42.1 per
+cent utilisation on the 8x4 block with the Ethernet serializer (main
+060094f, run 43388136956, 2026-11-13; D-036). The fallback fdd16ef had
+31,268 cells and 41.1 per cent (run 37547764383, 2026-10-07; D-034), against 54.8 per cent for the same design at 6x4 (run
 37475045879). At 6x4, routing time rather than area bounded the design
 (D-025). The FIFOs stayed 4 deep, data memory is the instruction memory
 (D-027), and the boot ROM and the CRC-32 unit were not built (section 15).

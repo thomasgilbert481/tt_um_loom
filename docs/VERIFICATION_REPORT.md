@@ -40,7 +40,7 @@ covers by construction.
 | L2 co-simulation | the RTL and an independently written golden model, in lockstep on every cycle, on constrained-random programs with the host port driven during the run | `test/test_cosim.py`, `tools/loomgen` |
 | L3 protocol tests | the firmware programs (UART TX/RX, SPI master and slave, I2C master and a 24C02-style I2C EEPROM slave, WS2812, PS/2 host, JTAG and SWD masters, a CAN 2.0A node, a USB low-speed HID device, a Manchester loopback) against Python protocol models, the same test bodies on the model and on the RTL through the real SPI pads | `tools/tests/test_fw_*.py`, `test/test_fw.py` |
 | L5 gate level | the whole cocotb suite on the hardened netlist with the foundry's cell models, in CI on every hardening | `gl_test` job; `scripts/gl/` locally |
-| L4 formal | 19 properties on the scheduler, FIFOs, timer, pins, SPI port and decoder, unbounded where the engine closes them | `formal/`, `scripts/formal.sh` |
+| L4 formal | 29 properties on the scheduler, FIFOs, timer, pins, SPI port, decoder, thread isolation and the Ethernet serializer, unbounded where the engine closes them (section 4) | `formal/`, `scripts/formal.sh` |
 | L7 mutation | one-line faults in the RTL, each run against the suite until something fails: 823 in the M2 pass, 911 in the freeze-time run | `tools/mutate` |
 
 ## 3. Method: one contract, two independent implementations
@@ -55,7 +55,8 @@ covers by construction.
 - Every bug found by a test, a proof or a mutant is a row in `docs/BUGS.md`
   with the check that caught it and the check that now covers it.
 - Verification code was written by AI (Claude, directed from `docs/PLAN.md`)
-  and reviewed by the owner; the split above is what keeps the two sides
+  under the owner's direction (`docs/writeup/AI_USE.md` says what he did
+  and did not review); the split above is what keeps the two sides
   from agreeing by construction. Where a divergence between model and RTL
   was decided by quoting `docs/SEMANTICS.md`, the spec question and its
   resolution are in `docs/spec-questions/`.
@@ -63,7 +64,8 @@ covers by construction.
 ## 4. Evidence by layer
 
 The state on 2026-11-05 at main 6e230f7, from the tables in
-`docs/VERIFICATION.md`; the L1 total and the L3 counts were measured that
+`docs/VERIFICATION.md`, with the L1, L3 and L4 counts refreshed on
+2026-11-15 for the Ethernet merge (060094f); the L1 total and the L3 counts were measured that
 night (CI run 42014684558 and `tools/tests/fw_backend.py`'s `scenarios`
 over `test/test_fw.py`'s `MODULES`). This replaces the 2026-09-22 draft,
 whose L1 (70), L2 (553 bins) and L4 (19 properties) counts had gone stale,
@@ -73,13 +75,15 @@ measured, with its date.
 
 - L0 static: Verilator `-Wall` lint on the TT top and the generated decoder;
   Yosys synthesis sanity; generated-file freshness; interface lists checked.
-- L1 unit: CI's `test` job ran 716 cocotb tests on main f3935ae, 716
-  passed (run 42507885699, 2026-11-08, 3 h 07 min): 114 in the unit and integration modules (`test_alu`,
+- L1 unit: CI's `test` job ran 739 cocotb tests on the Ethernet RTL
+  (branch `eth` 069eea9, run 42643952634), 739 passed: the 716 of main
+  f3935ae (run 42507885699, 2026-11-08, 3 h 07 min), 6 more firmware
+  scenarios, and the 17 of `test_etx`. Of the 716: 114 in the unit and integration modules (`test_alu`,
   `test_be`, `test_ctrl`, `test_fifo`, `test_flops`, `test_host`,
   `test_irq`, `test_mem`, `test_pins`, `test_setpd`, `test_timing`,
   `test_uart`), 3 co-simulation and 599 firmware scenarios. The tools and
-  the golden model have 3,197 Python tests that passed, 1 skipped, in eight shards on
-  main on 2026-11-08 (with the composite video and S/PDIF modules; the
+  the golden model have 3,381 Python tests that passed, 1 skipped, in eight shards on
+  main 060094f on 2026-11-13 (3,197 on 2026-11-08, with the composite video and S/PDIF modules; the
   I3C module's 7 passed beside it). Every count in this report comes from `python -m tools.counts`
   (README.md, Counts).
 - L2 co-simulation: lockstep on every cycle (retire record, pads, `HOST_IRQ`,
@@ -87,15 +91,16 @@ measured, with its date.
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 1,406 scenarios on the model and 599 of them on the RTL in
-  every CI run, in 103 test modules over 172 programs (counted at 0b585d1;
+- L3 protocol: 1,414 scenarios on the model and 605 of them on the RTL in
+  every CI run, in 104 test modules over 173 programs (counted at 2151ec0
+  by `tools/counts.py`; 173 includes `eth_tx`, the one program for new hardware;
   15 written with the
   hardware, two of them small UART demos, and 157 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
   with design targets, `test_fw_four_at_once_d035` with post-hardware
-  programs only: ISO-1 on the pins). The 807 left out of the routine RTL
+  programs only: ISO-1 on the pins). The 809 left out of the routine RTL
   run are slow cases, each marked with the reason: 115200-baud UART reception, most of the SPI mode
   sweep, the longest PS/2 frames, the USB host at +-0.25 per cent of the bit
   rate, the 257-byte EEPROM read, and the long cases of the later programs;
@@ -106,8 +111,9 @@ measured, with its date.
   a missing ACK, USB retries and STALL). The USB device meets every USB 2.0
   low-speed timing limit it is checked against in the bit engine's manual
   mode.
-- L4 formal: 22 properties (`formal/README.md` has engine, depth and time per
-  property); SCHED-1..3, FIFO-1B and SPI-1A..C proved unbounded by `abc pdr`,
+- L4 formal: 29 properties: the 22 before D-036 and the Ethernet
+  serializer's 7 (ETX-1 to ETX-5, ETX-READ, SCHED-ETX, proved 2026-11-08;
+  `formal/README.md` has engine, depth and time per property); SCHED-1..3, FIFO-1B and SPI-1A..C proved unbounded by `abc pdr`,
   the rest by k-induction or exhaustively; every group has cover points
   against vacuity; SCHED-2 was extended to the slice A encoder state on
   2026-09-22 and re-proved; ISO-1, thread isolation, proved unbounded the
