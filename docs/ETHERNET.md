@@ -89,3 +89,9 @@ serializer".
 | Whole suite | CI test on branch `eth` (run 42643952634): 739 of 739 |
 
 Numbers and run ids are in `docs/AREA.md` and `docs/VERIFICATION.md`.
+
+The decision's own evidence is in the repository: the cost study that
+recommended against the hardware change (`docs/reviews/d036-cost-study.md`),
+the independent spec review and the response to it
+(`docs/reviews/d036-spec-review.md`), and the questions the spec and model
+agents raised (`docs/spec-questions/ethernet.md`).
