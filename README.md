@@ -74,6 +74,63 @@ when that program runs alone ([docs/demo/WAVES.md](docs/demo/WAVES.md)).
   item given to an agent, F-n a formal finding (`formal/README.md`), T-n a
   tools finding (`docs/VERIFICATION.md`), BUGS n a row of `docs/BUGS.md`.
 
+## The idea
+
+A protocol emulator is a tiny CPU built to bit-bang: read pins, write pins,
+count time, and do it with timing you can trust. Loom does that with four
+hardware threads sharing one four-stage pipeline in strict round robin.
+Every instruction takes one slot of its own thread (`LD` and `ST` take two),
+so the timing of a program is visible in its listing, and one thread can
+never disturb another's timing.
+
+Two things in the hardware set it apart from a PIO or PRU clone (the
+comparison is [below](#how-it-compares)), and a third in how it is built:
+
+1. **Deadline-based timing.** `WAITD k` advances a per-thread deadline by k
+   ticks and waits for it, so a schedule never drifts whichever branch the
+   code took, and the assembler checks statically that every deadline can
+   be met. Firmware-driven edges land within one slot (four clocks) of the
+   deadline; deadline-latched pin writes make them clock-exact. Every wait
+   can carry a timeout against the same deadline, so "wait for SCL to rise,
+   or give up" is one instruction.
+2. **Bit engines.** Each thread owns a 16-bit shift register with a bit
+   counter, a programmable CRC, NRZ/NRZI/Manchester coding, USB and CAN bit
+   stuffing with violation detection, and a differential output, driven one
+   instruction per bit. That is what makes USB low speed reachable from
+   firmware.
+3. **How it is verified (not an architecture feature, but it is what
+   makes the timing claims checkable).** The ISA lives in one YAML file: the
+   decoder, the constants header, the ISA document and the formal decode
+   properties are generated from it (CI fails if any is stale), and the
+   assembler and the golden model read it directly. The RTL and the golden
+   model were written from one cycle-exact contract, `docs/SEMANTICS.md`,
+   by sessions that were not allowed to read each other's code. One host
+   library drives the model and the RTL simulation, and will drive the
+   silicon through the same calls, so a test body runs unchanged on both
+   backends. The testbench is scored by mutation testing, and every bug
+   verification found is in a public ledger, `docs/BUGS.md`.
+
+## How it compares
+
+Loom sits in a known family: programmable I/O engines that bit-bang
+protocols in software with predictable timing. The closest relatives, as
+their public documentation describes them:
+
+| | RP2040 PIO | TI PRU (PRU-ICSS) | XMOS xCORE | Loom |
+|---|---|---|---|---|
+| Execution | 4 state machines per block, each its own program counter, sharing a 32-instruction memory | one 32-bit RISC core per PRU, single-cycle instructions | hardware threads in a round-robin pipeline | 4 hardware threads in a strict round-robin barrel, one slot every four clocks |
+| Instruction set | 9 instructions, delay and side-set fields; X and Y scratch registers with decrement and compare | general-purpose RISC with an ALU | general-purpose, programmed in C and XC | 64 instructions with an ALU, 16-bit registers, a CRC unit and a bit engine (shift register, NRZI and Manchester, USB and CAN stuffing) |
+| Timing model | count instructions and delay cycles | count instructions | timed ports and timestamps; a timing analyser for paths | per-thread deadline timebase: `WAITD` waits for a deadline that does not drift whichever branch ran, and `SETP pin, v, D` lands on the deadline's exact clock |
+| Timing proof | none in the toolchain | none in the toolchain | separate analysis tool | the assembler proves every deadline statically under `--strict`, or the program does not assemble |
+| Memory | 32 instructions per block | kilobytes of instruction RAM | hundreds of kilobytes per tile | 512 words of 16 bits, program and data shared |
+
+What this means honestly: PIO is smaller and drives faster edges per pin;
+the PRU and xCORE are far larger general-purpose processors. Loom's
+distinct claim is the deadline timebase with clock-exact latched pin
+writes and a timing proof built into the assembler, on a die the size of
+a Tiny Tapeout slot; xCORE's timed ports are the nearest idea, in a much
+bigger chip.
+
 ## The flexibility result in detail
 
 The hardware was declared complete
@@ -85,11 +142,15 @@ nothing in Loom was built for (avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between them)
 have been written and tested on the golden model and on the RTL, each
 protocol with a scenario on the gate-level netlist with cell delays, with
-no RTL change. Every one of them was then run again, unchanged, on the
+no RTL change.
+
+Every one of them was then run again, unchanged, on the
 RTL with the Ethernet serializer: CI's `test` job on branch `eth` passed
 739 of 739 (run 42643952634), and the merged `main` re-runs it on every
 push. A 158th program, `eth_tx`, is the one program that needed new
-hardware. Grouped by line discipline rather than by application,
+hardware.
+
+Grouped by line discipline rather than by application,
 they are 84 protocols in 12 families (async start-stop serial, clocked
 serial, open-drain two-wire, single-wire time slots, Manchester and
 biphase, pulse width and position, tone and FSK synthesis, video timing,
@@ -196,63 +257,6 @@ Some findings changed the design along the way:
   programs and an edge-by-edge test for each were fixed together (T-1,
   `docs/VERIFICATION.md`).
 
-## The idea
-
-A protocol emulator is a tiny CPU built to bit-bang: read pins, write pins,
-count time, and do it with timing you can trust. Loom does that with four
-hardware threads sharing one four-stage pipeline in strict round robin.
-Every instruction takes one slot of its own thread (`LD` and `ST` take two),
-so the timing of a program is visible in its listing, and one thread can
-never disturb another's timing.
-
-Two things in the hardware set it apart from a PIO or PRU clone (the
-comparison is [below](#how-it-compares)), and a third in how it is built:
-
-1. **Deadline-based timing.** `WAITD k` advances a per-thread deadline by k
-   ticks and waits for it, so a schedule never drifts whichever branch the
-   code took, and the assembler checks statically that every deadline can
-   be met. Firmware-driven edges land within one slot (four clocks) of the
-   deadline; deadline-latched pin writes make them clock-exact. Every wait
-   can carry a timeout against the same deadline, so "wait for SCL to rise,
-   or give up" is one instruction.
-2. **Bit engines.** Each thread owns a 16-bit shift register with a bit
-   counter, a programmable CRC, NRZ/NRZI/Manchester coding, USB and CAN bit
-   stuffing with violation detection, and a differential output, driven one
-   instruction per bit. That is what makes USB low speed reachable from
-   firmware.
-3. **How it is verified (not an architecture feature, but it is what
-   makes the timing claims checkable).** The ISA lives in one YAML file: the
-   decoder, the constants header, the ISA document and the formal decode
-   properties are generated from it (CI fails if any is stale), and the
-   assembler and the golden model read it directly. The RTL and the golden
-   model were written from one cycle-exact contract, `docs/SEMANTICS.md`,
-   by sessions that were not allowed to read each other's code. One host
-   library drives the model and the RTL simulation, and will drive the
-   silicon through the same calls, so a test body runs unchanged on both
-   backends. The testbench is scored by mutation testing, and every bug
-   verification found is in a public ledger, `docs/BUGS.md`.
-
-## How it compares
-
-Loom sits in a known family: programmable I/O engines that bit-bang
-protocols in software with predictable timing. The closest relatives, as
-their public documentation describes them:
-
-| | RP2040 PIO | TI PRU (PRU-ICSS) | XMOS xCORE | Loom |
-|---|---|---|---|---|
-| Execution | 4 state machines per block, each its own program counter, sharing a 32-instruction memory | one 32-bit RISC core per PRU, single-cycle instructions | hardware threads in a round-robin pipeline | 4 hardware threads in a strict round-robin barrel, one slot every four clocks |
-| Instruction set | 9 instructions, delay and side-set fields; X and Y scratch registers with decrement and compare | general-purpose RISC with an ALU | general-purpose, programmed in C and XC | 64 instructions with an ALU, 16-bit registers, a CRC unit and a bit engine (shift register, NRZI and Manchester, USB and CAN stuffing) |
-| Timing model | count instructions and delay cycles | count instructions | timed ports and timestamps; a timing analyser for paths | per-thread deadline timebase: `WAITD` waits for a deadline that does not drift whichever branch ran, and `SETP pin, v, D` lands on the deadline's exact clock |
-| Timing proof | none in the toolchain | none in the toolchain | separate analysis tool | the assembler proves every deadline statically under `--strict`, or the program does not assemble |
-| Memory | 32 instructions per block | kilobytes of instruction RAM | hundreds of kilobytes per tile | 512 words of 16 bits, program and data shared |
-
-What this means honestly: PIO is smaller and drives faster edges per pin;
-the PRU and xCORE are far larger general-purpose processors. Loom's
-distinct claim is the deadline timebase with clock-exact latched pin
-writes and a timing proof built into the assembler, on a die the size of
-a Tiny Tapeout slot; xCORE's timed ports are the nearest idea, in a much
-bigger chip.
-
 ## Firmware
 
 | Program | What | Tested at (50 MHz clock) |
@@ -286,10 +290,8 @@ python -m tools.loomhost --model firmware/uart_tx_fifo.loom --uart-rx OUT0:32 \
 The test of a protocol emulator is the protocol nobody planned for. After
 the hardware was complete (D-032) four protocols that nothing in Loom was
 built for were written as firmware only, with no RTL change (D-035): each
-by one agent in its own worktree, all four started at 11:11 EDT on
-2026-10-11, then reviewed and integrated by the director. Three more
-(Wiegand, DMX512 and DShot) followed the same way, their agents started
-at 23:12 EDT on 2026-10-28. Each meets the
+by one agent in its own worktree on 2026-10-11, then reviewed and integrated by the director. Three more
+(Wiegand, DMX512 and DShot) followed the same way on 2026-10-28. Each meets the
 shipped programs' bar: `--strict` assembly (every deadline proved), a
 reference model written from the specification rather than from the
 firmware (where the standard is paid or there is none, from cited
@@ -300,14 +302,77 @@ header saying what hardware it reuses. From 2026-11-02 the same method
 ran nightly, up to six agents at once, on protocols chosen for being
 unlike anything in the design documents.
 
+The first seven post-hardware protocols, in detail:
+
+| Protocols | Programs (words) | Rates tested | Scenarios: model, RTL | Hours to green |
+|---|---|---|---|---|
+| NEC infrared | `ir_nec_tx` (71), `ir_nec_rx` (112) | 38 kHz carrier and NEC frames at 50 MHz; RTL on a 1.824 MHz board, the same waveform in microseconds | 13, 4 | 1.9 |
+| 1-Wire | `onewire_master` (157), `onewire_device` (157) | standard speed, 1 us tick, AN126 slots; also a 10-clock tick | 20, 4 | 1.7 |
+| LIN | `lin_master` (128), `lin_slave` (218) | 9600, 10417 and 19200 bit/s; a master 14 % off for the auto-baud slave | 30, 6 | 2.0 |
+| HDLC | `hdlc_loopback` (279, two threads) | 64 and 329 kbit/s NRZI; a sender up to 3 % off | 14, 6 | 2.0 |
+| Wiegand | `wiegand_reader` (107), `wiegand_panel` (109) | SIA AC-01's 20 to 100 us pulses and 200 us to 20 ms intervals; RTL on a 5 MHz board | 27, 24 | 0.4 |
+| DMX512 | `dmx_controller` (60), `dmx_fixture` (127) | 250 kbit/s, packets up to 512 slots; a sender 2 % off, short breaks and framing errors | 14, 4 | 0.5 |
+| DShot | `dshot_tx` (65), `dshot_bidir` (154) | DShot600, 300 and 150 at 50 and 48 MHz; bidirectional DShot600 and 300 with eRPM telemetry | 19, 12 | 0.6 |
+
+Hours to green run from the session start to the first run green on both
+backends (`PROGRESS.md` timestamps); the summaries, recounts and some
+re-runs took later sessions after the account's session limit cut the
+agents off.
+
+- **NEC infrared.** Loom has no PWM, carrier generator or pulse capture.
+  The transmitter makes the 38 kHz carrier from deadline-latched pin
+  writes (`SETP ... D`, built for clock-exact WS2812 pulses) on a
+  fractional tick (built for UART rates). The receiver measures each mark
+  and space with timed waits (built for the PS/2 and I2C timeouts) and
+  re-phases its tick on every edge, the hard synchronisation built for the
+  UART, CAN and Manchester receivers.
+- **1-Wire.** One open-drain wire with timed slots, a reset and presence
+  pulse and a binary-tree ROM search. The master and a DS18B20-style
+  device reuse the open-drain BIDIR pin (built for I2C), `SETP ... D`,
+  the shift register and the CRC unit (built for CAN and USB, here
+  Maxim's CRC-8) and `LD`/`ST` (built for the EEPROM). The slots, the
+  presence detection and application note 187's search are firmware.
+- **LIN.** The car-body bus: a 13-bit break, a sync byte and a checksum
+  with an end-around carry. The master reads back every bit it sends. The
+  slave does not know the bus rate: it measures the sync byte with timed
+  waits and `NOW` and writes its own `TICK_INT`, a divider built so the
+  host could pick a rate, so the clock recovery is firmware.
+- **HDLC.** Bit-stuffed frames with an FCS-16. It reuses the bit
+  engine's NRZI encoder and decoder (built for USB), the CRC unit for the
+  FCS and `LD`/`ST` for the frame buffers. HDLC stuffs a 0 after five 1s,
+  a rule the stuffing hardware does not know (it knows USB's and CAN's),
+  so the firmware inserts and removes the stuff bits and finds flags and
+  aborts.
+- **Wiegand.** The access-control link from a card reader to a door
+  controller: a low pulse on D0 for a 0 and on D1 for a 1. Loom has no
+  pulse counter on two pins and no frame timeout. The reader reuses the
+  open-drain BIDIR pins (built for I2C) and `SETP ... D` (built for
+  WS2812), so every pulse width and interval is exact to the clock. The
+  panel measures pulses with timed waits (built for the PS/2 and I2C
+  timeouts) and the tick restart (built for the UART receiver), and ends
+  a frame on `NOW`; the bit count, the glitch and both-low checks and the
+  26-bit parities are firmware.
+- **DMX512.** The stage-lighting bus: a break, a mark after break and up
+  to 512 slots at 250 kbit/s. The controller sends each 8N2 slot through
+  the bit engine's shift register (built for the SPI, JTAG and SWD
+  programs and the USB and CAN encoders); the fixture finds the break by
+  its length with timed waits and keeps a host-set window of slots. The
+  break, the timing between packets and the slot window are firmware.
+- **DShot.** The digital throttle protocol between a drone's flight
+  controller and its motor ESCs, which has no PWM or pulse-width encoder
+  in Loom. The transmitter makes every pulse with `SETP ... D` on a
+  fractional tick (built for UART rates). The bidirectional version
+  releases the line and decodes the ESC's GCR telemetry with the bit
+  engine's NRZI decoder (built for USB) and a 5b/4b table read with `LD`
+  (built for device emulation).
+
 Every post-hardware protocol and bridge is in the table below, one row
 each, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
 each family and what the later ones reused: 12 families, 94 protocols
 (10 of them design targets, not listed here), 172 programs. All 157
 post-hardware programs are in `firmware/`, each with a row (times to
-green, words and commit) in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)
-(checked at 15c77bd; the three protocols of 2026-11-08 added by hand). Families: F1 async start-stop serial, F2
+green, words and commit) in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md). Families: F1 async start-stop serial, F2
 synchronous serial with a clock line, F3 open-drain two-wire bus, F4
 single-wire open-drain time slots, F5 self-clocking line codes, F6 pulse
 width and position, F7 tones, FSK and PSK, F8 video and display scan,
@@ -415,70 +480,6 @@ A second four-at-once demo is made only of post-hardware programs, run
 unchanged on the four threads (`dmx_fixture`, `dshot_tx`, `ir_nec_tx`,
 `wiegand_reader`; `firmware/README.md`, "Four at once, from protocols
 Loom was not designed for").
-
-The first seven, in detail:
-
-| Protocols | Programs (words) | Rates tested | Scenarios: model, RTL | Hours to green |
-|---|---|---|---|---|
-| NEC infrared | `ir_nec_tx` (71), `ir_nec_rx` (112) | 38 kHz carrier and NEC frames at 50 MHz; RTL on a 1.824 MHz board, the same waveform in microseconds | 13, 4 | 1.9 |
-| 1-Wire | `onewire_master` (157), `onewire_device` (157) | standard speed, 1 us tick, AN126 slots; also a 10-clock tick | 20, 4 | 1.7 |
-| LIN | `lin_master` (128), `lin_slave` (218) | 9600, 10417 and 19200 bit/s; a master 14 % off for the auto-baud slave | 30, 6 | 2.0 |
-| HDLC | `hdlc_loopback` (279, two threads) | 64 and 329 kbit/s NRZI; a sender up to 3 % off | 14, 6 | 2.0 |
-| Wiegand | `wiegand_reader` (107), `wiegand_panel` (109) | SIA AC-01's 20 to 100 us pulses and 200 us to 20 ms intervals; RTL on a 5 MHz board | 27, 24 | 0.4 |
-| DMX512 | `dmx_controller` (60), `dmx_fixture` (127) | 250 kbit/s, packets up to 512 slots; a sender 2 % off, short breaks and framing errors | 14, 4 | 0.5 |
-| DShot | `dshot_tx` (65), `dshot_bidir` (154) | DShot600, 300 and 150 at 50 and 48 MHz; bidirectional DShot600 and 300 with eRPM telemetry | 19, 12 | 0.6 |
-
-Hours to green run from the session start to the first run green on both
-backends (`PROGRESS.md` timestamps); the summaries, recounts and some
-re-runs took later sessions after the account's session limit cut the
-agents off.
-
-- **NEC infrared.** Loom has no PWM, carrier generator or pulse capture.
-  The transmitter makes the 38 kHz carrier from deadline-latched pin
-  writes (`SETP ... D`, built for clock-exact WS2812 pulses) on a
-  fractional tick (built for UART rates). The receiver measures each mark
-  and space with timed waits (built for the PS/2 and I2C timeouts) and
-  re-phases its tick on every edge, the hard synchronisation built for the
-  UART, CAN and Manchester receivers.
-- **1-Wire.** One open-drain wire with timed slots, a reset and presence
-  pulse and a binary-tree ROM search. The master and a DS18B20-style
-  device reuse the open-drain BIDIR pin (built for I2C), `SETP ... D`,
-  the shift register and the CRC unit (built for CAN and USB, here
-  Maxim's CRC-8) and `LD`/`ST` (built for the EEPROM). The slots, the
-  presence detection and application note 187's search are firmware.
-- **LIN.** The car-body bus: a 13-bit break, a sync byte and a checksum
-  with an end-around carry. The master reads back every bit it sends. The
-  slave does not know the bus rate: it measures the sync byte with timed
-  waits and `NOW` and writes its own `TICK_INT`, a divider built so the
-  host could pick a rate, so the clock recovery is firmware.
-- **HDLC.** Bit-stuffed frames with an FCS-16. It reuses the bit
-  engine's NRZI encoder and decoder (built for USB), the CRC unit for the
-  FCS and `LD`/`ST` for the frame buffers. HDLC stuffs a 0 after five 1s,
-  a rule the stuffing hardware does not know (it knows USB's and CAN's),
-  so the firmware inserts and removes the stuff bits and finds flags and
-  aborts.
-- **Wiegand.** The access-control link from a card reader to a door
-  controller: a low pulse on D0 for a 0 and on D1 for a 1. Loom has no
-  pulse counter on two pins and no frame timeout. The reader reuses the
-  open-drain BIDIR pins (built for I2C) and `SETP ... D` (built for
-  WS2812), so every pulse width and interval is exact to the clock. The
-  panel measures pulses with timed waits (built for the PS/2 and I2C
-  timeouts) and the tick restart (built for the UART receiver), and ends
-  a frame on `NOW`; the bit count, the glitch and both-low checks and the
-  26-bit parities are firmware.
-- **DMX512.** The stage-lighting bus: a break, a mark after break and up
-  to 512 slots at 250 kbit/s. The controller sends each 8N2 slot through
-  the bit engine's shift register (built for the SPI, JTAG and SWD
-  programs and the USB and CAN encoders); the fixture finds the break by
-  its length with timed waits and keeps a host-set window of slots. The
-  break, the timing between packets and the slot window are firmware.
-- **DShot.** The digital throttle protocol between a drone's flight
-  controller and its motor ESCs, which has no PWM or pulse-width encoder
-  in Loom. The transmitter makes every pulse with `SETP ... D` on a
-  fractional tick (built for UART rates). The bidirectional version
-  releases the line and decodes the ESC's GCR telemetry with the bit
-  engine's NRZI decoder (built for USB) and a 5b/4b table read with `LD`
-  (built for device emulation).
 
 `firmware/README.md` has each program's pins, host words, proved ticks and
 what it does not do; `docs/spec-questions/firmware-d035.md` has the open
