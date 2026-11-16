@@ -10,7 +10,8 @@ This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
 
-Source: the agents' `PROGRESS.md` logs (Eastern time) in
+Source ([FLEXIBILITY_SOURCES.md](FLEXIBILITY_SOURCES.md) quotes the log
+line behind every time): the agents' `PROGRESS.md` logs (Eastern time) in
 `.loom_agent_scratch/fw6_*` and `fw7_*`, which record the wall-clock
 times as they happened. Each batch was written by AI agents under the
 rules of `fw6_common`/`fw7_common/COMMON.md` (METH-1: the reference model
@@ -159,7 +160,7 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `mbp_rx` | 2026-11-07 | about 18:09 | by 18:14 | 18:21 (model 18:17) | about 12 min | 127 | c4bc31c |
 | `magstripe_reader` | 2026-11-07 | 18:05 | 18:07 | 18:23 (model 18:16) | 18 min | 192 | 8d16786 |
 | `magstripe_emu` | 2026-11-07 | 18:08 | 18:12 | 18:23 (model 18:16) | 15 min | 107 | 8d16786 |
-| `wspr_tx` | 2026-11-07 | about 18:05 | about 18:15 | 18:40 (model about 18:30) | about 35 min | 226 | b2fa282 |
+| `wspr_tx` | 2026-11-07 | about 18:05 | about 18:15 | 18:40 (model about 18:30) | about 35 min (43 from the session start, see FLEXIBILITY_SOURCES.md) | 226 | b2fa282 |
 | `psk31_tx` | 2026-11-07 | about 18:07 | about 18:12 | 18:48 | about 41 min | 354 (128 of them the varicode table) | 6332c67 |
 | `unio_master` | 2026-11-07 | 18:12 | about 18:18 | 19:10 | 58 min | 204 | deef68c |
 | `unio_device` | 2026-11-07 | about 18:19 | about 18:22 | 19:10 | about 51 min | 238 | deef68c |
