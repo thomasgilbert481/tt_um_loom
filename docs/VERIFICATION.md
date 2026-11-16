@@ -515,6 +515,30 @@ property that only reaches bounded depth is listed as bounded, not proven.
     slept from about 03:50 to 13:30: `n4 n6 n8a n8c n8d d1a-d d2b d2c
     d3a d3c` and `b3g2`. Scripts: `.loom_agent_scratch/director/n10/`
     (not in the repo).
+  - PHY-GL-SDF, continued on 2026-11-15/16 (eleventh nightly run), same
+    netlist and SDF, two builds at a time, 23:12 to 05:01 ET: 21 more
+    scenarios in 13 groups, 21 of 21 passed, none failing. HX711 and
+    TM1637 (3.04 ms simulated), KNX (3.14 ms), ADB and IrDA SIR
+    (4.01 ms), HDMI-CEC (2.48 ms), HD44780 (4.50 ms), Baudot and X10
+    (4.23 ms), the SNES pad and POCSAG (4.72 ms), EM4100 (4.52 ms), LEGO
+    Power Functions and DTMF (6.87 ms), IEC 62056-21 and SWIM (9.35 ms),
+    Centronics and GPIB (1.93 ms), Commodore IEC and IRIG-B (6.99 ms),
+    and the I2S board-tick scenario `b3g2` (0.73 ms). With the 27 above,
+    48 of the 122 PHY-GL-SDF scenarios have now passed on the Ethernet
+    netlist; the other 74 have passed on fdd16ef's netlist only. AX.25
+    (`d1d`, 28.85 ms simulated, 8 h 08 min on fdd16ef's netlist) was
+    stopped unfinished after 3 h 25 min: it cannot finish inside one
+    night's window. Scripts: `.loom_agent_scratch/director/n10/` and
+    `n11/` (not in the repo).
+  - The three `test_etx` chip tests that return at once on a netlist
+    (`skip_gl`, above) were changed on a local branch, `etx-gl` (2c7c428,
+    not on `main`, not pushed), to judge the frame from the pads alone
+    against `test/etx_ref.py` on any netlist, keeping the retire-record
+    replay on the RTL. RTL 17 of 17; gate level without delays on this
+    netlist 17 of 17, the three now simulating 297, 220 and 233 us; and
+    with typical-corner cell delays all five chip tests, 5 of 5,
+    1.156 ms simulated. C10 (the reads in the start and release cycles)
+    still needs the retire record and is checked on the RTL only.
 - Gate level in CI on the merged `main` (060094f, run 43388136956, the
   freeze candidate, 2026-11-13): `gds`, `precheck`, `gl_test` and
   `viewer` all passed. `gl_test`: 129 tests, 128 passed, 1 skipped
