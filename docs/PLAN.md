@@ -1185,3 +1185,22 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   groups on the Ethernet netlist; the three `skip_gl` ETX chip tests
   against etx_ref.py (a test change on main); Thomas adopts this branch
   and declares the freeze.
+- 2026-11-15/16 (eleventh nightly win-routine run), Opus 5.5 as director,
+  on `win-merge-main` again (`win` unchanged, nothing pushed). README
+  ordered for a first reading (the judge's item 8): the idea and the
+  comparison before the results, the flexibility paragraph split in
+  three, the seven worked examples before the 94-row table, session
+  times and a commit note dropped (cc4666d). New
+  docs/FLEXIBILITY_SOURCES.md quotes the PROGRESS.md log line behind
+  every FLEXIBILITY time (153 of 157 rows by script, four explained; the
+  wspr_tx row now notes 43 minutes from its session start; 78fb129).
+  PHY-GL-SDF on the Ethernet netlist: 21 more, 21 of 21, 48 of 122 there
+  in all; AX.25 (8 h on fdd16ef's netlist) stopped unfinished. W-123, an
+  agent on the local branch `etx-gl` (2c7c428, from main 060094f, not
+  pushed): the three `skip_gl` ETX chip tests now judge the frame from
+  the pads against etx_ref.py on a netlist; RTL 17/17, gate level 17/17,
+  with cell delays 5/5. Pushing it to main would start a new gds run on a
+  new hash next to the undeclared freeze candidate, so it waits for
+  Thomas. Next: Thomas adopts this branch, declares the freeze on
+  060094f and decides on etx-gl; AX.25 at PHY-GL-SDF needs a daytime or
+  Hazel run; firmware closes 2026-11-30.
