@@ -545,6 +545,7 @@ questions and the decisions taken.
 | `docs/demo/LISTINGS.md` | three real assembler listings annotated: the slot grid, `SETP ... D`, and the slack the checker proves |
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
+| `docs/FLEXIBILITY_SOURCES.md` | the agents' log line behind each of those times |
 | `docs/FAMILIES.md` | 172 of the 173 programs (all but `eth_tx`, which needed new hardware) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/ETHERNET.md` | the 10BASE-T transmit serializer: why hardware, the hardware/firmware split, what it does not do |
