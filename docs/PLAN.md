@@ -1204,3 +1204,18 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   Thomas. Next: Thomas adopts this branch, declares the freeze on
   060094f and decides on etx-gl; AX.25 at PHY-GL-SDF needs a daytime or
   Hazel run; firmware closes 2026-11-30.
+- 2026-11-17/18 (thirteenth nightly win-routine run), Opus 5.5 as
+  director, on `win` after the freeze. Hardening run 44156905244 on
+  de4ea1b with tt-gds-action @ttihp27a (design identical to 060094f)
+  failed in the flow: that flow signs off every corner and the slow corner
+  misses setup by 1.78 ns on one SRAM-output path, and Magic DRC reports
+  57,924 findings (route DRC, LVS and antenna clean). The action pin went
+  back to @ihp-cmos5l in one commit (8198bb5, workflows only), and the
+  submission hash stays 060094f (run 43388136956). Run 44235579436 on
+  8198bb5: every job passed (gds, precheck, gl_test, viewer), the five ETX chip tests now checking
+  the frame at the pads. info.md gained the block diagram and the
+  four-at-once waveform as PNGs. PHY-GL-SDF on the Ethernet netlist: 35
+  more, 35 of 35, 83 of 122 there in all. Next: find out whether the
+  ttihp27a shuttle needs an @ttihp27a build (if so, the slow corner is a
+  hardware question before 2026-12-31); the last 39 PHY-GL-SDF scenarios;
+  the judge pass from 2026-11-22.

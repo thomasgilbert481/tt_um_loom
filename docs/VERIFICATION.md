@@ -560,6 +560,13 @@ property that only reaches bounded depth is listed as bounded, not proven.
   run's `tt_submission` is byte-identical to run 42552064139's (same
   SHA-256), and all 209 values in `stats/metrics.csv` are equal, so the
   local SDF results above are results on the freeze candidate's netlist.
+- Gate level in CI after the action pin went back to @ihp-cmos5l
+  (8198bb5, workflows only, same design as 060094f; run 44235579436,
+  2026-11-18): `gds`, `precheck`, `gl_test` and `viewer` all passed.
+  `gl_test`: 129 tests, 128 passed, 1 skipped, 0 failed, and the five ETX
+  chip tests now simulate the frame and judge it at the pads (187 to
+  297 us each) instead of returning at once. The run on de4ea1b with
+  @ttihp27a (44156905244) stopped in the flow; `docs/AREA.md` has why.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
