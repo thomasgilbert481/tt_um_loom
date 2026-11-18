@@ -530,6 +530,19 @@ property that only reaches bounded depth is listed as bounded, not proven.
     stopped unfinished after 3 h 25 min: it cannot finish inside one
     night's window. Scripts: `.loom_agent_scratch/director/n10/` and
     `n11/` (not in the repo).
+  - PHY-GL-SDF, continued on 2026-11-17/18 (thirteenth nightly run), same
+    netlist and SDF, up to three builds at a time, 23:15 to 05:08 ET: 35
+    more scenarios in 23 groups, 35 of 35 passed, none failing. The
+    stepper and the 10BASE-T link pulses, the I3C controller refusing a
+    bad T bit, KCS and BLDC dead time, composite video and S/PDIF, XY2-100
+    and TLC5940, UNI/O and M-Bus, the PSI5 sync counter, Morse and
+    Microwire, DS1302, CPPM and the Bell 202 demodulator, J1708 and
+    Caller ID, J1850 and K-Line, the Wiegand reader (26 bit, and with the
+    panel), DMX512 (controller to E1.11 timing, fixture window), SENT, MDB
+    and RDM, LTC and LANC, magstripe and PSK31, WSPR and Feld Hell. With
+    the 48 above, 83 of the 122 PHY-GL-SDF scenarios have now passed on
+    the Ethernet netlist; the other 39 have passed on fdd16ef's netlist
+    only. Scripts: `.loom_agent_scratch/director/n14/` (not in the repo).
   - The three `test_etx` chip tests that return at once on a netlist
     (`skip_gl`, above) were changed on a local branch, `etx-gl` (2c7c428,
     not on `main`, not pushed), to judge the frame from the pads alone
