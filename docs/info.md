@@ -13,6 +13,10 @@ Loom is a small programmable I/O processor for bit-level protocols: firmware
 decides what the pins do, and the chip's timing model makes that firmware's
 timing exact and checkable before it runs.
 
+![Loom block diagram: an SPI host port, host control and a 512x16 SRAM around a four-thread barrel pipeline; each thread has registers, a deadline timer, a bit engine and FIFOs; one pin space and the Ethernet serializer drive the pads](loom_block.png)
+
+![Four protocols on four threads at once (a DMX receiver, DShot, NEC infrared with its 38 kHz carrier, a Wiegand reader), 1.6 to 1.7 ms of one simulation; every edge lands on the same clock as when that program runs alone](four_zoom.png)
+
 - **Four hardware threads** share one four-stage pipeline in strict round
   robin. Every instruction takes one slot of its own thread, four clocks
   (`LD` and `ST` take two), whatever the other threads do, so the timing of
