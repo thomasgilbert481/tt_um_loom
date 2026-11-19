@@ -567,6 +567,35 @@ property that only reaches bounded depth is listed as bounded, not proven.
   chip tests now simulate the frame and judge it at the pads (187 to
   297 us each) instead of returning at once. The run on de4ea1b with
   @ttihp27a (44156905244) stopped in the flow; `docs/AREA.md` has why.
+- The ttihp27a netlist (main 19a5513: tt-gds-action @ttihp27a,
+  `CLOCK_PERIOD` 22 ns and only LibreLane's design repair after global
+  routing, a `src/config.json` change with no RTL change). Trial run
+  44431260638 on the same commit passed every job: gds (setup met at
+  every corner, slow +1.08 ns, typical +8.91 ns, fast +11.66 ns; hold
+  +0.096 ns), precheck, and `gl_test` with 129 tests, 128 passed and
+  1 skipped (`test_mem_on_the_flops_backend`), 0 failed. Its netlist
+  `tt_um_loom.v` has SHA-256 `86f0d222...d80c`; main's own gds run
+  44475555796 had not finished when this was written, so the check
+  that its netlist is the same is still open.
+  - PHY-GL-SDF on this netlist with run 44431260638's typical-corner SDF
+    (cells only, `scripts/gl/sdf_filter.py --cells-only`), run locally
+    up to three builds at a time, 2026-11-19 01:55 to 06:40 ET (the
+    Hazel link was down): 37 scenarios in 16 groups, 37 of 37 passed,
+    none failing. Ethernet first: `eth_tx`
+    `test_eth_tx_arp_request_minimum_frame`, and the five `test_etx`
+    chip tests (all simulate the frame and judge it at the pads). Then
+    the original programs: the four at once, USB and CAN, PS/2, the I2C
+    EEPROM, the I2C slave and the Manchester loopback, and UART,
+    SPI master and slave, WS2812, JTAG and SWD. Then the first D-035
+    batch: HDLC, NEC infrared (two groups), 1-Wire (two groups), LIN
+    (three scenarios), I2C at the UM10204 table 10 rates (fast and
+    standard), SPI slave modes 1 and 2, DShot600 and its bidirectional
+    reply, plus the UART to DMX512 bridge and DALI with the RC-6 frame.
+    Two groups (EnDat with NMEA, SSTV with MS/TP) were stopped
+    unfinished at 06:40 for the end of the window, and 46 groups, with
+    AX.25, have not run on this netlist yet; all of them passed on
+    earlier netlists. Scripts: `.loom_agent_scratch/director/n15/` (not
+    in the repo).
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
