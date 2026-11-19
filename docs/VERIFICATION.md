@@ -592,7 +592,7 @@ property that only reaches bounded depth is listed as bounded, not proven.
     standard), SPI slave modes 1 and 2, DShot600 and its bidirectional
     reply, plus the UART to DMX512 bridge and DALI with the RC-6 frame.
     Two groups (EnDat with NMEA, SSTV with MS/TP) were stopped
-    unfinished at 06:40 for the end of the window, and 46 groups, with
+    unfinished at 06:40 for the end of the window, and 46 more groups and
     AX.25, have not run on this netlist yet; all of them passed on
     earlier netlists. Scripts: `.loom_agent_scratch/director/n15/` (not
     in the repo).

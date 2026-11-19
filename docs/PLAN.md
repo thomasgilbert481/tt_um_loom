@@ -1219,3 +1219,18 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   ttihp27a shuttle needs an @ttihp27a build (if so, the slow corner is a
   hardware question before 2026-12-31); the last 39 PHY-GL-SDF scenarios;
   the judge pass from 2026-11-22.
+- 2026-11-18/19 (fourteenth nightly win-routine run), Opus 5.5 as
+  director, on `win`. The two config-only ttihp27a trials: t27-repair
+  (c0b399d, 20 ns, run 44431260603) failed gds, missing setup at the slow
+  corner by 1.24 ns on two endpoints; t27-clk22 (19a5513, 22 ns, run
+  44431260638) passed every job (slow-corner setup +1.08 ns, hold
+  +0.096 ns, gl_test 128 passed and 1 skipped, power 12.6 mW). main was
+  fast-forwarded to 19a5513 and pushed, both trial branches deleted.
+  Main's own gds run 44475555796 was still running at the end of the
+  window, so the submission hash stays 060094f until it passes and its
+  netlist matches the trial's (SHA-256 86f0d222...d80c). The docs now
+  give 45 MHz signed off at every corner and 50 MHz at the typical
+  corner. PHY-GL-SDF on the new netlist, run locally because the Hazel
+  link was down: 37 of 37 in 16 groups. Next: check run 44475555796 and
+  record the submission hash; the rest of the 122 scenarios (AX.25 on
+  Hazel).
