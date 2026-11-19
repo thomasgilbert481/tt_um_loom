@@ -897,8 +897,11 @@ What they do, and why:
   holds for these boxes only (D-021, outcome).
 - Magic DRC reports 57,924 errors with `ERROR_ON_MAGIC_DRC` false; precheck's KLayout
   SG13CMOS5L DRC, the sign-off check, is clean.
-- Timing sign-off is the typical corner only (`TIMING_VIOLATION_CORNERS` `*typ*`); the
-  slow and fast corners are reported but never fail the flow. The macro's slow
+- Timing sign-off on tt-gds-action @ihp-cmos5l is the typical corner only
+  (`TIMING_VIOLATION_CORNERS` `*typ*`); the slow and fast corners are reported but never
+  fail the flow. On @ttihp27a, the shuttle's own tag, it is every corner (`*`): Loom
+  passes there at `CLOCK_PERIOD` 22 with `RUN_POST_GRT_DESIGN_REPAIR` (run 44431260638,
+  slow +1.08 ns) and fails at 20 (runs 44156905244 and 44431260603). The macro's slow
   clock-to-output (6.25 ns) leaves +2.07 ns on its worst path at the slow corner.
 
 ### Gate level with SDF delays, 2026-09-24

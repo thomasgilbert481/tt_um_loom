@@ -47,7 +47,8 @@ and moves data through a four-pin SPI port.
   far again on the Ethernet netlist).
 - **The limits.** Nothing has run on hardware yet. Each bit costs a thread
   at least one instruction, so firmware protocols top out at about
-  2 Mbit/s. The slow corner closes at about 41 MHz, not 50.
+  2 Mbit/s. The chip is signed off at every corner at 45 MHz (22 ns);
+  50 MHz holds at the typical corner only.
 
 ![Loom block diagram: an SPI host port, host control and a 512x16 SRAM around a four-thread barrel pipeline; each thread has registers, a deadline timer, a bit engine and FIFOs; one pin space and the Ethernet serializer drive the pads](docs/demo/loom_block.svg)
 
@@ -199,9 +200,10 @@ scaffold, step by step.
 
 | What | Result | Where |
 |---|---|---|
-| Hardened in CI with the Ethernet serializer, 8x4 tiles | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. Gate-level tests in CI on the merged `main`: 128 of 128 run tests pass (1 skipped); 17 of 17 tests with typical-corner cell delays run locally on the same netlist (14 of them simulate on a netlist), 16 of 16 more on 2026-11-15 and 21 of 21 more on 2026-11-16 | `docs/AREA.md`, `docs/VERIFICATION.md`, runs 42552064139 (branch `eth` 35fb307) and 43388136956 (`main` 060094f, the same netlist) |
+| Hardened in CI on the shuttle's own flow (tt-gds-action @ttihp27a), 8x4 tiles | The same RTL as `main` 060094f; only `src/config.json` changed (`CLOCK_PERIOD` 22, LibreLane's design repair after global routing). 40,414 standard cells (this flow counts differently) and the SRAM macro, 48.3 % utilisation; route DRC, LVS and antenna clean; precheck passes; setup and hold met at all three corners (slow +1.08 ns, typical +8.91 ns, fast +11.66 ns at 22 ns); gate-level tests in CI 128 of 128 run tests pass (1 skipped); the build job 5 h 15 min | `docs/AREA.md`, run 44431260638 (trial branch, now `main` 19a5513) |
+| Hardened in CI with the Ethernet serializer, 8x4 tiles, earlier flow (@ihp-cmos5l, typical-corner sign-off) | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. Gate-level tests in CI on the merged `main`: 128 of 128 run tests pass (1 skipped); 17 of 17 tests with typical-corner cell delays run locally on the same netlist (14 of them simulate on a netlist), 16 of 16 more on 2026-11-15 and 21 of 21 more on 2026-11-16 | `docs/AREA.md`, `docs/VERIFICATION.md`, runs 42552064139 (branch `eth` 35fb307) and 43388136956 (`main` 060094f, the same netlist) |
 | Hardened in CI, 8x4 tiles, the fallback fdd16ef | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
-| Clock | 50 MHz with +4.73 ns of setup slack at the typical corner (the flow's sign-off corner); about 41 MHz at the slow corner (1.08 V, 125 C), from -4.24 ns at 20 ns. The fallback fdd16ef had +5.49 ns and about 43 MHz | `docs/AREA.md` |
+| Clock | Signed off at every corner at 45 MHz (22 ns): the ttihp27a flow checks setup at the slow (1.08 V, 125 C), typical and fast corners, and the slow corner has +1.08 ns, about 47.8 MHz. 50 MHz (`info.yaml`) holds at the typical corner with about 6.9 ns to spare. Ethernet's 40 MHz is inside the every-corner sign-off. The earlier flow signed off the typical corner only, where 060094f had +4.73 ns at 50 MHz and the slow corner about 41 MHz | `docs/AREA.md` |
 | Protocols | 173 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), and `eth_tx` for the Ethernet serializer, each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,414 scenarios in 104 test modules on the model, 605 of them on the RTL in every CI run and the other 809 (slow cases, each with its reason) on the model only (counted at 060094f by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
@@ -528,8 +530,8 @@ questions and the decisions taken.
 - 10 Mbit Ethernet is transmit only, needs a 40 MHz board clock and
   off-chip magnetics, and cannot receive (`docs/ETHERNET.md`). 10 Mbit
   Manchester from firmware alone was not attempted (D-029).
-- The slow corner (1.08 V, 125 C) closes at about 41 MHz with the
-  Ethernet serializer in (about 43 MHz on fdd16ef).
+- 50 MHz is met at the typical corner only. Signed off at every corner,
+  slow (1.08 V, 125 C) included, the chip runs at 45 MHz (22 ns).
 - The host transfers have run only in simulation: the demo-board helper's
   own code against the RTL, the Pico bridge against a fake serial port.
 

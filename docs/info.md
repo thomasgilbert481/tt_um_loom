@@ -97,8 +97,8 @@ them (the repository's `docs/FLEXIBILITY.md` lists all 157):
 `firmware/README.md` in the repository lists every program's pins, sizes
 and rates.
 
-Clock: 50 MHz at the typical corner. At the slow corner (1.08 V, 125 C) the
-design closes at about 41 MHz. Ethernet transmit at exactly 10 Mbit/s
+Clock: signed off at every corner at 45 MHz (22 ns), slow (1.08 V, 125 C)
+included. 50 MHz holds at the typical corner. Ethernet transmit at exactly 10 Mbit/s
 needs a 40 MHz clock (two clocks a half bit).
 
 ## How to test

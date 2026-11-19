@@ -588,10 +588,15 @@ next, and the host loads a data image the way it loads a program.
 
 ## 13. Clock and area budget
 
-Clock: 50 MHz nominal (`CLOCK_PERIOD` 20 ns in `src/config.json`), signed off at
-the typical corner; the slow corner (1.08 V, 125 C) closes at about 41 MHz
-with the Ethernet serializer (main 060094f, run 43388136956, `docs/AREA.md`;
-the fallback fdd16ef closed at about 43 MHz). The first plan, closing at 16.7 ns
+Clock: 50 MHz nominal (`clock_hz` in `info.yaml`). The shuttle's flow
+(tt-gds-action @ttihp27a) signs off setup at every corner, so the hardening
+uses `CLOCK_PERIOD` 22 ns in `src/config.json`: 45 MHz met at the slow
+(1.08 V, 125 C, +1.08 ns), typical (+8.91 ns) and fast corners, and 50 MHz
+met at the typical corner (run 44431260638, `main` 19a5513, `docs/AREA.md`).
+At 20 ns the slow corner missed by 1.24 ns even with repair after routing
+(run 44431260603). The earlier flow signed off the typical corner only, where
+060094f closed at about 41 MHz at the slow corner (the fallback fdd16ef about
+43 MHz). The first plan, closing at 16.7 ns
 (60 MHz) for 10 Mbit Manchester, went with that target (D-029). USB low speed
 prefers 48 MHz (32 clocks per bit); the fractional tick divider makes 50 MHz
 acceptable.

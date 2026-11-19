@@ -212,7 +212,25 @@ worst, no violations. Global-routing overflow 740, detailed routing
 1 h 56 min, the `gds` job 2 h 50 min. CI's `gl_test` could not download
 its simulator; the netlist was run locally: 128 of 128 run tests pass,
 and 17 of 17 typical-corner SDF tests (`docs/VERIFICATION.md` L5). The
-hardening of the merged `main` is the new freeze candidate.
+hardening of the merged `main` (060094f, run 43388136956) passed every job.
+
+The shuttle's own flow. The Tiny Tapeout template and the shuttle moved to
+tt-gds-action @ttihp27a, which signs off setup at every corner, not the
+typical corner alone. On it, 060094f's design missed the slow corner by
+1.78 ns on one SRAM-output path (run 44156905244). Only `src/config.json`
+was changed after that (RTL, `info.yaml` and the macro untouched). At
+20 ns with LibreLane's design repair after global routing the miss
+narrowed to 1.24 ns on two endpoints (run 44431260603). At 22 ns with the
+same repair every job passed (run 44431260638, now `main` 19a5513):
+setup +1.08 ns slow, +8.91 ns typical, +11.66 ns fast; hold +0.10 ns
+worst, no violations; route DRC, LVS and antenna clean; precheck clean;
+`gl_test` 128 of 128 run tests (1 skipped); the `gds` job 5 h 15 min.
+So the chip is signed off at every corner at 45 MHz and holds 50 MHz at
+the typical corner; Ethernet's 40 MHz is inside the every-corner sign-off.
+This flow's Magic DRC deck reports 57,924 findings (30,721 Metal2
+minimum area, 25,944 layer overlap, the rest SRAM and latch-up rules, the
+same count on every ttihp27a run of this design); the flow does not treat
+them as errors, and precheck passes.
 
 The slow corner was worked on twice. The run of 2026-09-20 (35524275302)
 missed it by 2.48 ns on 23 endpoints behind the deadline-latch fire logic.
@@ -248,8 +266,8 @@ D-031's run routed in 3 h 54 min, six minutes inside it. The move to 8x4
   (F-4: the port, the register-file write port and the staged-write port
   are shared, as HOST_PROTOCOL already states). WAIT-1's bound is bounded
   at depth 40, not proved unbounded.
-- The slow corner does not close at 20 ns (section 6); the datasheet states
-  both clocks.
+- 50 MHz is met at the typical corner only; signed off at every corner
+  the chip runs at 45 MHz (22 ns, section 6). The datasheet states both.
 - 10 Mbit Ethernet is transmit only, in hardware (D-036,
   `docs/ETHERNET.md`); receive is not attempted. 10 Mbit Manchester from
   firmware alone is not attempted (D-029).
