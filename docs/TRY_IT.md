@@ -239,7 +239,11 @@ outside the pair, or guard it and declare it with `.bounded "<reason>"`
 `SETP pin, v, D` does not write the pin. It stages the write, and the
 write lands on the thread's next deadline, whichever instruction set that
 deadline (SEMANTICS 6.10). That is why every edge of the scaffold is
-exact. It also hides one trap, which has bitten more than one program.
+exact. A thread has one staged write: a second `SETP ... D` before the
+deadline replaces the first, so two pins cannot move on the same tick
+with staged writes (a 74HC595's SER and SRCLK take a tick each, or SER
+moves with an ordinary `SETP` while SRCLK is high). The staged write
+also hides two traps, an early one and a late one.
 
 After `SETD m` the deadline is `m` ticks ahead. If that deadline arrives
 before the `WAITD` after your staged `SETP` has issued, the staged write
@@ -253,6 +257,27 @@ one tick. The scaffold has 2 slots (8 clocks) there, safe for any tick of
 16 clocks or more. Whatever you choose, measure the first edge after every
 anchor on the pins: the scaffold's test does, since it checks every edge
 from the first.
+
+### The late staged edge
+
+`--strict` proves that every deadline is met, and "met" includes a grace
+of 3 clocks: a `WAITD` that issues up to 3 clocks after its tick is on
+time, and the grid does not slip. A staged write does slip, though. If
+the deadline has already been reached when the `WAITD` after your
+`SETP ... D` issues, the write lands at that `WAITD`'s own commit (rule 2
+of SEMANTICS 6.10), up to 3 clocks after the tick, and the report still
+says the pair is clean. So for an exact staged edge, the pair that ends
+at the `WAITD` after the `SETP ... D` needs a slack of at least 3 clocks,
+not 0. A 74HC595 driver written this way passed `--strict` with "worst
+slack 0 clocks" at a 24-clock tick and put SER 1 to 3 clocks late at
+ticks of 24 to 26; it was exact from 27, where the slack is 3. Moving the
+decision about the next bit into the stretch while SRCLK is high made the
+worst slack 4 and every edge exact. Read the `slack` column for those
+pairs, and test every edge, not only the decoded bits.
+
+To look at edges outside pytest, capture a scenario and draw it
+(`tools.waves`, at the end of this page), or print `bench.cycle` from a
+pin model's `observe` in a scratch test.
 
 ### Scaling time for the RTL
 
