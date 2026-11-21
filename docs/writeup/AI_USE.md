@@ -89,6 +89,12 @@ What he did, each with its date and source:
   moved the freeze: the `gds` run on the merged `main` (060094f, run
   43388136956) was started by the director's push of the merge, which
   Thomas had approved, and Thomas declares the freeze himself.
+  The ttihp27a hardening that replaced it (19a5513, a `src/config.json`
+  change Thomas approved on 2026-11-18) was tried on two branches, and the
+  passing one was fast-forwarded onto `main` by the director. Its `gds`
+  run 44475555796 reached the 6 h job limit once; Thomas chose to rerun it
+  unchanged, the director ran `gh run rerun` at his word, and attempt 2
+  passed: submission hash 19a5513.
 - **The standard.** Thomas obtained IEEE 802.3-2022 when the agents could
   not read it, and the Ethernet figures were checked against his copy
   (069eea9).

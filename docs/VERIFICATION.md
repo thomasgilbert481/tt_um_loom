@@ -574,9 +574,9 @@ property that only reaches bounded depth is listed as bounded, not proven.
   every corner, slow +1.08 ns, typical +8.91 ns, fast +11.66 ns; hold
   +0.096 ns), precheck, and `gl_test` with 129 tests, 128 passed and
   1 skipped (`test_mem_on_the_flops_backend`), 0 failed. Its netlist
-  `tt_um_loom.v` has SHA-256 `86f0d222...d80c`; main's own gds run
-  44475555796 had not finished when this was written, so the check
-  that its netlist is the same is still open.
+  `tt_um_loom.v` has SHA-256 `86f0d222...d80c`. Main's own gds run
+  44475555796 (attempt 2, 2026-11-19; the first attempt reached GitHub's
+  6 h job limit) passed gds, precheck, gl_test (129, 128 passed, 1 skipped, 0 failed) and viewer, with the same netlist SHA-256 and byte-identical `metrics.json`: **submission hash 19a5513, run 44475555796**.
   - PHY-GL-SDF on this netlist with run 44431260638's typical-corner SDF
     (cells only, `scripts/gl/sdf_filter.py --cells-only`), run locally
     up to three builds at a time, 2026-11-19 01:55 to 06:40 ET (the

@@ -1234,3 +1234,14 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   link was down: 37 of 37 in 16 groups. Next: check run 44475555796 and
   record the submission hash; the rest of the 122 scenarios (AX.25 on
   Hazel).
+- 2026-11-19 (day, with Thomas). Ben Devlin answered the one-question
+  email: judges might try a protocol of their own, in simulation. The
+  quickstart passed in 15 s from a fresh public clone, and an agent playing
+  a judge ported a 74HC595 driver from `docs/TRY_IT.md` alone to RTL green
+  in about 5 minutes; it found that `--strict` passes a staged edge that
+  lands up to 3 clocks late when the pair's slack is under 3 clocks, now in
+  TRY_IT (W-124 is the assembler warning). Main's gds run 44475555796 on
+  19a5513 reached GitHub's 6 h job limit; Thomas chose a plain rerun, and
+  attempt 2 passed every job with the trial's netlist (SHA-256
+  86f0d222...d80c) and byte-identical metrics: submission hash 19a5513,
+  run 44475555796.
