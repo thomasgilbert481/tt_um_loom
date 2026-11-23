@@ -1245,3 +1245,14 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   attempt 2 passed every job with the trial's netlist (SHA-256
   86f0d222...d80c) and byte-identical metrics: submission hash 19a5513,
   run 44475555796.
+- 2026-11-22/23 (fifteenth nightly run; the laptop slept about 11 h, so
+  it ended at 12:45 ET). Weekly judge pass: 34 of 40 (9, 9, 7, 9), AI-use
+  8, a stranger's own protocol from the docs 7 of 10. Its findings fixed
+  here: README status and gate-level counts, TRY_IT links ISA.md and has a
+  receive-side section, info.md says `eth_tx` is not one of the 157,
+  AI_USE lists the passes. PHY-GL-SDF on the 19a5513 netlist: Modbus and
+  quadrature 2 of 2, 39 of 122 in all, none failing (Hazel down). W-124,
+  the `--staged-edges` assembler check, is done on a local branch, not yet
+  on main: the bound is 5 clocks, not 3, and 19 shipped programs have
+  pairs with less slack (worst case over slot phase), so it is off by
+  default until they are checked.

@@ -596,6 +596,11 @@ property that only reaches bounded depth is listed as bounded, not proven.
     AX.25, have not run on this netlist yet; all of them passed on
     earlier netlists. Scripts: `.loom_agent_scratch/director/n15/` (not
     in the repo).
+  - 2026-11-22/23, same set-up (Hazel still down): Modbus RTU client and
+    server on one bus and the quadrature generator's edges, 2 of 2
+    passed. 39 of 122 on this netlist in all, none failing. EnDat with
+    NMEA and SSTV with MS/TP were again stopped unfinished; 45 groups
+    and AX.25 remain.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
