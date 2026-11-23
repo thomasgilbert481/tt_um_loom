@@ -167,6 +167,10 @@ Manchester or pulse-width code you know.
 
 ## 3. What you need to know while you write
 
+Every instruction, its encoding and its timing are in
+[ISA.md](ISA.md); the pin and timer rules the checker relies on are in
+`docs/SEMANTICS.md`. This section covers only what a first program needs.
+
 ### The host API
 
 A test drives the chip through `tools.loomhost.Loom`, the same class the

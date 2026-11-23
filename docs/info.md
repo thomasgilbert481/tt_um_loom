@@ -65,10 +65,11 @@ SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
 157 more were written after the hardware was complete, for protocols
-Loom was not designed for, with no change to the RTL. The last one,
-`eth_tx`, sends Ethernet frames through the serializer that was added
-after them; the 157 were re-run on the RTL with the serializer and still
-pass. Among
+Loom was not designed for, with no change to the RTL. The Ethernet
+serializer was added after them, and the 157 were re-run on the RTL with
+it and still pass. `eth_tx`, the program that sends Ethernet frames
+through the serializer, is not one of the 157: it was written with the
+block it drives. Among
 them (the repository's `docs/FLEXIBILITY.md` lists all 157):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and

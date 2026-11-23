@@ -6,7 +6,8 @@ is that description, and the long form of
 Every date and commit below is from `docs/PLAN.md`'s session log, `git log`
 or `docs/BUGS.md`, unless a line names another source. Written 2026-11-02,
 completed 2026-11-07; the sections on Thomas's share, scale, prompts and
-the AI judge were added 2026-11-08.
+the AI judge were added 2026-11-08, and the later judge passes as they
+ran (last 2026-11-22).
 
 In one paragraph: Claude models wrote almost all of Loom (architecture,
 RTL, golden model, assembler, tests, formal properties, firmware and
@@ -50,8 +51,8 @@ model, no assembler code, no test and no firmware program; in particular,
 none of the programs written after the hardware was complete. No line
 in the repository is recorded as written or edited by him, and the
 sources do not record a file he reviewed line by line or an agent output
-he rejected. `git log` cannot show the split either way: all 372 commits
-on this branch (2026-09-17 to 2026-11-14, 2151ec0) are under his account, because
+he rejected. `git log` cannot show the split either way: all 403 commits
+on this branch (2026-09-17 to 2026-11-21, de490cc) are under his account, because
 the director session commits as him and his standing rule forbids AI
 attribution trailers. So git authorship is not evidence of hand work.
 
@@ -297,7 +298,7 @@ or weak. The director then re-ranks the backlog from its report and
 writes down what changed (`BACKLOG.md` in the working scratch directory,
 its change notes for each date).
 
-The three passes so far, with the scores for flexibility, protocols
+The passes so far, with the scores for flexibility, protocols
 shown, architecture, and design and verification:
 
 - **2026-11-02: 31 of 40** (8, 8, 7, 8). AI-use write-up "not met in
@@ -319,6 +320,16 @@ shown, architecture, and design and verification:
   on ARCHITECTURE.md, gate-level runs for the newest items and the wave
   scripts in the repository; fewer new protocols, only ones that need a
   new idiom. This section and the two after it answer its AI-use points.
+- **2026-11-15: 34 of 40** (9, 9, 7, 9). AI-use write-up 8. It found
+  stale counts and clock figures after the Ethernet merge and asked for
+  the Ethernet evidence, a block diagram and the three Ethernet chip
+  tests at gate level. All were done that week.
+- **2026-11-22: 34 of 40** (9, 9, 7, 9). AI-use write-up 8. Since an
+  organiser said judges may try a protocol of their own in simulation, it
+  also scored how fast a stranger could write one from the docs alone:
+  7 of 10. It found the README status still naming the 060094f build,
+  stale gate-level counts, and a gap in the deadline checker (W-124: a
+  staged pin edge can land up to 3 clocks late while `--strict` passes).
 
 Two cautions. An AI judge is not a human judge: it shares the authors'
 training and habits, so it may reward what an AI finds convincing and

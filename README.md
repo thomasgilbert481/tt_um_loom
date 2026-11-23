@@ -43,8 +43,10 @@ and moves data through a four-pin SPI port.
   compared clock by clock on random programs. Formal proofs cover the
   scheduler, thread isolation and the Ethernet serializer. Mutation
   testing scores the tests. Every protocol has a scenario run on the
-  gate-level netlist with cell delays (on fdd16ef's netlist; 48 of them so
-  far again on the Ethernet netlist).
+  gate-level netlist with cell delays: all 122 on fdd16ef's netlist,
+  83 on the Ethernet netlist (060094f), and 37 so far on the submitted
+  netlist (19a5513); the rest are running
+  ([docs/VERIFICATION.md](docs/VERIFICATION.md) has the current count).
 - **The limits.** Nothing has run on hardware yet. Each bit costs a thread
   at least one instruction, so firmware protocols top out at about
   2 Mbit/s. The chip is signed off at every corner at 45 MHz (22 ns);
@@ -164,11 +166,13 @@ minutes from a blank file to green on both backends
 ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). The full list is in
 [Protocols written after the hardware was complete](#protocols-written-after-the-hardware-was-complete).
 
-**Status (2026-11-14):** the Ethernet serializer (D-036) is merged into
-`main` (060094f). Its hardening, run 43388136956, passed every job
-(build, precheck, gate-level tests, viewer) and is the new freeze
-candidate; Thomas declares the freeze.
-fdd16ef (tag `fallback-fdd16ef`) stays the fallback submission. The one
+**Status (2026-11-21):** the submission is `main` 19a5513, hardened on
+the shuttle's own flow (tt-gds-action @ttihp27a) in run 44475555796,
+which passed every job (build, precheck, 129 gate-level tests with 128
+passed and 1 skipped, viewer). Its RTL is the frozen Ethernet design of
+060094f; only the flow configuration changed (a 22 ns clock period and
+design repair after global routing, `docs/AREA.md`). 060094f (run
+43388136956) and fdd16ef (tag `fallback-fdd16ef`) are the earlier builds. The one
 optional feature, an autonomous mode for the bit engine, was left
 out (D-032): no program needs it and the routing budget has no room for it.
 `docs/PLAN.md` has the milestones and the session log, `docs/DECISIONS.md`
@@ -236,7 +240,7 @@ are not in the tree and are given to it with their source. Measured on
 | rows in `docs/BUGS.md` | 14 | measured |
 | cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
 | Python tests in the `tools` suite | 3,381 passed, 1 skipped | eight shards on main 060094f, 2026-11-13 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 48 of them on the Ethernet netlist (060094f) so far, none failing | `docs/VERIFICATION.md` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); 37 on the submitted netlist (19a5513) so far; none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 94 (10 design targets, 84 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
