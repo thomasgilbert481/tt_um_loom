@@ -165,6 +165,55 @@ Ideas of the same size for your own: a 74HC595 driving a 7-segment
 digit, a buzzer melody from a table of notes, or a
 Manchester or pulse-width code you know.
 
+### Reading a pin: the receive pattern
+
+The worked example only drives pins. Most receivers in `firmware/` use
+one pattern: wait for the first edge, re-anchor the deadline schedule on
+it, then sample in the middle of each bit. This is the core of
+`firmware/baudot_rx.loom` (a 5-bit start-stop receiver, 32 ticks a bit;
+`firmware/uart_rx.loom` is the same idea with 8 data bits):
+
+```
+        .pins   RX = IN0
+        .equ    TPB = 32                ; ticks a bit
+
+rearm:  WAITP   RX, 0                   ; wait for the start bit's edge
+        SETD    0                       ; re-anchor the schedule on it
+        WAITD   TPB / 2                 ; middle of the start bit
+        JP      RX, 1, rearm            ; back high already: a glitch
+        LDI     r0, 0
+        LDI     r1, 5
+bit:    WAITD   TPB                     ; middle of the next bit
+        JP      RX, 1, one              ; sample the pin
+        SHRI    r0, 1                   ; a 0 enters at the top
+        DJNZ    r1, bit
+        JMP     stop
+one:    SHRI    r0, 1
+        ORI     r0, 0x10                ; a 1 enters at the top
+        DJNZ    r1, bit
+stop:   ...                             ; check the stop bit, PUSH r0 to the host
+```
+
+Three things to know:
+
+- `WAITP pin, val` waits for a level, `WAITE pin, edge` for an edge seen
+  since the thread's previous slot. Both take an optional `T`: give up
+  when the current deadline is reached and set the T flag, which `BT`
+  tests. Use it for a line that may go quiet.
+- `SETD 0` puts the deadline at the tick boundary just passed, so every
+  later `WAITD` counts from the edge, not from when the program started.
+  The sample then sits between one tick (less 12 clocks) early and 12
+  clocks late of the bit's middle (`baudot_rx.loom`'s header works this
+  out).
+- `IN rd` reads several pins at once into a register, for parallel
+  buses. Results go to the host with `PUSH` (check `WAITB OUTQ_NF, T`
+  first, as `baudot_rx.loom` does, so a slow host costs a dropped word
+  and an overrun flag, not a stall).
+
+Copy a receiver close to yours from `firmware/` and change the timing
+and the framing; `docs/FAMILIES.md` says which program first used each
+idiom.
+
 ## 3. What you need to know while you write
 
 Every instruction, its encoding and its timing are in
