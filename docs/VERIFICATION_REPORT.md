@@ -82,8 +82,10 @@ measured, with its date.
   `test_be`, `test_ctrl`, `test_fifo`, `test_flops`, `test_host`,
   `test_irq`, `test_mem`, `test_pins`, `test_setpd`, `test_timing`,
   `test_uart`), 3 co-simulation and 599 firmware scenarios. The tools and
-  the golden model have 3,381 Python tests that passed, 1 skipped, in eight shards on
-  main 060094f on 2026-11-13 (3,197 on 2026-11-08, with the composite video and S/PDIF modules; the
+  the golden model have 3,414 Python tests that passed, 1 skipped, at 205ac17 on
+  2026-11-24 (run in an agent's worktree, W-126, where one more test fails
+  only because it runs in a git worktree); 3,381 passed, 1 skipped, in eight
+  shards on main 060094f on 2026-11-13 (3,197 on 2026-11-08, with the composite video and S/PDIF modules; the
   I3C module's 7 passed beside it). Every count in this report comes from `python -m tools.counts`
   (section 9, Counts).
 - L2 co-simulation: lockstep on every cycle (retire record, pads, `HOST_IRQ`,
@@ -356,7 +358,7 @@ are not in the tree and are given to it with their source. Measured on
 |---|---|---|
 | `.loom` programs in `firmware/` | 174 | measured |
 | written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
-| written after the hardware was complete | 159 (157 on the unchanged fdd16ef RTL, plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial) | measured |
+| written after the hardware was complete | 159 in all: 157 for D-035 (on the unchanged fdd16ef RTL), plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial) | measured |
 | firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 105 | measured |
 | L3 scenarios on the model | 1,422 | measured |
 | of them on the RTL in every CI run | 606 | measured |
@@ -365,8 +367,8 @@ are not in the tree and are given to it with their source. Measured on
 | programs using `.bounded` (design targets among them) | 63 (2) | measured |
 | rows in `docs/BUGS.md` | 14 | measured |
 | cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
-| Python tests in the `tools` suite | 3,381 passed, 1 skipped | eight shards on main 060094f, 2026-11-13 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); 40 of 123 on the submitted netlist (19a5513) so far (123 with hc595_seg7; 48 groups running on Hazel); none failing | `docs/VERIFICATION.md` |
+| Python tests in the `tools` suite | 3,414 passed, 1 skipped (and one test that fails only in a git worktree) | 205ac17, 2026-11-24, in W-126's worktree (commit message) |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); 40 of 123 on the submitted netlist (19a5513), the other 48 groups running on Hazel (job 2057496); none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 94 (10 design targets, 84 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 

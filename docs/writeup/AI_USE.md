@@ -89,13 +89,16 @@ What he did, each with its date and source:
   the freeze commit was planned as his for 2026-11-08 (PLAN, M4). D-036
   moved the freeze: the `gds` run on the merged `main` (060094f, run
   43388136956) was started by the director's push of the merge, which
-  Thomas had approved, and Thomas declares the freeze himself.
+  Thomas had approved. The freeze was not declared by Thomas himself: on
+  2026-11-17 he delegated the open Loom calls, and the director declared
+  the freeze on 060094f's design that day (night log, 2026-11-17).
   The ttihp27a hardening that replaced it (19a5513, a `src/config.json`
   change Thomas approved on 2026-11-18) was tried on two branches, and the
   passing one was fast-forwarded onto `main` by the director. Its `gds`
   run 44475555796 reached the 6 h job limit once; Thomas chose to rerun it
   unchanged, the director ran `gh run rerun` at his word, and attempt 2
-  passed: submission hash 19a5513.
+  passed. The submission hash moved from 060094f to 19a5513 on
+  2026-11-21, with the same RTL (night log, 2026-11-17/18 and 2026-11-21).
 - **The standard.** Thomas obtained IEEE 802.3-2022 when the agents could
   not read it, and the Ethernet figures were checked against his copy
   (069eea9).
@@ -186,7 +189,10 @@ The method had real failures, and they are part of the result:
   first's commits in `main`, and they split the work by message.
 - **A soundness gap found by a judge-style agent.** On 2026-11-19 a fresh
   agent playing a judge wrote a 74HC595 display driver from
-  `docs/TRY_IT.md` alone. Its program passed `--strict`, yet a staged
+  `firmware/PORTING.md` and `docs/TRY_IT.md` alone, 303 s from opening
+  the guide to RTL green. That time comes from the director's night log
+  entry of 2026-11-19, not from a log of the trial: none is in the
+  working scratch directory. Its program passed `--strict`, yet a staged
   `SETP ... D` edge landed 1 to 3 clocks late. The checker counts the
   slot grid's 3-clock grace as "met", but a staged write is exact only if
   the `WAITD` that sets its deadline has committed by the tick. No test
@@ -316,6 +322,12 @@ that would raise the score most. It is not told what we think is strong
 or weak. The director then re-ranks the backlog from its report and
 writes down what changed (`BACKLOG.md` in the working scratch directory,
 its change notes for each date).
+
+That is not the whole brief from 2026-11-22 on. The briefs of the
+2026-11-22 and 2026-11-24 passes also pointed the judge at the previous
+pass's report and asked which of its findings were fixed. So those
+passes are not independent: each reads the entry partly through the
+last one's findings.
 
 The passes so far, with the scores for flexibility, protocols
 shown, architecture, and design and verification:

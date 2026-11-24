@@ -23,17 +23,21 @@ and moves data through a four-pin SPI port.
   slot every four clocks, so a program's timing can be read off its
   listing. Each thread has a deadline timer that never drifts and a bit
   engine for the common line codes. The assembler proves every deadline
-  before a program is loaded.
+  before a program is loaded. A staged edge (`SETP ... D`) is exact when
+  its pair has 5 clocks of slack; `loomasm --staged-edges` checks that
+  (see [Limitations](#limitations)).
 - **The evidence.** The hardware was finished on 2026-09-27. After that,
-  157 programs were written on the unchanged RTL of fdd16ef, for 84
+  157 programs were written on the unchanged RTL of fdd16ef (the build
+  before Ethernet was added), for 84
   protocols nobody designed Loom for, in 12 line-discipline families
   ([docs/FAMILIES.md](docs/FAMILIES.md)). Most took 15 to 70 minutes from
   a blank file to green. One trial gave the author only the porting guide
   and the ISA, as a newcomer would have; X10 transmit and receive took 19
   and 18 minutes ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). A fresh
   agent playing a judge wrote a 74HC595 display driver from
-  [docs/TRY_IT.md](docs/TRY_IT.md) alone in about 5 minutes; it is in
-  the tree as `firmware/hc595_seg7.loom`.
+  [firmware/PORTING.md](firmware/PORTING.md) and
+  [docs/TRY_IT.md](docs/TRY_IT.md) alone, 303 s from opening the guide
+  to RTL green; it is in the tree as `firmware/hc595_seg7.loom`.
 - **Try it.** One command, `./scripts/quickstart.sh`, runs a program in
   half a minute; [docs/TRY_IT.md](docs/TRY_IT.md) takes you from there to
   a protocol of your own.
@@ -47,10 +51,12 @@ and moves data through a four-pin SPI port.
   compared clock by clock on random programs. Formal proofs cover the
   scheduler, thread isolation and the Ethernet serializer. Mutation
   testing scores the tests. Every protocol has a scenario run on the
-  gate-level netlist with cell delays: all 122 on fdd16ef's netlist,
-  83 on the Ethernet netlist (060094f), and 39 so far on the submitted
-  netlist (19a5513); the rest are running
-  ([docs/VERIFICATION.md](docs/VERIFICATION.md) has the current count).
+  gate-level netlist with cell delays. On fdd16ef's netlist all 122
+  passed. On the first Ethernet build's (060094f), 83 passed. On the
+  submitted netlist (19a5513), 40 of 123 have passed, none failing, and
+  the other 48 groups are running on NC State's Hazel cluster (job
+  2057496; [docs/VERIFICATION.md](docs/VERIFICATION.md) has the current
+  count).
 - **The limits.** Nothing has run on hardware yet. Each bit costs a thread
   at least one instruction, so firmware protocols top out at about
   2 Mbit/s. The chip is signed off at every corner at 45 MHz (22 ns);
@@ -80,6 +86,13 @@ when that program runs alone ([docs/demo/WAVES.md](docs/demo/WAVES.md)).
 - **IDs**: D-nnn is a design decision (`docs/DECISIONS.md`), W-nnn a work
   item given to an agent, F-n a formal finding (`formal/README.md`), T-n a
   tools finding (`docs/VERIFICATION.md`), BUGS n a row of `docs/BUGS.md`.
+- **Builds**: fdd16ef (2026-10-06) is the hardware before Ethernet, kept
+  as the fallback; 060094f (2026-11-13) is the first build with the
+  Ethernet serializer; 19a5513 is the submission, 060094f's RTL hardened
+  on the shuttle's flow at a 22 ns clock.
+- **Director**: the Claude session that runs each working session. It
+  writes the briefs for the background agents, reviews and integrates
+  their work, and commits ([docs/writeup/AI_USE.md](docs/writeup/AI_USE.md)).
 
 ## The idea
 
@@ -97,7 +110,10 @@ comparison is [below](#how-it-compares)), and a third in how it is built:
    ticks and waits for it, so a schedule never drifts whichever branch the
    code took, and the assembler checks statically that every deadline can
    be met. Firmware-driven edges land within one slot (four clocks) of the
-   deadline; deadline-latched pin writes make them clock-exact. Every wait
+   deadline; deadline-latched pin writes make them clock-exact. A staged
+   edge is exact when its pair has 5 clocks of slack; `--strict` alone
+   does not check that, and `loomasm --staged-edges` does
+   ([Limitations](#limitations)). Every wait
    can carry a timeout against the same deadline, so "wait for SCL to rise,
    or give up" is one instruction.
 2. **Bit engines.** Each thread owns a 16-bit shift register with a bit
@@ -140,43 +156,30 @@ bigger chip.
 
 ## The flexibility result in detail
 
-The hardware was declared complete
-on 2026-09-27 (D-032), and `src/` did not change from the freeze candidate
-fdd16ef (2026-10-06) until the Ethernet serializer was added (D-036,
-merged 2026-11-13). In that time 157 firmware programs (counted
-by `tools/counts.py`, [Counts](docs/VERIFICATION_REPORT.md#counts)) for protocols that
-nothing in Loom was built for (avionics, automotive, building, industrial,
-infrared, RC, retro-computer and sensor buses, plus bridges between them)
-have been written and tested on the golden model and on the RTL, each
-protocol with a scenario on the gate-level netlist with cell delays, with
-no RTL change.
+The claim: after the hardware was declared complete (2026-09-27,
+D-032), 157 programs for 84 protocols that nothing in Loom was built for
+were written and tested on the golden model and on the RTL, with no RTL
+change. Each protocol also has a scenario on the gate-level netlist with
+cell delays. They cover avionics, automotive, building, industrial,
+infrared, RC, retro-computer and sensor buses, plus bridges between
+them, in 12 line-discipline families; five of the families contain no
+design target at all. All 157 then ran again, unchanged, on the RTL with
+the Ethernet serializer. Most took 15 to 70 minutes from a blank file to
+green on both backends.
 
-Every one of them was then run again, unchanged, on the
-RTL with the Ethernet serializer: CI's `test` job on branch `eth` passed
-739 of 739 (run 42643952634), and the merged `main` re-runs it on every
-push. A 158th program, `eth_tx`, is the one program that needed new
-hardware.
-
-Grouped by line discipline rather than by application,
-they are 84 protocols in 12 families (async start-stop serial, clocked
-serial, open-drain two-wire, single-wire time slots, Manchester and
-biphase, pulse width and position, tone and FSK synthesis, video timing,
-parallel handshake, multi-phase motion, arbitrating buses, two-thread
-bridges); five of the families contain no design target at all
-([docs/FAMILIES.md](docs/FAMILIES.md) gives each family's first program
-and the idiom it needed, and says which programs are near-duplicates).
-Most took 15 to 70
-minutes from a blank file to green on both backends
-([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). The full list is in
+[docs/FLEXIBILITY.md](docs/FLEXIBILITY.md) has each program's time,
+words and commit, and the runs behind these sentences;
+[docs/FAMILIES.md](docs/FAMILIES.md) has each family's first program and
+the idiom it needed. The full list is in
 [Protocols written after the hardware was complete](#protocols-written-after-the-hardware-was-complete).
 
 **Status (2026-11-21):** the submission is `main` 19a5513, hardened on
-the shuttle's own flow (tt-gds-action @ttihp27a) in run 44475555796,
-which passed every job (build, precheck, 129 gate-level tests with 128
-passed and 1 skipped, viewer). Its RTL is the frozen Ethernet design of
-060094f; only the flow configuration changed (a 22 ns clock period and
-design repair after global routing, `docs/AREA.md`). 060094f (run
-43388136956) and fdd16ef (tag `fallback-fdd16ef`) are the earlier builds. The one
+the shuttle's own flow in run 44475555796, which passed every job
+(build, precheck, 129 gate-level tests with 128 passed and 1 skipped,
+viewer). Its RTL is the frozen Ethernet design of 060094f; only the flow
+settings changed (a 22 ns clock and one extra repair step,
+`docs/AREA.md`). 060094f (run 43388136956) and fdd16ef (tag
+`fallback-fdd16ef`) are the earlier builds. The one
 optional feature, an autonomous mode for the bit engine, was left
 out (D-032): no program needs it and the routing budget has no room for it.
 `docs/PLAN.md` has the milestones and the session log, `docs/DECISIONS.md`
@@ -208,14 +211,14 @@ scaffold, step by step.
 
 | What | Result | Where |
 |---|---|---|
-| Hardened in CI on the shuttle's own flow (tt-gds-action @ttihp27a), 8x4 tiles | The same RTL as `main` 060094f; only `src/config.json` changed (`CLOCK_PERIOD` 22, LibreLane's design repair after global routing). 40,414 standard cells (this flow counts differently) and the SRAM macro, 48.3 % utilisation; route DRC, LVS and antenna clean; precheck passes; setup and hold met at all three corners (slow +1.08 ns, typical +8.91 ns, fast +11.66 ns at 22 ns); gate-level tests in CI 128 of 128 run tests pass (1 skipped); the build job 5 h 15 min | `docs/AREA.md`, run 44431260638 (trial branch, now `main` 19a5513) |
+| Hardened in CI on the shuttle's own flow, 8x4 tiles | `main` 19a5513 (060094f's RTL, a 22 ns clock): 40,414 cells and the SRAM macro, 48.3 % utilisation; route DRC, LVS, antenna and precheck clean; setup and hold met at all three corners; gate-level tests 128 of 128 run pass | `docs/AREA.md` (every figure), run 44475555796 |
 | Earlier hardenings | 060094f with the Ethernet serializer on the earlier flow, and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): the ttihp27a flow checks setup at the slow (1.08 V, 125 C), typical and fast corners, and the slow corner has +1.08 ns, about 47.8 MHz. 50 MHz (`info.yaml`) holds at the typical corner with about 6.9 ns to spare. Ethernet's 40 MHz is inside the every-corner sign-off. The earlier flow signed off the typical corner only, where 060094f had +4.73 ns at 50 MHz and the slow corner about 41 MHz | `docs/AREA.md` |
-| Protocols | 174 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style port, each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,422 scenarios in 105 test modules on the model, 606 of them on the RTL in every CI run and the other 816 (slow cases, each with its reason) on the model only (counted at 205ac17 by `tools/counts.py`, see [Counts](docs/VERIFICATION_REPORT.md#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
+| Protocols | 174 programs: 15 written with the hardware, 157 after it for protocols Loom was not designed for, `eth_tx` and `hc595_seg7`. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
-| Mutation testing | the freeze-time run: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
-| Test counts | 739 cocotb tests on the RTL with the Ethernet serializer, most of them through the pins (CI `test` run 42643952634 on branch `eth` 069eea9: 739 passed); 3,381 Python tests on the tools and the golden model passed, 1 skipped (eight shards on main 060094f, 2026-11-13) | `test/`, `tools/tests/` |
+| Mutation testing | the freeze-time run, on d1ea0ac's RTL (2026-09-29), a week before fdd16ef: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
+| Test counts | 739 cocotb tests on the RTL with the Ethernet serializer, most of them through the pins (CI `test` run 42643952634 on branch `eth` 069eea9: 739 passed); 3,414 Python tests on the tools and the golden model passed, 1 skipped, at 205ac17 (2026-11-24; run in an agent's worktree, W-126, where one more test fails only because it runs in a git worktree) | `test/`, `tools/tests/` |
 | IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
 
 `docs/VERIFICATION_REPORT.md` puts the evidence together, with what each
@@ -362,8 +365,10 @@ which also gives the other two time measures and how they nest).
 Every post-hardware protocol and bridge is in the table below, one row
 each, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
-each family and what the later ones reused: 12 families, 94 protocols
-(10 of them design targets, not listed here), 172 programs. All 157
+each family and what the later ones reused: 84 post-hardware protocols,
+157 programs, in 12 families. (FAMILIES.md also places the 15 programs
+written with the hardware, for 10 design-target protocols, so it counts
+94 protocols and 172 programs.) All 157
 post-hardware programs are in `firmware/`, each with a row (times to
 green, words and commit) in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md). Families: F1 async start-stop serial, F2
 synchronous serial with a clock line, F3 open-drain two-wire bus, F4
@@ -498,7 +503,20 @@ questions and the decisions taken.
 - The freeze-time mutation run took every mutant of the five small
   modules but a stratified sample of 300 of `loom_core`'s 2,252
   (`docs/VERIFICATION.md` L7), so its 99.9 % is a sample's score for
-  the core.
+  the core. It ran on d1ea0ac's RTL (2026-09-29), which predates
+  fdd16ef. The Ethernet serializer added later had its own run of 368
+  mutants (W-122).
+- `--strict` proves every deadline, but a staged edge (`SETP ... D`)
+  can still land up to `5 - slack` clocks late when the pair ending at
+  the `WAITD` after it has under 5 clocks of slack.
+  `loomasm --staged-edges` reports such pairs. It is off by default,
+  because it flags 19 shipped programs as worst cases. Measured on the
+  golden model (W-125): of the nine flagged up to 5 clocks, five put
+  every edge on its tick; `i2s_tx` and `pdm_rx` are late by a constant
+  3 or 4 clocks, as their headers say and within their tolerances;
+  `xy2_ctrl` at 2 MHz is 1 to 5 clocks late, inside its test's
+  3.5-clock band. The ten flagged by one clock are exact. New programs
+  should run it ([docs/TRY_IT.md](docs/TRY_IT.md)).
 - The USB device fills the whole 512-word memory, so it runs alone. The CAN
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.

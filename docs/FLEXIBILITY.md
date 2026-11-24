@@ -4,8 +4,14 @@ For the same programs grouped by line discipline, with the first program of each
 
 The judges' first question is whether Loom can be reprogrammed for
 protocols it was not designed for. The hardware was declared complete on
-2026-09-27 (D-032); the freeze candidate fdd16ef is from 2026-10-06. Every program below was written after that, for a
+2026-09-27 (D-032); the freeze candidate fdd16ef is from 2026-10-06, and
+`src/` did not change from it until the Ethernet serializer was merged on
+2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
+There are 157 such programs (counted by `tools/counts.py`,
+[Counts](VERIFICATION_REPORT.md#counts)). The table has one more row, the
+last, marked: `hc595_seg7`, the 2026-11-19 judge-style trial, which is
+not one of the 157.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -177,6 +183,7 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `tenbaset_link` | 2026-11-08 | 11:31 | 11:33 | 11:54 (model 11:46) | 23 min | 79 | f3935ae |
 | `tenbaset_link_rx` | 2026-11-08 | 11:36 | 11:39 | 11:54 (model 11:46) | 18 min | 88 | f3935ae |
 | `stepper_step_dir` | 2026-11-08 | not logged (written with the scaffold, after 11:32) | about 11:40 (estimated in the log) | about 11:40, RTL by `scripts/try_rtl.sh` | not logged | 27 | 2caa8ca |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 157, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -284,7 +291,8 @@ read everything. The agent recorded 13 points of friction. The ones that
 cost time were these:
 
 - the early staged-edge hazard of PORTING section 5, which hit it after
-  `SETD 2`, not only after `SETD 1` as the page says;
+  `SETD 2`, not only after `SETD 1` as the page then said (it now gives
+  the general rule);
 - the host API, known only from one test module;
 - where `.tick` must sit in a source;
 - what a program load costs in clocks;
@@ -294,6 +302,24 @@ cost time were these:
 Its six suggested additions to PORTING.md are in
 `.loom_agent_scratch/win/W-067/PROGRESS.md`.
 
+## A judge-style trial (2026-11-19, 74HC595)
+
+After an organiser said judges may try a protocol of their own in
+simulation, a fresh agent playing a judge wrote a 74HC595 seven-segment
+driver from `firmware/PORTING.md` and `docs/TRY_IT.md` alone: 303 s
+from opening the guide to RTL green, 58 words. The time is from the
+director's night log of 2026-11-19 (in the working scratch directory,
+not in the repository); no log of the trial itself is in that
+directory. Its
+program passed `--strict` with a staged edge 1 to 3 clocks late, which
+led to `loomasm --staged-edges` (`docs/TRY_IT.md`, "The late staged
+edge"). It was integrated on 2026-11-23/24 (W-126, 205ac17) as
+`hc595_seg7`: the datasheet figures were checked against the PDF and
+the late tail was fixed, which made it 60 words. It is not one of the
+157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
+of the guide. Like every program
+here, its author was an AI agent.
+
 ## After the Ethernet serializer (D-036, 2026-11-13)
 
 Every program in the table above was written for the unchanged RTL of
@@ -301,7 +327,7 @@ fdd16ef. D-036 then added one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
 (run 42643952634, 069eea9) and passed again on the merged `main`
-(run 43388136808, 060094f). The 2026-11-13 hardening of that `main`
+(run 43388136808, 060094f), which re-runs them on every push. The 2026-11-13 hardening of that `main`
 (run 43388136956) passed its gate-level job too (`docs/VERIFICATION.md`).
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

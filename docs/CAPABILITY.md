@@ -15,7 +15,17 @@ whether a protocol not listed here is in reach.
 - A pin edge can be placed on an exact clock with the deadline latch
   (`SETP ... D`, SEMANTICS 6.10), so edge *precision* is one clock (20 ns at
   50 MHz) even though edge *rate* is at most one per slot. WS2812's 20- and
-  40-clock highs and the 38 kHz NEC carrier rely on this.
+  40-clock highs and the 38 kHz NEC carrier rely on this. The one-clock
+  precision holds when the pair ending at the `WAITD` after the staged
+  write has at least 5 clocks of slack. With less, the edge can land up
+  to `5 - slack` clocks late while `--strict` still passes.
+  `loomasm --staged-edges` reports such pairs; it is off by default
+  because it flags 19 shipped programs as worst cases. Measured on the
+  golden model (W-125), five of the nine flagged up to 5 clocks are
+  exact, `i2s_tx` and `pdm_rx` are late by a constant 3 or 4 clocks (as
+  their headers say, within their tolerances), `xy2_ctrl` at 2 MHz is 1
+  to 5 clocks late inside its 3.5-clock band, and the ten flagged by one
+  clock are exact. New programs should run it.
 - The fastest shipped bit loops spend 12 clocks a half bit (three slots:
   `manchester_loopback`, `i2s_tx`). Nothing shipped runs a bit in fewer.
 

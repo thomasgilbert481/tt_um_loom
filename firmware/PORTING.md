@@ -7,7 +7,10 @@ was never designed for (D-035, `docs/FLEXIBILITY.md`). They all came out of
 the same short list of decisions and the same handful of idioms. This page
 writes them down, so the next protocol starts from them instead of from a
 blank file. `docs/CAPABILITY.md` says whether a protocol is in reach at
-all; this page says how to write it once it is.
+all; this page says how to write it once it is. If this is your first
+program, start with [docs/TRY_IT.md](../docs/TRY_IT.md) (the scaffold,
+the host API and a worked example); every instruction is in
+[docs/ISA.md](../docs/ISA.md).
 
 ## 1. Decide whether it fits, on paper
 
@@ -86,13 +89,23 @@ discharged by hand, with the reason.
 
 ## 5. Timing hazards found the hard way
 
-- **A staged edge after a short `SETD`.** A pin change staged with
-  `SETP ... D` right after `SETD 1` can land on that `SETD`'s own deadline,
-  one period early, while the deadline checker still proves the interval
-  (found by the quadrature generator; `quad_generator` uses `SETD 2`).
-  With short fractional ticks a staged edge can land late, on a later
-  `WAITD`'s commit (found by `i2s_tx`; its header gives the numbers). Measure the first edge after every
-  reconfiguration on the pins.
+- **An early staged edge after `SETD m`.** A pin change staged with
+  `SETP ... D` after `SETD m` can land on that `SETD`'s own deadline,
+  one tick early, while the deadline checker still proves the interval.
+  The general rule (`docs/TRY_IT.md`, "The early staged edge"): the
+  clocks from the `SETD` to the issue of the `WAITD` after the staged
+  `SETP` must be fewer than `m - 1` ticks. So `SETD 1` is never safe in
+  front of a staged edge, and `SETD 2` only when that stretch is shorter
+  than one tick (the quadrature generator found the first case, the X10
+  trial the second). Measure the first edge after every reconfiguration
+  on the pins.
+- **A late staged edge.** A staged edge is exact only when the pair
+  ending at the `WAITD` after it has at least 5 clocks of slack; with
+  less, it can land up to `5 - slack` clocks late while `--strict` still
+  passes (`docs/TRY_IT.md`, "The late staged edge"; `i2s_tx` met it
+  with short fractional ticks, and its header gives the numbers). Assemble with
+  `python -m tools.loomasm --strict --staged-edges`, which reports such
+  pairs, and test every edge, not only the decoded bits.
 
 ## 6. Tests: the same bodies on two backends
 
@@ -127,7 +140,8 @@ what each costs in words.
 
 - [ ] Fits on paper: slots, words, pins (section 1).
 - [ ] Model written from the standard; every timing cited (section 2).
-- [ ] Header as in section 3; `.imem 512`; `--strict` clean.
+- [ ] Header as in section 3; `.imem 512`; `--strict` clean, and no
+      warning from `--staged-edges` (section 5).
 - [ ] Open-drain rules if a bus is shared (section 4).
 - [ ] First edge after each reconfiguration measured (section 5).
 - [ ] Test module green on the model and the RTL; budget kept; a

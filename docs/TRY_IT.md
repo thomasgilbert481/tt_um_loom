@@ -8,8 +8,9 @@ minutes.
 
 ## 1. The one command
 
-You need Linux, macOS or WSL, Python 3.10 or later, and git. Nothing is
-installed outside the clone and nothing needs sudo.
+You need Linux, macOS or WSL, Python 3.10 or later, and git. The RTL
+runs also need `make` and Icarus Verilog (below). Nothing is installed
+outside the clone and nothing needs sudo.
 
 ```
 git clone https://github.com/thomasgilbert481/tt_um_loom
@@ -65,6 +66,23 @@ container: its apt packages give the same Python and Icarus versions as
 the WSL run measured above.
 
 ## 2. Write your own protocol in 15 minutes
+
+The examples on this page use ten instructions. [ISA.md](ISA.md) has
+all 64, and [demo/LISTINGS.md](demo/LISTINGS.md) shows three real
+listings with their timing annotated.
+
+| Instruction | What it does |
+|---|---|
+| `LDI rd, n` | load an 8-bit constant into a register |
+| `POP rd` | take the next word the host pushed (INQ); waits while it is empty |
+| `PUSH ra` | send a word to the host (OUTQ); waits while it is full |
+| `CSRW csr, ra` | write a control register, for example `TICK_INT`, the tick length in clocks |
+| `SETD n` | set the deadline `n` ticks from now: anchors a schedule |
+| `WAITD n` | move the deadline on by `n` ticks and wait for it, so the schedule never drifts |
+| `SETP pin, v` | drive a pin now; `SETP pin, v, D` stages the write so it lands on the next deadline's exact clock |
+| `WAITP pin, v` | wait until the pin reads `v`; with `, T` give up at the deadline and set the T flag |
+| `JP pin, v, label` | jump if the pin reads `v` |
+| `DJNZ rd, label` | decrement and jump if not zero: a counted loop |
 
 ### Start from the scaffold
 
@@ -311,6 +329,11 @@ anchor on the pins: the scaffold's test does, since it checks every edge
 from the first.
 
 ### The late staged edge
+
+In one line: assemble with
+`python -m tools.loomasm --strict --staged-edges <file>`; a
+staged-edge warning means an edge may land late. New programs should
+run it. The explanation follows.
 
 `--strict` proves that every deadline is met, and "met" includes a grace
 of 3 clocks: a `WAITD` that issues up to 3 clocks after its tick is on

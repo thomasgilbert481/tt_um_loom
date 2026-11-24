@@ -609,7 +609,8 @@ property that only reaches bounded depth is listed as bounded, not proven.
     009ca96), same netlist and SDF, locally: the new `hc595_seg7`
     scenario `test_hc595_seg7_three_digits` (group h1), 1 of 1 passed;
     the runner was also checked by re-running e2 (5 of 5) and k11
-    (1 of 1). 40 distinct scenarios of 123 on this netlist, none failing.
+    (1 of 1). 40 distinct scenarios of 123 on this netlist, none failing;
+    the other 48 groups are running on Hazel (job 2057496).
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench
