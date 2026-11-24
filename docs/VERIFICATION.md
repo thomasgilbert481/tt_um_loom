@@ -601,6 +601,15 @@ property that only reaches bounded depth is listed as bounded, not proven.
     passed. 39 of 122 on this netlist in all, none failing. EnDat with
     NMEA and SSTV with MS/TP were again stopped unfinished; 45 groups
     and AX.25 remain.
+  - 2026-11-23 day: the 48 remaining groups, AX.25 first, were submitted
+    to NC State's Hazel cluster as one Slurm job (2057496, 20 cores,
+    24 h limit). Results not yet collected.
+  - 2026-11-24, with the group list and runner now in the repository
+    (`scripts/gl/sdf_groups.txt`, `scripts/gl/sdf_groups.sh`, main
+    009ca96), same netlist and SDF, locally: the new `hc595_seg7`
+    scenario `test_hc595_seg7_three_digits` (group h1), 1 of 1 passed;
+    the runner was also checked by re-running e2 (5 of 5) and k11
+    (1 of 1). 40 distinct scenarios of 123 on this netlist, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench

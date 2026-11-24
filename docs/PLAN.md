@@ -1256,3 +1256,18 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   on main: the bound is 5 clocks, not 3, and 19 shipped programs have
   pairs with less slack (worst case over slot phase), so it is off by
   default until they are checked.
+- 2026-11-23/24 (night): the `--staged-edges` check went to main
+  (b4167f8). Measured on the golden model (W-125), of the nine programs
+  it flags up to 5 clocks, five put every edge on its tick in their own
+  tests; i2s_tx and pdm_rx are late by a constant 3 or 4 clocks, as their
+  headers already said and within their tolerances; xy2_ctrl at 2 MHz is
+  1 to 5 clocks late, inside its test's 3.5-clock grid band, and its header
+  now says so (main 5034737, comments only). The ten one-clock programs
+  are exact. The 74HC595 judge-style port is in the tree as `hc595_seg7`
+  (main 205ac17) with its datasheet figures checked against TI SCLS041J
+  and the late tail fixed (W-126). The PHY-GL-SDF groups and a runner are
+  in the repository (`scripts/gl/sdf_groups.*`, main 009ca96); hc595_seg7
+  passed with cell delays on the submitted netlist. Docs here: the 5-clock
+  bound in TRY_IT and AI_USE, how the three time measures nest (README),
+  counts at 205ac17. The Hazel link was cold all night, so job 2057496's
+  results were not collected.

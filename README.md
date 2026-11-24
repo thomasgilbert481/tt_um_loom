@@ -243,7 +243,7 @@ are not in the tree and are given to it with their source. Measured on
 | rows in `docs/BUGS.md` | 14 | measured |
 | cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
 | Python tests in the `tools` suite | 3,381 passed, 1 skipped | eight shards on main 060094f, 2026-11-13 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); 39 on the submitted netlist (19a5513) so far; none failing | `docs/VERIFICATION.md` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); 40 of 123 on the submitted netlist (19a5513) so far (123 with hc595_seg7; 48 groups running on Hazel); none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 94 (10 design targets, 84 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
