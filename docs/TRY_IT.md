@@ -161,8 +161,7 @@ green on the model and the 3 that are not `model_only` green on the RTL.
 Writing it took about ten minutes, most of them on the datasheet and the
 model.
 
-Ideas of the same size for your own: a 74HC595 driving a 7-segment
-digit, a buzzer melody from a table of notes, or a
+Ideas of the same size for your own: a buzzer melody from a table of notes, or a
 Manchester or pulse-width code you know.
 
 ### Reading a pin: the receive pattern
@@ -330,7 +329,8 @@ while SRCLK is high raised the slack and made every edge exact.
 `loomasm --staged-edges` lists every such pair with its bound (off by
 default, because 19 shipped programs have pairs it flags as worst
 cases). Read the `slack` column for those pairs, and test every edge,
-not only the decoded bits.
+not only the decoded bits. That driver is now in the tree as
+`firmware/hc595_seg7.loom`, with its model and tests, the late tail fixed.
 
 To look at edges outside pytest, capture a scenario and draw it
 (`tools.waves`, at the end of this page), or print `bench.cycle` from a

@@ -29,7 +29,10 @@ and moves data through a four-pin SPI port.
   ([docs/FAMILIES.md](docs/FAMILIES.md)). Most took 15 to 70 minutes from
   a blank file to green. One trial gave the author only the porting guide
   and the ISA, as a newcomer would have; X10 transmit and receive took 19
-  and 18 minutes ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)).
+  and 18 minutes ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). A fresh
+  agent playing a judge wrote a 74HC595 display driver from
+  [docs/TRY_IT.md](docs/TRY_IT.md) alone in about 5 minutes; it is in
+  the tree as `firmware/hc595_seg7.loom`.
 - **Try it.** One command, `./scripts/quickstart.sh`, runs a program in
   half a minute; [docs/TRY_IT.md](docs/TRY_IT.md) takes you from there to
   a protocol of your own.
@@ -224,17 +227,17 @@ Every count in this README, `docs/info.md` and
 `docs/VERIFICATION_REPORT.md` comes from one script,
 `python -m tools.counts`, which measures the tree; the last three rows
 are not in the tree and are given to it with their source. Measured on
-`main` at 060094f, the Ethernet merge (2026-11-13):
+`main` at 205ac17 (2026-11-24):
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 173 | measured |
+| `.loom` programs in `firmware/` | 174 | measured |
 | written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
-| written after the hardware was complete | 158 (157 on the unchanged fdd16ef RTL, plus `eth_tx` for the Ethernet serializer) | measured |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 104 | measured |
-| L3 scenarios on the model | 1,414 | measured |
-| of them on the RTL in every CI run | 605 | measured |
-| on the model only (`model_only`, each with its reason) | 809 | measured |
+| written after the hardware was complete | 159 (157 on the unchanged fdd16ef RTL, plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial) | measured |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 105 | measured |
+| L3 scenarios on the model | 1,422 | measured |
+| of them on the RTL in every CI run | 606 | measured |
+| on the model only (`model_only`, each with its reason) | 816 | measured |
 | `.bounded` declarations | 96 | measured |
 | programs using `.bounded` (design targets among them) | 63 (2) | measured |
 | rows in `docs/BUGS.md` | 14 | measured |
@@ -561,7 +564,7 @@ questions and the decisions taken.
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/FLEXIBILITY_SOURCES.md` | the agents' log line behind each of those times |
-| `docs/FAMILIES.md` | 172 of the 173 programs (all but `eth_tx`, which needed new hardware) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | 172 of the 174 programs (all but `eth_tx`, which needed new hardware, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/ETHERNET.md` | the 10BASE-T transmit serializer: why hardware, the hardware/firmware split, what it does not do |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |

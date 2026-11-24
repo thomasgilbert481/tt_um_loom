@@ -1,7 +1,7 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 173 programs: the 172 counted on this page, and
-`eth_tx`, which is outside the count (see the end of the page). A count of programs says little on its own:
+`firmware/` holds 174 programs: the 172 counted on this page, and
+`eth_tx` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
 programs by **line discipline** (how bits are put on and taken off the
@@ -524,4 +524,13 @@ D-036 added after the 157 post-hardware programs were written
 line code (F5's discipline), the CRC-32 and the end-of-frame idle; the
 program feeds the frame bytes, pads short frames, keeps the interframe gap
 and sends the link pulses between frames with `tenbaset_link`'s idiom.
-173 files.
+
+Also outside the count (2026-11-24, main 205ac17): `hc595_seg7`, a
+74HC595 driving a 7-segment digit. A fresh agent playing a judge wrote it
+on 2026-11-19 from `docs/TRY_IT.md` and `firmware/PORTING.md` alone, on
+the 19a5513 RTL rather than fdd16ef, so it is not one of the 157. Its
+discipline is F2's (SER and SRCLK on staged writes, then an RCLK latch);
+no new idiom was needed. W-126 checked its
+datasheet figures (TI SCLS041J section 6.6) and made it clean under
+`loomasm --staged-edges`.
+174 files.

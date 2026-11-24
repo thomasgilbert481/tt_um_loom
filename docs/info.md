@@ -55,8 +55,8 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-173 programs come with the design (counted by `tools/counts.py` at
-060094f), each with a test whose bodies run both
+174 programs come with the design (counted by `tools/counts.py` at
+205ac17), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C

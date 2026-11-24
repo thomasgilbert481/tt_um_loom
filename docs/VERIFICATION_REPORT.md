@@ -91,9 +91,10 @@ measured, with its date.
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 1,414 scenarios on the model and 605 of them on the RTL in
-  every CI run, in 104 test modules over 173 programs (counted at 2151ec0
-  by `tools/counts.py`; 173 includes `eth_tx`, the one program for new hardware;
+- L3 protocol: 1,422 scenarios on the model and 606 of them on the RTL in
+  every CI run, in 105 test modules over 174 programs (counted at 205ac17
+  by `tools/counts.py`; 174 includes `eth_tx`, the one program for new hardware,
+  and `hc595_seg7`, the 2026-11-19 judge-style trial;
   15 written with the
   hardware, two of them small UART demos, and 157 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
