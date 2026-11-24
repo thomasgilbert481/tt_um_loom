@@ -53,10 +53,9 @@ and moves data through a four-pin SPI port.
   testing scores the tests. Every protocol has a scenario run on the
   gate-level netlist with cell delays. On fdd16ef's netlist all 122
   passed. On the first Ethernet build's (060094f), 83 passed. On the
-  submitted netlist (19a5513), 40 of 123 have passed, none failing, and
-  the other 48 groups are running on NC State's Hazel cluster (job
-  2057496; [docs/VERIFICATION.md](docs/VERIFICATION.md) has the current
-  count).
+  submitted netlist (19a5513), all 124 passed, none failing (48 of the
+  66 groups ran on NC State's Hazel cluster, job 2057496;
+  [docs/VERIFICATION.md](docs/VERIFICATION.md) has the list).
 - **The limits.** Nothing has run on hardware yet. Each bit costs a thread
   at least one instruction, so firmware protocols top out at about
   2 Mbit/s. The chip is signed off at every corner at 45 MHz (22 ns);

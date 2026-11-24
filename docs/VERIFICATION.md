@@ -609,8 +609,17 @@ property that only reaches bounded depth is listed as bounded, not proven.
     009ca96), same netlist and SDF, locally: the new `hc595_seg7`
     scenario `test_hc595_seg7_three_digits` (group h1), 1 of 1 passed;
     the runner was also checked by re-running e2 (5 of 5) and k11
-    (1 of 1). 40 distinct scenarios of 123 on this netlist, none failing;
-    the other 48 groups are running on Hazel (job 2057496).
+    (1 of 1). 40 distinct scenarios on this netlist, none failing.
+  - Job 2057496 on Hazel finished on 2026-11-24 (COMPLETED, 8 h 25 min
+    on 20 cores): all 48 groups, 84 scenarios, 84 passed, none failing,
+    including AX.25 (`test_ax25_loopback_short_frame`, group d1d) and
+    the two groups stopped unfinished locally, EnDat with NMEA (u2) and
+    SSTV with MS/TP (u3). Counted by name from the `results.xml` files,
+    the 84 share none with the 40 above. **All 66 groups of
+    `scripts/gl/sdf_groups.txt` have now passed on the submitted
+    netlist: 124 distinct scenarios, none failing.** (The total of 123
+    given before was one short; this count is by name over every
+    group's results.)
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench

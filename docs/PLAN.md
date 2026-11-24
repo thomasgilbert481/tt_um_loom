@@ -1278,3 +1278,9 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   remaining changes (W-127). `loomnew` now writes a test that assembles
   with `--staged-edges`, and `--rx` writes a receiver, a pin model that
   drives it and a test (main 457800c). Every CI run on main passed.
+- 2026-11-24 (day): Thomas warmed the Hazel link and job 2057496 was
+  collected: COMPLETED in 8 h 25 min, 48 groups, 84 scenarios, all
+  passed, AX.25, EnDat with NMEA and SSTV with MS/TP included. With the
+  40 run locally, every one of the 66 PHY-GL-SDF groups has passed on the
+  submitted netlist (19a5513): 124 distinct scenarios by name, none
+  failing (the earlier total of 123 was one short).
