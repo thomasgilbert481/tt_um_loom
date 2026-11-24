@@ -85,7 +85,7 @@ measured, with its date.
   the golden model have 3,381 Python tests that passed, 1 skipped, in eight shards on
   main 060094f on 2026-11-13 (3,197 on 2026-11-08, with the composite video and S/PDIF modules; the
   I3C module's 7 passed beside it). Every count in this report comes from `python -m tools.counts`
-  (README.md, Counts).
+  (section 9, Counts).
 - L2 co-simulation: lockstep on every cycle (retire record, pads, `HOST_IRQ`,
   guard registers, periodic full state), both sides built from `CTRL.CAPS`
   so every built feature is exercised; 578 coverage bins, 33 empty with a
@@ -343,6 +343,33 @@ python -m tools.mutate --help                # tools/mutate/README.md has the fu
 bash scripts/harden_report.sh <run id>       # reads a CI hardening
 ```
 
+### Counts
+
+This table was on the README's front page until 2026-11-24.
+
+Every count in the README, `docs/info.md` and this report comes from one
+script, `python -m tools.counts`, which measures the tree; the last three rows
+are not in the tree and are given to it with their source. Measured on
+`main` at 205ac17 (2026-11-24):
+
+| What | Count | Source |
+|---|---|---|
+| `.loom` programs in `firmware/` | 174 | measured |
+| written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
+| written after the hardware was complete | 159 (157 on the unchanged fdd16ef RTL, plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial) | measured |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 105 | measured |
+| L3 scenarios on the model | 1,422 | measured |
+| of them on the RTL in every CI run | 606 | measured |
+| on the model only (`model_only`, each with its reason) | 816 | measured |
+| `.bounded` declarations | 96 | measured |
+| programs using `.bounded` (design targets among them) | 63 (2) | measured |
+| rows in `docs/BUGS.md` | 14 | measured |
+| cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
+| Python tests in the `tools` suite | 3,381 passed, 1 skipped | eight shards on main 060094f, 2026-11-13 |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); 40 of 123 on the submitted netlist (19a5513) so far (123 with hc595_seg7; 48 groups running on Hazel); none failing | `docs/VERIFICATION.md` |
+| protocols (a transmitter and its receiver count once) | 94 (10 design targets, 84 post-hardware) | `docs/FAMILIES.md`, by hand |
+| line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
+
 ## 10. Changelog
 
 - 2026-09-22: started (D-030). Sections 1, 2, 3, 5, 6 and 7 describe `main`
@@ -366,3 +393,4 @@ bash scripts/harden_report.sh <run id>       # reads a CI hardening
 - 2026-11-13: D-036 recorded: section 6 the Ethernet hardening (run
   42552064139) and its local gate-level runs, section 7 the Ethernet
   limits, section 8 the method and its failures.
+- 2026-11-24: the Counts table moved here from the README (section 9).

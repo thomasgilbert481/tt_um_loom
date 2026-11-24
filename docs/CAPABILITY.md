@@ -21,6 +21,11 @@ whether a protocol not listed here is in reach.
 
 ## Measured ceilings (50 MHz unless stated)
 
+The rates below are at 50 MHz, which holds at the typical corner only.
+The chip is signed off at every corner at 45 MHz (22 ns). The "Clocks"
+column does not change with the clock, so at 45 MHz every rate scales by
+0.9 (2.083 Mbit/s becomes 1.875 Mbit/s).
+
 | Class | Program | Fastest tested | Clocks |
 |---|---|---|---|
 | Manchester line | `manchester_loopback` | 2.083 Mbit/s | 12 a half bit |

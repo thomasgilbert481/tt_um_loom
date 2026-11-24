@@ -231,6 +231,33 @@ Programs written in later nights are added here as they are integrated.
   and the POCSAG encoder (26), whose first version did not fit in its
   words and was rewritten.
 
+## Three time measures
+
+The README gives one time measure, the one in this page's table: from a
+program's first line to green. Two others appear in these documents,
+and the three nest. For NEC: the table below's 1.9 hours run from the
+session start (reading the specification and writing the model
+included) to green; the table above's 64 and 56 minutes run from each
+program's first line to green; and the [AI_USE](writeup/AI_USE.md)
+"Scale" figures (104 to 241 minutes an
+item in that batch) run from an agent's first log line to its last,
+summaries, recounts and waiting included.
+
+Hours to green for the first seven post-hardware protocols, from the
+session start to the first run green on both backends (`PROGRESS.md`
+timestamps). The summaries, recounts and some re-runs took later
+sessions after the account's session limit cut the agents off.
+
+| Protocols | Hours to green |
+|---|---|
+| NEC infrared | 1.9 |
+| 1-Wire | 1.7 |
+| LIN | 2.0 |
+| HDLC | 2.0 |
+| Wiegand | 0.4 |
+| DMX512 | 0.5 |
+| DShot | 0.6 |
+
 ## A restricted-reading trial (2026-11-07, X10)
 
 A judge's objection (`judge/2026-11-07`, change 3) was that every program

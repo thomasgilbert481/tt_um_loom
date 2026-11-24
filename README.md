@@ -16,8 +16,9 @@ and moves data through a four-pin SPI port.
 ## Loom in one minute
 
 - **What it is.** A chip that speaks wire protocols in software. You load a
-  short program over SPI and the chip becomes a UART, an I2C device, a
-  USB mouse, a DMX lighting controller, or one of the other 94 protocols it has been shown on.
+  short program over SPI and the chip speaks one of the 94 protocols it
+  has been shown on: it becomes a UART, an I2C device, a USB mouse, a DMX
+  lighting controller and so on.
 - **Why it is flexible.** Four threads take turns on one pipeline, one
   slot every four clocks, so a program's timing can be read off its
   listing. Each thread has a deadline timer that never drifts and a bit
@@ -143,7 +144,7 @@ The hardware was declared complete
 on 2026-09-27 (D-032), and `src/` did not change from the freeze candidate
 fdd16ef (2026-10-06) until the Ethernet serializer was added (D-036,
 merged 2026-11-13). In that time 157 firmware programs (counted
-by `tools/counts.py`, table below) for protocols that
+by `tools/counts.py`, [Counts](docs/VERIFICATION_REPORT.md#counts)) for protocols that
 nothing in Loom was built for (avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between them)
 have been written and tested on the golden model and on the RTL, each
@@ -208,10 +209,9 @@ scaffold, step by step.
 | What | Result | Where |
 |---|---|---|
 | Hardened in CI on the shuttle's own flow (tt-gds-action @ttihp27a), 8x4 tiles | The same RTL as `main` 060094f; only `src/config.json` changed (`CLOCK_PERIOD` 22, LibreLane's design repair after global routing). 40,414 standard cells (this flow counts differently) and the SRAM macro, 48.3 % utilisation; route DRC, LVS and antenna clean; precheck passes; setup and hold met at all three corners (slow +1.08 ns, typical +8.91 ns, fast +11.66 ns at 22 ns); gate-level tests in CI 128 of 128 run tests pass (1 skipped); the build job 5 h 15 min | `docs/AREA.md`, run 44431260638 (trial branch, now `main` 19a5513) |
-| Hardened in CI with the Ethernet serializer, 8x4 tiles, earlier flow (@ihp-cmos5l, typical-corner sign-off) | 32,231 standard cells and the SRAM macro, 42.1 % utilisation; DRC, LVS and antenna clean; precheck passes; typical slack +4.73 ns at 50 MHz, slow corner about 41 MHz; detailed routing 1 h 56 min, the build job 2 h 50 min. Gate-level tests in CI on the merged `main`: 128 of 128 run tests pass (1 skipped); 17 of 17 tests with typical-corner cell delays run locally on the same netlist (14 of them simulate on a netlist), 16 of 16 more on 2026-11-15 and 21 of 21 more on 2026-11-16 | `docs/AREA.md`, `docs/VERIFICATION.md`, runs 42552064139 (branch `eth` 35fb307) and 43388136956 (`main` 060094f, the same netlist) |
-| Hardened in CI, 8x4 tiles, the fallback fdd16ef | 31,268 standard cells and one 512x16 IHP SRAM macro, 41.1 % utilisation; DRC, LVS and antenna clean; Tiny Tapeout precheck passes; gate-level tests 109 of 109; detailed routing 2 h 52 min, the build job 4 h 04 min of GitHub's six hours | `docs/AREA.md`, run 37547764383 |
+| Earlier hardenings | 060094f with the Ethernet serializer on the earlier flow, and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): the ttihp27a flow checks setup at the slow (1.08 V, 125 C), typical and fast corners, and the slow corner has +1.08 ns, about 47.8 MHz. 50 MHz (`info.yaml`) holds at the typical corner with about 6.9 ns to spare. Ethernet's 40 MHz is inside the every-corner sign-off. The earlier flow signed off the typical corner only, where 060094f had +4.73 ns at 50 MHz and the slow corner about 41 MHz | `docs/AREA.md` |
-| Protocols | 173 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), and `eth_tx` for the Ethernet serializer, each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,414 scenarios in 104 test modules on the model, 605 of them on the RTL in every CI run and the other 809 (slow cases, each with its reason) on the model only (counted at 060094f by `tools/counts.py`, see [Counts](#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
+| Protocols | 174 firmware programs: 15 written with the hardware, 157 after it was complete for protocols Loom was not designed for (list below), `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style port, each tested on the golden model and on the RTL through the real SPI pads with the same test bodies: 1,422 scenarios in 105 test modules on the model, 606 of them on the RTL in every CI run and the other 816 (slow cases, each with its reason) on the model only (counted at 205ac17 by `tools/counts.py`, see [Counts](docs/VERIFICATION_REPORT.md#counts)). Two demos run four programs at once, one per thread (the second made only of post-hardware protocols), and check that every pin edge of each lands on the same clock as when it runs alone | `firmware/README.md`, `test/test_fw.py`, `docs/FLEXIBILITY.md` |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the freeze-time run: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
@@ -221,31 +221,9 @@ scaffold, step by step.
 `docs/VERIFICATION_REPORT.md` puts the evidence together, with what each
 layer would miss.
 
-### Counts
-
-Every count in this README, `docs/info.md` and
-`docs/VERIFICATION_REPORT.md` comes from one script,
-`python -m tools.counts`, which measures the tree; the last three rows
-are not in the tree and are given to it with their source. Measured on
-`main` at 205ac17 (2026-11-24):
-
-| What | Count | Source |
-|---|---|---|
-| `.loom` programs in `firmware/` | 174 | measured |
-| written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
-| written after the hardware was complete | 159 (157 on the unchanged fdd16ef RTL, plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial) | measured |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 105 | measured |
-| L3 scenarios on the model | 1,422 | measured |
-| of them on the RTL in every CI run | 606 | measured |
-| on the model only (`model_only`, each with its reason) | 816 | measured |
-| `.bounded` declarations | 96 | measured |
-| programs using `.bounded` (design targets among them) | 63 (2) | measured |
-| rows in `docs/BUGS.md` | 14 | measured |
-| cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
-| Python tests in the `tools` suite | 3,381 passed, 1 skipped | eight shards on main 060094f, 2026-11-13 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); 40 of 123 on the submitted netlist (19a5513) so far (123 with hc595_seg7; 48 groups running on Hazel); none failing | `docs/VERIFICATION.md` |
-| protocols (a transmitter and its receiver count once) | 94 (10 design targets, 84 post-hardware) | `docs/FAMILIES.md`, by hand |
-| line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
+Every count in this README comes from `python -m tools.counts`; the
+table, with the source of each figure, is in
+[docs/VERIFICATION_REPORT.md, Counts](docs/VERIFICATION_REPORT.md#counts).
 
 Some findings changed the design along the way:
 
@@ -282,6 +260,13 @@ Some findings changed the design along the way:
 | `usb_ls_device` | a USB low-speed HID boot mouse: enumeration and an interrupt IN endpoint | 1.5 Mbit/s |
 | `manchester_loopback` | Manchester transmitter and receiver on two threads | 2.083 and 1 Mbit/s |
 
+The rates are at 50 MHz, which holds at the typical corner only. At
+45 MHz, the clock signed off at every corner, the same programs and tick
+settings run every rate at 0.9 times the figure shown. A slower rate is
+kept by setting the tick for 45 MHz, as long as the tick stays at or
+above the program's proved shortest tick (115200 baud: `TICK_INT 390`,
+`TICK_FRAC 160`, `docs/info.md`).
+
 `firmware/README.md` has the pins, sizes, proved ticks and error cases of
 each; `uart_hello` and `uart_tx` are the two small demos of the first
 milestone. To assemble a program and run it on the golden model:
@@ -313,29 +298,19 @@ unlike anything in the design documents.
 
 The first seven post-hardware protocols, in detail:
 
-| Protocols | Programs (words) | Rates tested | Scenarios: model, RTL | Hours to green |
+| Protocols | Programs (words) | Rates tested | Scenarios: model, RTL | Minutes from first line to green |
 |---|---|---|---|---|
-| NEC infrared | `ir_nec_tx` (71), `ir_nec_rx` (112) | 38 kHz carrier and NEC frames at 50 MHz; RTL on a 1.824 MHz board, the same waveform in microseconds | 13, 4 | 1.9 |
-| 1-Wire | `onewire_master` (157), `onewire_device` (157) | standard speed, 1 us tick, AN126 slots; also a 10-clock tick | 20, 4 | 1.7 |
-| LIN | `lin_master` (128), `lin_slave` (218) | 9600, 10417 and 19200 bit/s; a master 14 % off for the auto-baud slave | 30, 6 | 2.0 |
-| HDLC | `hdlc_loopback` (279, two threads) | 64 and 329 kbit/s NRZI; a sender up to 3 % off | 14, 6 | 2.0 |
-| Wiegand | `wiegand_reader` (107), `wiegand_panel` (109) | SIA AC-01's 20 to 100 us pulses and 200 us to 20 ms intervals; RTL on a 5 MHz board | 27, 24 | 0.4 |
-| DMX512 | `dmx_controller` (60), `dmx_fixture` (127) | 250 kbit/s, packets up to 512 slots; a sender 2 % off, short breaks and framing errors | 14, 4 | 0.5 |
-| DShot | `dshot_tx` (65), `dshot_bidir` (154) | DShot600, 300 and 150 at 50 and 48 MHz; bidirectional DShot600 and 300 with eRPM telemetry | 19, 12 | 0.6 |
+| NEC infrared | `ir_nec_tx` (71), `ir_nec_rx` (112) | 38 kHz carrier and NEC frames at 50 MHz; RTL on a 1.824 MHz board, the same waveform in microseconds | 13, 4 | 64, 56 |
+| 1-Wire | `onewire_master` (157), `onewire_device` (157) | standard speed, 1 us tick, AN126 slots; also a 10-clock tick | 20, 4 | 68, 44 |
+| LIN | `lin_master` (128), `lin_slave` (218) | 9600, 10417 and 19200 bit/s; a master 14 % off for the auto-baud slave | 30, 6 | 70, 29 |
+| HDLC | `hdlc_loopback` (279, two threads) | 64 and 329 kbit/s NRZI; a sender up to 3 % off | 14, 6 | 53 |
+| Wiegand | `wiegand_reader` (107), `wiegand_panel` (109) | SIA AC-01's 20 to 100 us pulses and 200 us to 20 ms intervals; RTL on a 5 MHz board | 27, 24 | 19, 15 |
+| DMX512 | `dmx_controller` (60), `dmx_fixture` (127) | 250 kbit/s, packets up to 512 slots; a sender 2 % off, short breaks and framing errors | 14, 4 | 21, 16 |
+| DShot | `dshot_tx` (65), `dshot_bidir` (154) | DShot600, 300 and 150 at 50 and 48 MHz; bidirectional DShot600 and 300 with eRPM telemetry | 19, 12 | 23, 20 |
 
-Hours to green run from the session start to the first run green on both
-backends (`PROGRESS.md` timestamps); the summaries, recounts and some
-re-runs took later sessions after the account's session limit cut the
-agents off.
-
-Three time measures appear in these documents, and they nest. For NEC:
-this table's 1.9 hours run from the session start (reading the
-specification and writing the model included) to green; the
-[FLEXIBILITY](docs/FLEXIBILITY.md) table's 64 and 56 minutes run from
-each program's first line to green; and the
-[AI_USE](docs/writeup/AI_USE.md) "Scale" figures (104 to 241 minutes an
-item in that batch) run from an agent's first log line to its last,
-summaries, recounts and waiting included.
+The minutes run from each program's first line to its test passing on
+both backends, one figure per program ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md),
+which also gives the other two time measures and how they nest).
 
 - **NEC infrared.** Loom has no PWM, carrier generator or pulse capture.
   The transmitter makes the 38 kHz carrier from deadline-latched pin

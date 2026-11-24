@@ -65,12 +65,11 @@ SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
 157 more were written after the hardware was complete, for protocols
-Loom was not designed for, with no change to the RTL. The Ethernet
-serializer was added after them, and the 157 were re-run on the RTL with
-it and still pass. `eth_tx`, the program that sends Ethernet frames
-through the serializer, is not one of the 157: it was written with the
-block it drives. Among
-them (the repository's `docs/FLEXIBILITY.md` lists all 157):
+Loom was not designed for, with no change to the RTL. One more program,
+`eth_tx`, drives the Ethernet serializer added after them; it was written
+with the block it drives. The 157 were re-run on the RTL with the
+serializer and still pass. Among the 157 (the repository's
+`docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
   remote terminal), LIN, SENT, PSI5.
@@ -126,7 +125,9 @@ resets Loom at the start of every session.
 2. **Assemble** a program to an image:
    `python -m tools.loomasm --strict firmware/uart_tx_fifo.loom -o uart.json`
 3. **Load and run** it. The UART transmitter sends on OUT0 (`uo[0]`); at
-   50 MHz, `TICK_INT 434` and `TICK_FRAC 8` make 115200 baud:
+   50 MHz, `TICK_INT 434` and `TICK_FRAC 8` make 115200 baud. At 45 MHz,
+   the clock signed off at every corner, use `TICK_INT 390` and
+   `TICK_FRAC 160` (45,000,000 / 115,200 = 390.625 clocks a bit, exactly):
 
    ```
    python -m tools.loomhost --ttboard COM5 --image uart.json load "csr 0 TICK_INT 434" "csr 0 TICK_FRAC 8" "run 0" "push 0 'Hello'"

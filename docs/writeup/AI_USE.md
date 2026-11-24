@@ -4,10 +4,10 @@ The competition asks every entry to describe how AI was used. This page
 is that description, and the long form of
 `docs/VERIFICATION_REPORT.md` section 8 (`docs/reviews/m3-review.md` Q6).
 Every date and commit below is from `docs/PLAN.md`'s session log, `git log`
-or `docs/BUGS.md`, unless a line names another source. Written 2026-11-02,
-completed 2026-11-07; the sections on Thomas's share, scale, prompts and
-the AI judge were added 2026-11-08, and the later judge passes as they
-ran (last 2026-11-22).
+or `docs/BUGS.md`, unless a line names another source. Written 2026-11-02
+and completed 2026-11-07. The sections on Thomas's share, scale, prompts
+and the AI judge were added 2026-11-08. Later events were added as they
+happened; the last update is 2026-11-24.
 
 In one paragraph: Claude models wrote almost all of Loom (architecture,
 RTL, golden model, assembler, tests, formal properties, firmware and
@@ -51,8 +51,8 @@ model, no assembler code, no test and no firmware program; in particular,
 none of the programs written after the hardware was complete. No line
 in the repository is recorded as written or edited by him, and the
 sources do not record a file he reviewed line by line or an agent output
-he rejected. `git log` cannot show the split either way: all 403 commits
-on this branch (2026-09-17 to 2026-11-21, de490cc) are under his account, because
+he rejected. `git log` cannot show the split either way: all 417 commits
+on this branch (2026-09-17 to 2026-11-24, 965f1ca) are under his account, because
 the director session commits as him and his standing rule forbids AI
 attribution trailers. So git authorship is not evidence of hand work.
 
@@ -184,6 +184,21 @@ The method had real failures, and they are part of the result:
   night before resumed while the scheduled night's session was running,
   and both began integrating the same six items. The second noticed the
   first's commits in `main`, and they split the work by message.
+- **A soundness gap found by a judge-style agent.** On 2026-11-19 a fresh
+  agent playing a judge wrote a 74HC595 display driver from
+  `docs/TRY_IT.md` alone. Its program passed `--strict`, yet a staged
+  `SETP ... D` edge landed 1 to 3 clocks late. The checker counts the
+  slot grid's 3-clock grace as "met", but a staged write is exact only if
+  the `WAITD` that sets its deadline has committed by the tick. No test
+  had found this. The answer is a new check, `loomasm --staged-edges`
+  (W-124, main b4167f8): an edge can land up to `5 - slack` clocks late.
+  It flags 19 shipped programs, so it is a warning and off by default.
+  Measured on the golden model (W-125), of the nine flagged up to
+  5 clocks, five put every edge on its tick; `i2s_tx` and `pdm_rx` are a
+  constant 3 or 4 clocks late, as their headers said and within their
+  tolerances; `xy2_ctrl` at 2 MHz is 1 to 5 clocks late, inside its
+  test's band, and its header now says so (main 5034737). The judge's
+  port is in the tree as `hc595_seg7` (W-126).
 
 ## The Ethernet serializer (D-036, 2026-11-08 to 2026-11-13)
 
@@ -229,9 +244,11 @@ What went wrong, said plainly:
 - **CI's gate-level job never tested the new netlist.** It could not
   download its simulator. The netlist was run locally instead, and three
   of the five Ethernet chip tests turned out not to simulate on any
-  netlist, because they compare against an RTL-only reference instance
-  (`docs/VERIFICATION.md`, L5). The frame on the gate-level pins is
-  covered by `eth_tx`.
+  netlist, because they compared against an RTL-only reference instance.
+  This is fixed. In CI's gate-level run 44235579436 (2026-11-18) all five
+  simulate the frame and judge it at the pads. On the submitted netlist
+  (19a5513) all five, and `eth_tx`, passed with typical-corner cell
+  delays (`docs/VERIFICATION.md`, L5).
 - **An agent's log had invented times.** W-121 first wrote its log times
   as estimates and later corrected them; the rule to read the clock
   before writing a time was already in the brief.
@@ -288,8 +305,10 @@ The nightly routine, as it ran from 2026-11-02:
 
 The entry was tuned against an AI reading of the judging criteria, and a
 judge should know that. Once a week the nightly director launches one
-fresh Opus agent. Its prompt (in the nightly task's instructions, which
-live outside the repository) gives it only the organisers' four judging
+fresh Opus agent. Its prompt is in the nightly task's instructions,
+which live outside the repository;
+[agent-briefs/JUDGE.md](agent-briefs/JUDGE.md) quotes that instruction
+and the prompt of the 2026-11-08 pass as sent. The prompt gives it only the organisers' four judging
 criteria, the write-up requirement and the path of the worktree. It tells
 it to read the entry as a competition judge would, README first, to score
 each criterion from 1 to 10 with reasons, and to list the five changes
@@ -362,7 +381,8 @@ items: the two D-035 batches and backlog items W-001 to W-101.
   three nightly sessions (2026-10-24 to 2026-10-29) and one day session
   (2026-10-11). `docs/PLAN.md`'s session log has 34 director entries from
   2026-09-14 to 2026-11-07, some covering two days.
-- **Commits.** 372 on this branch to 2026-11-14 (2151ec0), on 31 dates. All are under Thomas's
+- **Commits.** 417 on this branch to 2026-11-24 (965f1ca), on 40 dates
+  (372 to 2026-11-14, 2151ec0, on 31 dates). All are under Thomas's
   account (see above), so they measure the director's integrations, not
   a human share.
 

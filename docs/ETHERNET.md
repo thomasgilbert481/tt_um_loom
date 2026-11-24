@@ -84,8 +84,8 @@ serializer".
 | Mutation | 368 mutants of the changed RTL, every one killed or justified as equivalent |
 | Firmware | `eth_tx`: frames from 60 to 768 bytes decoded by a reference receiver written from IEEE 802.3, not from the spec |
 | Standards check | TP_IDL, clock tolerance and link-pulse figures checked against IEEE 802.3-2022 |
-| Hardening | run 42552064139: gds and precheck pass; 32,231 cells (+3.1 per cent), typical slack +4.73 ns at 50 MHz |
-| Gate level | locally on that netlist: 128 of 128 run tests pass; with typical-corner delays, the `eth_tx` ARP frame and 11 scenarios of older protocols pass |
+| Hardening | the submission, `main` 19a5513 (run 44475555796, ttihp27a flow): every job passes; 40,414 standard cells and the SRAM macro; setup met at every corner at 45 MHz (22 ns), so Ethernet's 40 MHz is inside the sign-off. The first hardening with the serializer (run 42552064139, earlier flow): 32,231 cells (+3.1 per cent), typical slack +4.73 ns at 50 MHz |
+| Gate level | on the submitted netlist with typical-corner cell delays: the `eth_tx` ARP frame and all five ETX chip tests, each judging the frame at the pads. Earlier, on the first hardening's netlist: 128 of 128 run tests, and with delays the `eth_tx` frame and 11 scenarios of older protocols |
 | Whole suite | CI test on branch `eth` (run 42643952634): 739 of 739 |
 
 Numbers and run ids are in `docs/AREA.md` and `docs/VERIFICATION.md`.
