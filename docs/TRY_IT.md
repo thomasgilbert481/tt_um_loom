@@ -97,10 +97,17 @@ files that work as they are:
 |---|---|
 | `firmware/blink.loom` | the header every program carries, `.imem 512`, one pin, one host command, one report, and a timed loop: a square wave on OUT0 |
 | `tools/protomodels/blink.py` | the model stub: `EdgeLog`, which records a pin's edges, and `check_square`, which says what the wave must be, edge by edge |
-| `tools/tests/test_fw_blink.py` | the test: `--strict` is clean, and eight periods at a 25-clock half period (1 MHz at 50 MHz) come out with every edge exactly 25 clocks after the last |
+| `tools/tests/test_fw_blink.py` | the test: `--strict` and `--staged-edges` are clean, and eight periods at a 25-clock half period (1 MHz at 50 MHz) come out with every edge exactly 25 clocks after the last |
 
 Options: `--pin OUT3` for another pin, `--tick 50` for the test's half
-period, `--force` to overwrite. The name must be lower case.
+period (17 clocks at least, so every staged edge has 5 clocks of slack),
+`--force` to overwrite. The name must be lower case.
+
+For a receiver, `python -m tools.loomnew blink_rx --rx` writes the same
+three files the other way round: an 8N1 byte receiver on IN0 (the pattern
+of the next section, after `baudot_rx` and `uart_rx`), a pin model that
+drives the input, and a test that sends bytes, a framing error and a
+sender 3 % off rate. `--pin` takes an IN or BIDIR pin.
 
 Then "edit, assemble, test" is three commands:
 
@@ -324,7 +331,7 @@ fewer than `(m - 1)` ticks, because the first of the `m` ticks can come at
 once after the `SETD`. So `SETD 1` is never safe in front of a staged
 edge, and `SETD 2` is safe when the stretch to the `WAITD` is shorter than
 one tick. The scaffold has 2 slots (8 clocks) there, safe for any tick of
-16 clocks or more. Whatever you choose, measure the first edge after every
+16 clocks or more (its shortest tick is 17 anyway, for the late edge below). Whatever you choose, measure the first edge after every
 anchor on the pins: the scaffold's test does, since it checks every edge
 from the first.
 
