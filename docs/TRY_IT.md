@@ -318,15 +318,19 @@ of 3 clocks: a `WAITD` that issues up to 3 clocks after its tick is on
 time, and the grid does not slip. A staged write does slip, though. If
 the deadline has already been reached when the `WAITD` after your
 `SETP ... D` issues, the write lands at that `WAITD`'s own commit (rule 2
-of SEMANTICS 6.10), up to 3 clocks after the tick, and the report still
-says the pair is clean. So for an exact staged edge, the pair that ends
-at the `WAITD` after the `SETP ... D` needs a slack of at least 3 clocks,
-not 0. A 74HC595 driver written this way passed `--strict` with "worst
-slack 0 clocks" at a 24-clock tick and put SER 1 to 3 clocks late at
-ticks of 24 to 26; it was exact from 27, where the slack is 3. Moving the
-decision about the next bit into the stretch while SRCLK is high made the
-worst slack 4 and every edge exact. Read the `slack` column for those
-pairs, and test every edge, not only the decoded bits.
+of SEMANTICS 6.10), and the report still says the pair is clean. Add
+the 2 clocks a `WAITD` takes to write its deadline (SEMANTICS 2) and the
+worst case, over the thread's slot phase, is `5 - slack` clocks late. So
+for an exact staged edge, the pair that ends at the `WAITD` after the
+`SETP ... D` needs a slack of at least 5 clocks, not 0. A 74HC595 driver
+written this way passed `--strict` with "worst slack 0 clocks" at a
+24-clock tick and put SER 1 to 3 clocks late at ticks of 24 to 26 in the
+thread it ran on. Moving the decision about the next bit into the stretch
+while SRCLK is high raised the slack and made every edge exact.
+`loomasm --staged-edges` lists every such pair with its bound (off by
+default, because 19 shipped programs have pairs it flags as worst
+cases). Read the `slack` column for those pairs, and test every edge,
+not only the decoded bits.
 
 To look at edges outside pytest, capture a scenario and draw it
 (`tools.waves`, at the end of this page), or print `bench.cycle` from a

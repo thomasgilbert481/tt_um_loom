@@ -329,7 +329,8 @@ shown, architecture, and design and verification:
   also scored how fast a stranger could write one from the docs alone:
   7 of 10. It found the README status still naming the 060094f build,
   stale gate-level counts, and a gap in the deadline checker (W-124: a
-  staged pin edge can land up to 3 clocks late while `--strict` passes).
+  staged pin edge can land up to 5 clocks late while `--strict` passes;
+  now `loomasm --staged-edges`, on main b4167f8).
 
 Two cautions. An AI judge is not a human judge: it shares the authors'
 training and habits, so it may reward what an AI finds convincing and
