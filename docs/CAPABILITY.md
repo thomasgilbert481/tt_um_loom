@@ -25,7 +25,8 @@ whether a protocol not listed here is in reach.
   exact, `i2s_tx` and `pdm_rx` are late by a constant 3 or 4 clocks (as
   their headers say, within their tolerances), `xy2_ctrl` at 2 MHz is 1
   to 5 clocks late inside its 3.5-clock band, and the ten flagged by one
-  clock are exact. New programs should run it.
+  clock are exact. The `tools.loomnew` scaffold's test runs it, so new
+  programs start with it on.
 - The fastest shipped bit loops spend 12 clocks a half bit (three slots:
   `manchester_loopback`, `i2s_tx`). Nothing shipped runs a bit in fewer.
 

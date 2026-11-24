@@ -515,8 +515,9 @@ questions and the decisions taken.
   every edge on its tick; `i2s_tx` and `pdm_rx` are late by a constant
   3 or 4 clocks, as their headers say and within their tolerances;
   `xy2_ctrl` at 2 MHz is 1 to 5 clocks late, inside its test's
-  3.5-clock band. The ten flagged by one clock are exact. New programs
-  should run it ([docs/TRY_IT.md](docs/TRY_IT.md)).
+  3.5-clock band. The ten flagged by one clock are exact. The scaffold's
+  test runs the check, so new programs start with it on
+  ([docs/TRY_IT.md](docs/TRY_IT.md)).
 - The USB device fills the whole 512-word memory, so it runs alone. The CAN
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
