@@ -1271,3 +1271,10 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   bound in TRY_IT and AI_USE, how the three time measures nest (README),
   counts at 205ac17. The Hazel link was cold all night, so job 2057496's
   results were not collected.
+  Later the same night: the weekly judge pass scored 34 of 40 (9, 9, 7,
+  9), AI-use 8, and a stranger's own protocol 8 of 10 from this branch but
+  about 4 of 10 from the public main, so the write-up has to be published
+  with the entry. Its fixes are in (W-128), as are the 2026-11-22 pass's
+  remaining changes (W-127). `loomnew` now writes a test that assembles
+  with `--staged-edges`, and `--rx` writes a receiver, a pin model that
+  drives it and a test (main 457800c). Every CI run on main passed.
