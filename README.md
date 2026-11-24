@@ -325,6 +325,15 @@ backends (`PROGRESS.md` timestamps); the summaries, recounts and some
 re-runs took later sessions after the account's session limit cut the
 agents off.
 
+Three time measures appear in these documents, and they nest. For NEC:
+this table's 1.9 hours run from the session start (reading the
+specification and writing the model included) to green; the
+[FLEXIBILITY](docs/FLEXIBILITY.md) table's 64 and 56 minutes run from
+each program's first line to green; and the
+[AI_USE](docs/writeup/AI_USE.md) "Scale" figures (104 to 241 minutes an
+item in that batch) run from an agent's first log line to its last,
+summaries, recounts and waiting included.
+
 - **NEC infrared.** Loom has no PWM, carrier generator or pulse capture.
   The transmitter makes the 38 kHz carrier from deadline-latched pin
   writes (`SETP ... D`, built for clock-exact WS2812 pulses) on a
