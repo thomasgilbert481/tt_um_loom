@@ -625,6 +625,11 @@ property that only reaches bounded depth is listed as bounded, not proven.
     locally on the same netlist and SDF: 1 of 1 passed in 32 min, every
     WRITE DATA pulse 20 clocks and every flux interval 200, 300 or 400
     clocks. **67 groups, 125 distinct scenarios, none failing.**
+  - 2026-11-25: group g1, `test_gen2_query_rn16_miller4` (the EPC Gen2
+    tag added on 2026-11-25; main 041b7f3 adds the group), on the same
+    netlist and SDF: 1 of 1 passed in 34 min, 216 Miller half cycles,
+    each edge on a tick the tag writes at run time from the TRcal it
+    measured. **68 groups, 126 distinct scenarios, none failing.**
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench

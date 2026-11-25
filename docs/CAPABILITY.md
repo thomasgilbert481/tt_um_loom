@@ -54,6 +54,7 @@ column does not change with the clock, so at 45 MHz every rate scales by
 | I2C | `i2c_master`, `i2c_slave_eeprom` | 390.6 kHz and 400 kHz | |
 | Biphase-mark audio (S/PDIF) | `spdif_tx` | 32 kHz at 49.152 MHz, 4.096 M half-cells a second | 12 a half-cell (three slots) |
 | MFM floppy, double density | `mfm_write`, `mfm_read` | 250 kbit/s (a 2 us cell); both also at 45 MHz on the model | 100 a cell; each WRITE DATA pulse 20 |
+| EPC Gen2 RFID backscatter (FM0, Miller) | `gen2_tag`, `gen2_reader` | tag: BLF 171 kHz on the model, 160 kHz on the RTL and at 45 MHz; reader: Tari 12.5 and 25 us | 156.25 a half subcarrier cycle at 160 kHz; the tag's floor is 128 (BLF up to about 195 kHz at 50 MHz, 175 kHz at 45 MHz) |
 
 ## Out of reach, and why
 
@@ -65,9 +66,12 @@ column does not change with the clock, so at 45 MHz every rate scales by
 | MII, RMII | a nibble or two bits on every 25 or 50 MHz clock | more than one bit per clock, against one slot in four |
 | S/PDIF at 44.1 or 48 kHz | 5.64 or 6.14 M half-cells a second | 8.9 or 8.1 clocks a half-cell at 50 MHz: two slots, against the three of `spdif_tx`'s loop. 32 kHz at 50 MHz is 12.2 clocks, and edges on the slot grid jitter 0.36 UI p-p, out of IEC 60958 limits; clean S/PDIF needs a board clock that is a multiple of 512 x fs |
 | MFM floppy, high density | 500 kbit/s, a 1 us cell (50 clocks) | Writer: the 200 ns pulse is a 10-clock tick, and a staged edge needs 5 clocks of slack in a one-tick pair, so the fall-to-rise pair (3 slots, 12 clocks) cannot be proved; a byte change needs 16 slots where a 4-tick stretch gives 40 clocks, 10 slots. Reader: the busiest pulse needs 29 slots (116 clocks) before it can see the next one, and the shortest interval is 1.5 us, 75 clocks. Double density (`mfm_write`, `mfm_read`) is the reach |
+| EPC Gen2 RFID, BLF 320 and 640 kHz (Table 6-9's top rows) | a half subcarrier cycle of 78 or 39 clocks at 50 MHz | the tag's half-cycle loop has a longest stretch of 29 slots (116 clocks), and a bit boundary cannot be done in under 20 slots. A bare toggle (8 slots, 32 clocks, plus 5 for the staged edge) fits 640 kHz only with nothing else in the loop. `gen2_tag` stays silent above its limit rather than answer at the wrong rate |
 
 Arithmetic, not attempts: none of these was tried, because the slot rate
-rules them out before any firmware is written. The lines between "tested"
+rules them out before any firmware is written. The one partial exception
+is EPC Gen2: a test checks that `gen2_tag` gives no reply to a Query that
+asks for 640 kHz. The lines between "tested"
 and "out of reach" (for example SPI at 2 to 5 MHz) are untested; the
 measured table above is the claim.
 

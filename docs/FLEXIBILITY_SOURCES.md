@@ -25,11 +25,21 @@ line holding each time (the line naming the program when there is one).
   to 29). Counted from the session start, the time to green is 43
   minutes, not about 35.
 
-The two MFM rows (2026-11-24, outside the 157 and inside the 159) were
+The two MFM rows (2026-11-24, outside the 157 and inside the 161) were
 added by hand on 2026-11-25 (W-131) from the same kind of log. The
 agent's own write-up gave `mfm_read` clean at 23:44 and the model green
 at 23:46 (23:39 for `mfm_write`); its log says 23:47 and 23:38, and the
 table uses the log.
+
+The two EPC Gen2 rows (2026-11-25, inside the 161) were added by hand on
+2026-11-25 (W-133) the same way. The log entry written at 02:02 gives
+`gen2_tag`'s first line as "~01:50" and `--strict` clean as "~01:58";
+the agent's later summary and write-up say 01:49 and 01:58, and the
+write-up gives the model green at 02:04, which no log line carries. The
+table uses the log: "about 01:50", "about 01:58", first model tests at
+02:02 (the entry that records them), and about 17 minutes to green.
+Where the time sits past 200 characters of a log entry, the line is
+quoted with "..." for the part left out.
 
 Log lines are cut at 200 characters. Paths are relative to
 `.loom_agent_scratch/`.
@@ -513,3 +523,12 @@ Log lines are cut at 200 characters. Paths are relative to
 | `mfm_read` | 2026-11-24 | 23:42 | `win/W-130/PROGRESS.md` | - 23:42 mfm_read.loom first line. |
 | `mfm_read` | 2026-11-24 | 23:47 | `win/W-130/PROGRESS.md` | - 23:47 mfm_read assembles --strict --staged-edges clean (166 words, spills into thread 1's quarter; no WAITD). First reader test green on the model. |
 | `mfm_read` | 2026-11-24 | 23:55 | `win/W-130/PROGRESS.md` | - 23:55 RTL: 4/4 pass (LOOM_FW_ONLY=test_fw_mfm), 11.66 ms simulated = 583 k clocks, 346 s wall on a loaded machine. |
+| `gen2_tag` | 2026-11-25 | 01:48 | `win/W-132/PROGRESS.md` | - 01:48 read the standard (PDF via web fetch; text with pdftotext, figures 6-11 and 6-15 rendered and checked by eye). X1 done. |
+| `gen2_tag` | 2026-11-25 | 01:50 | `win/W-132/PROGRESS.md` | - 02:02 X2 first program written (gen2_tag.loom, first line ~01:50), --strict --staged-edges clean at ~01:58 (351 words; worst slack 9 clocks at tick 128). |
+| `gen2_tag` | 2026-11-25 | 01:58 | `win/W-132/PROGRESS.md` | - 02:02 X2 first program written (gen2_tag.loom, first line ~01:50), --strict --staged-edges clean at ~01:58 (351 words; worst slack 9 clocks at tick 128). |
+| `gen2_tag` | 2026-11-25 | 02:02 | `win/W-132/PROGRESS.md` | - 02:02 X2 first program written (gen2_tag.loom, first line ~01:50) ... X4 started: 4 model tests pass (model checks, Query->RN16 FM0, Miller-4, ACK->EPC). |
+| `gen2_tag` | 2026-11-25 | 02:07 | `win/W-132/PROGRESS.md` | - 02:07 tag GREEN. Model: 24 passed (tools/tests/test_fw_gen2.py). RTL (LOOM_FW_ONLY=test_fw_gen2): 3 passed, 88 s wall, 10.3 ms simulated (516 k clocks) |
+| `gen2_reader` | 2026-11-25 | 02:13 | `win/W-132/PROGRESS.md` | - 02:13-02:20 reader gen2_reader.loom: first line 02:13, --strict --staged-edges clean 02:16 (after making `frame` a jump target: a nested CALL made a RET-to-RET cycle the checker cannot bound) |
+| `gen2_reader` | 2026-11-25 | 02:16 | `win/W-132/PROGRESS.md` | - 02:13-02:20 reader gen2_reader.loom: first line 02:13, --strict --staged-edges clean 02:16 (after making `frame` a jump target: a nested CALL made a RET-to-RET cycle the checker cannot bound) |
+| `gen2_reader` | 2026-11-25 | 02:19 | `win/W-132/PROGRESS.md` | - 02:13-02:20 reader gen2_reader.loom: first line 02:13 ... model green 02:19 (FM0 round), 10 reader model tests green 02:20. |
+| `gen2_reader` | 2026-11-25 | 02:22 | `win/W-132/PROGRESS.md` | - 02:22 RTL green for the whole module: 4 passed (tag FM0 134 k clocks, tag Miller-4 168 k, tag ACK->EPC 214 k, reader FM0 round 221 k; 738 k clocks, 109 s wall), under the 770 k budget. |

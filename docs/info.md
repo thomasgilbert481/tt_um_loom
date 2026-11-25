@@ -55,8 +55,8 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-176 programs come with the design (counted by `tools/counts.py` at
-cd4c2e5), each with a test whose bodies run both
+178 programs come with the design (counted by `tools/counts.py` at
+d6545f2), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -64,13 +64,14 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-159 more were written after the hardware was complete, for protocols
-Loom was not designed for: 157 with no change to the RTL, and two (an
-MFM floppy writer and reader) later, on the submitted RTL. One more program,
+161 more were written after the hardware was complete, for protocols
+Loom was not designed for: 157 with no change to the RTL, and four (an
+MFM floppy writer and reader, and an EPC Gen2 UHF RFID tag and reader)
+later, on the submitted RTL. One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives. The last, `hc595_seg7` (a 74HC595 display
 driver), came from a judge-style trial of the porting guide. The 157 were re-run on the RTL with the
-serializer and still pass. Among the 159 (the repository's
+serializer and still pass. Among the 161 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -91,7 +92,8 @@ serializer and still pass. Among the 159 (the repository's
   and target with dynamic address assignment), monochrome composite video.
 - Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone
   receive, S/PDIF transmit at 32 kHz, Morse code, MFM floppy write and
-  read (IBM double density).
+  read (IBM double density), an EPC Gen2 UHF RFID tag and reader at
+  baseband (Query and ACK, one tag; the RF front end is off chip).
 - Bridges that run with no host in the loop (UART to DMX512, Wiegand to
   UART, NEC infrared to WS2812, DShot telemetry to UART, S.BUS to 14
   servos, UART to IrDA, UART to LCD), a second four-protocols-at-once

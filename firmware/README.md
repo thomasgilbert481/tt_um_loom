@@ -218,6 +218,8 @@ own from the bit rate it measures on every sync byte.
 | `stepper_step_dir.loom` | STEP = OUT0, DIR = OUT1 (to an A4988-type driver) | 27 (thread 0) | 50 clocks per tick at the clamp (the half period is the tick, host-set) | 38 clocks (3 deadline pairs, none `.bounded`) | P = 50 (500 k steps a second at 50 MHz), P = 2500, the clamp below 50; signed counts, position reply; the worked example of `docs/TRY_IT.md` |
 | `mfm_write.loom` | WD = OUT0, WG = OUT1 (active low; a real drive wants open-collector drivers on the board) | 152 (spills into thread 1's quarter, 0x080-0x097) | 20 clocks per tick at 50 MHz, 18 at 45 MHz (the 400 ns pulse, host-set) | 6 clocks at the 18-clock tick, all pairs proved; `--staged-edges` clean | 50 MHz: 8-byte sector (RTL); 128-byte sectors of a count, 00, FF; 45 MHz (model) |
 | `mfm_read.loom` | RD = IN0 | 166 (spills into thread 1's quarter, 0x080-0x0A5) | none: no `WAITD`; every pulse stamped in its own slot down to a 1.5-cell interval | no deadline pairs | ID field, bad CRC, wrong mark and lost (RTL); 128-byte sectors with 0.18-cell jitter, 00 and FF, 45 MHz, bit shift 0.35 and 0.7, write-then-read on one chip (model) |
+| `gen2_tag.loom` | ENV = IN0 (the reader's demodulated envelope, low = a PIE pulse), BS = OUT0 (the backscatter switch, 1 = reflecting) | 355 (spills over threads 1 and 2's quarters, 0x000-0x162; data at 0x1E0-0x1F9; runs alone) | 1 clock while it receives; for the reply it writes TICK_INT/TICK_FRAC at run time, half a backscatter cycle from the measured TRcal; checked at 128 clocks (BLF up to about 175 kHz at 45 MHz) | 9 clocks at the 128-clock tick, all pairs proved; `--staged-edges` clean | Query -> RN16 in FM0 and Miller-4, ACK -> PC+EPC+CRC (RTL); Tari 6.25-25 us, RTcal 2.5 and 3 Tari, TRcal 1.1-3 RTcal, DR 8 and 64/3, M 1/2/4/8, TRext 0/1, PW limits, 45 MHz, bad CRC-5, wrong RN16, 640 kHz refused (model) |
+| `gen2_reader.loom` | TX = OUT0 (the envelope it puts on the air, 1 = CW), RXB = IN0 (the demodulated backscatter) | 355 (spills over threads 1 and 2's quarters; 96-word interval record at 0x180; runs alone) | Tari / 4 from the host; checked at 140 clocks (Tari 12.5 us at 45 MHz) | 68 clocks at the 140-clock tick, all pairs proved; `--staged-edges` clean | FM0 round at 160 kHz (RTL); FM0, Miller-2/4, TRext 0/1, Tari 12.5 and 25 us, 80 and 160 kHz, 45 MHz, no reply, bad CRC-16 (model); T2's maximum missed in Miller-4 (31.5 Tpri) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -10951,5 +10953,116 @@ Reference: `tools/protomodels/mfm.py`. Tests: `tools/tests/test_fw_mfm.py`,
 17 scenarios on the golden model and 4 on the RTL (writer short sector,
 reader ID field, bad CRC, wrong mark and lost field). PHY-GL-SDF
 candidate: `test_mfm_write_short_sector` (every pulse 20 clocks and every
-interval 200/300/400 clocks is what cell delays would disturb first); not
-yet run at gate level.
+interval 200/300/400 clocks is what cell delays would disturb first); it
+passed on the submitted netlist with cell delays on 2026-11-25 (group m1,
+`docs/VERIFICATION.md` L5).
+
+## EPC Gen2 UHF RFID: gen2_tag.loom and gen2_reader.loom
+
+Written on 2026-11-25, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035): EPC Gen2 UHF RFID (ISO/IEC
+18000-63), the tag and the reader, at baseband. There is no RF on the
+chip. ENV = IN0 is the reader's demodulated envelope as a logic level and
+BS = OUT0 drives the tag's backscatter switch; on the reader, TX = OUT0
+is the envelope it sends (1 = CW, the unmodulated carrier) and RXB = IN0
+the demodulated backscatter. A front end does the RF. Source: GS1 EPC
+Gen2 UHF RFID Standard, Release 3.0.1 (Feb 2026), sections and tables
+cited in `tools/protomodels/gen2.py`.
+
+### The tag: `gen2_tag`
+
+Host words: an RN16 seed, N (EPC words, 1 to 8), the N EPC words;
+nothing is reported. The reader's commands are PIE (pulse interval
+encoding: a symbol is the time between two rising edges). The tag times
+them with `WAITP` and `NOW` on a 1-clock tick and calibrates itself from
+each frame: data-0, then RTcal, from which it sets its pivot (RTcal / 2:
+an interval is a data-1 when twice it reaches RTcal), then TRcal if the
+frame has a preamble. It answers a Query (22 bits, CRC-5 checked by the
+bit engine) with an RN16, and an ACK carrying that RN16 with PC, EPC and
+PacketCRC (the CRC-16 is computed once by the bit engine when the host
+gives the EPC). It follows DR (8 or 64/3), M (FM0, Miller 2, 4, 8) and
+TRext (the pilot tone) from the Query.
+
+The tag makes its own link clock from TRcal. It writes TICK_INT and
+TICK_FRAC at run time with half a backscatter cycle, TRcal / 16 (DR = 8)
+or 3 TRcal / 128 (DR = 64/3) in 1/256 clocks, so every backscatter edge
+is a deadline-latched `SETP ... D` on its own tick. The first edge comes
+T1 = MAX(RTcal, 10 Tpri) after the reader's last rising edge. FM0 and
+Miller share one rule: each half cycle the line toggles or holds. A
+half-bit plays a pattern of K toggles (K = 1 for FM0, M for Miller) with
+an end mark; the first toggle is cleared in the middle of a data-1 (both
+codes), at the boundary between two data-0s (Miller), and at FM0's
+preamble violation. The preambles (Figures 6-11, 6-15) go out as bits
+ahead of the data.
+
+The half-cycle loop's longest stretch is 29 slots (116 clocks); the first
+half after the new grid is 30 slots (120). `--strict` proves both at a
+128-clock tick, worst slack 9 clocks, so with the 5 clocks an exact
+staged edge needs (`docs/TRY_IT.md`, "The late staged edge") every edge
+lands on its tick. That is BLF up to about 195 kHz at 50 MHz and 175 kHz
+at 45 MHz. BLF 320 and 640 kHz are refused with the arithmetic in
+`docs/CAPABILITY.md`; the tag stays silent rather than answer at the
+wrong rate, and a test checks that.
+
+### The reader: `gen2_reader`
+
+Host words: TICK_INT and TICK_FRAC of Tari / 4, TRcal << 8 | delimiter
+in ticks, the Query's 13 bits after its code, half a backscatter cycle in
+clocks, T1's maximum in clocks; then one word an inventory round. Report:
+STATUS (1 no RN16, 2 no EPC reply, 4 CRC-16 error), the RN16, PC, EPC and
+PacketCRC. It sends Query with a preamble and ACK with a frame-sync, PIE
+on a tick of Tari / 4 (data-0 4 ticks, data-1 8, RTcal 12, PW 2), every
+edge staged. It records the reply as one-, two- or three-half intervals
+(`WAITP` levels, `NOW` stamps) and decodes it after it ends: a half
+boundary with no change in a bit's middle is a 1, the middles before it
+are 0s, which reads FM0 and Miller alike. The PIE tick is 156.25 clocks
+at Tari 12.5 us and 50 MHz, 140.6 at 45 MHz; `--strict` proves every
+pair at 140 clocks, worst slack 68.
+
+What the firmware does that no hardware does: the PIE decoder and its
+self-calibration, the BLF arithmetic, both backscatter codes, the
+preambles and pilot tones, T1, the RN16, the slot drawn from Q, the
+reply and arbitrate states, and on the reader the PIE encoder and the
+FM0 and Miller decoder. Hardware it uses, and what that was built for:
+`WAITP` with the deadline timeout (I2C, SPI) as the end-of-frame
+detector, `NOW` (the deadline timebase) for the symbol stamps, the bit
+engine's CRC fed by `SHO` (USB, CAN) for both CRCs, the fractional tick
+divider (UART baud rates) as the tag's own link clock, the
+deadline-latched pin write (exact edges), and `LD`/`ST` for the reply
+words and the round's parameters.
+
+Limits, stated plainly:
+
+- One tag, Query and ACK only. Sel, Session and Target are not evaluated
+  (the tag answers every Query). The slot is drawn from Q, and a tag not
+  in slot 0 stays silent for the round. There is no QueryRep,
+  QueryAdjust, NAK, Select, Read, Write or Kill, and the reader has no
+  collision handling.
+- A wrong-RN16 ACK, a bad-CRC Query and an ACK with no RN16 out leave the
+  tag silent in arbitrate. For the bad Query, Table C-34 was not read;
+  arbitrate is this program's reading.
+- The delimiter's length is not checked (12.5 us overlaps the longest PW
+  at Tari 25 us), and RTcal is not checked against Tari.
+- The RN16 is one 16-bit LFSR step mixed with `NOW`, not a true random
+  source. PC is L = N, UMI = XI = T = 0.
+- The reader runs Tari 12.5 and 25 us only (the delimiter must be a whole
+  number of Tari / 4 ticks); Tari 6.25 us is below the checked tick and
+  not claimed. Its interval record holds 1,536 intervals, so Miller-8 EPC
+  replies do not fit (tested: FM0, Miller-2, Miller-4).
+- The reader misses T2's maximum (20 Tpri) in Miller-4: it decodes after
+  the reply, at about 8 slots an interval, so its ACK comes 31.5 Tpri
+  after a Miller-4 RN16 at 160 kHz (FM0: 13.4 Tpri, inside). Neither the
+  model tag nor `gen2_tag` keeps T2, which is why the round still
+  completes in the tests. A real tag would have gone back to arbitrate.
+- Each program is 355 words and runs alone on thread 0. Together they are
+  710 of 512 words, so the tag and the reader cannot share one chip. Each
+  is tested against the other's model, not against the other.
+
+Reference: `tools/protomodels/gen2.py`. Tests: `tools/tests/test_fw_gen2.py`,
+32 scenarios on the golden model and 4 on the RTL (tag Query -> RN16 in
+FM0 and in Miller-4, tag ACK -> EPC, reader FM0 round), and two checks
+of the model itself. On the RTL: 738 k clocks, no divergence from the
+model. PHY-GL-SDF: `test_gen2_query_rn16_miller4` (216 Miller half cycles,
+each edge on a tick written at run time from the measured TRcal) passed
+on the submitted netlist with typical-corner cell delays on 2026-11-25
+(group g1, 34 min, `docs/VERIFICATION.md` L5).
