@@ -82,8 +82,8 @@ measured, with its date.
   `test_be`, `test_ctrl`, `test_fifo`, `test_flops`, `test_host`,
   `test_irq`, `test_mem`, `test_pins`, `test_setpd`, `test_timing`,
   `test_uart`), 3 co-simulation and 599 firmware scenarios. The tools and
-  the golden model have 3,414 Python tests that passed, 1 skipped, at 205ac17 on
-  2026-11-24 (run in an agent's worktree, W-126, where one more test fails
+  the golden model have 3,439 Python tests that passed, 1 skipped, at cd4c2e5 on
+  2026-11-25 (run in a git worktree, where one more test fails
   only because it runs in a git worktree); 3,381 passed, 1 skipped, in eight
   shards on main 060094f on 2026-11-13 (3,197 on 2026-11-08, with the composite video and S/PDIF modules; the
   I3C module's 7 passed beside it). Every count in this report comes from `python -m tools.counts`
@@ -93,12 +93,12 @@ measured, with its date.
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 1,422 scenarios on the model and 606 of them on the RTL in
-  every CI run, in 105 test modules over 174 programs (counted at 205ac17
-  by `tools/counts.py`; 174 includes `eth_tx`, the one program for new hardware,
+- L3 protocol: 1,439 scenarios on the model and 610 of them on the RTL in
+  every CI run, in 106 test modules over 176 programs (counted at cd4c2e5
+  by `tools/counts.py`; 176 includes `eth_tx`, the one program for new hardware,
   and `hc595_seg7`, the 2026-11-19 judge-style trial;
   15 written with the
-  hardware, two of them small UART demos, and 157 after it was complete for protocols Loom was not designed
+  hardware, two of them small UART demos, and 159 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
@@ -356,22 +356,22 @@ This table was on the README's front page until 2026-11-24.
 Every count in the README, `docs/info.md` and this report comes from one
 script, `python -m tools.counts`, which measures the tree; the last three rows
 are not in the tree and are given to it with their source. Measured on
-`main` at 205ac17 (2026-11-24):
+`main` at cd4c2e5 (2026-11-25, the MFM pair; measured in the `win` worktree at its merge 71d992f, same `firmware/` and `tools/`):
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 174 | measured |
+| `.loom` programs in `firmware/` | 176 | measured |
 | written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
-| written after the hardware was complete | 159 in all: 157 for D-035 (on the unchanged fdd16ef RTL), plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial) | measured |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 105 | measured |
-| L3 scenarios on the model | 1,422 | measured |
-| of them on the RTL in every CI run | 606 | measured |
-| on the model only (`model_only`, each with its reason) | 816 | measured |
+| written after the hardware was complete | 161 in all: 159 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL, and `mfm_write` and `mfm_read` on 19a5513), plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial | measured |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 106 | measured |
+| L3 scenarios on the model | 1,439 | measured |
+| of them on the RTL in every CI run | 610 | measured |
+| on the model only (`model_only`, each with its reason) | 829 | measured |
 | `.bounded` declarations | 96 | measured |
 | programs using `.bounded` (design targets among them) | 63 (2) | measured |
 | rows in `docs/BUGS.md` | 14 | measured |
 | cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
-| Python tests in the `tools` suite | 3,414 passed, 1 skipped (and one test that fails only in a git worktree) | 205ac17, 2026-11-24, in W-126's worktree (commit message) |
+| Python tests in the `tools` suite | 3,439 passed, 1 skipped (and one test that fails only in a git worktree) | cd4c2e5, 2026-11-25 (commit message) |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); all 124 on the submitted netlist (19a5513), every one of the 66 groups (48 of them on NC State's Hazel cluster, job 2057496); none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 94 (10 design targets, 84 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |

@@ -53,6 +53,7 @@ column does not change with the clock, so at 45 MHz every rate scales by
 | CAN | `can_loopback` | 500 kbit/s | 100 a bit |
 | I2C | `i2c_master`, `i2c_slave_eeprom` | 390.6 kHz and 400 kHz | |
 | Biphase-mark audio (S/PDIF) | `spdif_tx` | 32 kHz at 49.152 MHz, 4.096 M half-cells a second | 12 a half-cell (three slots) |
+| MFM floppy, double density | `mfm_write`, `mfm_read` | 250 kbit/s (a 2 us cell); both also at 45 MHz on the model | 100 a cell; each WRITE DATA pulse 20 |
 
 ## Out of reach, and why
 
@@ -63,6 +64,7 @@ column does not change with the clock, so at 45 MHz every rate scales by
 | SPI flash at 10 MHz and up | a half clock of 2.5 clocks | as 10BASE-T |
 | MII, RMII | a nibble or two bits on every 25 or 50 MHz clock | more than one bit per clock, against one slot in four |
 | S/PDIF at 44.1 or 48 kHz | 5.64 or 6.14 M half-cells a second | 8.9 or 8.1 clocks a half-cell at 50 MHz: two slots, against the three of `spdif_tx`'s loop. 32 kHz at 50 MHz is 12.2 clocks, and edges on the slot grid jitter 0.36 UI p-p, out of IEC 60958 limits; clean S/PDIF needs a board clock that is a multiple of 512 x fs |
+| MFM floppy, high density | 500 kbit/s, a 1 us cell (50 clocks) | Writer: the 200 ns pulse is a 10-clock tick, and a staged edge needs 5 clocks of slack in a one-tick pair, so the fall-to-rise pair (3 slots, 12 clocks) cannot be proved; a byte change needs 16 slots where a 4-tick stretch gives 40 clocks, 10 slots. Reader: the busiest pulse needs 29 slots (116 clocks) before it can see the next one, and the shortest interval is 1.5 us, 75 clocks. Double density (`mfm_write`, `mfm_read`) is the reach |
 
 Arithmetic, not attempts: none of these was tried, because the slot rate
 rules them out before any firmware is written. The lines between "tested"

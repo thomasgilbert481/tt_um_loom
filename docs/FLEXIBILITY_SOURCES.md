@@ -25,6 +25,12 @@ line holding each time (the line naming the program when there is one).
   to 29). Counted from the session start, the time to green is 43
   minutes, not about 35.
 
+The two MFM rows (2026-11-24, outside the 157 and inside the 159) were
+added by hand on 2026-11-25 (W-131) from the same kind of log. The
+agent's own write-up gave `mfm_read` clean at 23:44 and the model green
+at 23:46 (23:39 for `mfm_write`); its log says 23:47 and 23:38, and the
+table uses the log.
+
 Log lines are cut at 200 characters. Paths are relative to
 `.loom_agent_scratch/`.
 
@@ -501,3 +507,9 @@ Log lines are cut at 200 characters. Paths are relative to
 | `stepper_step_dir` | 2026-11-08 | 11:32 | `win/W-112/PROGRESS.md` | - 11:25 PROGRESS written. 11:25-~11:32 read COMMON, DAY, CLAUDE.md, README, |
 | `stepper_step_dir` | 2026-11-08 | 11:40 | `win/W-112/PROGRESS.md` | - ~11:40 (estimated; corrected at 11:51, see note) written: tools/loomnew/{__init__,__main__,templates,trace,quickstart,rtl}.py, |
 | `stepper_step_dir` | 2026-11-08 | 11:40 | `win/W-112/PROGRESS.md` | - ~11:40 (estimated; corrected at 11:51, see note) written: tools/loomnew/{__init__,__main__,templates,trace,quickstart,rtl}.py, |
+| `mfm_write` | 2026-11-24 | 23:30 | `win/W-130/PROGRESS.md` | - 23:30 mfm_write.loom first line. Model tools/protomodels/mfm.py written (crc check 0x29B1, A1A1A1 0xCDB4). |
+| `mfm_write` | 2026-11-24 | 23:38 | `win/W-130/PROGRESS.md` | - 23:38 mfm_write assembles --strict --staged-edges clean: 152 words (spills 24 words into thread 1's quarter, 0x080-0x097), worst slack 6 clocks at tick 18. First model test green (8-byte sector, eve |
+| `mfm_write` | 2026-11-24 | 23:55 | `win/W-130/PROGRESS.md` | - 23:55 RTL: 4/4 pass (LOOM_FW_ONLY=test_fw_mfm), 11.66 ms simulated = 583 k clocks, 346 s wall on a loaded machine. |
+| `mfm_read` | 2026-11-24 | 23:42 | `win/W-130/PROGRESS.md` | - 23:42 mfm_read.loom first line. |
+| `mfm_read` | 2026-11-24 | 23:47 | `win/W-130/PROGRESS.md` | - 23:47 mfm_read assembles --strict --staged-edges clean (166 words, spills into thread 1's quarter; no WAITD). First reader test green on the model. |
+| `mfm_read` | 2026-11-24 | 23:55 | `win/W-130/PROGRESS.md` | - 23:55 RTL: 4/4 pass (LOOM_FW_ONLY=test_fw_mfm), 11.66 ms simulated = 583 k clocks, 346 s wall on a loaded machine. |

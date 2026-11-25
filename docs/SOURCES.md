@@ -42,6 +42,7 @@ source (`grep -ci unchecked`, 2026-11-04).
 | `ds1302.py` | `ds1302_host`, `ds1302_device` | DS1302 data sheet, Dallas, 070900 revision (Maxim 19-5420 unreachable) | vendor document, older revision | figure numbers against 19-5420; burst wrap, power-on trickle value |
 | `morse.py` | `morse_tx`, `morse_rx` | ITU-R M.1677-1 (read in full, sections 1.1.1 to 2.4) | standard | the PARIS words-per-minute convention, which the standard does not contain |
 | `microwire.py` | `microwire_host`, `microwire_device` | Microchip DS21749H as recalled: the PDF was fetched but is encrypted and its text could not be extracted | vendor document, not read | every AC-table and write-cycle figure |
+| `mfm.py` | `mfm_write`, `mfm_read` | Western Digital FD179X-01 data sheet, October 1979 (pp. 5, 9, 13, 16, 17, 19), and the English Wikipedia page "Modified frequency modulation" (read 2026-11-24) | vendor document and secondary | 1: the A1 sync word 0x4489 is derived, not printed. The director checked the derivation: A1 encodes as 0x44A9, and dropping the one clock bit between bits 4 and 5 gives 0x4489 |
 
 The design-target models (`uart.py`, `spi.py`, `i2c.py`, `can.py`,
 `usb.py`, `swd.py`, `jtag.py`, `ps2.py`, `ws2812.py`, `manchester.py`) are

@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 174 programs: the 172 counted on this page, and
+`firmware/` holds 176 programs: the 174 counted on this page, and
 `eth_tx` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -23,7 +23,8 @@ program that needed a new idiom and what the later members reused.
   (D-035: "every shipped program was a target"). All fifteen were added
   between 2026-09-17 and 2026-09-24, before the hardware was declared
   complete (D-032, 2026-09-27). **Post-hardware**: every other program;
-  the 157 were added between 2026-10-12 and 2026-11-08.
+  the 157 written on fdd16ef's RTL were added between 2026-10-12 and
+  2026-11-08, and the two MFM programs on 2026-11-25.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -40,7 +41,7 @@ program that needed a new idiom and what the later members reused.
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 9 (3 / 6) | 5 (2 / 3) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 22 (2 / 20) | 13 (2 / 11) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 24 (2 / 22) | 14 (2 / 12) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 29 (1 / 28) | 15 (1 / 14) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 17 (0 / 17) | 11 (0 / 11) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
@@ -48,9 +49,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 7 (1 / 6) | 6 (1 / 5) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **172 (15 / 157)** | **94 (10 / 84)** | | |
+| | **Total** | **174 (15 / 159)** | **95 (10 / 85)** | | |
 
-In one line: **12 families, 94 protocols (84 of them post-hardware), 172
+In one line: **12 families, 95 protocols (85 of them post-hardware), 174
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -201,7 +202,8 @@ slot; the other side answers by holding the line low.
 
 The bit timing is carried in the data: a transition in every bit
 (Manchester, biphase) or on every 0 with stuffing to bound the runs
-(NRZI). The receiver re-phases on transitions.
+(NRZI), or a code with memory that bounds the gap between transitions
+(MFM). The receiver re-phases on transitions.
 
 | Protocol | Programs | Added |
 |---|---|---|
@@ -218,6 +220,7 @@ The bit timing is carried in the data: a transition in every bit
 | IEC 61158-2 MBP | `mbp_tx`, `mbp_rx` | 2026-11-07 |
 | UNI/O | `unio_master`, `unio_device` | 2026-11-07 |
 | S/PDIF (IEC 60958), 32 kHz | `spdif_tx` | 2026-11-08 |
+| MFM floppy (IBM System/34 double density) | `mfm_write`, `mfm_read` | 2026-11-25 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -237,6 +240,18 @@ The bit timing is carried in the data: a transition in every bit
   field cycles with `WAITP` and `DJNZ`, the edge-counting idea it cites
   from `quad_decoder` (F10). `ax25_tx` (F7) reuses `hdlc_loopback`'s
   transmitter whole.
+- **MFM brought a third idiom.** It is a run-length-limited code with
+  memory (the time between transitions is bounded by the coding rule):
+  the writer encodes each data bit from the one before it (the clock cell
+  is 1 only between two 0s) and writes a sync mark that breaks the code
+  on purpose, A1 with one clock missing, by sending a raw cell word
+  instead of a byte. The reader is a software data separator: it
+  classifies each flux interval as 2, 3 or 4 cells against a window,
+  rebuilds the bits from the interval and which copy of its loop it is in
+  (the phase of the next cell), and finds byte alignment by hunting for
+  the cell pattern only the missing clock makes. The bit engine's NRZI and
+  Manchester coders do not help here; its CRC unit does (headers of
+  `mfm_write.loom` and `mfm_read.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -534,3 +549,14 @@ no new idiom was needed. W-126 checked its
 datasheet figures (TI SCLS041J section 6.6) and made it clean under
 `loomasm --staged-edges`.
 174 files.
+
+Added 2026-11-25 at main cd4c2e5 (two programs, one protocol, in the
+count): `mfm_write` and `mfm_read` (F5: IBM System/34 double-density
+floppy). They were written on 2026-11-24 on the 19a5513 RTL, like
+`hc595_seg7`, but under the same rules as the 157 (the reference model
+written from the data sheet, never from the firmware, and timed from the
+first line, `docs/FLEXIBILITY.md`), for a protocol Loom was not designed
+for. So they count with the post-hardware programs: 159 of them, 157 on
+fdd16ef's RTL and two on 19a5513's, which runs those 157 unchanged.
+`hc595_seg7` stays outside: it was a test of the guide, not a timed
+D-035 item. 176 files, 174 of them in exactly one row.

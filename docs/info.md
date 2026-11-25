@@ -55,8 +55,8 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-174 programs come with the design (counted by `tools/counts.py` at
-205ac17), each with a test whose bodies run both
+176 programs come with the design (counted by `tools/counts.py` at
+cd4c2e5), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -64,11 +64,13 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-157 more were written after the hardware was complete, for protocols
-Loom was not designed for, with no change to the RTL. One more program,
-`eth_tx`, drives the Ethernet serializer added after them; it was written
-with the block it drives. The 157 were re-run on the RTL with the
-serializer and still pass. Among the 157 (the repository's
+159 more were written after the hardware was complete, for protocols
+Loom was not designed for: 157 with no change to the RTL, and two (an
+MFM floppy writer and reader) later, on the submitted RTL. One more program,
+`eth_tx`, drives the Ethernet serializer added after the 157; it was written
+with the block it drives. The last, `hc595_seg7` (a 74HC595 display
+driver), came from a judge-style trial of the porting guide. The 157 were re-run on the RTL with the
+serializer and still pass. Among the 159 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -88,7 +90,8 @@ serializer and still pass. Among the 157 (the repository's
   real-time clock, Microwire 93C46 EEPROM, MIPI I3C Basic (controller
   and target with dynamic address assignment), monochrome composite video.
 - Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone
-  receive, S/PDIF transmit at 32 kHz, Morse code.
+  receive, S/PDIF transmit at 32 kHz, Morse code, MFM floppy write and
+  read (IBM double density).
 - Bridges that run with no host in the loop (UART to DMX512, Wiegand to
   UART, NEC infrared to WS2812, DShot telemetry to UART, S.BUS to 14
   servos, UART to IrDA, UART to LCD), a second four-protocols-at-once

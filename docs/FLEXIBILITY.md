@@ -8,10 +8,15 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 157 such programs (counted by `tools/counts.py`,
-[Counts](VERIFICATION_REPORT.md#counts)). The table has one more row, the
-last, marked: `hc595_seg7`, the 2026-11-19 judge-style trial, which is
-not one of the 157.
+157 such programs were written on fdd16ef's RTL (counted by
+`tools/counts.py`, [Counts](VERIFICATION_REPORT.md#counts)). Two more,
+`mfm_write` and `mfm_read` (MFM floppy, 2026-11-24), were written the
+same way on the submitted 19a5513 RTL, which runs the 157 unchanged.
+Decision (W-131): they count, so there are 159 programs for protocols
+Loom was not designed for, because they were written under the same
+rules and timed the same way as the others. The table has one more row,
+marked: `hc595_seg7`, the 2026-11-19 judge-style trial, which is not one
+of the 159.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -183,7 +188,9 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `tenbaset_link` | 2026-11-08 | 11:31 | 11:33 | 11:54 (model 11:46) | 23 min | 79 | f3935ae |
 | `tenbaset_link_rx` | 2026-11-08 | 11:36 | 11:39 | 11:54 (model 11:46) | 18 min | 88 | f3935ae |
 | `stepper_step_dir` | 2026-11-08 | not logged (written with the scaffold, after 11:32) | about 11:40 (estimated in the log) | about 11:40, RTL by `scripts/try_rtl.sh` | not logged | 27 | 2caa8ca |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 157, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `mfm_write` | 2026-11-24 | 23:30 (after the arithmetic and sources, 23:16 to 23:29) | 23:38 (with `--staged-edges`) | 23:55 (first model test 23:38) | 25 min | 152 | cd4c2e5 |
+| `mfm_read` | 2026-11-24 | 23:42 | 23:47 (with `--staged-edges`) | 23:55 (first model test 23:47) | 13 min | 166 | cd4c2e5 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 159, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -317,13 +324,15 @@ edge"). It was integrated on 2026-11-23/24 (W-126, 205ac17) as
 `hc595_seg7`: the datasheet figures were checked against the PDF and
 the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
-of the guide. Like every program
-here, its author was an AI agent.
+of the guide. The MFM pair was written on the same RTL but as a timed
+D-035 item, so it counts (one of the 159) and `hc595_seg7` does not.
+Like every program here, its author was an AI agent.
 
 ## After the Ethernet serializer (D-036, 2026-11-13)
 
-Every program in the table above was written for the unchanged RTL of
-fdd16ef. D-036 then added one block, the Ethernet serializer, and changed
+Every program in the table above up to `stepper_step_dir` was written
+for the unchanged RTL of fdd16ef; the last three rows came later, on
+19a5513. D-036 then added one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
 (run 42643952634, 069eea9) and passed again on the merged `main`

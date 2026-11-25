@@ -16,7 +16,7 @@ and moves data through a four-pin SPI port.
 ## Loom in one minute
 
 - **What it is.** A chip that speaks wire protocols in software. You load a
-  short program over SPI and the chip speaks one of the 94 protocols it
+  short program over SPI and the chip speaks one of the 95 protocols it
   has been shown on: it becomes a UART, an I2C device, a USB mouse, a DMX
   lighting controller and so on.
 - **Why it is flexible.** Four threads take turns on one pipeline, one
@@ -30,7 +30,9 @@ and moves data through a four-pin SPI port.
   157 programs were written on the unchanged RTL of fdd16ef (the build
   before Ethernet was added), for 84
   protocols nobody designed Loom for, in 12 line-discipline families
-  ([docs/FAMILIES.md](docs/FAMILIES.md)). Most took 15 to 70 minutes from
+  ([docs/FAMILIES.md](docs/FAMILIES.md)). Two more, an MFM floppy writer
+  and reader, followed on 2026-11-24 on the submitted RTL: 159 programs
+  for 85 protocols. Most took 15 to 70 minutes from
   a blank file to green. One trial gave the author only the porting guide
   and the ISA, as a newcomer would have; X10 transmit and receive took 19
   and 18 minutes ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). A fresh
@@ -164,7 +166,9 @@ infrared, RC, retro-computer and sensor buses, plus bridges between
 them, in 12 line-discipline families; five of the families contain no
 design target at all. All 157 then ran again, unchanged, on the RTL with
 the Ethernet serializer. Most took 15 to 70 minutes from a blank file to
-green on both backends.
+green on both backends. Two more, for an 85th protocol (MFM floppy write
+and read), were written the same way on 2026-11-24 on the submitted RTL
+(19a5513), 25 and 13 minutes to green; they have no gate-level run yet.
 
 [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md) has each program's time,
 words and commit, and the runs behind these sentences;
@@ -213,11 +217,11 @@ scaffold, step by step.
 | Hardened in CI on the shuttle's own flow, 8x4 tiles | `main` 19a5513 (060094f's RTL, a 22 ns clock): 40,414 cells and the SRAM macro, 48.3 % utilisation; route DRC, LVS, antenna and precheck clean; setup and hold met at all three corners; gate-level tests 128 of 128 run pass | `docs/AREA.md` (every figure), run 44475555796 |
 | Earlier hardenings | 060094f with the Ethernet serializer on the earlier flow, and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): the ttihp27a flow checks setup at the slow (1.08 V, 125 C), typical and fast corners, and the slow corner has +1.08 ns, about 47.8 MHz. 50 MHz (`info.yaml`) holds at the typical corner with about 6.9 ns to spare. Ethernet's 40 MHz is inside the every-corner sign-off. The earlier flow signed off the typical corner only, where 060094f had +4.73 ns at 50 MHz and the slow corner about 41 MHz | `docs/AREA.md` |
-| Protocols | 174 programs: 15 written with the hardware, 157 after it for protocols Loom was not designed for, `eth_tx` and `hc595_seg7`. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
+| Protocols | 176 programs: 15 written with the hardware, 159 after it for protocols Loom was not designed for (157 on fdd16ef's RTL, the two MFM floppy programs on 19a5513's), `eth_tx` and `hc595_seg7`. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | on the submitted RTL (19a5513): the two modules changed since the freeze-time run, 385 one-line faults, every one killed or a documented equivalent (none open). The freeze-time run (d1ea0ac, 2026-09-29, 911 faults) found eleven test holes (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
-| Test counts | 739 cocotb tests on the RTL with the Ethernet serializer, most of them through the pins (CI `test` run 42643952634 on branch `eth` 069eea9: 739 passed); 3,414 Python tests on the tools and the golden model passed, 1 skipped, at 205ac17 (2026-11-24; run in an agent's worktree, W-126, where one more test fails only because it runs in a git worktree) | `test/`, `tools/tests/` |
+| Test counts | 739 cocotb tests on the RTL with the Ethernet serializer, most of them through the pins (CI `test` run 42643952634 on branch `eth` 069eea9: 739 passed); 3,439 Python tests on the tools and the golden model passed, 1 skipped, at cd4c2e5 (2026-11-25, commit message; one more test fails only because it runs in a git worktree) | `test/`, `tools/tests/` |
 | IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
 
 `docs/VERIFICATION_REPORT.md` puts the evidence together, with what each
@@ -364,10 +368,10 @@ which also gives the other two time measures and how they nest).
 Every post-hardware protocol and bridge is in the table below, one row
 each, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
-each family and what the later ones reused: 84 post-hardware protocols,
-157 programs, in 12 families. (FAMILIES.md also places the 15 programs
+each family and what the later ones reused: 85 post-hardware protocols,
+159 programs, in 12 families. (FAMILIES.md also places the 15 programs
 written with the hardware, for 10 design-target protocols, so it counts
-94 protocols and 172 programs.) All 157
+95 protocols and 174 programs.) All 159
 post-hardware programs are in `firmware/`, each with a row (times to
 green, words and commit) in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md). Families: F1 async start-stop serial, F2
 synchronous serial with a clock line, F3 open-drain two-wire bus, F4
@@ -421,6 +425,7 @@ with arbitration or token, F12 bridges and live reprogramming.
 | F5 | IEC 61158-2 MBP | `mbp_tx`, `mbp_rx` | Manchester at 31.25 kbit/s with the non-Manchester N+ and N- symbols in the delimiters |
 | F5 | S/PDIF (IEC 60958), 32 kHz | `spdif_tx` | biphase mark at 12 clocks a half-cell, three slots, through the NRZI coder; 44.1 and 48 kHz out of reach |
 | F5 | UNI/O | `unio_master`, `unio_device` | Manchester at a rate the master picks, learnt by the device from the start header; an acknowledge sequence after every byte |
+| F5 | MFM floppy (IBM System/34 double density) | `mfm_write`, `mfm_read` | each bit coded from the one before, with no hardware coder; A1 written with one clock missing; the reader is a software data separator with a fixed window, not a PLL; high density out of reach |
 | F6 | NEC infrared | `ir_nec_tx`, `ir_nec_rx` | no PWM or carrier generator: the 38 kHz carrier from deadline-latched writes on a fractional tick; marks and spaces measured with timed waits |
 | F6 | Wiegand | `wiegand_reader`, `wiegand_panel` | a low pulse on D0 for a 0 and on D1 for a 1, with no pulse counter on two pins and no frame timeout: the frame ends on `NOW` |
 | F6 | DShot | `dshot_tx`, `dshot_bidir` | every pulse from `SETP ... D` on a fractional tick; bidirectional DShot decodes GCR telemetry with the NRZI decoder and a 5b/4b table |
@@ -559,7 +564,7 @@ questions and the decisions taken.
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/FLEXIBILITY_SOURCES.md` | the agents' log line behind each of those times |
-| `docs/FAMILIES.md` | 172 of the 174 programs (all but `eth_tx`, which needed new hardware, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | 174 of the 176 programs (all but `eth_tx`, which needed new hardware, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/ETHERNET.md` | the 10BASE-T transmit serializer: why hardware, the hardware/firmware split, what it does not do |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |

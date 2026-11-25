@@ -216,6 +216,8 @@ own from the bit rate it measures on every sync byte.
 | `tenbaset_link.loom` | TD+ = OUT0, TD- = OUT1 (to a line driver and 10BASE-T magnetics) | 79 | 1 clock per tick (set by the program) | 5 clocks (one `.bounded` POP, in an interval with 98) | NLPs every 240 us (scaled) and 16 ms (N 4000, model); FLP bursts every 2.2 ms (N 550, scaled); 50 MHz |
 | `tenbaset_link_rx.loom` | RD = IN0 (a squelch comparator's output, high = positive pulse) | 88 (thread 1) | 200 clocks per tick, 4 us (set by the program); timeouts only | no deadline pairs; pulses timed to one 4 us tick | NLP link pass / fail with scaled timers (T_MIN 100 us, T_MAX 400 us) and with 300 us / 1 ms; FLP bursts at the window edges (112 / 138 us clocks); loopback from `tenbaset_link` |
 | `stepper_step_dir.loom` | STEP = OUT0, DIR = OUT1 (to an A4988-type driver) | 27 (thread 0) | 50 clocks per tick at the clamp (the half period is the tick, host-set) | 38 clocks (3 deadline pairs, none `.bounded`) | P = 50 (500 k steps a second at 50 MHz), P = 2500, the clamp below 50; signed counts, position reply; the worked example of `docs/TRY_IT.md` |
+| `mfm_write.loom` | WD = OUT0, WG = OUT1 (active low; a real drive wants open-collector drivers on the board) | 152 (spills into thread 1's quarter, 0x080-0x097) | 20 clocks per tick at 50 MHz, 18 at 45 MHz (the 400 ns pulse, host-set) | 6 clocks at the 18-clock tick, all pairs proved; `--staged-edges` clean | 50 MHz: 8-byte sector (RTL); 128-byte sectors of a count, 00, FF; 45 MHz (model) |
+| `mfm_read.loom` | RD = IN0 | 166 (spills into thread 1's quarter, 0x080-0x0A5) | none: no `WAITD`; every pulse stamped in its own slot down to a 1.5-cell interval | no deadline pairs | ID field, bad CRC, wrong mark and lost (RTL); 128-byte sectors with 0.18-cell jitter, 00 and FF, 45 MHz, bit shift 0.35 and 0.7, write-then-read on one chip (model) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -10905,3 +10907,49 @@ early staged edge, `docs/TRY_IT.md`). Weaker than a peripheral: no ramp
 Reference: `tools/protomodels/stepper.py`, from the same datasheet pages.
 Tests: `tools/tests/test_fw_stepper.py`, 7 scenarios on the golden model
 and 3 on the RTL.
+
+## MFM floppy: mfm_write.loom and mfm_read.loom
+
+Written on 2026-11-24, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035): IBM System/34 double density,
+250 kbit/s, a 2 us cell. MFM (modified frequency modulation) is the
+floppy code that writes a clock cell only between two 0 data bits.
+`mfm_write` writes one sector (gap I, ID field, gap II, data field, gap
+III, FD179X-01 data sheet p. 17) as 400 ns active-low WRITE DATA pulses inside WRITE
+GATE; host words: TICK_INT (20 at 50 MHz, 18 at 45), TICK_FRAC, then per
+sector C<<8|H, R<<8|N, the payload's address and its length in words;
+reports the data CRC. `mfm_read` reads READ DATA pulses; host words: the
+unit's TICK_INT and TICK_FRAC (6 + 64/256 at 50 MHz), then per field
+MARK<<8|K; reports STATUS<<8|MARK and K words (STATUS 1 CRC, 2 mark, 4
+lost). Sources: the Wikipedia MFM page and the WD FD179X-01 data sheet
+(Oct 1979), pages cited in `tools/protomodels/mfm.py`. Limits: a fixed
+edge-to-edge window (about half a PLL separator's tolerance, no speed
+tracking), both programs over a quarter, double density only.
+
+What the firmware does that no hardware does: the encoder with one bit of
+memory, the sync byte A1 written with one clock left out (0x4489 on the
+wire), the interval classifier and bit rebuilding, the search for the
+missing-clock pattern, and the sector layout. Hardware it uses, and what
+that was built for: deadline-latched pin writes (WS2812 and UART edges),
+the bit engine's CRC (poly 0x1021) fed by `SHO` (USB and CAN), `WAITP`
+with the deadline timeout (I2C, SPI), `NOW` and `LD`/`ST`. The bit
+engine's NRZI and Manchester encoders do not help: they keep no memory of
+the previous data bit, and they put out a level per bit where a drive
+wants a pulse per transition. At 50 MHz every pulse is exactly 20 clocks
+and every flux interval exactly 200, 300 or 400 clocks (4, 6, 8 us).
+
+The reader is a fixed window, not a PLL: it takes about 0.2 cell of jitter
+on every transition (tested 0.18) or one transition moved by about 0.4
+cell (tested 0.35; 0.7 is rejected). It is deaf while it reports; the
+22-byte gap after an ID field (352 us) is the host's time to send the next
+command. Together on one chip: writer on thread 0, reader on thread 2,
+writer payload at 0x0A0, reader buffer at 0x1B0 (80 words); tested so.
+High density (500 kbit/s) is refused with the arithmetic in
+`docs/CAPABILITY.md`.
+
+Reference: `tools/protomodels/mfm.py`. Tests: `tools/tests/test_fw_mfm.py`,
+17 scenarios on the golden model and 4 on the RTL (writer short sector,
+reader ID field, bad CRC, wrong mark and lost field). PHY-GL-SDF
+candidate: `test_mfm_write_short_sector` (every pulse 20 clocks and every
+interval 200/300/400 clocks is what cell delays would disturb first); not
+yet run at gate level.
