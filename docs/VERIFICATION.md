@@ -620,6 +620,11 @@ property that only reaches bounded depth is listed as bounded, not proven.
     netlist: 124 distinct scenarios, none failing.** (The total of 123
     given before was one short; this count is by name over every
     group's results.)
+  - 2026-11-25: group m1, `test_mfm_write_short_sector` (the MFM floppy
+    writer added on 2026-11-24; main eae4c3b adds the group), run
+    locally on the same netlist and SDF: 1 of 1 passed in 32 min, every
+    WRITE DATA pulse 20 clocks and every flux interval 200, 300 or 400
+    clocks. **67 groups, 125 distinct scenarios, none failing.**
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench

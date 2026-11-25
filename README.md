@@ -55,8 +55,8 @@ and moves data through a four-pin SPI port.
   testing scores the tests. Every protocol has a scenario run on the
   gate-level netlist with cell delays. On fdd16ef's netlist all 122
   passed. On the first Ethernet build's (060094f), 83 passed. On the
-  submitted netlist (19a5513), all 124 passed, none failing (48 of the
-  66 groups ran on NC State's Hazel cluster, job 2057496;
+  submitted netlist (19a5513), all 125 passed, none failing (48 of the
+  67 groups ran on NC State's Hazel cluster, job 2057496;
   [docs/VERIFICATION.md](docs/VERIFICATION.md) has the list).
 - **The limits.** Nothing has run on hardware yet. Each bit costs a thread
   at least one instruction, so firmware protocols top out at about
@@ -168,7 +168,8 @@ design target at all. All 157 then ran again, unchanged, on the RTL with
 the Ethernet serializer. Most took 15 to 70 minutes from a blank file to
 green on both backends. Two more, for an 85th protocol (MFM floppy write
 and read), were written the same way on 2026-11-24 on the submitted RTL
-(19a5513), 25 and 13 minutes to green; they have no gate-level run yet.
+(19a5513), 25 and 13 minutes to green; the writer's scenario also passes on
+the submitted netlist with cell delays.
 
 [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md) has each program's time,
 words and commit, and the runs behind these sentences;
