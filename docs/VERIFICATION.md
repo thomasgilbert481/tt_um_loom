@@ -685,7 +685,7 @@ run it.
 | L2-DEADLINE | `test/test_timing.py`, `test/test_setpd.py`, the assembler's checker | |
 | L3-UART-TX/RX, L3-SPI-M, L3-SPI-S, L3-I2C-M, from 2026-09-22 L3-WS2812, L3-PS2, L3-JTAG, L3-SWD, from 2026-09-23 L3-USB-LS, L3-I2C-S, L3-CAN, from 2026-09-24 L3-MANCH, and from 2026-10-12 to 2026-10-29 (D-035) L3-IR-NEC, L3-ONEWIRE, L3-LIN, L3-HDLC, L3-WIEGAND, L3-DMX, L3-DSHOT | `tools/tests/test_fw_*.py` (golden model) and `test/test_fw.py` through `test/rtl_bench.py` (RTL) | the same test bodies and the same `tools/protomodels` models on both sides; 883 scenarios on the model, 384 on the RTL (2026-11-07 at 84723d0, 58 modules; 275 and 166 on 2026-10-29 in twenty-one modules, 109 and 95 before D-035), from 2026-10-06 including `test_fw_four_at_once` (four programs on four threads, every pin edge of each on the same clock as alone) (the rest marked `model_only` with the reason; all 14 of those pass on the RTL too with `LOOM_FW_SET=model_only`: 2026-09-24, 351 s, and again on 2026-09-26 at 2c8fa48 after the T-1 firmware fixes, 256 s), no divergence between the sides |
 | L4 formal | `formal/` (9 groups, `scripts/formal.sh`) | 22 properties: SCHED-1..3, FIFO-1..3, PIN-1, PIN-2, TIMER-1B/C, TIMER-2, ISA-1, ISA-2, SPI-1A..C, ISO-1, WAIT-1, WAIT-1A; unbounded where the engine closes it, k-induction otherwise, each recorded in `formal/README.md` with engine and depth. The two-copy miter `iso` is proved unbounded by `abc pdr` for all four threads with the debug port quiet, with a depth-24 BMC cross-check; `wait` is bounded at depth 40 at the reset tick period. Nothing in the list is unattempted. Four findings: F-1 (the TIMER-1 wording, corrected above), F-2 (PIN-1, a real bug, D-023), F-4 (the ISO-1 wording and the shared debug / register-file / staged-write ports) and F-5 (the WAIT-1 bound's unit); two harness findings came with slice B, F-6 (properties that took the LD/ST completion slot for an instruction) and F-7 (ISO-1 not comparing slice B's state or a thread's stores) |
-| L7 mutation | `tools/mutate` (operators, runner, report; `make SRC_DIR=<mutated copy>` under it) | M2 full pass: 823 mutants, 99.7 per cent killed with the 44 equivalents set aside; freeze-time run on d1ea0ac (2026-09-29): 911 mutants, 99.9 per cent with 60 equivalents set aside, eleven holes closed by new tests, one open survivor that is a bug (BUGS 11); the two results sections below |
+| L7 mutation | `tools/mutate` (operators, runner, report; `make SRC_DIR=<mutated copy>` under it) | M2 full pass: 823 mutants, 99.7 per cent killed with the 44 equivalents set aside; freeze-time run on d1ea0ac (2026-09-29): 911 mutants, 99.9 per cent with 60 equivalents set aside, eleven holes closed by new tests, one open survivor that is a bug (BUGS 11); on the submitted RTL (19a5513, 2026-11-25): `loom_core` and `loom_pins` again, 385 mutants, 100 per cent with 26 equivalents set aside, none open; the three results sections below |
 | L5 physical, L6 FPGA | | L5 is the CI `gds` run (DRC, LVS, antenna, precheck, gate-level tests); L6 is not done, by decision (D-024): nothing runs on hardware before silicon |
 
 ## Mutation testing results (L7), 2026-09-21
@@ -839,6 +839,50 @@ What this run adds to the M2 lessons: seven of the eleven holes are thread
 thread 0 (the rest are the whole effect of a reset, a clock phase and a far
 deadline), and the one bug sat in state the host can write but not fully
 restore. Check the other threads, and read every surviving reset value.
+
+## Mutation testing results (L7), on the submitted RTL, 2026-11-24/25
+
+The freeze-time run above is on d1ea0ac's `src/`. Since then `loom_core`
+changed (the BUGS 11 fix, the Ethernet serializer's CSRs) and so did
+`loom_pins`. So the two changed MUT-TARGET modules were run again on the
+submitted RTL (19a5513's `src/`, identical at main 457800c), with the same
+selection as before: `tools.mutate run --modules loom_core,loom_pins
+--core-sample 300 --seed 1 --jobs 12`, every `loom_pins` mutant and a
+stratified 300 of `loom_core`'s. The other four modules did not change
+and keep the freeze-time result. `loom_etx` has its own run (368 mutants,
+D-036, above).
+
+**385 mutants, 2 h 07 min of wall clock (23:19 to 01:26 ET), 83,526 s of
+check time.** The linter caught 163. Of the 222 it did not catch, 196 were
+killed in simulation (133 by the short co-simulation).
+
+| Module | Mutants | Killed | Equivalent | Open | Kill rate, equivalents excluded |
+|---|---|---|---|---|---|
+| `loom_core` | 300 | 279 | 21 | 0 | 100 % |
+| `loom_pins` | 85 | 80 | 5 | 0 | 100 % |
+| **all** | **385** | **359** | **26** | **0** | **100 %** |
+
+Raw, 93.2 per cent. Seven survivors were already documented (carried by
+`rekey`). The 19 new ones were read one by one against the RTL, and all 19
+are equivalent. Their reasons are in `equivalents.json` (main eb70635):
+
+- 15 reset values of W-stage registers and one of a D-stage register
+  (`pcd`). Each is reloaded on every clock after reset. It reaches
+  state only through a commit gated by `w_valid` (the timer and bit
+  engine through `cm_sel`, the pins through `cw_valid`, the register file
+  through `w_rf_write`, the per-thread strobes through `cw_aux`), or
+  through the trace port, which the chip top does not use. This is the
+  same class as the freeze-time run's 16.
+- One bit in a lint sink wire, `_unused_cnt`.
+- Two clamps of the IN/OUT group count. `> 15` in place of `> 16` gives
+  16 at 16 either way. `> 17` lets a count of 17 through, and that builds
+  the mask `(1 << 17) - 1`, whose low 16 bits, the only ones used, are
+  all ones, the same as 16.
+
+No hole and no bug this time. The freeze-time run found eleven holes and
+BUGS 11. The tests added then, and since, kill every non-equivalent
+mutant in this sample. The results file is kept with the director's
+notes (`director/n17/loom_m5_19a5513.jsonl`, not in the repository).
 
 ## What "done" means for a check
 

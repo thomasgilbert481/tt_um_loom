@@ -216,7 +216,7 @@ scaffold, step by step.
 | Protocols | 174 programs: 15 written with the hardware, 157 after it for protocols Loom was not designed for, `eth_tx` and `hc595_seg7`. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
-| Mutation testing | the freeze-time run, on d1ea0ac's RTL (2026-09-29), a week before fdd16ef: 911 one-line faults in the RTL, 99.9 % killed with 60 documented equivalents set aside, after it found eleven holes in the tests (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
+| Mutation testing | on the submitted RTL (19a5513): the two modules changed since the freeze-time run, 385 one-line faults, every one killed or a documented equivalent (none open). The freeze-time run (d1ea0ac, 2026-09-29, 911 faults) found eleven test holes (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
 | Test counts | 739 cocotb tests on the RTL with the Ethernet serializer, most of them through the pins (CI `test` run 42643952634 on branch `eth` 069eea9: 739 passed); 3,414 Python tests on the tools and the golden model passed, 1 skipped, at 205ac17 (2026-11-24; run in an agent's worktree, W-126, where one more test fails only because it runs in a git worktree) | `test/`, `tools/tests/` |
 | IHP SRAM macro on cmos5l | the 512x16 macro hardens and passes all nine precheck checks and the gate-level test; the recipe is written up | `docs/tt_cmos5l_facts.md` section 11 |
 
@@ -503,8 +503,10 @@ questions and the decisions taken.
   modules but a stratified sample of 300 of `loom_core`'s 2,252
   (`docs/VERIFICATION.md` L7), so its 99.9 % is a sample's score for
   the core. It ran on d1ea0ac's RTL (2026-09-29), which predates
-  fdd16ef. The Ethernet serializer added later had its own run of 368
-  mutants (W-122).
+  fdd16ef. On the submitted RTL the two modules changed since then were
+  run again with the same sample size (385 mutants, none open), and the
+  Ethernet serializer had its own run of 368 mutants (W-122). The other
+  four modules did not change and keep the freeze-time result.
 - `--strict` proves every deadline, but a staged edge (`SETP ... D`)
   can still land up to `5 - slack` clocks late when the pair ending at
   the `WAITD` after it has under 5 clocks of slack.

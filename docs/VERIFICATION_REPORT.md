@@ -41,7 +41,7 @@ covers by construction.
 | L3 protocol tests | the firmware programs (UART TX/RX, SPI master and slave, I2C master and a 24C02-style I2C EEPROM slave, WS2812, PS/2 host, JTAG and SWD masters, a CAN 2.0A node, a USB low-speed HID device, a Manchester loopback) against Python protocol models, the same test bodies on the model and on the RTL through the real SPI pads | `tools/tests/test_fw_*.py`, `test/test_fw.py` |
 | L5 gate level | the whole cocotb suite on the hardened netlist with the foundry's cell models, in CI on every hardening | `gl_test` job; `scripts/gl/` locally |
 | L4 formal | 29 properties on the scheduler, FIFOs, timer, pins, SPI port, decoder, thread isolation and the Ethernet serializer, unbounded where the engine closes them (section 4) | `formal/`, `scripts/formal.sh` |
-| L7 mutation | one-line faults in the RTL, each run against the suite until something fails: 823 in the M2 pass, 911 in the freeze-time run | `tools/mutate` |
+| L7 mutation | one-line faults in the RTL, each run against the suite until something fails: 823 in the M2 pass, 911 in the freeze-time run, 385 on the submitted RTL | `tools/mutate` |
 
 ## 3. Method: one contract, two independent implementations
 
@@ -155,6 +155,10 @@ measured, with its date.
   at 99.6 per cent or better, after eleven holes it found were closed by new
   tests; its one open survivor led to a real bug, BUGS 11, fixed on
   2026-10-05 (section 5).
+  On the submitted RTL (19a5513, run 2026-11-24/25): the two modules
+  changed since then, `loom_core` (300 sampled) and `loom_pins` (all), 385
+  mutants, 359 killed and 26 equivalent, none open, 100 per cent with the
+  equivalents set aside.
 
 ## 5. What verification found
 
