@@ -1284,3 +1284,21 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   40 run locally, every one of the 66 PHY-GL-SDF groups has passed on the
   submitted netlist (19a5513): 124 distinct scenarios by name, none
   failing (the earlier total of 123 was one short).
+- 2026-11-24/25 (seventeenth night): mutation testing on the submitted
+  RTL. The two MUT-TARGET modules changed since the freeze-time run,
+  `loom_core` (the same stratified 300) and `loom_pins` (all), ran again
+  on 19a5513's `src/`: 385 mutants, 359 killed, 26 equivalent, none
+  open. The 19 new survivors were read against the RTL; all are
+  equivalent (W- and D-stage reset values committed only with
+  `w_valid`, a lint-sink bit, two group-count clamps equal on every
+  input), with their reasons in `equivalents.json` (main eb70635). Two
+  protocols with idioms no earlier program had: MFM floppy write and
+  read (main cd4c2e5: a code with one bit of memory, a sync mark with a
+  clock missing, a software data separator) and an EPC Gen2 RFID tag and
+  reader (main d6545f2: the tag calibrates its decoder and its own reply
+  rate from the reader's preamble; FM0 and Miller replies). Each pair's
+  RTL scenario also passed on the submitted netlist with cell delays
+  (main eae4c3b, 041b7f3): 68 groups, 126 scenarios, none failing.
+  Counts: 178 programs, 161 for protocols not designed for, 96
+  protocols. Docs here: the mutation section, both pairs in every
+  table, the Tests list. The Hazel link was cold; nothing needed it.
