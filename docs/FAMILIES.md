@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 182 programs: the 180 counted on this page, and
+`firmware/` holds 184 programs: the 182 counted on this page, and
 `eth_tx` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -24,8 +24,9 @@ program that needed a new idiom and what the later members reused.
   between 2026-09-17 and 2026-09-24, before the hardware was declared
   complete (D-032, 2026-09-27). **Post-hardware**: every other program;
   the 157 written on fdd16ef's RTL were added between 2026-10-12 and
-  2026-11-08, the two MFM and two EPC Gen2 programs on 2026-11-25, and
-  the two IEEE 802.15.4 and two RDS programs on 2026-11-26.
+  2026-11-08, the two MFM and two EPC Gen2 programs on 2026-11-25, the
+  two IEEE 802.15.4 and two RDS programs on 2026-11-26, and the two
+  NFC-A programs on 2026-11-27.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -48,11 +49,11 @@ program that needed a new idiom and what the later members reused.
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
-| F11 | Shared bus with arbitration, collision or token | 7 (1 / 6) | 6 (1 / 5) | `knx_device` | 2026-11-05 |
+| F11 | Shared bus with arbitration, collision or token | 9 (1 / 8) | 7 (1 / 6) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **180 (15 / 165)** | **98 (10 / 88)** | | |
+| | **Total** | **182 (15 / 167)** | **99 (10 / 89)** | | |
 
-In one line: **12 families, 98 protocols (88 of them post-hardware), 180
+In one line: **12 families, 99 protocols (89 of them post-hardware), 182
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -469,6 +470,7 @@ waits for a token.
 | SAE J1708 | `j1708_node` | 2026-11-07 |
 | SAE J1850 VPW | `j1850_vpw` | 2026-11-07 |
 | BACnet MS/TP | `mstp_master` | 2026-11-07 |
+| ISO/IEC 14443 Type A (NFC-A), 106 kbit/s, cascade level 1, at baseband | `nfca_card`, `nfca_reader` | 2026-11-27 |
 
 - **First post-hardware:** `knx_device` (2026-11-05).
 - **Idiom it needed first:** arbitration with no bit engine. KNX's 0 is a
@@ -484,6 +486,24 @@ waits for a token.
   member. By line coding CEC and J1850 VPW are pulse-width codes (F6) and
   J1708 and MS/TP are UART characters (F1); they are here because
   arbitration or bus access was the new work.
+- **NFC-A brought a second idiom: a collision seen by the receiver
+  inside a bit, and anticollision by splitting.** Two cards that answer
+  different bits in Manchester put the subcarrier in both halves of that
+  bit, which is no legal symbol. `nfca_reader` counts the subcarrier's
+  high runs in each half-bit window and calls a bit with subcarrier in
+  both halves a collision. It keeps the bits below it, takes a 1 there
+  and resends ANTICOLLISION with NVB one bit longer, until one card is
+  left; then SELECT. `nfca_card` answers only when the reader's prefix
+  matches its UID. This is not the read-back of the other members, nor
+  of `adb_device` (F4): there the sender reads its own bit back on a
+  shared line and the loser stops. Here no card sees the collision; the
+  reader finds where the population splits. A first version counted
+  edges and missed them when two cards answered at the two ends of the
+  FDT window (their ORed wave has a 9.5-clock low gap); the reader counts
+  high runs with `WAITP` instead. By line coding the card is F5
+  (Manchester on a subcarrier, like `gen2_tag`) and the reader's pauses
+  are modified Miller; the pair is here because the anticollision was
+  the new work (headers of `nfca_card.loom` and `nfca_reader.loom`).
 
 ## F12. Two-thread bridges and live reprogramming
 
@@ -619,3 +639,11 @@ Written on 2026-11-26 on the 19a5513 RTL under the same rules as the MFM
 and EPC Gen2 pairs, so they count: 165 post-hardware programs, 157 on
 fdd16ef's RTL and eight on 19a5513's. 182 files, 180 of them in exactly
 one row.
+
+Added 2026-11-27 at main 0462a35 (two programs, one protocol, in the
+count): `nfca_card` and `nfca_reader` (F11: ISO/IEC 14443 Type A,
+106 kbit/s, cascade level 1, at baseband: no 13.56 MHz carrier).
+Written on 2026-11-26/27 on the 19a5513 RTL under the same rules as the
+MFM, EPC Gen2, IEEE 802.15.4 and RDS pairs, so they count: 167
+post-hardware programs, 157 on fdd16ef's RTL and ten on 19a5513's. 184
+files, 182 of them in exactly one row.

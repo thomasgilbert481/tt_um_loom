@@ -224,6 +224,8 @@ own from the bit rate it measures on every sync byte.
 | `zb868_rx.loom` | RX = IN0 (chips), RXD = OUT2 (decoded bits, debug) | 122 | 10 clocks per tick (1/15 chip) | 0 clocks | 868 MHz band: TICK 10 at 45 MHz, 11 + 28/256 at 50 MHz; up to 4 wrong chips a bit (3 in the preamble); chip rate +-1 % |
 | `rds_enc.loom` | OUT0 (the biphase baseband, for a 57 kHz DSB modulator) | 103 (0x000-0x074: 82 code, 21 data) | 256 clocks per tick (one half-symbol) | 44 clocks (8 pairs; staged edges exact) | 1187.5 bit/s at 50 and 45 MHz (half-symbol TICK 21052 + 162/256 and 18947 + 94/256, model); 512 clocks a bit (RTL) |
 | `rds_dec.loom` | IN0 (the biphase baseband from a demodulator's data slicer) | 256 (0x080-0x17F: 218 code, 38 data; fills thread 2's quarter too, so thread 2 must not be started; no `CALL`) | 64 clocks per tick (1/16 bit) | 128 clocks (2 pairs, 2 `.bounded` PUSHes) | 1187.5 bit/s at 45 MHz (model); 1024 clocks a bit (model and RTL); +-105 ppm and +-1 % rate offset (model); sync from any bit offset, bursts of span 1, 3 and 5 corrected |
+| `nfca_card.loom` | ENV = IN0 (the reader's field as a level, low = a pause), LM = OUT0 (the load switch, the 847.5 kHz subcarrier keyed onto it) | 402 (thread 0 alone, over three quarters; data 0x1C0-0x1FF; 46 words free) | h, half a subcarrier period, while it sends (TICK_INT/TICK_FRAC 29 + 128/256 at 50 MHz, 26 + 140/256 at 45 MHz); 1 clock while it receives | 10 clocks (23 pairs; the E-to-D step at the 26-clock tick); `--staged-edges` clean | REQA -> ATQA, ANTICOLLISION, SELECT -> SAK at 50 MHz (RTL); the same at 45 MHz, prefix splits and silence on a prefix not its own (model); every subcarrier edge within 2 clocks of the fc/16 grid; FDT 8.5 to 10.5 clocks into the 20-clock window at 50 MHz, 5.6 to 7.6 of 18 at 45 MHz |
+| `nfca_reader.loom` | TX = OUT0 (the field, high = carrier, low = a pause), RX = IN0 (the cards' load modulation, ORed) | 431 (thread 0 alone; data 0x1B0-0x1FF; 1 word free) | T/4 while it sends (117 + 253/256 at 50 MHz, 106 + 49/256 at 45 MHz); 1 clock while it receives | 30 clocks (18 pairs); `--staged-edges` clean | no card, one card at 45 MHz, two colliding cards at 50 MHz (RTL); one card at 50 MHz, a split at bit 31, three cards at 50 and 45 MHz, bad BCC, bad CRC_A, cards at both ends of the FDT window (model); every pause 32/fc and on the half-bit grid within 2 clocks |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -10848,7 +10850,7 @@ timing-annotated run should confirm: an ordinary write and a latched one
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -11245,3 +11247,121 @@ and 5, +-105 ppm and +-1 %, both ends together. PHY-GL-SDF:
 syndrome hunt from an arbitrary bit, sync and reports) passed on the
 submitted netlist with typical-corner cell delays on 2026-11-26 (group
 r1, 1 of 1, 38 min, `docs/VERIFICATION.md` L5).
+
+## ISO/IEC 14443 Type A (NFC-A): nfca_card.loom and nfca_reader.loom
+
+Written on 2026-11-26, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). Nothing in Loom was built for
+NFC. Both programs work at baseband, at 106 kbit/s, with single-size
+(4-byte) UIDs, cascade level 1. There is no 13.56 MHz carrier. The
+reader's TX (the card's ENV) is the field as a logic level: high =
+carrier, low = a pause (100 % ASK). The card's LM (the reader's RX) is its
+load switch, with the 847.5 kHz subcarrier on-off keyed onto it. Two
+cards' load modulation adds on the reader's antenna; the bench ORs their
+lines. Sources: NXP MFRC522 data sheet Rev. 3.9, Proxmark3
+`armsrc/iso14443a.c` and libnfc `iso14443-subr.c`, cited item by item in
+`tools/protomodels/iso14443a.py`. The ISO text was not read.
+
+Rates (fc = 13.56 MHz): a bit T = 128/fc = 9.44 us, 472 clocks at 50 MHz
+and 425 at 45 MHz. The subcarrier's half period h = 8/fc is 29.50 clocks
+at 50 MHz and 26.55 at 45 MHz.
+
+**What it shows.** Bit-level anticollision. Two cards that answer
+different bits in Manchester put the subcarrier in both halves of that
+bit, which is no legal symbol. The reader sees the collision inside the
+bit and resolves the population bit by bit. On a shared line, as in
+CAN, `j1708_node` and `adb_device`, the sender reads its own bit back and the loser stops; here no card sees the
+collision, the receiver does.
+
+### The card: `nfca_card`
+
+Thread 0 alone, 402 words (data 0x1C0-0x1FF). It decodes the reader's
+modified Miller by timing the pauses rise to rise with `NOW`: 2, 3 or 4
+half bits, with thresholds at 2.5 and 3.5 halves (a margin of 118 clocks
+at 50 MHz). It sends Manchester on the subcarrier with `SETP ... D` on a
+tick of h (TICK_INT/TICK_FRAC 29 + 128/256 at 50 MHz, 26 + 140/256 at
+45 MHz), so every subcarrier edge is a staged edge. The tightest step, E
+followed by D, has 4 slots and 10 clocks of slack at 45 MHz. Bytes are
+stored with their odd parity at bit 8 and sent as 9 bits, so the parity
+costs nothing at run time and a received frame is checked by comparing
+whole words. It answers REQA and WUPA (ATQA), an ANTICOLLISION whose NVB
+prefix matches its UID (the rest of the UID and BCC, from the split bit,
+the split byte's parity included), and its own SELECT (SAK and CRC_A,
+precomputed). Anything else (a wrong prefix, another UID, a bad CRC_A)
+leaves it silent. The first reply edge comes FDT (1236/fc after a last 1,
+1172/fc after a 0) after the rising edge of the reader's last pause:
+measured 8.5 to 10.5 clocks after the nominal at 50 MHz and 5.6 to 7.6
+at 45 MHz, inside the +0.4 us window (20 and 18 clocks).
+
+### The reader: `nfca_reader`
+
+Thread 0 alone, 431 words (data 0x1B0-0x1FF). It sends modified Miller
+on a quarter-bit tick (32/fc, which is also the pause length t1); every
+pause is two staged edges with 30 clocks of slack. It receives on a
+1-clock tick: it anchors on the start bit's first subcarrier edge, ends
+each half-bit window with `CSRW TD` and counts the subcarrier's high runs
+with `WAITP RX, 1, T` and `WAITP RX, 0, T`. 2 or more of 4 runs in a half
+is subcarrier. D = 1, E = 0, subcarrier in both halves = a collision,
+neither = F (the end). At the first collision it keeps the bits below,
+takes a 1 there and sends the next ANTICOLLISION with one bit more (NVB
+counts bytes and bits, the split byte sent cut short), until a whole UID
+comes back; then BCC, SELECT, SAK and CRC_A.
+
+The finding: the first version counted edges with `WAITE ANY` and missed
+some. Two cards at the two ends of the FDT window answer 20 clocks apart,
+and their subcarriers OR into a wave with a 9.5-clock low gap, shorter
+than the 3-slot edge-counting loop. The reader counts high runs (level
+waits) instead.
+
+Host words. Card: TICK_INT and TICK_FRAC of h, T, FDT after a 1 and
+after a 0 (clocks), UID0 | UID1 << 8, UID2 | UID3 << 8, ATQA, SAK;
+nothing is reported. Reader: TICK_INT and TICK_FRAC of T/4, T, T/2, TMO;
+then any word runs one activation and the reader reports STATUS (0
+selected, 1 no card, 2 a missing or bad ANTICOLLISION answer, 3 BCC, 4
+SAK or its CRC_A, 5 over 40 rounds), ATQA, the UID's two words and SAK.
+
+### What is out of reach
+
+- Cascade levels 2 and 3 (7- and 10-byte UIDs): about 25 more words in
+  the reader, which has 1 free (431 words of code and 80 of buffers in
+  512), and about 30 in the card, which has 46. Packing the reader's
+  received bits 9 to a word, as the card stores them, would free about
+  40 words.
+- 212, 424 and 848 kbit/s: the card answers in BPSK there (MFRC522 Table
+  4), the subcarrier always on with phase reversals, and a count per half
+  bit cannot see a phase. At 848 kbit/s a bit is 16/fc, 59 clocks at
+  50 MHz, less than the reader's 13-slot (52-clock) bookkeeping a bit
+  plus a window.
+- ISO/IEC 14443-4 (RATS, ATS, I-blocks): a protocol layer above, with
+  frames up to 256 bytes; neither program has the memory left (46 and 1
+  words).
+
+Limits, stated plainly:
+
+- Baseband only: no 13.56 MHz carrier, no RF. A front end makes the field
+  and loads the coil.
+- Cascade level 1 only (4-byte UIDs), 106 kbit/s only, no HLTA or HALT
+  state, no ISO/IEC 14443-4.
+- The bit grids come from the chip's clock, not from the carrier: the
+  card's subcarrier is within 1 clock of the fc/16 grid (fractional
+  tick), and the reader's whole-clock T drifts 0.2 clock a bit at 45 MHz
+  (10 over a UID answer), inside its windows' margin.
+- An MFRC522 detects collisions in hardware and reports CollPos; here it
+  is a count in software, with at most one collision recorded per answer
+  (the first, which is all the algorithm needs).
+- The ISO text was not read. Five figures are from memory, unchecked,
+  and marked so in the model: the pause length t1 (28/fc to 40.5/fc),
+  the FDT's reference edge (the end of the last pause) and its +0.4 us
+  tolerance, the card's states, the split byte's parity, and ATQA's byte
+  order.
+- Each program runs alone: the card uses three quarters of the memory
+  and the reader nearly all of it, so the two cannot share a chip.
+
+Reference: `tools/protomodels/iso14443a.py`. Tests:
+`tools/tests/test_fw_iso14443a.py`, 14 tests (13 scenarios and one check
+of the model itself), 4 of them on the RTL (`test_nfca_card_reqa_to_sak`,
+`test_nfca_reader_one_card_45mhz`, `test_nfca_reader_two_cards_collide`,
+`test_nfca_reader_no_card`; 662 k clocks, no divergence from the model).
+On the model: 45 and 50 MHz, 1, 2 and 3 cards ORed with splits at bit 0
+and bit 31, a bad BCC, a bad CRC_A, no card, the card's prefix rules, and
+answers at both ends of the FDT window.

@@ -55,6 +55,15 @@ the line "~20:30 ET: RTL run started" before the line "20:29 ET: v1
 The summary gives `rds_enc` green on the model at "~20:18"; the log
 says "~20:20", and the table uses the log.
 
+The two NFC-A rows (2026-11-26/27, inside the 167) were added by hand on
+2026-11-27 (W-138) the same way. The log has a line for every time in
+the rows. Both programs first passed on the RTL at 23:55; the reader's
+detector was then changed from counting edges to counting high runs and
+the card's reply lag from 8 to 11 clocks (23:58), and the shipped
+programs passed on the RTL at 00:01. The table gives both times. The
+agent's write-up says "about 40 minutes" for the pair; that is its
+estimate, and the table uses the log.
+
 Log lines are cut at 200 characters. Paths are relative to
 `.loom_agent_scratch/`.
 
@@ -565,3 +574,16 @@ Log lines are cut at 200 characters. Paths are relative to
 | `rds_dec` | 2026-11-26 | 20:29 | `win/W-135/PROGRESS.md` | - 20:29 ET: v1 (294 words) RTL 3/3 PASS (161 s wall in sim, 17.1 ms simulated). v1 kept as scratch rds_dec_v1_294.loom. |
 | `rds_dec` | 2026-11-26 | 20:39 | `win/W-135/PROGRESS.md` (summary, not log) | Per program: rds_enc first line ~20:03, ... v2 (256 words) clean 20:33, green model 20:39, green RTL 20:41. |
 | `rds_dec` | 2026-11-26 | 20:41 | `win/W-135/PROGRESS.md` (summary, not log) | Per program: rds_enc first line ~20:03, ... v2 (256 words) clean 20:33, green model 20:39, green RTL 20:41. |
+| `nfca_card` | 2026-11-26 | 23:17 | `win/W-137/PROGRESS.md` | - 2026-11-26 23:17 ET: started. PROGRESS.md written. |
+| `nfca_card` | 2026-11-26 | 23:22 | `win/W-137/PROGRESS.md` | - 23:33 ET: X1 done; nfca_card.loom first line 23:22, assembles clean (--strict --staged-edges: 23 pairs, worst slack 10, 407 words) 23:32. Next: model. |
+| `nfca_card` | 2026-11-26 | 23:32 | `win/W-137/PROGRESS.md` | - 23:33 ET: X1 done; nfca_card.loom first line 23:22, assembles clean (--strict --staged-edges: 23 pairs, worst slack 10, 407 words) 23:32. Next: model. |
+| `nfca_card` | 2026-11-26 | 23:38 | `win/W-137/PROGRESS.md` | - 23:38 ET: card REQA/ANTICOLL/SELECT green on the model at 50 and 45 MHz (fix on the way: pauses timed rise to rise, the fall-stamped version was late on the rise after a long decode). Model iso14443 |
+| `nfca_card` | 2026-11-26 | 23:55 | `win/W-137/PROGRESS.md` | - 23:55 ET: first RTL run 4/4 PASS but 899 k clocks (324 s on the loaded machine): loads now verify=False on the RTL (431/402-word images, about 70 k clocks each saved). |
+| `nfca_card` | 2026-11-26 | 23:58 | `win/W-137/PROGRESS.md` | - 23:58 ET: reader detector changed from edge counting (WAITE ANY) to high-run counting (WAITP 1/0, T): ... Card LAG 8 -> 11 (FDT 8.5..10.5 clocks into the 20-clock window at 50 MHz, 5.6..7.6 of 18 at 45). RTL rerun started. |
+| `nfca_card` | 2026-11-27 | 00:01 | `win/W-137/PROGRESS.md` | - 00:01 ET: RTL rerun with the final programs 4/4 PASS. Done. |
+| `nfca_reader` | 2026-11-26 | 23:40 | `win/W-137/PROGRESS.md` | - 23:47 ET: nfca_reader.loom (first line 23:40, clean 23:44) green on the model: 1, 2 (early/late split), 3 cards, bad BCC, bad CRC, no card. test_fw.py MODULES has test_fw_iso14443a. |
+| `nfca_reader` | 2026-11-26 | 23:44 | `win/W-137/PROGRESS.md` | - 23:47 ET: nfca_reader.loom (first line 23:40, clean 23:44) green on the model: 1, 2 (early/late split), 3 cards, bad BCC, bad CRC, no card. test_fw.py MODULES has test_fw_iso14443a. |
+| `nfca_reader` | 2026-11-26 | 23:47 | `win/W-137/PROGRESS.md` | - 23:47 ET: nfca_reader.loom (first line 23:40, clean 23:44) green on the model: 1, 2 (early/late split), 3 cards, bad BCC, bad CRC, no card. test_fw.py MODULES has test_fw_iso14443a. |
+| `nfca_reader` | 2026-11-26 | 23:55 | `win/W-137/PROGRESS.md` | - 23:55 ET: first RTL run 4/4 PASS but 899 k clocks (324 s on the loaded machine): loads now verify=False on the RTL (431/402-word images, about 70 k clocks each saved). |
+| `nfca_reader` | 2026-11-26 | 23:58 | `win/W-137/PROGRESS.md` | - 23:58 ET: reader detector changed from edge counting (WAITE ANY) to high-run counting (WAITP 1/0, T): two cards 20 clocks apart (the two ends of the FDT window) OR into a wave with a 9.5-clock low g |
+| `nfca_reader` | 2026-11-27 | 00:01 | `win/W-137/PROGRESS.md` | - 00:01 ET: RTL rerun with the final programs 4/4 PASS. Done. |

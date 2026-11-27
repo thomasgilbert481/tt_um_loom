@@ -55,8 +55,8 @@ timing exact and checkable before it runs.
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
   open-drain mode.
 
-182 programs come with the design (counted by `tools/counts.py` at
-34243f5), each with a test whose bodies run both
+184 programs come with the design (counted by `tools/counts.py` at
+0462a35), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -64,15 +64,15 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-165 more were written after the hardware was complete, for protocols
-Loom was not designed for: 157 with no change to the RTL, and eight (an
+167 more were written after the hardware was complete, for protocols
+Loom was not designed for: 157 with no change to the RTL, and ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
-IEEE 802.15.4 868 MHz transmitter and receiver, and an RDS encoder and
-decoder) later, on the submitted RTL. One more program,
+IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
+decoder, and an NFC-A card and reader) later, on the submitted RTL. One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives. The last, `hc595_seg7` (a 74HC595 display
 driver), came from a judge-style trial of the porting guide. The 157 were re-run on the RTL with the
-serializer and still pass. Among the 165 (the repository's
+serializer and still pass. Among the 167 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -97,8 +97,10 @@ serializer and still pass. Among the 165 (the repository's
   baseband (Query and ACK, one tag; the RF front end is off chip).
 - Radio at baseband: the IEEE 802.15.4 BPSK PHY in the 868 MHz band
   (direct-sequence spreading, despreading by correlation; the chips go
-  to an external modulator), and RDS/RBDS (block sync by syndrome, burst
-  correction; no 57 kHz subcarrier).
+  to an external modulator), RDS/RBDS (block sync by syndrome, burst
+  correction; no 57 kHz subcarrier), and an ISO/IEC 14443 Type A (NFC-A)
+  card and reader at 106 kbit/s, cascade level 1, with bit-level
+  anticollision (no 13.56 MHz carrier).
 - Bridges that run with no host in the loop (UART to DMX512, Wiegand to
   UART, NEC infrared to WS2812, DShot telemetry to UART, S.BUS to 14
   servos, UART to IrDA, UART to LCD), a second four-protocols-at-once

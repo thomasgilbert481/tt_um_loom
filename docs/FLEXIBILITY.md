@@ -23,8 +23,12 @@ PHY, 868 MHz band, chips at baseband) and `rds_enc` and `rds_dec`
 (RDS/RBDS at baseband), were written the same way on 19a5513 on
 2026-11-26 and count by the same decision: 165 programs for protocols
 Loom was not designed for, 157 on fdd16ef's RTL and eight on 19a5513's.
+Two more, `nfca_card` and `nfca_reader` (ISO/IEC 14443 Type A, NFC-A, at
+baseband), were written the same way on 19a5513 on 2026-11-26/27 and
+count by the same decision: 167 programs for protocols Loom was not
+designed for, 157 on fdd16ef's RTL and ten on 19a5513's.
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 165.
+judge-style trial, which is not one of the 167.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -204,7 +208,9 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `zb868_rx` | 2026-11-26 | 20:08 | 20:12 | 20:30 (model 20:27) | 22 min | 122 | 2e0f83d |
 | `rds_enc` | 2026-11-26 | about 20:03 (after the sources and arithmetic, 19:51 to 20:01) | about 20:05 (with `--staged-edges`) | 20:29 (model about 20:20) | about 26 min | 103 | 13c1c11 |
 | `rds_dec` | 2026-11-26 | about 20:06 | about 20:13 (first version, 294 words, with `--staged-edges`) | 20:29 for the first version (model about 20:20); the shipped 256-word version 20:41 (model 20:39) | about 23 min to the first version, 35 min to the shipped one | 256 | 13c1c11 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 165, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `nfca_card` | 2026-11-26 | 23:22 (after the arithmetic, from 23:17) | 23:32 (with `--staged-edges`; 407 words then) | 00:01 on 2026-11-27 for the shipped version (model 23:38; a first RTL pass 23:55, before the card's reply lag was moved from 8 to 11 clocks) | 33 min to the first RTL pass, 39 min to the shipped one | 402 | 0462a35 |
+| `nfca_reader` | 2026-11-26 | 23:40 | 23:44 | 00:01 on 2026-11-27 for the shipped version (model 23:47; a first RTL pass 23:55, with the edge-counting detector the shipped one replaced) | 15 min to the first RTL pass, 21 min to the shipped one | 431 | 0462a35 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 167, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -338,16 +344,16 @@ edge"). It was integrated on 2026-11-23/24 (W-126, 205ac17) as
 `hc595_seg7`: the datasheet figures were checked against the PDF and
 the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
-of the guide. The MFM, EPC Gen2, IEEE 802.15.4 and RDS pairs were
-written on the same RTL but as timed D-035 items, so they count (eight
-of the 165) and
+of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
+were written on the same RTL but as timed D-035 items, so they count
+(ten of the 167) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
 ## After the Ethernet serializer (D-036, 2026-11-13)
 
 Every program in the table above up to `stepper_step_dir` was written
-for the unchanged RTL of fdd16ef; the last nine rows came later, on
+for the unchanged RTL of fdd16ef; the last eleven rows came later, on
 19a5513. D-036 then added one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
