@@ -640,6 +640,12 @@ property that only reaches bounded depth is listed as bounded, not proven.
     recovery from the pin, the syndrome hunt from an arbitrary bit, sync
     and reports. Main 34243f5 adds both groups. **70 groups, 129 distinct
     scenarios, none failing.**
+  - 2026-11-27: group f1, `test_nfca_card_reqa_to_sak` (the NFC-A card
+    added on 2026-11-27; main bd6dc4d adds the group), on the same
+    netlist and SDF: 1 of 1 passed in 22 min (00:56 to 01:19), the
+    card's fc/16 subcarrier on staged edges and its answers inside the
+    FDT window against the model reader. **71 groups, 130 distinct
+    scenarios, none failing.**
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench

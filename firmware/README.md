@@ -11364,4 +11364,7 @@ of the model itself), 4 of them on the RTL (`test_nfca_card_reqa_to_sak`,
 `test_nfca_reader_no_card`; 662 k clocks, no divergence from the model).
 On the model: 45 and 50 MHz, 1, 2 and 3 cards ORed with splits at bit 0
 and bit 31, a bad BCC, a bad CRC_A, no card, the card's prefix rules, and
-answers at both ends of the FDT window.
+answers at both ends of the FDT window. PHY-GL-SDF:
+`test_nfca_card_reqa_to_sak` passed on the submitted netlist with
+typical-corner cell delays on 2026-11-27 (group f1, 1 of 1, 22 min,
+`docs/VERIFICATION.md` L5).
