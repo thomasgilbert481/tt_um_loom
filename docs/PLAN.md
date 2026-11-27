@@ -1302,3 +1302,22 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   Counts: 178 programs, 161 for protocols not designed for, 96
   protocols. Docs here: the mutation section, both pairs in every
   table, the Tests list. The Hazel link was cold; nothing needed it.
+- 2026-11-26/27 (eighteenth night), Opus 5.5, two director sessions
+  (one started early at Thomas's request, one by the schedule). Three
+  protocols with idioms no earlier program had, each written on the
+  submitted RTL: an IEEE 802.15.4 868 MHz BPSK PHY at chip level (main
+  2e0f83d: direct-sequence spreading, despreading by correlation, so a
+  bit decides right with up to 7 of 15 chips wrong), RDS/RBDS (main
+  13c1c11: block sync by syndrome at every bit position, no sync word,
+  burst correction by error trapping) and ISO/IEC 14443 Type A (main
+  0462a35: the reader sees a collision inside a Manchester bit and
+  splits the cards bit by bit). The NFC-A reader first missed edges when
+  two cards answered at the two ends of their timing window, so it
+  counts high runs instead. Each pair's RTL scenario also passed on the
+  submitted netlist with cell delays (main 34243f5, bd6dc4d): 71 groups,
+  130 scenarios, none failing. Tools suite 3,527 passed at 0462a35.
+  Counts: 184 programs, 167 for protocols not designed for, 99
+  protocols. Docs here: all three pairs in every table, with their
+  limits (baseband only; NFC-A figures the ISO text alone gives are
+  marked unchecked). Next: CI tests on the five new hashes; the judge
+  pass due 2026-12-01.
