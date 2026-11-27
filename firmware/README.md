@@ -220,6 +220,10 @@ own from the bit rate it measures on every sync byte.
 | `mfm_read.loom` | RD = IN0 | 166 (spills into thread 1's quarter, 0x080-0x0A5) | none: no `WAITD`; every pulse stamped in its own slot down to a 1.5-cell interval | no deadline pairs | ID field, bad CRC, wrong mark and lost (RTL); 128-byte sectors with 0.18-cell jitter, 00 and FF, 45 MHz, bit shift 0.35 and 0.7, write-then-read on one chip (model) |
 | `gen2_tag.loom` | ENV = IN0 (the reader's demodulated envelope, low = a PIE pulse), BS = OUT0 (the backscatter switch, 1 = reflecting) | 355 (spills over threads 1 and 2's quarters, 0x000-0x162; data at 0x1E0-0x1F9; runs alone) | 1 clock while it receives; for the reply it writes TICK_INT/TICK_FRAC at run time, half a backscatter cycle from the measured TRcal; checked at 128 clocks (BLF up to about 175 kHz at 45 MHz) | 9 clocks at the 128-clock tick, all pairs proved; `--staged-edges` clean | Query -> RN16 in FM0 and Miller-4, ACK -> PC+EPC+CRC (RTL); Tari 6.25-25 us, RTcal 2.5 and 3 Tari, TRcal 1.1-3 RTcal, DR 8 and 64/3, M 1/2/4/8, TRext 0/1, PW limits, 45 MHz, bad CRC-5, wrong RN16, 640 kHz refused (model) |
 | `gen2_reader.loom` | TX = OUT0 (the envelope it puts on the air, 1 = CW), RXB = IN0 (the demodulated backscatter) | 355 (spills over threads 1 and 2's quarters; 96-word interval record at 0x180; runs alone) | Tari / 4 from the host; checked at 140 clocks (Tari 12.5 us at 45 MHz) | 68 clocks at the 140-clock tick, all pairs proved; `--staged-edges` clean | FM0 round at 160 kHz (RTL); FM0, Miller-2/4, TRext 0/1, Tari 12.5 and 25 us, 80 and 160 kHz, 45 MHz, no reply, bad CRC-16 (model); T2's maximum missed in Miller-4 (31.5 Tpri) |
+| `zb868_tx.loom` | ZB = OUT0 (chips), TXD = OUT1 (raw bits, debug) | 83 | 150 clocks per tick (one chip) | 38 clocks | 868 MHz band, 300 kchip/s: TICK 150 at 45 MHz (exact), 166 + 171/256 at 50 MHz; PSDU 2..127 octets |
+| `zb868_rx.loom` | RX = IN0 (chips), RXD = OUT2 (decoded bits, debug) | 122 | 10 clocks per tick (1/15 chip) | 0 clocks | 868 MHz band: TICK 10 at 45 MHz, 11 + 28/256 at 50 MHz; up to 4 wrong chips a bit (3 in the preamble); chip rate +-1 % |
+| `rds_enc.loom` | OUT0 (the biphase baseband, for a 57 kHz DSB modulator) | 103 (0x000-0x074: 82 code, 21 data) | 256 clocks per tick (one half-symbol) | 44 clocks (8 pairs; staged edges exact) | 1187.5 bit/s at 50 and 45 MHz (half-symbol TICK 21052 + 162/256 and 18947 + 94/256, model); 512 clocks a bit (RTL) |
+| `rds_dec.loom` | IN0 (the biphase baseband from a demodulator's data slicer) | 256 (0x080-0x17F: 218 code, 38 data; fills thread 2's quarter too, so thread 2 must not be started; no `CALL`) | 64 clocks per tick (1/16 bit) | 128 clocks (2 pairs, 2 `.bounded` PUSHes) | 1187.5 bit/s at 45 MHz (model); 1024 clocks a bit (model and RTL); +-105 ppm and +-1 % rate offset (model); sync from any bit offset, bursts of span 1, 3 and 5 corrected |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -10844,7 +10848,7 @@ timing-annotated run should confirm: an ordinary write and a latched one
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -11066,3 +11070,178 @@ model. PHY-GL-SDF: `test_gen2_query_rn16_miller4` (216 Miller half cycles,
 each edge on a tick written at run time from the measured TRcal) passed
 on the submitted netlist with typical-corner cell delays on 2026-11-25
 (group g1, 34 min, `docs/VERIFICATION.md` L5).
+
+## IEEE 802.15.4 868 MHz BPSK PHY: zb868_tx.loom and zb868_rx.loom
+
+Written on 2026-11-26, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). Source: IEEE Std
+802.15.4-2006, clause 6.6 (the 868/915 MHz BPSK PHY) and 7.2.1.9 (the
+MAC FCS), sections cited in `tools/protomodels/ieee802154.py`. The pins
+carry the chip stream at baseband (a chip 1 high, the line low between
+frames). The carrier, BPSK itself and the raised-cosine pulse shaping of
+6.6.2.4 are off chip: they need an external modulator and demodulator.
+
+**What it shows.** Direct-sequence spreading in firmware. Every data bit
+goes on the wire as the 15-chip pseudo-noise sequence of Table 27
+(`1 1 1 1 0 1 0 1 1 0 0 1 0 0 0`, c0 first) or its inverse. The receiver
+decides each bit by correlating its 15 chips against the sequence, so it
+decides right with several chips wrong. Before spreading, every bit is
+differentially encoded (E_n = R_n xor E_(n-1), 6.6.2.2), and the
+receiver undoes it.
+
+### The transmitter: `zb868_tx`
+
+Thread 0, 83 words, 0x000-0x052. The host pushes L (the PSDU length
+with the FCS, 2..127) and L - 2 octets. The program sends the 32-bit
+zero preamble, the SFD 0xA7, the PHR, the octets and the FCS. One tick
+is one chip, and every chip edge is a staged `SETP ... D`, so at 45 MHz
+every edge is on the 150-clock grid exactly. The bit engine (SHO onto
+TXD, with CRC_EN, CRC_POLY 0x1021, CRC_INIT 0) takes out the raw bits
+LSB first and computes the FCS of 7.2.1.9 (sent r0 first, so the program
+loads SR with `REV` of the CRC). The firmware does the framing, the
+differential encoding (the engine's NRZI toggles on a 0, as USB has it;
+802.15.4 toggles on a 1) and the spreading: the chip word is the
+sequence XOR 0x0000 or 0xFFFF. Reports: L when sent, 0xC000 | octets on
+an underrun (INQ empty at an octet boundary: the frame is cut), 0xA000
+for a refused length. Proved for one-chip ticks of 150 clocks and more;
+worst slack 38 clocks.
+
+### The receiver: `zb868_rx`
+
+Thread 2, 122 words, 0x100-0x179, inside its quarter, so the two run
+together. Clock recovery is `pocsag_rx`'s, at 1/15 chip: an edge
+restarts the tick grid and puts the sample 4 ticks later, which the
+model measures at 0.45 to 0.51 of the chip. The correlator is a running
+count d of the chips that disagree with the sequence (5 slots a chip).
+E = 1 when d >= 8, the sign of the correlation 15 - 2d. Acquisition is
+a serial search: a bit is accepted as aligned only at |correlation| >= 9
+(d <= 3 or >= 12), else the search slips one chip. In the preamble a
+wrong code phase gives d = 8 (the m-sequence's periodic autocorrelation
+is -1), 5 to 11 with up to 3 wrong chips, so it cannot lock wrongly.
+Once aligned, a bit with |correlation| <= 5 is "no signal" (before the
+SFD: search again; after it: a lost report). The decoded bits go to RXD
+and into the bit engine with `SHI` from that pin's PIN_OUT view
+(`ax25_rx`'s trick): SR finds the SFD, CNT counts the PHR and PSDU
+octets, and the CRC is 0 at the end of a good PSDU. Host words: one per
+octet, then a report (bit 15 = 1; bit 14 bad FCS or length under 2,
+bit 13 lost, bit 12 overflow, 6:0 the frame length). Proved for ticks of
+10 clocks and more. The worst pair (the PHR octet's last bit, 36 slots in
+one chip) has 0 clocks of slack: proved, with no margin.
+
+### Rates, and the band that does not fit
+
+868 MHz band (300 kchip/s): 150 clocks a chip at 45 MHz, 166.67 at
+50 MHz; both tested on the model, 45 MHz on the RTL. The 915 MHz band
+(600 kchip/s, 75 or 83.3 clocks a chip) is refused by arithmetic: the
+transmitter's octet boundary needs 28 slots (112 clocks) in one chip,
+and the receiver's chip work 8 slots (32 clocks) in a window of 5/15
+chip (25 clocks) and its bit work 36 slots (144 clocks) in one chip
+(`docs/CAPABILITY.md`).
+
+Limits, stated plainly:
+
+- Baseband chips only: no carrier, no BPSK modulation, no pulse shaping.
+- No soft decisions: the chip slicer is outside, so the correlation is
+  on hard chips (a real despreader correlates the analogue samples).
+- The serial search needs about one clean-enough bit (at most 3 wrong
+  chips) in the first half of the preamble. One bit with 5 or more wrong
+  chips inside a frame ends it.
+- No CCA, no energy detection, no link quality: the program does not
+  report the correlation values. The receiver hunts one frame at a time
+  and needs the line low (or noise) between frames.
+- The receiver has 0 clocks of slack at its proved tick, so it has no
+  room for more work per bit.
+
+Reference: `tools/protomodels/ieee802154.py`. Tests:
+`tools/tests/test_fw_ieee802154.py`, 24 tests (22 scenarios and two
+checks of the model itself), 2 of them on the RTL
+(`test_zb868_tx_to_model_decoder`, `test_zb868_rx_from_model_source`;
+88 s of Icarus, about 470 k clocks, no divergence from the model). On
+the model: 0, 2 and 3 wrong chips a bit, 4 after the lock, +-200 ppm and
++-1 % chip rate, a bad FCS, a lost signal, a late start that makes the
+search slip 1, 7 and 14 chips, 50 MHz, an overflow, both ends on one
+chip at 45 and 50 MHz, and a 127-octet PSDU both ends (15,960 chips).
+PHY-GL-SDF: both RTL scenarios passed on the submitted netlist with
+typical-corner cell delays on 2026-11-26 (group z1, 2 of 2, 107 min,
+`docs/VERIFICATION.md` L5).
+
+## RDS/RBDS: rds_enc.loom and rds_dec.loom
+
+Written on 2026-11-26, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). RDS (IEC 62106; in the US
+RBDS, NRSC-4) sends 1187.5 bit/s on a 57 kHz subcarrier of an FM
+broadcast: station name, programme type, traffic flags, radiotext. Both
+programs work at baseband. The pin carries the biphase baseband (2375
+half-symbols a second), what a DSB modulator takes and what a
+demodulator's data slicer gives. The 57 kHz subcarrier is off chip.
+Biphase on one pin was chosen over data plus a clock pin because it is
+the signal the standard defines on the air (NRSC-4-A 1.7) and carries
+its own clock. Sources: NRSC-4-A (2005) Part I and Annexes A to C, and
+ITU-R BS.643-3, sections cited in `tools/protomodels/rds.py`.
+
+### The encoder: `rds_enc`
+
+Thread 0, 103 words (0x000-0x074: 82 code, 21 data). It sends a cycle of
+four groups from a 16-word table in data memory, which the host may
+rewrite while it runs. The CRC unit computes each block's check word
+during the block before (one SHO to no pin a bit, CRC_POLY = 0x1B9 << 6).
+The firmware adds the offset word (C' when block 2's B0 is set), codes
+the bits differentially and sends each as two staged half-symbols. The
+image's table is four 0A groups, PI 0x54A8, PS "LOOM RDS". Worst slack
+44 clocks at a 256-clock half-symbol; the edges are exact.
+
+### The decoder: `rds_dec`
+
+Thread 1, 256 words (0x080-0x17F: 218 code, 38 data). RDS has no sync
+word, so the decoder syncs on the check words themselves. It recovers
+the bit clock from the mid-bit edges (the tick grid restarts on each,
+and the sample is a quarter bit later), XORs consecutive half-symbol
+levels (either polarity), and keeps the remainder mod g(x) of the last
+26 bits at every bit with a shift-and-XOR on a register. It syncs when
+an offset word's position is followed 26 bits later by the next offset
+in group order. In sync it judges every 26th bit: clean, corrected (a
+burst of span 5 or less, by error trapping one step a bit, reported up
+to 22 bits late), or bad. LOSS (8, in data memory) blocks in a row that
+are not clean lose sync. Two host words a block: the information word
+and a status (offset name, corrected, bad, overflow, sync, lost).
+
+The bit engine does not do the syndrome: an RDS bit is the XOR of two
+pin levels, and the CRC unit keeps a running remainder, not that of a
+26-bit window. Words, not time, were the limit (the per-bit work is 128
+slots of a 10-tick budget). The first cut was 326 words and used
+`CALL`. The deadline checker treats a subroutine called twice on one
+path as an unanchored loop (its `RET` is context-insensitive), so the
+decoder has no `CALL`. Tables before the code, a window laid out so a
+register holds the information word at a block's end, bit-mask tables
+and a hash of three remainder bits that tells the five offset words
+apart brought it to 256 words.
+
+Limits, stated plainly:
+
+- Baseband only: no 57 kHz subcarrier and no DSB shaping. A square-wave
+  carrier from firmware was not attempted (`docs/CAPABILITY.md`).
+- The decoder fills thread 2's quarter as well as its own: thread 2
+  must not be started with it. Together the pair is 359 of 512 words on
+  threads 0 and 1; thread 3's quarter is free.
+- No soft decisions and no bit-slip correction from the PI (Annex C.1.2
+  suggests it). On a slipped stream the span-5 trapping "corrects" about
+  a third of the blocks wrongly; those count as not clean for LOSS, and
+  the corrected bit lets the host discount them. The first bit after
+  start-up is lost to the clock lock.
+- Two figures are images in the PDF and are from memory, unchecked: the
+  biphase polarity (which sign comes first for a 1; the decoder does not
+  depend on it) and the bit positions of the 0A block 2 fields below B0.
+- On the RTL both run at a stated faster bit rate (512 clocks a bit for
+  the encoder, 1024 for the decoder); the real rate is tested on the
+  model only.
+
+Reference: `tools/protomodels/rds.py`. Tests: `tools/tests/test_fw_rds.py`,
+16 on the golden model and 3 on the RTL (`test_rds_enc_group_cycle`,
+`test_rds_dec_syncs_mid_block`, `test_rds_dec_corrects_loses_and_regains`;
+782 k clocks, no divergence from the model). On the model: 45 and 50 MHz
+at +-0.07 ppm, sync from any bit offset, 0B with C', bursts of span 1, 3
+and 5, +-105 ppm and +-1 %, both ends together. PHY-GL-SDF:
+`test_rds_dec_syncs_mid_block` (clock recovery from the pin, the
+syndrome hunt from an arbitrary bit, sync and reports) passed on the
+submitted netlist with typical-corner cell delays on 2026-11-26 (group
+r1, 1 of 1, 38 min, `docs/VERIFICATION.md` L5).

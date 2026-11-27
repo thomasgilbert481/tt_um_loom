@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 178 programs: the 176 counted on this page, and
+`firmware/` holds 182 programs: the 180 counted on this page, and
 `eth_tx` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -24,7 +24,8 @@ program that needed a new idiom and what the later members reused.
   between 2026-09-17 and 2026-09-24, before the hardware was declared
   complete (D-032, 2026-09-27). **Post-hardware**: every other program;
   the 157 written on fdd16ef's RTL were added between 2026-10-12 and
-  2026-11-08, and the two MFM and two EPC Gen2 programs on 2026-11-25.
+  2026-11-08, the two MFM and two EPC Gen2 programs on 2026-11-25, and
+  the two IEEE 802.15.4 and two RDS programs on 2026-11-26.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -41,17 +42,17 @@ program that needed a new idiom and what the later members reused.
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 9 (3 / 6) | 5 (2 / 3) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 26 (2 / 24) | 15 (2 / 13) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 28 (2 / 26) | 16 (2 / 14) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 29 (1 / 28) | 15 (1 / 14) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 17 (0 / 17) | 11 (0 / 11) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F7 | Tone, FSK and PSK synthesis and detection | 19 (0 / 19) | 12 (0 / 12) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 7 (1 / 6) | 6 (1 / 5) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **176 (15 / 161)** | **96 (10 / 86)** | | |
+| | **Total** | **180 (15 / 165)** | **98 (10 / 88)** | | |
 
-In one line: **12 families, 96 protocols (86 of them post-hardware), 176
+In one line: **12 families, 98 protocols (88 of them post-hardware), 180
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -223,6 +224,7 @@ on transitions.
 | S/PDIF (IEC 60958), 32 kHz | `spdif_tx` | 2026-11-08 |
 | MFM floppy (IBM System/34 double density) | `mfm_write`, `mfm_read` | 2026-11-25 |
 | EPC Gen2 UHF RFID (ISO/IEC 18000-63), at baseband | `gen2_tag`, `gen2_reader` | 2026-11-25 |
+| RDS/RBDS (NRSC-4-A, ITU-R BS.643-3), at baseband | `rds_enc`, `rds_dec` | 2026-11-26 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -267,6 +269,19 @@ on transitions.
   rising edges), F6's discipline; the pair is placed here because the
   reply codes needed the new work (headers of `gen2_tag.loom` and
   `gen2_reader.loom`).
+- **RDS brought a fifth idiom: block sync by syndrome, with no sync
+  word.** `rds_dec` keeps the remainder mod g(x) of the last 26 bits at
+  every bit (shift in the new bit, take out the one 26 back) and takes a
+  position as a block start when the remainder equals an offset word (A,
+  B, C, C', D) and the next offset in sequence follows 26 bits later. It
+  also corrects a burst of span 5 or less by error trapping: the syndrome
+  is multiplied by x^-1 mod g one step a bit until it fits in 5 bits,
+  which is the error and its position. The syndrome is a shift-and-XOR on
+  a register, not the bit engine: an RDS bit is the XOR of two half-symbol
+  levels, not a pin level. The encoder does use the CRC unit for each
+  block's check word. The line code is biphase, so the pair is here; RDS
+  rides a 57 kHz subcarrier on the air, F7's kind of signal, but that
+  carrier is off chip (headers of `rds_enc.loom` and `rds_dec.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -331,6 +346,7 @@ Loom has no oscillator, no DAC and no PWM unit.
 | PSK31 | `psk31_tx` | 2026-11-07 |
 | Feld-Hell | `feldhell_tx` | 2026-11-07 |
 | SSTV Martin M1 | `sstv_m1` | 2026-11-07 |
+| IEEE 802.15.4 BPSK PHY, 868 MHz band, at chip level | `zb868_tx`, `zb868_rx` | 2026-11-26 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -354,6 +370,17 @@ Loom has no oscillator, no DAC and no PWM unit.
   transmitter, so POCSAG is here for its radio framing; its receiver's new
   work is clock recovery on every edge of an NRZ stream with no start bits.
   X10 gates 120 kHz bursts to the mains zero crossings.
+- **IEEE 802.15.4 brought a third idiom: direct-sequence spreading and
+  despreading by correlation.** `zb868_tx` sends each data bit as the
+  15-chip PN sequence or its inverse, one staged edge a chip. `zb868_rx`
+  counts the chips that disagree with the sequence and takes the
+  majority, so a bit survives several wrong chips. A serial search finds
+  the code phase in the preamble, and differential encoding before
+  spreading removes the polarity ambiguity. Like `pocsag_tx`, the pair
+  puts baseband chips on the pin for an external modulator (the BPSK
+  carrier and pulse shaping are off chip), so it is here for its radio
+  PHY; its chip clock recovery is `pocsag_rx`'s at 1/15 chip (headers of
+  `zb868_tx.loom` and `zb868_rx.loom`).
 
 ## F8. Video and display scan timing
 
@@ -583,3 +610,12 @@ and drives a backscatter switch; there is no RF on it). Written on
 2026-11-25 on the 19a5513 RTL under the same rules as the MFM pair, so
 they count: 161 post-hardware programs, 157 on fdd16ef's RTL and four on
 19a5513's. 178 files, 176 of them in exactly one row.
+
+Added 2026-11-26 at main 2e0f83d and 13c1c11 (four programs, two
+protocols, in the count): `zb868_tx` and `zb868_rx` (F7: the IEEE
+802.15.4 BPSK PHY in the 868 MHz band, chips at baseband) and `rds_enc`
+and `rds_dec` (F5: RDS/RBDS biphase at baseband, no 57 kHz subcarrier).
+Written on 2026-11-26 on the 19a5513 RTL under the same rules as the MFM
+and EPC Gen2 pairs, so they count: 165 post-hardware programs, 157 on
+fdd16ef's RTL and eight on 19a5513's. 182 files, 180 of them in exactly
+one row.

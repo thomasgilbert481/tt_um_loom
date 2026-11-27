@@ -16,7 +16,7 @@ and moves data through a four-pin SPI port.
 ## Loom in one minute
 
 - **What it is.** A chip that speaks wire protocols in software. You load a
-  short program over SPI and the chip speaks one of the 96 protocols it
+  short program over SPI and the chip speaks one of the 98 protocols it
   has been shown on: it becomes a UART, an I2C device, a USB mouse, a DMX
   lighting controller and so on.
 - **Why it is flexible.** Four threads take turns on one pipeline, one
@@ -30,10 +30,11 @@ and moves data through a four-pin SPI port.
   157 programs were written on the unchanged RTL of fdd16ef (the build
   before Ethernet was added), for 84
   protocols nobody designed Loom for, in 12 line-discipline families
-  ([docs/FAMILIES.md](docs/FAMILIES.md)). Four more followed on
-  2026-11-24 and 25 on the submitted RTL, an MFM floppy writer and reader
-  and an EPC Gen2 UHF RFID tag and reader: 161 programs for 86
-  protocols. Most took 15 to 70 minutes from
+  ([docs/FAMILIES.md](docs/FAMILIES.md)). Eight more followed from
+  2026-11-24 to 26 on the submitted RTL: an MFM floppy writer and reader,
+  an EPC Gen2 UHF RFID tag and reader, an IEEE 802.15.4 868 MHz
+  transmitter and receiver, and an RDS encoder and decoder. That makes
+  165 programs for 88 protocols. Most took 15 to 70 minutes from
   a blank file to green. One trial gave the author only the porting guide
   and the ISA, as a newcomer would have; X10 transmit and receive took 19
   and 18 minutes ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). A fresh
@@ -56,8 +57,8 @@ and moves data through a four-pin SPI port.
   testing scores the tests. Every protocol has a scenario run on the
   gate-level netlist with cell delays. On fdd16ef's netlist all 122
   passed. On the first Ethernet build's (060094f), 83 passed. On the
-  submitted netlist (19a5513), all 126 passed, none failing (48 of the
-  68 groups ran on NC State's Hazel cluster, job 2057496;
+  submitted netlist (19a5513), all 129 passed, none failing (48 of the
+  70 groups ran on NC State's Hazel cluster, job 2057496;
   [docs/VERIFICATION.md](docs/VERIFICATION.md) has the list).
 - **The limits.** Nothing has run on hardware yet. Each bit costs a thread
   at least one instruction, so firmware protocols top out at about
@@ -167,12 +168,18 @@ infrared, RC, retro-computer and sensor buses, plus bridges between
 them, in 12 line-discipline families; five of the families contain no
 design target at all. All 157 then ran again, unchanged, on the RTL with
 the Ethernet serializer. Most took 15 to 70 minutes from a blank file to
-green on both backends. Four more programs, for two more protocols, were
-written the same way on the submitted RTL (19a5513): MFM floppy write and
-read on 2026-11-24 (25 and 13 minutes to green), and an EPC Gen2 UHF RFID
-tag and reader at baseband on 2026-11-25 (about 17 and 9 minutes). The MFM
-writer's scenario and the Gen2 tag's Miller-4 reply also pass on the
-submitted netlist with cell delays.
+green on both backends. Eight more programs, for four more protocols,
+were written the same way on the submitted RTL (19a5513): MFM floppy
+write and read on 2026-11-24 (25 and 13 minutes to green), an EPC Gen2
+UHF RFID tag and reader at baseband on 2026-11-25 (about 17 and 9
+minutes), and on 2026-11-26 the IEEE 802.15.4 868 MHz BPSK PHY at chip
+level (24 and 22 minutes) and an RDS/RBDS encoder and decoder at
+baseband (about 26 minutes, and about 23 to the decoder's first
+version). The last two pairs need idioms no earlier program had:
+direct-sequence spreading with despreading by correlation, and block
+sync by syndrome with no sync word. The MFM writer's scenario, the Gen2
+tag's Miller-4 reply, both 802.15.4 scenarios and the RDS decoder's
+mid-block sync also pass on the submitted netlist with cell delays.
 
 [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md) has each program's time,
 words and commit, and the runs behind these sentences;
@@ -221,7 +228,7 @@ scaffold, step by step.
 | Hardened in CI on the shuttle's own flow, 8x4 tiles | `main` 19a5513 (060094f's RTL, a 22 ns clock): 40,414 cells and the SRAM macro, 48.3 % utilisation; route DRC, LVS, antenna and precheck clean; setup and hold met at all three corners; gate-level tests 128 of 128 run pass | `docs/AREA.md` (every figure), run 44475555796 |
 | Earlier hardenings | 060094f with the Ethernet serializer on the earlier flow, and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): the ttihp27a flow checks setup at the slow (1.08 V, 125 C), typical and fast corners, and the slow corner has +1.08 ns, about 47.8 MHz. 50 MHz (`info.yaml`) holds at the typical corner with about 6.9 ns to spare. Ethernet's 40 MHz is inside the every-corner sign-off. The earlier flow signed off the typical corner only, where 060094f had +4.73 ns at 50 MHz and the slow corner about 41 MHz | `docs/AREA.md` |
-| Protocols | 178 programs: 15 written with the hardware, 161 after it for protocols Loom was not designed for (157 on fdd16ef's RTL; the two MFM floppy and the two EPC Gen2 RFID programs on 19a5513's), `eth_tx` and `hc595_seg7`. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
+| Protocols | 182 programs: 15 written with the hardware, 165 after it for protocols Loom was not designed for (157 on fdd16ef's RTL; the two MFM floppy, two EPC Gen2 RFID, two IEEE 802.15.4 and two RDS programs on 19a5513's), `eth_tx` and `hc595_seg7`. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter. Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | on the submitted RTL (19a5513): the two modules changed since the freeze-time run, 385 one-line faults, every one killed or a documented equivalent (none open). The freeze-time run (d1ea0ac, 2026-09-29, 911 faults) found eleven test holes (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
@@ -372,10 +379,10 @@ which also gives the other two time measures and how they nest).
 Every post-hardware protocol and bridge is in the table below, one row
 each, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
-each family and what the later ones reused: 86 post-hardware protocols,
-161 programs, in 12 families. (FAMILIES.md also places the 15 programs
+each family and what the later ones reused: 88 post-hardware protocols,
+165 programs, in 12 families. (FAMILIES.md also places the 15 programs
 written with the hardware, for 10 design-target protocols, so it counts
-96 protocols and 176 programs.) All 161
+98 protocols and 180 programs.) All 165
 post-hardware programs are in `firmware/`, each with a row (times to
 green, words and commit) in [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md). Families: F1 async start-stop serial, F2
 synchronous serial with a clock line, F3 open-drain two-wire bus, F4
@@ -431,6 +438,7 @@ with arbitration or token, F12 bridges and live reprogramming.
 | F5 | UNI/O | `unio_master`, `unio_device` | Manchester at a rate the master picks, learnt by the device from the start header; an acknowledge sequence after every byte |
 | F5 | MFM floppy (IBM System/34 double density) | `mfm_write`, `mfm_read` | each bit coded from the one before, with no hardware coder; A1 written with one clock missing; the reader is a software data separator with a fixed window, not a PLL; high density out of reach |
 | F5 | EPC Gen2 UHF RFID (ISO/IEC 18000-63), at baseband | `gen2_tag`, `gen2_reader` | the tag calibrates its decoder and its own reply rate from the reader's preamble and writes its tick divider at run time; FM0 and Miller subcarrier coding from one toggle-or-hold rule; one tag, Query and ACK only; the two cannot share a chip (710 of 512 words) |
+| F5 | RDS/RBDS (NRSC-4-A), at baseband | `rds_enc`, `rds_dec` | block sync by syndrome with no sync word: the remainder of the last 26 bits at every bit, matched against the offset words; bursts of span 5 corrected by error trapping; check words from the CRC unit; no 57 kHz subcarrier; the decoder fills thread 2's quarter and has no `CALL` |
 | F6 | NEC infrared | `ir_nec_tx`, `ir_nec_rx` | no PWM or carrier generator: the 38 kHz carrier from deadline-latched writes on a fractional tick; marks and spaces measured with timed waits |
 | F6 | Wiegand | `wiegand_reader`, `wiegand_panel` | a low pulse on D0 for a 0 and on D1 for a 1, with no pulse counter on two pins and no frame timeout: the frame ends on `NOW` |
 | F6 | DShot | `dshot_tx`, `dshot_bidir` | every pulse from `SETP ... D` on a fractional tick; bidirectional DShot decodes GCR telemetry with the NRZI decoder and a 5b/4b table |
@@ -456,6 +464,7 @@ with arbitration or token, F12 bridges and live reprogramming.
 | F7 | PSK31 | `psk31_tx` | varicode text as cosine-shaped phase reversals of an audio tone at 31.25 baud |
 | F7 | Feld-Hell | `feldhell_tx` | text as a fax: each character's bitmap sent column by column as an on-off keyed tone |
 | F7 | SSTV Martin M1 | `sstv_m1` | a picture as a tone whose frequency is the brightness, phase continuous at segment boundaries, with no frame buffer |
+| F7 | IEEE 802.15.4 BPSK PHY, 868 MHz band, at chip level | `zb868_tx`, `zb868_rx` | direct-sequence spreading: each bit as a 15-chip sequence or its inverse, one staged edge a chip; the receiver despreads by counting wrong chips (a correlation), finds the code phase by a serial search and decides right with up to 4 wrong chips a bit; baseband chips only (no carrier or pulse shaping); the 915 MHz band out of reach |
 | F8 | HUB75 LED matrix | `hub75` | two threads split one interface: one shifts the next bit plane while the other keeps the current one lit, `OE` edges exact to the clock |
 | F8 | VGA 640x480 at 60 Hz | `vga_sync`, `vga_bars` | a fixed schedule of lines, porches and sync pulses for ever, every HSYNC and VSYNC edge on its exact clock |
 | F8 | Composite video (NTSC-M timing) | `composite_ntsc` | interlaced fields with equalising and serrated sync on a 63.5556 us line, three levels from two pins |
@@ -534,11 +543,23 @@ questions and the decisions taken.
   Query and ACK only, at baseband (the RF front end is off chip), and
   the reader misses T2's 20 Tpri maximum in Miller-4 because it decodes
   after the reply ([firmware/README.md](firmware/README.md)).
+- The IEEE 802.15.4 and RDS pairs work at baseband only. The 802.15.4
+  pins carry chips for an external modulator (no carrier, no BPSK, no
+  pulse shaping), and RDS has no 57 kHz subcarrier. The 802.15.4
+  receiver is proved with 0 clocks of slack at its tick, and the 915 MHz
+  band (600 kchip/s) does not fit, by arithmetic
+  ([docs/CAPABILITY.md](docs/CAPABILITY.md)). The RDS decoder is 256
+  words and fills thread 2's quarter, so thread 2 cannot run beside it.
+  Two RDS figures are images in the standard's PDF and are from memory,
+  unchecked: the biphase polarity and the 0A block 2 bit layout.
+- The deadline checker treats a subroutine called twice on one path as
+  a loop with no anchor (its `RET` is context-insensitive), so such
+  programs avoid `CALL`; the RDS decoder has none for that reason.
 - The USB device fills the whole 512-word memory, so it runs alone. The CAN
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
 - "Every deadline proved" has an exception the checker is told about:
-  96 `.bounded` declarations in 63 programs (counted at 060094f by
+  100 `.bounded` declarations in 66 programs (counted at 34243f5 by
   `tools/counts.py`), most of them a `POP` just after a wait that found the FIFO not empty, where the
   deadline checker believes the declaration rather than proving it. Each
   is justified in its program's header; three of them are in the
@@ -574,7 +595,7 @@ questions and the decisions taken.
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/FLEXIBILITY_SOURCES.md` | the agents' log line behind each of those times |
-| `docs/FAMILIES.md` | 176 of the 178 programs (all but `eth_tx`, which needed new hardware, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | 180 of the 182 programs (all but `eth_tx`, which needed new hardware, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/ETHERNET.md` | the 10BASE-T transmit serializer: why hardware, the hardware/firmware split, what it does not do |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |

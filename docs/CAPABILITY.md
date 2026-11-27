@@ -55,6 +55,8 @@ column does not change with the clock, so at 45 MHz every rate scales by
 | Biphase-mark audio (S/PDIF) | `spdif_tx` | 32 kHz at 49.152 MHz, 4.096 M half-cells a second | 12 a half-cell (three slots) |
 | MFM floppy, double density | `mfm_write`, `mfm_read` | 250 kbit/s (a 2 us cell); both also at 45 MHz on the model | 100 a cell; each WRITE DATA pulse 20 |
 | EPC Gen2 RFID backscatter (FM0, Miller) | `gen2_tag`, `gen2_reader` | tag: BLF 171 kHz on the model, 160 kHz on the RTL and at 45 MHz; reader: Tari 12.5 and 25 us | 156.25 a half subcarrier cycle at 160 kHz; the tag's floor is 128 (BLF up to about 195 kHz at 50 MHz, 175 kHz at 45 MHz) |
+| IEEE 802.15.4 BPSK PHY, 868 MHz band, chips at baseband | `zb868_tx`, `zb868_rx` | 300 kchip/s (20 kb/s) at 45 and 50 MHz on the model, 45 MHz on the RTL; the receiver up to 4 wrong chips a bit (3 in the preamble) and a chip rate off by +-1 % | 150 a chip at 45 MHz (166.67 at 50 MHz). The receiver's tick is 10 clocks (1/15 chip) and its worst pair has 0 clocks of slack (proved, no margin) |
+| RDS/RBDS biphase, at baseband | `rds_enc`, `rds_dec` | 1187.5 bit/s at 50 and 45 MHz on the model; on the RTL at a stated faster rate (512 clocks a bit for the encoder, 1024 for the decoder) | about 21,053 a half-symbol at 50 MHz. The decoder's limit is words, not time: it is 256 words, two quarters (its own and thread 2's), with no `CALL` |
 
 ## Out of reach, and why
 
@@ -67,11 +69,16 @@ column does not change with the clock, so at 45 MHz every rate scales by
 | S/PDIF at 44.1 or 48 kHz | 5.64 or 6.14 M half-cells a second | 8.9 or 8.1 clocks a half-cell at 50 MHz: two slots, against the three of `spdif_tx`'s loop. 32 kHz at 50 MHz is 12.2 clocks, and edges on the slot grid jitter 0.36 UI p-p, out of IEC 60958 limits; clean S/PDIF needs a board clock that is a multiple of 512 x fs |
 | MFM floppy, high density | 500 kbit/s, a 1 us cell (50 clocks) | Writer: the 200 ns pulse is a 10-clock tick, and a staged edge needs 5 clocks of slack in a one-tick pair, so the fall-to-rise pair (3 slots, 12 clocks) cannot be proved; a byte change needs 16 slots where a 4-tick stretch gives 40 clocks, 10 slots. Reader: the busiest pulse needs 29 slots (116 clocks) before it can see the next one, and the shortest interval is 1.5 us, 75 clocks. Double density (`mfm_write`, `mfm_read`) is the reach |
 | EPC Gen2 RFID, BLF 320 and 640 kHz (Table 6-9's top rows) | a half subcarrier cycle of 78 or 39 clocks at 50 MHz | the tag's half-cycle loop has a longest stretch of 29 slots (116 clocks), and a bit boundary cannot be done in under 20 slots. A bare toggle (8 slots, 32 clocks, plus 5 for the staged edge) fits 640 kHz only with nothing else in the loop. `gen2_tag` stays silent above its limit rather than answer at the wrong rate |
+| IEEE 802.15.4, 915 MHz band | 600 kchip/s (40 kb/s): 75 clocks a chip at 45 MHz, 83.3 at 50 MHz | the transmitter's octet boundary needs 28 slots (112 clocks) inside one chip. The receiver's chip work needs 8 slots (32 clocks) in a window of 5/15 chip (25 clocks), and its bit work 36 slots (144 clocks) in one chip. At 868 MHz the receiver already has 0 clocks of slack |
 
 Arithmetic, not attempts: none of these was tried, because the slot rate
 rules them out before any firmware is written. The one partial exception
 is EPC Gen2: a test checks that `gen2_tag` gives no reply to a Query that
-asks for 640 kHz. The lines between "tested"
+asks for 640 kHz. Not in the table: RDS's 57 kHz subcarrier. Time does
+not rule it out (about 110 slots a half cycle), but the carrier would
+have to be interleaved with the symbol timing in one thread, and the
+result would be a square wave, not the shaped DSB signal of NRSC-4-A
+1.7. It was not attempted. The lines between "tested"
 and "out of reach" (for example SPI at 2 to 5 MHz) are untested; the
 measured table above is the claim.
 

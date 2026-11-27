@@ -18,8 +18,13 @@ rules and timed the same way as the others. Two more, `gen2_tag` and
 `gen2_reader` (EPC Gen2 UHF RFID at baseband, 2026-11-25), were written
 the same way on 19a5513 and count by the same decision: 161 programs for
 protocols Loom was not designed for, 157 on fdd16ef's RTL and four on
-19a5513's. The table has one more row, marked: `hc595_seg7`, the
-2026-11-19 judge-style trial, which is not one of the 161.
+19a5513's. Four more, `zb868_tx` and `zb868_rx` (the IEEE 802.15.4 BPSK
+PHY, 868 MHz band, chips at baseband) and `rds_enc` and `rds_dec`
+(RDS/RBDS at baseband), were written the same way on 19a5513 on
+2026-11-26 and count by the same decision: 165 programs for protocols
+Loom was not designed for, 157 on fdd16ef's RTL and eight on 19a5513's.
+The table has one more row, marked: `hc595_seg7`, the 2026-11-19
+judge-style trial, which is not one of the 165.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -195,7 +200,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `mfm_read` | 2026-11-24 | 23:42 | 23:47 (with `--staged-edges`) | 23:55 (first model test 23:47) | 13 min | 166 | cd4c2e5 |
 | `gen2_tag` | 2026-11-25 | about 01:50 (after the arithmetic and sources, 01:38 to 01:48) | about 01:58 (with `--staged-edges`) | 02:07 (first model tests 02:02) | about 17 min | 355 | d6545f2 |
 | `gen2_reader` | 2026-11-25 | 02:13 | 02:16 (with `--staged-edges`) | 02:22 (model 02:19) | 9 min | 355 | d6545f2 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 161, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `zb868_tx` | 2026-11-26 | 20:06 (after the arithmetic and sources, 19:51 to 20:00, and the model, 20:05) | 20:07 | 20:30 (module green on the model 20:27; TX model tests 20:15) | 24 min | 83 | 2e0f83d |
+| `zb868_rx` | 2026-11-26 | 20:08 | 20:12 | 20:30 (model 20:27) | 22 min | 122 | 2e0f83d |
+| `rds_enc` | 2026-11-26 | about 20:03 (after the sources and arithmetic, 19:51 to 20:01) | about 20:05 (with `--staged-edges`) | 20:29 (model about 20:20) | about 26 min | 103 | 13c1c11 |
+| `rds_dec` | 2026-11-26 | about 20:06 | about 20:13 (first version, 294 words, with `--staged-edges`) | 20:29 for the first version (model about 20:20); the shipped 256-word version 20:41 (model 20:39) | about 23 min to the first version, 35 min to the shipped one | 256 | 13c1c11 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 165, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -329,15 +338,16 @@ edge"). It was integrated on 2026-11-23/24 (W-126, 205ac17) as
 `hc595_seg7`: the datasheet figures were checked against the PDF and
 the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
-of the guide. The MFM and EPC Gen2 pairs were written on the same RTL
-but as timed D-035 items, so they count (four of the 161) and
+of the guide. The MFM, EPC Gen2, IEEE 802.15.4 and RDS pairs were
+written on the same RTL but as timed D-035 items, so they count (eight
+of the 165) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
 ## After the Ethernet serializer (D-036, 2026-11-13)
 
 Every program in the table above up to `stepper_step_dir` was written
-for the unchanged RTL of fdd16ef; the last five rows came later, on
+for the unchanged RTL of fdd16ef; the last nine rows came later, on
 19a5513. D-036 then added one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`

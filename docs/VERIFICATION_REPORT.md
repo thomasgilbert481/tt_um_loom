@@ -93,12 +93,12 @@ measured, with its date.
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 1,471 scenarios on the model and 614 of them on the RTL in
-  every CI run, in 107 test modules over 178 programs (counted at d6545f2
-  by `tools/counts.py`; 178 includes `eth_tx`, the one program for new hardware,
+- L3 protocol: 1,509 scenarios on the model and 619 of them on the RTL in
+  every CI run, in 109 test modules over 182 programs (counted at 34243f5
+  by `tools/counts.py`; 182 includes `eth_tx`, the one program for new hardware,
   and `hc595_seg7`, the 2026-11-19 judge-style trial;
   15 written with the
-  hardware, two of them small UART demos, and 161 after it was complete for protocols Loom was not designed
+  hardware, two of them small UART demos, and 165 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
@@ -356,24 +356,24 @@ This table was on the README's front page until 2026-11-24.
 Every count in the README, `docs/info.md` and this report comes from one
 script, `python -m tools.counts`, which measures the tree; the last three rows
 are not in the tree and are given to it with their source. Measured on
-`main` at d6545f2 (2026-11-25, the EPC Gen2 pair; measured in the `win` worktree at its merge ef49f9a, same `firmware/` and `tools/`):
+`main` at 34243f5 (2026-11-26, the IEEE 802.15.4 and RDS pairs and their PHY-GL-SDF groups; measured in the `win` worktree at its merge b58d286, same `firmware/` and `tools/`):
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 178 | measured |
+| `.loom` programs in `firmware/` | 182 | measured |
 | written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
-| written after the hardware was complete | 163 in all: 161 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL, and `mfm_write`, `mfm_read`, `gen2_tag` and `gen2_reader` on 19a5513), plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial | measured |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 107 | measured |
-| L3 scenarios on the model | 1,471 | measured |
-| of them on the RTL in every CI run | 614 | measured |
-| on the model only (`model_only`, each with its reason) | 857 | measured |
-| `.bounded` declarations | 96 | measured |
-| programs using `.bounded` (design targets among them) | 63 (2) | measured |
+| written after the hardware was complete | 167 in all: 165 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL, and `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc` and `rds_dec` on 19a5513), plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial | measured |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 109 | measured |
+| L3 scenarios on the model | 1,509 | measured |
+| of them on the RTL in every CI run | 619 | measured |
+| on the model only (`model_only`, each with its reason) | 890 | measured |
+| `.bounded` declarations | 100 | measured |
+| programs using `.bounded` (design targets among them) | 66 (2) | measured |
 | rows in `docs/BUGS.md` | 14 | measured |
 | cocotb tests in CI's `test` job | 739, 739 passed (with the Ethernet tests) | run 42643952634 on branch `eth` 069eea9 |
 | Python tests in the `tools` suite | 3,473 passed, 1 skipped (and one test that fails only in a git worktree) | d6545f2, 2026-11-25 (commit message) |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); all 126 on the submitted netlist (19a5513), every one of the 68 groups (48 of them on NC State's Hazel cluster, job 2057496); none failing | `docs/VERIFICATION.md` |
-| protocols (a transmitter and its receiver count once) | 96 (10 design targets, 86 post-hardware) | `docs/FAMILIES.md`, by hand |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); all 129 on the submitted netlist (19a5513), every one of the 70 groups (48 of them on NC State's Hazel cluster, job 2057496); none failing | `docs/VERIFICATION.md` |
+| protocols (a transmitter and its receiver count once) | 98 (10 design targets, 88 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
 ## 10. Changelog

@@ -630,6 +630,16 @@ property that only reaches bounded depth is listed as bounded, not proven.
     netlist and SDF: 1 of 1 passed in 34 min, 216 Miller half cycles,
     each edge on a tick the tag writes at run time from the TRcal it
     measured. **68 groups, 126 distinct scenarios, none failing.**
+  - 2026-11-26: group z1, `test_zb868_tx_to_model_decoder` and
+    `test_zb868_rx_from_model_source` (the IEEE 802.15.4 868 MHz pair
+    added on 2026-11-26), on the same netlist and SDF: 2 of 2 passed in
+    107 min (20:32 to 22:19). Every transmitted chip edge is a staged
+    edge, checked to the clock against the 150-clock grid. Then group
+    r1, `test_rds_dec_syncs_mid_block` (the RDS decoder added on
+    2026-11-26): 1 of 1 passed in 38 min (22:19 to 22:57), clock
+    recovery from the pin, the syndrome hunt from an arbitrary bit, sync
+    and reports. Main 34243f5 adds both groups. **70 groups, 129 distinct
+    scenarios, none failing.**
 - PHY-PRECHECK: TT precheck clean on every push to main.
 
 ### L6: FPGA and bench

@@ -41,6 +41,20 @@ table uses the log: "about 01:50", "about 01:58", first model tests at
 Where the time sits past 200 characters of a log entry, the line is
 quoted with "..." for the part left out.
 
+The two IEEE 802.15.4 rows and the two RDS rows (2026-11-26, inside the
+165) were added by hand on 2026-11-26/27 (W-136) the same way. The
+802.15.4 log has a line for every time in its rows. The RDS log gives
+most times with "~", so the table says "about". `rds_dec` was shipped
+in a second, 256-word version: the log carries the first version's
+times (first line, clean, model and RTL green at 20:29), and the second
+version's model green (20:39) and RTL green (20:41) are only in the
+agent's summary at the end of the same file (the RTL log file
+`win/W-135/rtl.log` was last written at 20:41). The RDS log also puts
+the line "~20:30 ET: RTL run started" before the line "20:29 ET: v1
+(294 words) RTL 3/3 PASS"; the table uses 20:29, the time on the result.
+The summary gives `rds_enc` green on the model at "~20:18"; the log
+says "~20:20", and the table uses the log.
+
 Log lines are cut at 200 characters. Paths are relative to
 `.loom_agent_scratch/`.
 
@@ -532,3 +546,22 @@ Log lines are cut at 200 characters. Paths are relative to
 | `gen2_reader` | 2026-11-25 | 02:16 | `win/W-132/PROGRESS.md` | - 02:13-02:20 reader gen2_reader.loom: first line 02:13, --strict --staged-edges clean 02:16 (after making `frame` a jump target: a nested CALL made a RET-to-RET cycle the checker cannot bound) |
 | `gen2_reader` | 2026-11-25 | 02:19 | `win/W-132/PROGRESS.md` | - 02:13-02:20 reader gen2_reader.loom: first line 02:13 ... model green 02:19 (FM0 round), 10 reader model tests green 02:20. |
 | `gen2_reader` | 2026-11-25 | 02:22 | `win/W-132/PROGRESS.md` | - 02:22 RTL green for the whole module: 4 passed (tag FM0 134 k clocks, tag Miller-4 168 k, tag ACK->EPC 214 k, reader FM0 round 221 k; 738 k clocks, 109 s wall), under the 770 k budget. |
+| `zb868_tx` | 2026-11-26 | 20:06 | `win/W-134/PROGRESS.md` | - 20:06 TX first line. 20:07 TX assembled clean (83 words). |
+| `zb868_tx` | 2026-11-26 | 20:07 | `win/W-134/PROGRESS.md` | - 20:06 TX first line. 20:07 TX assembled clean (83 words). |
+| `zb868_tx` | 2026-11-26 | 20:15 | `win/W-134/PROGRESS.md` | - 20:15 TX model tests green (6). Next: RX tests. |
+| `zb868_tx` | 2026-11-26 | 20:27 | `win/W-134/PROGRESS.md` | - 20:27 module green on the model: 24 passed (210 s). |
+| `zb868_tx` | 2026-11-26 | 20:30 | `win/W-134/PROGRESS.md` | - 20:30 module green on the RTL: 2 of 2 (88 s Icarus); header notes final. |
+| `zb868_rx` | 2026-11-26 | 20:08 | `win/W-134/PROGRESS.md` | - 20:08 RX first line. 20:12 RX clean after retiming: 1/16-chip tick gave |
+| `zb868_rx` | 2026-11-26 | 20:12 | `win/W-134/PROGRESS.md` | - 20:08 RX first line. 20:12 RX clean after retiming: 1/16-chip tick gave |
+| `zb868_rx` | 2026-11-26 | 20:27 | `win/W-134/PROGRESS.md` | - 20:27 module green on the model: 24 passed (210 s). |
+| `zb868_rx` | 2026-11-26 | 20:30 | `win/W-134/PROGRESS.md` | - 20:30 module green on the RTL: 2 of 2 (88 s Icarus); header notes final. |
+| `rds_enc` | 2026-11-26 | 20:03 | `win/W-135/PROGRESS.md` | - rds_enc.loom first line ~20:03; assembled clean (--strict, --staged-edges) ~20:05: 103 words (82 code, 21 data), 8 pairs, worst slack 44 at tick 256. |
+| `rds_enc` | 2026-11-26 | 20:05 | `win/W-135/PROGRESS.md` | - rds_enc.loom first line ~20:03; assembled clean (--strict, --staged-edges) ~20:05: 103 words (82 code, 21 data), 8 pairs, worst slack 44 at tick 256. |
+| `rds_enc` | 2026-11-26 | 20:20 | `win/W-135/PROGRESS.md` | - ~20:20 ET: test_fw_rds.py written (16 bodies). Encoder green on the model first run; decoder matched the model receiver on sync, correction, loss and regain at once. |
+| `rds_enc` | 2026-11-26 | 20:29 | `win/W-135/PROGRESS.md` | - 20:29 ET: v1 (294 words) RTL 3/3 PASS (161 s wall in sim, 17.1 ms simulated). v1 kept as scratch rds_dec_v1_294.loom. |
+| `rds_dec` | 2026-11-26 | 20:06 | `win/W-135/PROGRESS.md` | - rds_dec.loom first line ~20:06. First cut 326 words with CALL/RET: the checker's context-insensitive RET made spurious anchor-free loops (a subroutine called twice on one path) |
+| `rds_dec` | 2026-11-26 | 20:13 | `win/W-135/PROGRESS.md` | - rds_dec.loom first line ~20:06. ... Now 294 words on thread 1 (0x080-0x1A5, spills over threads 2 and 3). Clean under --strict and --staged-edges ~20:13: 2 pairs, worst slack 36 at tick 64 |
+| `rds_dec` | 2026-11-26 | 20:20 | `win/W-135/PROGRESS.md` | - ~20:20 ET: test_fw_rds.py written (16 bodies). Encoder green on the model first run; decoder matched the model receiver on sync, correction, loss and regain at once. |
+| `rds_dec` | 2026-11-26 | 20:29 | `win/W-135/PROGRESS.md` | - 20:29 ET: v1 (294 words) RTL 3/3 PASS (161 s wall in sim, 17.1 ms simulated). v1 kept as scratch rds_dec_v1_294.loom. |
+| `rds_dec` | 2026-11-26 | 20:39 | `win/W-135/PROGRESS.md` (summary, not log) | Per program: rds_enc first line ~20:03, ... v2 (256 words) clean 20:33, green model 20:39, green RTL 20:41. |
+| `rds_dec` | 2026-11-26 | 20:41 | `win/W-135/PROGRESS.md` (summary, not log) | Per program: rds_enc first line ~20:03, ... v2 (256 words) clean 20:33, green model 20:39, green RTL 20:41. |
