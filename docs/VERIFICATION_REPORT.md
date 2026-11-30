@@ -162,7 +162,7 @@ measured, with its date.
 
 ## 5. What verification found
 
-The ledger in `docs/BUGS.md` has eleven rows (2026-09-29); the formal
+The ledger in `docs/BUGS.md` has fourteen rows (the last 2026-11-03); the formal
 findings are F-1 to F-7 in `formal/README.md`; the M2 mutation pass found
 eight holes in the test suite and the freeze-time run eleven more and one
 bug. Per layer:
@@ -260,7 +260,7 @@ submission. The design was returned to the shape that routes in under four
 hours and every hardware change since is judged by that rule (D-025).
 D-031's run routed in 3 h 54 min, six minutes inside it. The move to 8x4
 (D-034) took the pressure off: global-routing overflow 48 against about
-2,000, routing 2 h 52 min, and the `gds` job 1 h 56 min inside six hours.
+2,000, routing 2 h 52 min, and the `gds` job 4 h 04 min, 1 h 56 min inside six hours.
 
 ## 7. Known limitations and open items
 

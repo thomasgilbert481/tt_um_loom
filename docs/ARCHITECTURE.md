@@ -284,7 +284,7 @@ Reserved CSR numbers read 0 and ignore writes.
   let 50 MHz produce a 1.5 Mbit USB bit clock (33.33 clocks) with one clock of
   jitter, which USB tolerates. 10 Mbit Manchester is out of reach of the tick
   and the slots (D-029); 10BASE-T transmit is done by the serializer of
-  section 15.5 instead (D-036, `docs/ETHERNET.md`).
+  `docs/SEMANTICS.md` 6.12 instead (D-036, `docs/ETHERNET.md`).
 - `NOW` increments on every tick and wraps at 2^16.
 - `WAITD k`: `TD <= TD + k`, then stall until `NOW` has reached `TD`. "Reached" is
   the wrap-safe test `(NOW - TD) mod 2^16 < 2^15`. Because the deadline advances
@@ -388,7 +388,7 @@ thread's own FIFO port. The thread supervises with `WAITB` and handles
 framing. One engine action per slot, so a tick period of at least 4 clocks:
 12.5 Mbit/s NRZ, about 6 Mbit/s Manchester at 50 MHz. 10 Mbit Manchester is
 out of the bit engine's reach (D-029); the Ethernet serializer does it
-(D-036, section 15.5). Slice C was to be built only if the routing budget of
+(D-036, `docs/SEMANTICS.md` 6.12). Slice C was to be built only if the routing budget of
 D-025 allowed it after slices A and B. After D-031 the baseline routed over
 that budget's bar, and no program needs auto mode, so `MODE` reads 0 for
 good (D-032).
