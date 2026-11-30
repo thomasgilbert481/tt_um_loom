@@ -1321,3 +1321,19 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   limits (baseband only; NFC-A figures the ISO text alone gives are
   marked unchecked). Next: CI tests on the five new hashes; the judge
   pass due 2026-12-01.
+- 2026-11-29/30 (nineteenth night), Opus 5.5, scheduled director. Work
+  on D-037, a 10BASE-T receiver in hardware, spec only: the timing
+  margin does not close at 40 MHz on both clock edges, so nothing was
+  built. The receive spec (SEMANTICS 6.13, draft 0.5, kept outside the
+  repo until adoption) now runs a second-order phase loop with a
+  frequency register. It was checked by sweeps of 400 frames over every
+  clock phase, at 0 and +-200 ppm and five jitter shapes, and reviewed
+  twice by a different model (Fable 5.2). With a delayed copy of the
+  line on a second input it decodes uniform jitter at 13.5 ns but not
+  every jitter shape 802.3 allows; a second decoder chosen by the FCS
+  was tried and rejected (still short, and it needs a frame buffer).
+  Whether to build it on that narrower claim is Thomas's decision. The
+  2026-11-30 judge pass scored 34/40, AI use 8/10. From it: stale
+  figures fixed (6153fd6), and a golden-model study of USB low speed
+  across clocks put in Limitations (f0d8e3c): it needs a 50 MHz clock
+  and fails at 45 MHz. Main unchanged; CI green on every main hash.
