@@ -570,6 +570,15 @@ questions and the decisions taken.
 - The deadline checker treats a subroutine called twice on one path as
   a loop with no anchor (its `RET` is context-insensitive), so such
   programs avoid `CALL`; the RDS decoder has none for that reason.
+- USB low speed needs a 50 MHz clock, so it holds at the typical corner
+  only. Its tick is fixed in the program and the device samples on its
+  own tick for a whole packet. The golden model passes all 12 USB tests
+  from 49.95 to 50.10 MHz. At 45 MHz the program runs at 1.350 Mbit/s,
+  10 per cent slow, and fails every test. No 45 MHz build passes the
+  deadline checker: the step from the last data bit to the CRC needs 32
+  clocks, and a 1.5 Mbit/s bit at 45 MHz has 30. A 48 MHz build
+  (`TICK_INT 32`) passes the checker and all 12 tests from 47.90 to
+  48.20 MHz. It is a study only, not in `firmware/`.
 - The USB device fills the whole 512-word memory, so it runs alone. The CAN
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
