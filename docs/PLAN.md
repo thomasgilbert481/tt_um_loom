@@ -1348,7 +1348,7 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   at 13.5 ns on all ten corners for one sender (25,000 a shape a
   corner). A transcription of the closed form, written from the text,
   equals the step function on 1,000,020 random states a mode. A
-  throwaway synthesis puts it at 9.3 ns slow corner before wires (10,075
-  cells), close to the 9 ns target. Still open in gate 1: the
+  throwaway synthesis puts it at 8.3 ns slow corner before wires (9,582
+  cells), under the 9 ns target. Still open in gate 1: the
   consolidated spec, a review by a different model, and the full gate 5
   sweep. Main and erx unchanged.
