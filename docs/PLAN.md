@@ -1337,3 +1337,18 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   figures fixed (6153fd6), and a golden-model study of USB low speed
   across clocks put in Limitations (f0d8e3c): it needs a 50 MHz clock
   and fails at 45 MHz. Main unchanged; CI green on every main hash.
+- 2026-11-30/12-01 (twentieth night), Opus 5.5, scheduled director. D-037
+  receive, gate 1 (spec only, nothing built). The in-frame loop of draft
+  0.7 was redesigned (draft 0.8): the preamble hunt makes at most one
+  timing vote a clock, and in the SFD search and the frame the phase
+  error is taken once a block of cells as the midpoint of the smallest
+  and largest error, which drops the frequency-term decay. In the model
+  it lost no frame at 14.0 ns jitter at the worst corner (one sender, and
+  after a change of sender, 25,000 frames a shape a direction) and none
+  at 13.5 ns on all ten corners for one sender (25,000 a shape a
+  corner). A transcription of the closed form, written from the text,
+  equals the step function on 1,000,020 random states a mode. A
+  throwaway synthesis puts it at 9.3 ns slow corner before wires (10,075
+  cells), close to the 9 ns target. Still open in gate 1: the
+  consolidated spec, a review by a different model, and the full gate 5
+  sweep. Main and erx unchanged.
