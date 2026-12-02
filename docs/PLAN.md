@@ -1365,3 +1365,25 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   on them. Two fixes were tried and rejected on a sweep of those
   patterns. Next: a duty-cycle offset learned over many blocks. Main and
   erx unchanged.
+- 2026-12-01/02 (twenty-first night), Opus 5.5, scheduled director. D-037
+  receive, gate 1 (spec and model only, nothing built). The Hazel link
+  was down, so one gate 5 line ran on the laptop: the learned duty-cycle
+  offset of draft 0.9 lost none of 500,000 frames with real frame
+  patterns at 14.0 ns duty-cycle jitter. Two reviews by a different model
+  (Fable 5.2) each found a real failure the sweeps could not see. First,
+  after a change to a sender whose distortion is the mirror image, frames
+  of equal bits were lost (up to 760 of 800), because the offset was
+  learned slowly per line; the fix loads the offset at each frame's lock
+  from the preamble, where both crossing directions are seen (draft
+  0.10; 0 lost on every mirrored and cold-start line). Second, that load
+  was noisy under two-level jitter (3 to 8 lost in 14,000); taking the
+  smaller of the two limit differences (draft 0.11) lost none of 140,000
+  frames on those lines and none of 500,000 on two gate 5 lines at 14.0
+  ns. A third review asked only for text: with a real offset plus
+  two-level jitter, about 2 in 100,000 equal-octet frames are estimated
+  lost, disclosed and not part of the pass rule. Throwaway timing: an
+  identical-result rewrite of the cell-end walk brings the closed form
+  to 7.3 ns slow before wires (was 9.0). Transcriptions from the text
+  equal the step function on 1,000,020 random states a mode for every
+  draft. Still open in gate 1: gate 5's eight lines on Hazel, then the
+  erx docs commit. Main and erx unchanged.
