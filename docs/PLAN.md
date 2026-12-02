@@ -1352,3 +1352,16 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   cells), under the 9 ns target. Still open in gate 1: the
   consolidated spec, a review by a different model, and the full gate 5
   sweep. Main and erx unchanged.
+- 2026-12-01 (day session at Thomas's request), Opus 5.5, director. D-037
+  receive, gate 1, still spec and model only. Draft 0.8 was consolidated
+  and checked against the model (a transcription from the text equals
+  the step function on 1,000,020 random states a mode). The full gate 5
+  sweep on Hazel failed by one frame in 25,000 at 14.0 ns; saturating the
+  vote when a block leans on the window edge fixed it, and every line
+  then passed with random payloads. A review by a different model (Fable
+  5.2) found that frames with long runs of equal bits, such as broadcast
+  addresses and zero padding, are lost under duty-cycle distortion
+  (about three quarters of them); two-level and uniform jitter are clean
+  on them. Two fixes were tried and rejected on a sweep of those
+  patterns. Next: a duty-cycle offset learned over many blocks. Main and
+  erx unchanged.
