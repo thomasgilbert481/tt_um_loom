@@ -1387,3 +1387,13 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   equal the step function on 1,000,020 random states a mode for every
   draft. Still open in gate 1: gate 5's eight lines on Hazel, then the
   erx docs commit. Main and erx unchanged.
+- 2026-12-02/03 (twenty-second night), Opus 5.5, scheduled director.
+  D-037 receive, gate 1. The Hazel link was down. The docs edit of D-037
+  was prepared on erx (SEMANTICS 6.13 and the edits it names, isa.yaml
+  0.6.0 with the generated decode, D-037 in DECISIONS) but not checked or
+  committed, and the model and RTL briefs for gate 2 were written. The
+  laptop went into standby at 00:26 and stayed there until 09:02, so the
+  checks, the gate 2 agents and the remaining gate 5 lines did not run.
+  Decision: gate 1 does not wait for the model-level gate 5 grid, since
+  the same pass rule is applied again at gate 5 on the model and the RTL.
+  Main and erx commits unchanged.
