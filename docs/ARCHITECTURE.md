@@ -71,8 +71,8 @@ timing closure simple. `rst_n` is synchronous, active low, as in the TT template
 | ui_in[4] | HOST_CS_n | in | frames every transaction |
 | ui_in[5] | HOST_SCK | in | SPI mode 0, SCK <= clk/8 |
 | ui_in[6] | HOST_MOSI | in | |
-| ui_in[3:0] | IN0..IN3 | in | pin index 8..11 |
-| ui_in[7] | IN4 | in | pin index 12 |
+| ui_in[3:0] | IN0..IN3 | in | pin index 8..11; with the Ethernet receiver enabled, `ui_in[0]` is RXD, `ui_in[1]` RXC (the carrier comparator), and with `OCT = 1` `ui_in[2]`, `ui_in[3]` are RXD1, RXD2 (RXD delayed on the board); `ui_in[0]`, `ui_in[2]`, `ui_in[3]` are also sampled at the falling clock edge (SEMANTICS 6.13.1, 6.13.2) |
+| ui_in[7] | IN4 | in | pin index 12; RXD3 of the Ethernet receiver with `OCT = 1`, also sampled at the falling clock edge (SEMANTICS 6.13.2) |
 | uo_out[7] | HOST_MISO | out | |
 | uo_out[6] | HOST_IRQ | out | any enabled shared flag or halted thread |
 | uo_out[5:0] | OUT0..OUT5 | out | pin index 16..21; `uo_out[1:0]` carry TD+ and TD- of the Ethernet serializer while it is busy, and `PIN_OUT[9:8]` otherwise (SEMANTICS 6.12.7) |
@@ -93,9 +93,10 @@ index  8..11  IN0..3     read only                 (ui_in[3:0])
 index 12      IN4        read only                 (ui_in[7])
 index 13      ETX_RDY    read only                 (Ethernet serializer RDY, SEMANTICS 6.12.7)
 index 14      ETX_BUSY   read only                 (Ethernet serializer BUSY)
-index 15      reserved   reads 0
+index 15      ERX_RDY    read only                 (Ethernet receiver RRDY: a data word at the FIFO head, SEMANTICS 6.13.4)
 index 16..21  OUT0..5    write; read returns the driven value  (uo_out[5:0])
-index 22..31  reserved
+index 22      ERX_END    read only                 (Ethernet receiver REND: the end word at the FIFO head)
+index 23..31  reserved
 ```
 
 Register views: `PIN_IN[15:0] = {3'b0, ui_in[7], ui_in[3:0], uio_in[7:0]}`,
@@ -189,6 +190,9 @@ Global: `SFLAGS[7:0]` shared flags, `OD_MASK[7:0]` open-drain mode per BIDIR pin
 | 0x18 | ETX_LAST | W | 16 | global: last frame word, both bytes |
 | 0x19 | ETX_LAST1 | W | 16 | global: last frame word, low byte only |
 | 0x1A | ETX_STAT | RW | 5 | global: `{REF, UNDER, FDONE, RDY, BUSY}`, reset 0x0002; write 1 to clear bits 4:2 |
+| 0x1B | ERX_CTRL | RW | 5 | global: Ethernet receiver control `{FOFF, FLUSH, NOCD, OCT, REN}`, reset 0; `FLUSH` (write 1) empties the FIFO and reads 0; every write restarts the receiver (SEMANTICS 6.13) |
+| 0x1C | ERX_STAT | RW | 11 | global: `{FALSC, ELOST, OVFL, RCR, RFRM, RLCK, REND, RRDY, RQN[2:0]}`; write 1 to clear bits 10:8 |
+| 0x1D | ERX_DATA | R | 16 | global: the receive FIFO's head word, 0 if empty; a `CSRR` pops it |
 
 Reserved CSR numbers read 0 and ignore writes.
 
@@ -249,7 +253,10 @@ Reserved CSR numbers read 0 and ignore writes.
   given the whole program (M3 nice-to-have). The same convention covers the
   Ethernet serializer's CSRs (`ETX_CFG`, `ETX_DATA`, `ETX_LAST`, `ETX_LAST1`,
   `ETX_STAT`): one thread owns them, and a second writer's writes apply in
-  commit order (SEMANTICS 6.12.7).
+  commit order (SEMANTICS 6.12.7). It covers the Ethernet receiver's CSRs
+  (`ERX_CTRL`, `ERX_STAT`, `ERX_DATA`) too, and there reads count: a
+  `CSRR ERX_DATA` pops the FIFO, so one thread does every ERX access, reads
+  included (SEMANTICS 6.13.8).
 - `JP pin, v, rel` branches on a single pin. `WAITP`/`WAITE` wait on a level or
   an edge (rise, fall, any). Pattern waits on a pin *group* (mask + value, for
   I2C START = SDA falling while SCL high) are done with `WAITE` on the edge pin
@@ -322,7 +329,9 @@ and so is its polynomial. The assembler ships presets: USB CRC5 (0x05, init
 Ethernet FCS (CRC-32) is not covered by the 16-bit unit; a general shared
 32-bit unit was not built (section 15, item 5). The Ethernet serializer
 (SEMANTICS 6.12, D-036) computes the FCS in its own CRC-32 register and
-appends it to every frame it sends.
+appends it to every frame it sends. Beside it, the Ethernet receiver
+(SEMANTICS 6.13, D-037) checks the FCS of every frame it receives in its own
+CRC-32 register and reports the result in the frame's end word.
 
 ## 9. FIFOs, shared flags, host interrupt
 

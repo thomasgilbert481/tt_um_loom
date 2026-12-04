@@ -49,7 +49,10 @@ running gate level (section 12) or writing the demo-board host transfer
   it). Fixing without logging is not done.
 - **Verilog subset:** Verilog-2005 that Icarus 14, Verilator 5 with
   `--lint-only -Wall`, Yosys 0.63 and the TT LibreLane flow accept.
-  `default_nettype none` in every file. Synchronous active-low reset. No
+  `default_nettype none` in every file. Synchronous active-low reset, with one
+  exception: the Ethernet receiver's four falling-edge sampling flops `FA0`,
+  `FA2`, `FA3` and `FA7` (SEMANTICS 6.13.2) have no reset, because their value
+  is first used at edge 1, after `FBi`'s reset; do not "fix" them. No
   `initial` in synthesisable code. No latches outside `loom_imem.v`. Parameters
   not macros. One file per module, file name = module name.
 - **Do not edit `src/config.json`** except `CLOCK_PERIOD` and

@@ -995,3 +995,125 @@ Consequences: PLAN M4 gains these steps and the freeze moves from
 new freeze commit; D-033's fallback order (re-run, local hardening, then
 D-031 out) applies to it, and if all of that fails the submission is
 fdd16ef. Open questions are in W-115 `QUESTIONS.md`.
+
+## D-037 2026-11-30 Thomas: a 10BASE-T receiver is built; 19a5513 stays the fallback
+
+Decision: Loom gains a second hardware block, the Ethernet receiver of
+SEMANTICS 6.13: a shared receive block read by CSR from one thread
+(`ERX_CTRL`, `ERX_STAT`, `ERX_DATA` at 0x1B to 0x1D) and two status pins
+(`pin_in(15)` a data word at the FIFO head, `pin_in(22)` the end word). It
+samples the receive line, recovers the bit phase with a digital PLL, finds
+the preamble and the SFD, decodes the Manchester bits, checks the CRC-32,
+finds the end of the frame and delivers the frame as 16-bit words through
+a 4-entry FIFO, then one end word that says how the frame ended. It drives
+no pad, reads no memory and has no host register. Two modes: `OCT = 1`
+takes 8 samples a clock, RXD on IN0 and three copies delayed on the board
+by about 3.125, 6.25 and 9.375 ns on IN2 to IN4, each sampled on both
+clock edges; `OCT = 0` takes 2 a clock, RXD on IN0 on both edges, for a
+board without the delay line. The carrier (squelch) comparator is on IN1
+unless `NOCD`. The analog front end (magnetics, termination, the data and
+carrier comparators, the tapped delay) is on the board, as the line
+driver is for 6.12. `CAPS[11]` (`CAPS` 0x9EBA, 0x96BA with bit 11 set),
+`VERSION` 6, ISA 0.6.0. The clock stays 40 MHz for Ethernet (D-036).
+This supersedes D-036's "No receive" and the receiver it rejected (W-114
+section 3).
+
+History: Thomas asked on 2026-11-29 ("lets aim for that hardware change to
+get tx and rx"); the director's study the same day is W-139 `STUDY.md`.
+Its first margin was wrong. Redone that night from W-140 and W-141
+(STUDY section 0), the margin did not close at 40 MHz dual-edge on one
+input for any decoder (12.5 ns grid; measured 8 ns uniform, 6 ns
+two-level against 13.5 ns required), and with one delayed copy it closed
+for uniform jitter only. Q13 (2026-11-30, Thomas): build it, improved to
+meet 13.5 ns, not the narrower claim. The design then moved to 8 samples a
+clock (`OCT = 1`, above), with `OCT = 0` kept. Q15 (2026-11-30, Thomas,
+"Make it stricter") set gate 5's pass rule, quoted from 6.13.7: "zero
+frames lost in 25,000 per jitter shape (uniform, two-level, duty-cycle)
+at 13.5 ns at each corner (duty 45/50/55 %, taps +-1 ns, +-200 and 0
+ppm), both for one sender and for a change of sender, and zero lost in
+25,000 at 14.0 ns at the worst corner of each shape." The spec reached
+draft 0.11 and was reviewed by Fable 5.2 three times on
+its last drafts (W-166 on 0.9, W-171 on 0.10, W-176 on 0.11), every
+must-fix applied (W-176: one must-fix, text only, applied by W-177). The
+802.3 figures were checked against IEEE 802.3-2022 7.5.2.2 and 14.3.1.3
+(W-140 `IEEE_7522.md`): 14.3.1.3.1 is the front end's +-13.5 ns per
+crossing, the receiver's target; 7.5.2.2's decoder test (18 ns of random
+jitter) is not met in simulation, so 6.13.7 forbids "conforms to 802.3",
+"compliant" and "meets 14.3.1.3.1" in either mode.
+
+Why: the organisers name 10 Mbit Ethernet as a stretch protocol, and with
+D-036 Loom sends it; a receiver turns "10BASE-T transmit" into "10BASE-T
+send and receive", the protocol as they named it (W-139 section 7).
+Firmware cannot receive it for the reason it cannot send it (a half bit is
+50 ns, a thread acts every 4 clocks, D-029). W-114's three reasons for no
+receiver each have an answer (W-139 section 1): more samples (both clock
+edges, and in `OCT = 1` the board's delayed copies), a carrier comparator
+on the board for squelch, and a FIFO read by CSR instead of a memory port
+(the one SRAM port carries a fetch every clock, SEMANTICS 2, 6.11). A word
+arrives every 1.6 us, 16 slots of one thread at 40 MHz, the pace `eth_tx`
+keeps on transmit.
+Rejected: keep 19a5513 transmit only (Thomas chose otherwise, Q13); build
+on the narrower claim "uniform jitter up to 13.5 ns" (Q13); one input at
+40 MHz dual-edge alone (does not close, STUDY section 0); 50 or 60 MHz (the
+transmitter needs 40 MHz, and 60 MHz is outside the 45 MHz sign-off); an
+edge-to-edge timer instead of a PLL (counts two edges' jitter, W-139
+section 1); a block that writes data memory (above); a looser gate 5 rule
+(at most 1 lost in 1,000; Thomas asked for zero, Q15).
+
+Fallback: **19a5513** (run 44475555796, every job passed; tag
+`fallback-19a5513`, pushed 2026-11-29) is the submission unless every gate
+below passes by **2026-12-20**, the go or no-go date; the deadline is
+2027-01-18. Trying costs nothing on the chip side.
+
+Gates, in order, all by 2026-12-20 (W-139 section 4):
+
+1. **Spec**: SEMANTICS 6.13 from IEEE 802.3 clause 14 receive and 7.5.2.2,
+   every figure checked, reviewed by a different model; with the edits
+   6.13.9 lists (SEMANTICS 3, 5, 6.6, 10; ARCHITECTURE 3.1, 5.1, 7, 8;
+   CLAUDE.md's Verilog subset; ETHERNET.md) and `isa.yaml` 0.6.0, in one
+   docs commit. This entry is part of it.
+2. **Golden model and RTL** by separate agents from 6.13, neither reading
+   the other (METH-1).
+3. **Co-simulation** at random, every clock, no divergence; **formal**:
+   ERX-1 to ERX-14 (6.13.11) and the re-proofs it lists (SCHED-1..4,
+   TIMER-1B/C, TIMER-2, PIN-1, PIN-2, ETX-1..5, ISO-1 with the new
+   precondition).
+4. **Mutation** of the changed RTL, every mutant killed or justified.
+5. **An 802.3 loopback on the model**: Q15's rule above, with random and
+   mixed payloads (6.13.7), plus `eth_tx` frames through a line model at
+   the standard's limit and a reference transmitter written from 802.3,
+   not from the spec.
+6. **A build** that passes every job (gds, precheck, gl_test) with setup
+   and hold met at every corner at 40 MHz. The risk is build time:
+   19a5513's `gds` job took 5 h 09 min of 6 h (W-139 section 3), and the
+   throwaway syntheses of the receiver's datapath gave 2,356 to 12,293
+   cells by form and a post-route estimate near the 25 ns period [E: ABC,
+   no wires; W-151, W-155, W-170, W-172]. The local hardening route is
+   tried beside the first CI run.
+7. **Every PHY-GL-SDF group** re-run on the new netlist, plus receiver
+   groups. All pass.
+8. **The whole tools suite and CI** pass on the new RTL.
+
+Where gate 5 stands at this commit (6.13.7's table, draft 0.11, local,
+per-corner seeds, W-174): the hub `two` line at 14.0 ns, mixed payloads,
+0 of 500,000; plain `two` at ten corners, 13.5 and 14.0 ns, all ones and
+mixed, 0 of 250,000 each (W-173 jobs 15 and 16). The other lines are
+running and are recorded in `.loom_agent_scratch/win/NIGHTS.md` as they
+finish; gate 5 closes when every line is 0. The two-level-plus-shift
+line (W-176 MF-1) is measured and disclosed in 6.13.7, not part of the
+pass rule (director's decision, 2026-12-02).
+
+What it does not fix (W-139 section 6): still no bench, transceiver or
+board (D-024, D-029), so the proof is simulation, as for transmit; half
+duplex only, no collision detection, jabber or auto-negotiation in
+hardware (the link-pulse programs stay); frames up to the data memory's
+room; the board needs magnetics, termination, two fast comparators and,
+for `OCT = 1`, a tapped delay line.
+
+Consequences: the firmware freeze of 2026-12-01 stays for everything but
+the receive program and its tests; the nightly firmware batch stops and
+its time goes to these gates. `docs/ETHERNET.md` loses "No receive" in
+its own commit (6.13.9 item 7), and quotes the receive tolerances only in
+the words of 6.13.7 "What may be claimed", with its caveats. `loom_pins.v`'s
+comment and `pin_in_vec` (6.13.9 item 6), `CAPS` and `VERSION` change in
+the RTL commit.

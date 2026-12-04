@@ -150,6 +150,10 @@ UNBUILT_CSR_NAMES: Tuple[str, ...] = (
 #: The same list under the name the M2 build uses for it: built with ``"BE"``.
 M2_CSR_NAMES: Tuple[str, ...] = UNBUILT_CSR_NAMES
 
+#: The Ethernet receiver's CSRs (SEMANTICS 6.13, D-037). The generator does
+#: not build for ``"ERX"`` yet; without it they read 0 and ignore writes (6.6).
+ERX_CSR_NAMES: Tuple[str, ...] = ("ERX_CTRL", "ERX_STAT", "ERX_DATA")
+
 #: Features :func:`generate` can build for (the ones that change what an
 #: instruction does; ``DMEM`` and ``BOOTROM`` are not modelled). ``BEENC``
 #: (the slice-A encoders, SEMANTICS 6.9.1, CAPS[9]) is accepted so that a
@@ -563,9 +567,13 @@ class _ThreadBuilder:
         built_csrs = list(M1_CSR_NAMES) + (list(M2_CSR_NAMES) if self.be else [])
         self.m1_csrs = [csr[n] for n in built_csrs]
         # Unbuilt CSRs plus the CSR numbers isa.yaml does not define at all:
-        # both read 0 and ignore writes (SEMANTICS 6.6).
+        # both read 0 and ignore writes (SEMANTICS 6.6). The receiver's CSRs
+        # (D-037, SEMANTICS 6.13) count as undefined in a build without
+        # ``"ERX"``, so such a build draws the stream it drew before 0.6.0.
+        erx_dead = set() if "ERX" in self.features else \
+            {csr[n] for n in ERX_CSR_NAMES}
         self.dead_csrs = [csr[n] for n in UNBUILT_CSR_NAMES if not self.be] + \
-            [n for n in range(32) if n not in isa.csrs]
+            [n for n in range(32) if n not in isa.csrs or n in erx_dead]
         self.csr_cycle = list(self.m1_csrs)
         rng.shuffle(self.csr_cycle)
         self.csr_next = 0
