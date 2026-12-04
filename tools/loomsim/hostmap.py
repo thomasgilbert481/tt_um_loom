@@ -30,6 +30,10 @@ DMEM_VERSION = 0x0004
 #: reads 5 when it is built" (SEMANTICS 6.12, 6.12.8), whatever else is built
 #: (W-117 Q2).
 ETX_VERSION = 0x0005
+#: ``CTRL.VERSION`` of a build with the Ethernet receiver: "``VERSION`` reads
+#: 6 when it is built" (SEMANTICS 6.13, 6.13.9), whatever else is built
+#: (the reading W-117 Q2 took for 6.12, W-181 Q2).
+ERX_VERSION = 0x0006
 
 # ------------------------------------------------------------------ features
 #: Optional features a Machine can be built with.  ``FIFO`` (SEMANTICS 6.7:
@@ -40,8 +44,11 @@ ETX_VERSION = 0x0005
 #: on the instruction memory, the ``MEM`` state and debug 0x28).
 #: ``ETX`` (6.12, D-036: the Ethernet serializer, its CSRs 0x16..0x1A, status
 #: pins 13 and 14 and the ``uo_out[1:0]`` pad mux).
+#: ``ERX`` (6.13, D-037: the Ethernet receiver, its CSRs 0x1B..0x1D, status
+#: pins 15 and 22 and the falling-edge samples of ``ui[0,2,3,7]``).
 #: ``BOOTROM`` only sets its CAPS bit.
-FEATURES = frozenset({"FIFO", "BE", "BEENC", "SETPD", "DMEM", "ETX", "BOOTROM"})
+FEATURES = frozenset({"FIFO", "BE", "BEENC", "SETPD", "DMEM", "ETX", "ERX",
+                      "BOOTROM"})
 #: The features the command line offers.
 CLI_FEATURES = ("FIFO", "BE", "BEENC", "SETPD")
 #: Legal ``FIFO_DEPTH`` build parameters (SEMANTICS 6.7): the counts must fit
@@ -63,6 +70,7 @@ CAPS_SETPD = 1 << 7
 CAPS_BE_AUTO = 1 << 8        # M3; never set by this model
 CAPS_BEENC = 1 << 9          # M3 slice A: encoders, stuffing and DIFF (SEMANTICS 6.9.1)
 CAPS_ETX = 1 << 10           # the Ethernet serializer (SEMANTICS 6.12, D-036)
+CAPS_ERX = 1 << 11           # the Ethernet receiver (SEMANTICS 6.13, D-037)
 
 # ----------------------------------------------------------------- CTRL space
 CTRL: Dict[str, int] = {

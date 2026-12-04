@@ -65,6 +65,13 @@ Optional features are chosen at construction, ``Machine(features=...)``:
   onto ``uo_out[1:0]`` while busy.  Its state is :attr:`Machine.etx`
   (:class:`tools.loomsim.etx.Etx`).  ``CTRL.VERSION`` reads 5 and
   ``CAPS[10]`` 1 in such a build.
+* ``"ERX"`` (6.13, D-037): the Ethernet receiver, one shared receive block
+  read through ``ERX_CTRL`` .. ``ERX_DATA`` (0x1B..0x1D; a ``CSRR ERX_DATA``
+  pops), with ``RRDY`` and ``REND`` at ``pin_in(15)`` and ``pin_in(22)``.  It
+  samples ``ui[0]``, ``ui[2]``, ``ui[3]``, ``ui[7]`` at both clock edges: the
+  falling-edge values are given with ``set_pad_inputs(ui_fall=...)``.  Its
+  state is :attr:`Machine.erx` (:class:`tools.loomsim.erx.Erx`).
+  ``CTRL.VERSION`` reads 6 and ``CAPS[11]`` 1 in such a build.
 
 ``Machine(features=())`` is the M1 build: every instruction of an unbuilt
 feature is a ``NOP`` that sets ``BADOP``, CSRs of unbuilt features read 0, and
@@ -76,8 +83,10 @@ from .alu import (add16, be_count, be_out_bit, be_run_step, be_shift_in,
                   ldih16, mask16, neg16, next_pc, not16, par16, reached,
                   rev16, ror16, shl16, shr16, sign_extend, sub16, swap16)
 from .etx import Etx
+from .erx import Erx
 from .hostmap import (BADOP_ACCESS, BADOP_FIFO, CLI_FEATURES, DEFAULT_VERSION,
-                      DMEM_VERSION, ENC_VERSION, ETX_VERSION, FEATURES,
+                      DMEM_VERSION, ENC_VERSION, ERX_VERSION, ETX_VERSION,
+                      FEATURES,
                       FIFO_DEPTHS, ID_VALUE)
 from .machine import (DEBUG_REGS, DEFAULT_FIFO_DEPTH, DEFAULT_IMEM_WORDS,
                       LoomsimError, Machine, RunResult, image_from_obj,
@@ -92,6 +101,7 @@ __all__ = [
     "THREADS", "SLOT_CLOCKS", "DEFAULT_IMEM_WORDS", "DEFAULT_FIFO_DEPTH",
     "DEBUG_REGS", "FEATURES", "CLI_FEATURES", "FIFO_DEPTHS", "ID_VALUE",
     "DEFAULT_VERSION", "ENC_VERSION", "DMEM_VERSION", "ETX_VERSION", "Etx",
+    "ERX_VERSION", "Erx",
     "BADOP_FIFO", "BADOP_ACCESS",
     "reached", "add16", "sub16", "shl16", "shr16", "ror16", "not16", "neg16",
     "rev16", "par16", "swap16", "ldih16", "mask16", "sign_extend",

@@ -48,7 +48,12 @@ Optional features (SEMANTICS 9: an instruction of an unbuilt feature is a
   build, whether or not slice A is in it;
 * ``"ETX"`` (6.12, D-036): the Ethernet serializer (:mod:`.etx`), its CSRs
   0x16..0x1A, ``pin_in(13)``/``pin_in(14)`` and the ``uo_out[1:0]`` mux.
-  ``CTRL.VERSION`` reads 5 and ``CAPS[10]`` 1 in such a build.
+  ``CTRL.VERSION`` reads 5 and ``CAPS[10]`` 1 in such a build;
+* ``"ERX"`` (6.13, D-037): the Ethernet receiver (:mod:`.erx`), its CSRs
+  0x1B..0x1D (a ``CSRR ERX_DATA`` pops at its commit edge),
+  ``pin_in(15)``/``pin_in(22)`` and the falling-edge samples of ``ui[0]``,
+  ``ui[2]``, ``ui[3]``, ``ui[7]`` (``set_pad_inputs(ui_fall=...)``).
+  ``CTRL.VERSION`` reads 6 and ``CAPS[11]`` 1 in such a build.
 
 ``Machine(features=())`` is the M1 core: its instruction behaviour, pads and
 retire records are unchanged by everything above.  The host registers of
@@ -68,6 +73,7 @@ from tools.loomisa import load as load_isa
 from . import alu
 from . import hostmap as H
 from .etx import ETX_CSRS, PIN_BUSY, PIN_RDY, Etx
+from .erx import CSR_ERX_DATA, ERX_CSRS, PIN_REND, PIN_RRDY, Erx
 from .state import (
     THREADS, SLOT_CLOCKS, PC_MASK, WORD_MASK,
     CSR_BE_CFG, CSR_BE_PINS, CSR_BE_RELOAD, CSR_CNT, CSR_CRC, CSR_CRC_INIT,
@@ -228,6 +234,7 @@ class Machine:
         self._setpd = "SETPD" in built
         self._dmem = "DMEM" in built
         self._etx = "ETX" in built
+        self._erx = "ERX" in built
         self.imem_words = imem_words
         self.imem_mask = imem_words - 1
         self.fifo_depth = fifo_depth
@@ -237,8 +244,10 @@ class Machine:
             # SEMANTICS 6.9.1: VERSION reads 3 from slice A on; 6.11: with
             # slice B "VERSION advances" again, to 4, whether or not slice A
             # is in the same build (loomsim-m3b.md item 2); 6.12: 5 with the
-            # Ethernet serializer.
-            if self._etx:
+            # Ethernet serializer; 6.13: 6 with the receiver (W-181 Q2).
+            if self._erx:
+                version = H.ERX_VERSION
+            elif self._etx:
                 version = H.ETX_VERSION
             elif self._dmem:
                 version = H.DMEM_VERSION
@@ -290,7 +299,14 @@ class Machine:
         #: ``rst_n`` only.  Present in every build; only an ``"ETX"`` build
         #: lets a write reach it, so elsewhere it stays at reset and unseen.
         self.etx = Etx()
+        #: The Ethernet receiver's global state and sampler flops (SEMANTICS
+        #: 6.13.2, 6.13.3), reset by ``rst_n`` only; reached only in an
+        #: ``"ERX"`` build.
+        self.erx = Erx()
         self.ui_in = 0
+        #: ``ui_in`` at the falling clock edge inside the coming cycle
+        #: (SEMANTICS 10; only the receiver reads it, bits 0, 2, 3, 7).
+        self.ui_fall = 0
         self.uio_in = 0
         self._ff1 = 0
         self._ff2 = 0
@@ -306,16 +322,28 @@ class Machine:
             self.imem[key & self.imem_mask] = value & WORD_MASK
 
     def set_pad_inputs(self, ui_in: Optional[int] = None,
-                       uio_in: Optional[int] = None) -> None:
+                       uio_in: Optional[int] = None,
+                       ui_fall: Optional[int] = None) -> None:
         """Set the pad values that will be held at the coming edge.
 
         The caller sets these before :meth:`step_cycle`; they are what the pads
         hold at the edge that ends the cycle about to run.  Because of the
         two-flop synchroniser a change here is first visible to an instruction
         two X cycles later (SEMANTICS section 3).
+
+        ``ui_fall`` is ``ui_in`` as it stands at the falling clock edge inside
+        the coming cycle, which only the Ethernet receiver's falling-edge
+        sampler reads (SEMANTICS 6.13.2 and 10: ``ui[0]``, ``ui[2]``,
+        ``ui[3]``, ``ui[7]``).  When it is not given, a new ``ui_in`` sets it
+        too: the pad is taken to hold the value given here from before that
+        falling edge through the coming rising edge (W-181 Q3).
         """
         if ui_in is not None:
             self.ui_in = ui_in & 0xFF
+            if ui_fall is None:
+                self.ui_fall = self.ui_in
+        if ui_fall is not None:
+            self.ui_fall = ui_fall & 0xFF
         if uio_in is not None:
             self.uio_in = uio_in & 0xFF
 
@@ -387,6 +415,13 @@ class Machine:
                 return self.etx.rdy
             if index == PIN_BUSY:
                 return self.etx.busy
+        if self._erx:
+            # SEMANTICS 3 and 6.13.4: RRDY and REND as visible in this cycle,
+            # no synchroniser; 0 in a build without the receiver.
+            if index == PIN_RRDY:
+                return self.erx.rrdy
+            if index == PIN_REND:
+                return self.erx.rend
         return 0
 
     @property
@@ -397,7 +432,8 @@ class Machine:
         ``[3]`` FIFOs, ``[4]`` bit engine (manual mode), ``[5]`` data memory,
         ``[6]`` boot ROM, ``[7]`` deadline-latched ``SETP``, ``[8]`` bit engine
         auto mode (M3 slice C, never set here), ``[9]`` the slice-A encoders,
-        stuffing and DIFF (feature ``"BEENC"``, 6.9.1), ``[11:10]`` zero,
+        stuffing and DIFF (feature ``"BEENC"``, 6.9.1), ``[10]`` the
+        Ethernet serializer (``"ETX"``), ``[11]`` the receiver (``"ERX"``),
         ``[15:12]`` log2 of ``IMEM_WORDS``.  The M1 build with 256 words reads
         0x8000.
         """
@@ -417,6 +453,8 @@ class Machine:
             value |= H.CAPS_BEENC
         if self._etx:
             value |= H.CAPS_ETX
+        if self._erx:
+            value |= H.CAPS_ERX
         return value & 0xFFFF
 
     @property
@@ -507,7 +545,8 @@ class Machine:
             self.on_cycle(CycleTrace(cycle=c, ph=t, uo_out=self.uo_out,
                                      uio_out=self.uio_out, uio_oe=self.uio_oe,
                                      ui_in=self.ui_in, uio_in=self.uio_in,
-                                     retire=record, host_irq=self.host_irq))
+                                     retire=record, host_irq=self.host_irq,
+                                     ui_fall=self.ui_fall))
 
         self._edge(c)
         self._stage_w, self._stage_x, self._stage_d = self._stage_x, self._stage_d, f_slot
@@ -1080,6 +1119,18 @@ class Machine:
                 raise LoomsimError("two ETX writes at one edge (SEMANTICS 6.12.2)")
             self.etx.edge(writes[0] if writes else None)
 
+        if self._erx:
+            # SEMANTICS 6.13.5/6.13.6: the receiver reads its pre-edge state,
+            # the synchroniser's second flops (R(k-1)), its own FC flops, the
+            # falling sample of this cycle and the one ERX write or pop
+            # landing here (one slot is in W, 6.13.4).
+            writes = [cm.erx_write for cm in landing if cm.erx_write is not None]
+            pops = [cm for cm in landing if cm.erx_pop]
+            if len(writes) + len(pops) > 1:
+                raise LoomsimError("two ERX accesses at one edge (SEMANTICS 6.13.4)")
+            self.erx.edge(self._ff2, self.ui_fall,
+                          writes[0] if writes else None, bool(pops))
+
         # Host first, thread second: on a same-edge conflict the thread wins.
         host = [cm for cm in landing if not cm.is_slot]
         slots = [cm for cm in landing if cm.is_slot]
@@ -1644,6 +1695,9 @@ class Machine:
         # ----------------------------------------------------------------- CSR
         elif name == "CSRR":
             write(ops["rd"], self._csr_read(th, ops["csr"], x))
+            if (self._erx and ops["csr"] == CSR_ERX_DATA
+                    and self.erx.rqn > 0):
+                cm.erx_pop = True          # 6.13.4: pops at the commit edge
         elif name == "CSRW":
             z, c_flag, t_flag = self._csr_write(
                 cm, th, t, ops["csr"], regs[ops["ra"]], (z, c_flag, t_flag))
@@ -1889,6 +1943,8 @@ class Machine:
             return self._visible_sflags(x)
         if number in ETX_CSRS and self._etx:
             return self.etx.read(number)     # 6.12.2, the value in cycle x
+        if number in ERX_CSRS and self._erx:
+            return self.erx.read(number)     # 6.13.4, the value in cycle x
         return 0                    # write-only and unimplemented CSRs read 0
 
     def _csr_write(self, cm: Commit, th: ThreadState, t: int, number: int,
@@ -1929,6 +1985,12 @@ class Machine:
             # commit edge x + 2; without "ETX" it is ignored, with no BADOP.
             if self._etx:
                 cm.etx_write = (number, value & WORD_MASK)
+        elif number in ERX_CSRS:
+            # SEMANTICS 6.13.4/6.13.6: ERX_CTRL and ERX_STAT writes reach the
+            # receiver at the commit edge x + 2; ERX_DATA ignores writes; all
+            # are ignored, with no BADOP, without "ERX".
+            if self._erx and number != CSR_ERX_DATA:
+                cm.erx_write = (number, value & WORD_MASK)
         # NOW, TID, PIN_IN are read-only; unimplemented CSRs ignore writes.
         return z, c_flag, t_flag
 
