@@ -1,4 +1,4 @@
-# Loom module interfaces (M3 slice B and the Ethernet serializer)
+# Loom module interfaces (M3 slice B and the Ethernet serializer and receiver)
 
 Every port of every hand-written module in `src/`, what it means, and the
 cycle in which it is valid. Written by the RTL implementer as part of M1,
@@ -6,7 +6,9 @@ updated with the M2 RTL, again with M3 slice A (the bit-engine encoders,
 stuffing and DIFF of `docs/SEMANTICS.md` 6.9.1) and again with M3 slice B
 (the data memory of 6.11), and again with the Ethernet serializer (6.12,
 D-036: the new module `loom_etx` and its ports on `loom_core` and
-`loom_pins`); `docs/ARCHITECTURE.md` section 14 requires this file to match
+`loom_pins`), and again with the Ethernet receiver (6.13, D-037: the new
+module `loom_erx` and its ports on `loom_core` and `loom_pins`);
+`docs/ARCHITECTURE.md` section 14 requires this file to match
 the RTL.
 
 Cycle names follow `docs/SEMANTICS.md` section 2: a slot of thread `t` starts
@@ -47,17 +49,21 @@ Instantiates everything; all parameters live here.
 Parameters: `IMEM_IMPL` (`"MACRO"`, the default, or `"FLOPS"`; see
 loom_imem), `IMEM_WORDS` (16 bits, default 512; the macro needs 512),
 `FIFO_DEPTH` (a power of two from 2 to 8, default 4), `ID_VALUE` (0x4C4D),
-`VERSION` (0x0005: 5 with the Ethernet serializer, SEMANTICS 6.12; 4 was
+`VERSION` (0x0006: 6 with the Ethernet receiver, SEMANTICS 6.13; 5 was the
+serializer, SEMANTICS 6.12; 4 was
 M3 slice B, 3 slice A).
 loom_top also arbitrates the single instruction-memory port between the host
 (which may only ask while `core_busy` is low) and the core, whose own write
 is the `ST` of 6.11.
 Derived: `IMEM_AW = $clog2(IMEM_WORDS)`, `CAPS_VAL` (SEMANTICS 5: FIFOs with
 `log2(FIFO_DEPTH)` in bits 2:0, and one bit per feature as it is built;
-bit 10 is the Ethernet serializer, so the 512-word build reads 0x96BA).
+bit 10 is the Ethernet serializer and bit 11 the receiver, so the 512-word
+build reads 0x9EBA).
 loom_top instantiates `loom_etx` beside `loom_pins` and wires
 `loom_core`'s `etx_*` ports to it and its status and pad pair to
-`loom_pins`.
+`loom_pins`; likewise `loom_erx`, with `loom_core`'s `erx_*` ports, its
+status to `loom_pins`, the raw pads `ui_in[0]`, `[2]`, `[3]`, `[7]` and
+`PIN_IN[12:8]` (6.13.2).
 
 Ports: the eight Tiny Tapeout pad signals above (minus `ena`), plus the
 retire record.
@@ -269,6 +275,10 @@ The barrel pipeline. Parameters `IMEM_AW`, `IMEM_WORDS`, `FIFO_DEPTH`.
 | `etx_we[4:0]` | out | `{ETX_STAT, ETX_LAST1, ETX_LAST, ETX_DATA, ETX_CFG}`: a valid slot in W is a `CSRW` of that ETX CSR (6.12.2); at most one bit high; flops of the W stage ANDed with `w_valid`. The write commits at the end of this cycle, edge `x+2` |
 | `etx_wdata[15:0]` | out | the CSR write value of that slot (the W-stage `w_csr_val`), valid with `etx_we` |
 | `etx_cfg_rd[9:0]`, `etx_stat_rd[4:0]` | in | `ETX_CFG` and `ETX_STAT` as visible in X; they join the `csr_rdata` mux for `CSRR` 0x16 and 0x1A (the data CSRs 0x17..0x19 read 0) |
+| `erx_we[2:0]` | out | `{pop, ERX_STAT, ERX_CTRL}` (6.13.4, 6.13.9): a valid slot in W is a `CSRW` of `ERX_CTRL` or `ERX_STAT`, or a `CSRR ERX_DATA` whose X cycle saw `erx_nempty` (the pop); at most one bit high; flops of the W stage ANDed with `w_valid`. Commits at the end of this cycle, edge `x+2` |
+| `erx_wdata[15:0]` | out | the CSR write value of that slot (`w_csr_val`), valid with `erx_we[1:0]` |
+| `erx_ctrl_rd[4:0]`, `erx_stat_rd[10:0]`, `erx_data_rd[15:0]` | in | `ERX_CTRL`, `ERX_STAT`, `ERX_DATA` as visible in X; they join the `csr_rdata` mux for `CSRR` 0x1B, 0x1C, 0x1D |
+| `erx_nempty` | in | `RQN > 0` of the receiver as visible in X; registered with a `CSRR ERX_DATA` as its pop qualifier |
 | `h_*` (run control, debug) | in | see loom_host_ctl; every pulse takes effect at the next edge. The debug thread arrives one-hot (`h_dbg_sel`, D-031); the write side uses it as is, the read side encodes it to a thread number |
 | `h_inq_push[3:0]`, `h_fifo_wdata[15:0]`, `h_outq_pop[3:0]`, `h_badop_set14` | in | the host FIFO port of loom_host_ctl; each pulse takes effect at the next edge. A push into a full INQ is dropped and sets BADOP[14] |
 | `fifo_stat[47:0]`, `outq_head[63:0]`, `outq_next[63:0]` | out | FIFO status words and OUTQ entries for the host, register values valid every cycle |
@@ -435,7 +445,8 @@ The pin index space and the three global pin registers.
 | `h_out_we`/`h_out`, `h_oe_we`/`h_oe`, `h_od_we`/`h_od` | in | host writes; the core wins on any bit both touch |
 | `etx_rdy`, `etx_busy` | in | the serializer's `RDY` and `BUSY` (registers of loom_etx and logic on them), shown as pin_in(13) and pin_in(14) |
 | `etx_tdp`, `etx_tdn` | in | the serializer's TD+ and TD- (registers), on `out_pins[0]` and `out_pins[1]` while `etx_busy` |
-| `pin_in_vec[31:0]` | out | combinational: `[12:0]` synchronised pads, `[13]` `etx_rdy`, `[14]` `etx_busy`, `[15]` 0, `[21:16]` the PIN_OUT bits of OUT0..5, `[31:22]` 0. This is the value an instruction sees in cycle `x` |
+| `erx_rdy`, `erx_end` | in | the receiver's `RRDY` and `REND` (registers of loom_erx and logic on them), shown as pin_in(15) and pin_in(22) |
+| `pin_in_vec[31:0]` | out | combinational: `[12:0]` synchronised pads, `[13]` `etx_rdy`, `[14]` `etx_busy`, `[15]` `erx_rdy`, `[21:16]` the PIN_OUT bits of OUT0..5, `[22]` `erx_end`, `[31:23]` 0. This is the value an instruction sees in cycle `x` |
 | `pin_in_reg[15:0]` | out | the PIN_IN CSR view, `{3'b0, pad_sync}` |
 | `pin_out_reg[15:0]` | out | `{2'b0, OUT5..OUT0, BIDIR7..0}` |
 | `pin_oe_reg[7:0]`, `od_mask_reg[7:0]` | out | PIN_OE and OD_MASK |
@@ -459,6 +470,31 @@ its registers only.
 | `stat_rd[4:0]` | out | `ETX_STAT` = `{REF, UNDER, FDONE, RDY, BUSY}`, reset 0x02 |
 | `busy`, `rdy` | out | `BUSY` and `RDY` of 6.12.1, for pin_in(14) and pin_in(13) |
 | `tdp`, `tdn` | out | TD+ and TD- while `busy` (registers): `(TXL, ~TXL)` in `P_PRE`, `P_DATA`, `P_FCS`, `(1, 0)` in `P_TAIL`; meaningless while idle |
+
+---
+
+## loom_erx
+
+The Ethernet receiver (SEMANTICS 6.13, D-037): one global copy, reset by
+`rst_n` only. The state of 6.13.3 (`RPH` in 3 bits, the FIFO as four
+unreset entries and a 2-bit head pointer), updated every cycle by the closed
+form of 6.13.5a; every output is a function of its registers only. It holds
+the falling-edge sampler of 6.13.2: `FAi` (`fa`, clocked on the falling edge,
+no reset), `FBi`, `FCi` (`fb`, `fc`) for IN0, IN2, IN3, IN4; the rising
+samples are the section 3 synchroniser's in loom_pins, reused.
+
+| Port | Dir | Meaning / validity |
+|---|---|---|
+| `pad_rxd[3:0]` | in | the raw pads `{ui_in[7], ui_in[3], ui_in[2], ui_in[0]}` (RXD3, RXD2, RXD1, RXD), sampled by `fa` at every falling edge |
+| `sync_in[4:0]` | in | `PIN_IN[12:8]` = `{R7, R3, R2, R1, R0}(k - 1)` in cycle `k`: the synchroniser's second flops of IN4..IN0 (q4..q7 and RXC of 6.13.2) |
+| `w_ctrl_we`, `w_stat_we` | in | the W-stage `CSRW` of `ERX_CTRL`, `ERX_STAT` (loom_core `erx_we[0]`, `[1]`); committed at the end of this cycle (edge `x+2`), step 3 of 6.13.5 |
+| `w_pop` | in | the W-stage `CSRR ERX_DATA` whose X cycle saw `RQN > 0` (loom_core `erx_we[2]`): removes the head at the end of this cycle (6.13.6). At most one of the three is high |
+| `w_val[15:0]` | in | the value written, valid with the write strobes |
+| `ctrl_rd[4:0]` | out | `ERX_CTRL` = `{FOFF, 0, NOCD, OCT, REN}`, reset 0 |
+| `stat_rd[10:0]` | out | `ERX_STAT` = `{FALSC, ELOST, OVFL, RCR, RFRM, RLCK, REND, RRDY, RQN[2:0]}`, reset 0 |
+| `data_rd[15:0]` | out | `ERX_DATA`: `RQD` of the head entry if `RQN > 0`, else 0 |
+| `nempty` | out | `RQN > 0`, registered by loom_core with a `CSRR ERX_DATA` to qualify its pop |
+| `rrdy`, `rend` | out | `RRDY` and `REND` of 6.13.4, for pin_in(15) and pin_in(22) |
 
 ---
 

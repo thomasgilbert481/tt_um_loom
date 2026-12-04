@@ -9,9 +9,10 @@
  *    12     IN4        ui_in[7],   read only
  *    13     ETX_RDY    the Ethernet serializer's RDY (SEMANTICS 6.12.7)
  *    14     ETX_BUSY   the Ethernet serializer's BUSY
- *    15     reserved, read 0
+ *    15     ERX_RDY    the Ethernet receiver's RRDY (SEMANTICS 6.13.4)
  *    16..21 OUT0..5    uo_out[5:0], write; reads return the driven value
- *    22..31 reserved, read 0
+ *    22     ERX_END    the Ethernet receiver's REND (SEMANTICS 6.13.4)
+ *    23..31 reserved, read 0
  * Register views: PIN_OUT[7:0] = uio_out, PIN_OUT[13:8] = uo_out[5:0],
  * PIN_OE[7:0] = uio_oe, PIN_IN = {3'b0, IN4, IN3..IN0, BIDIR7..0}.
  *
@@ -36,6 +37,9 @@
  *   the serializer's {etx_tdn, etx_tdp} instead of PIN_OUT[9:8]: a 2:1 mux
  *   of registers, the last thing before the port and not registered again
  *   (MF-3). PIN_OUT itself, its writes and pin_in(16/17) are unchanged.
+ *   Ethernet receiver (6.13.4, D-037): `erx_rdy` and `erx_end` are
+ *   pin_in(15) and pin_in(22), as visible in cycle x, no synchroniser.
+ *   PIN_IN does not show them.
  */
 
 `default_nettype none
@@ -75,6 +79,10 @@ module loom_pins (
     input  wire        etx_busy,
     input  wire        etx_tdp,
     input  wire        etx_tdn,
+
+    // Ethernet receiver status (registers of loom_erx and logic on them).
+    input  wire        erx_rdy,
+    input  wire        erx_end,
 
     // Views
     output wire [31:0] pin_in_vec,
@@ -123,7 +131,8 @@ module loom_pins (
     end
   end
 
-  assign pin_in_vec  = {10'd0, pin_out[13:8], 1'b0, etx_busy, etx_rdy, pad_sync};
+  assign pin_in_vec  = {9'd0, erx_end, pin_out[13:8], erx_rdy, etx_busy, etx_rdy,
+                        pad_sync};
   assign pin_in_reg  = {3'd0, pad_sync};
   assign pin_out_reg = {2'd0, pin_out};
   assign pin_oe_reg  = pin_oe;

@@ -116,6 +116,33 @@ module tb ();
       .busy(etx_busy), .rdy(etx_rdy), .tdp(etx_tdp), .tdn(etx_tdn)
   );
 
+  // A standalone Ethernet receiver (SEMANTICS 6.13) for test_erx.py, the
+  // same way: cocotb drives its pads {ui[7], ui[3], ui[2], ui[1], ui[0]}
+  // (erx_pad[4:0]) at quarter-cycle points and its access port at any edge.
+  // The rising samples come through a loom_sync as on the chip (PIN_IN).
+  reg        clk_erx;
+  reg        rst_n_erx;
+  reg  [4:0] erx_pad;      // {IN4, IN3, IN2, IN1, IN0}
+  reg  [2:0] erx_we;       // {pop, STAT, CTRL}
+  reg  [15:0] erx_val;
+  wire [4:0] erx_sync;
+  wire [4:0] erx_ctrl_rd;
+  wire [10:0] erx_stat_rd;
+  wire [15:0] erx_data_rd;
+  wire       erx_nempty, erx_rrdy, erx_rend;
+
+  loom_sync #(.WIDTH(5), .RESET_VAL(1'b0)) erx_sync_u (
+      .clk(clk_erx), .rst_n(rst_n_erx), .d(erx_pad), .q(erx_sync));
+  loom_erx erx_unit (
+      .clk(clk_erx), .rst_n(rst_n_erx),
+      .pad_rxd({erx_pad[4], erx_pad[3], erx_pad[2], erx_pad[0]}),
+      .sync_in(erx_sync),
+      .w_ctrl_we(erx_we[0]), .w_stat_we(erx_we[1]), .w_pop(erx_we[2]),
+      .w_val(erx_val),
+      .ctrl_rd(erx_ctrl_rd), .stat_rd(erx_stat_rd), .data_rd(erx_data_rd),
+      .nempty(erx_nempty), .rrdy(erx_rrdy), .rend(erx_rend)
+  );
+
   // The same unwritten-word check for the FLOPS build.
   always @(posedge clk_flops)
     if (user_project_flops.u_loom.u_core.vd === 1'b1

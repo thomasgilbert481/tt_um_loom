@@ -125,6 +125,12 @@
  * so nothing new sits on the W-stage write path or behind the host debug
  * decode (docs/AREA.md). ETX_CFG and ETX_STAT join the end of the X-stage
  * csr_rdata mux; pin_in(13/14) arrive in pin_in_vec from loom_pins.
+ *
+ * Ethernet receiver (SEMANTICS 6.13, D-037): loom_erx in loom_top, wired
+ * the same way. `w_erx_we` holds the W-stage ERX_CTRL and ERX_STAT writes
+ * and the pop, a CSRR of ERX_DATA whose X cycle saw `erx_nempty` (6.13.9);
+ * `erx_we` is it ANDed with w_valid. ERX_CTRL, ERX_STAT and ERX_DATA join
+ * the end of the X-stage csr_rdata mux; pin_in(15/22) arrive in pin_in_vec.
  */
 
 `default_nettype none
@@ -171,6 +177,17 @@ module loom_core #(
     output wire [15:0]       etx_wdata,
     input  wire [9:0]        etx_cfg_rd,
     input  wire [4:0]        etx_stat_rd,
+
+    // ----------------------------------- Ethernet receiver (6.13, D-037)
+    // W-stage accesses {pop (CSRR ERX_DATA that saw RQN > 0 in X), ERX_STAT
+    // write, ERX_CTRL write}, qualified by w_valid, committing at the end of
+    // W (edge x+2); the reads join csr_rdata in X.
+    output wire [2:0]        erx_we,
+    output wire [15:0]       erx_wdata,
+    input  wire [4:0]        erx_ctrl_rd,
+    input  wire [10:0]       erx_stat_rd,
+    input  wire [15:0]       erx_data_rd,
+    input  wire              erx_nempty,
 
     // ------------------------------------------------------- host control
     input  wire              h_run_we,
@@ -295,7 +312,7 @@ module loom_core #(
   wire [2:0]  d_unused_funct, d_unused_flag;
   wire [1:0]  d_unused_edge, d_unused_cond;
   wire        d_unused_val, d_unused_tmo, d_unused_lat;
-  wire [26:0] d_unused_csrsel;
+  wire [29:0] d_unused_csrsel;
   wire [11:0] d_unused_grp;
   wire [1:0]  d_unused_tmg;
 
@@ -347,7 +364,9 @@ module loom_core #(
       .csr_sflags(d_unused_csrsel[20]),   .csr_host_irq(d_unused_csrsel[21]),
       .csr_etx_cfg(d_unused_csrsel[22]),  .csr_etx_data(d_unused_csrsel[23]),
       .csr_etx_last(d_unused_csrsel[24]), .csr_etx_last1(d_unused_csrsel[25]),
-      .csr_etx_stat(d_unused_csrsel[26])
+      .csr_etx_stat(d_unused_csrsel[26]),
+      .csr_erx_ctrl(d_unused_csrsel[27]), .csr_erx_stat(d_unused_csrsel[28]),
+      .csr_erx_data(d_unused_csrsel[29])
   );
 
   wire _unused_dec_d = &{1'b0, d_unused_a, d_unused_b, d_unused_rel, d_unused_abs,
@@ -390,6 +409,7 @@ module loom_core #(
   reg [7:0]  w_enc;               // the encoder state after an SHO/SHI
   reg        w_becfg_we, w_bepins_we, w_bereload_we, w_crcpoly_we, w_crcinit_we;
   reg [4:0]  w_etx_we;              // CSRW of an ETX CSR (6.12), see etx_we
+  reg [2:0]  w_erx_we;              // ERX pop, ERX_STAT, ERX_CTRL (6.13)
   reg        w_lat;                 // a SETP D completes in this slot
   reg [4:0]  w_lat_pin;
   reg        w_lat_val;
@@ -512,6 +532,7 @@ module loom_core #(
   wire csr_td, csr_flags, csr_tid, csr_sr, csr_cnt, csr_crc, csr_od_mask;
   wire csr_pin_out, csr_pin_oe, csr_pin_in, csr_sflags, csr_host_irq;
   wire csr_etx_cfg, csr_etx_data, csr_etx_last, csr_etx_last1, csr_etx_stat;
+  wire csr_erx_ctrl, csr_erx_stat, csr_erx_data;
 
   loom_decode u_dec_x (
       .ir(irx),
@@ -552,7 +573,9 @@ module loom_core #(
       .csr_sflags(csr_sflags), .csr_host_irq(csr_host_irq),
       .csr_etx_cfg(csr_etx_cfg), .csr_etx_data(csr_etx_data),
       .csr_etx_last(csr_etx_last), .csr_etx_last1(csr_etx_last1),
-      .csr_etx_stat(csr_etx_stat)
+      .csr_etx_stat(csr_etx_stat),
+      .csr_erx_ctrl(csr_erx_ctrl), .csr_erx_stat(csr_erx_stat),
+      .csr_erx_data(csr_erx_data)
   );
 
   // The X decoder exposes every strobe of the ISA; only some are used at M1
@@ -960,6 +983,9 @@ module loom_core #(
     else if (csr_crc)       csr_rdata = x_crc;
     else if (csr_etx_cfg)   csr_rdata = {6'd0, etx_cfg_rd};
     else if (csr_etx_stat)  csr_rdata = {11'd0, etx_stat_rd};
+    else if (csr_erx_ctrl)  csr_rdata = {11'd0, erx_ctrl_rd};
+    else if (csr_erx_stat)  csr_rdata = {5'd0, erx_stat_rd};
+    else if (csr_erx_data)  csr_rdata = erx_data_rd;
   end
 
   // ------------------------------------------------------------- waits
@@ -1132,7 +1158,7 @@ module loom_core #(
       w_sr <= 16'd0; w_crc <= 16'd0; w_cnt <= 5'd0;
       w_enc_we <= 1'b0; w_enc <= 8'd0;
       w_becfg_we <= 1'b0; w_bepins_we <= 1'b0; w_bereload_we <= 1'b0;
-      w_crcpoly_we <= 1'b0; w_crcinit_we <= 1'b0; w_etx_we <= 5'd0;
+      w_crcpoly_we <= 1'b0; w_crcinit_we <= 1'b0; w_etx_we <= 5'd0; w_erx_we <= 3'd0;
       w_lat <= 1'b0; w_lat_pin <= 5'd0; w_lat_val <= 1'b0;
       w_tseen <= 1'b0;
       w_mem_req <= 1'b0; w_mem_st <= 1'b0; w_mem_done <= 1'b0;
@@ -1200,6 +1226,11 @@ module loom_core #(
       w_etx_we      <= {5{dec_ok & is_csrw}}
                        & {csr_etx_stat, csr_etx_last1, csr_etx_last,
                           csr_etx_data, csr_etx_cfg};
+      // ERX (6.13.9): writes as the ETX ones; the pop is a CSRR of ERX_DATA
+      // with RQN > 0 as visible in X, carried to W.
+      w_erx_we      <= {dec_ok & is_csrr & csr_erx_data & erx_nempty,
+                        dec_ok & is_csrw & csr_erx_stat,
+                        dec_ok & is_csrw & csr_erx_ctrl};
       w_lat        <= dec_ok & is_setp & f_lat;
       w_lat_pin     <= f_pin;
       w_lat_val     <= f_val;
@@ -1225,6 +1256,10 @@ module loom_core #(
   // ANDed with w_valid, the value is the CSR write bus every CSRW uses.
   assign etx_we      = w_etx_we & {5{w_valid}};
   assign etx_wdata   = w_csr_val;
+
+  // The Ethernet receiver's port (6.13.4, 6.13.9), the same form.
+  assign erx_we      = w_erx_we & {3{w_valid}};
+  assign erx_wdata   = w_csr_val;
 
   // ==================================================== debug read select
   wire [31:0] dsel     = {30'd0, h_dbg_thread};
