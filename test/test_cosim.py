@@ -333,8 +333,8 @@ class _Build:
                     % (self.caps, what, bit))
         if caps & (1 << 10):
             features.append("ETX")       # the Ethernet serializer (6.12, D-036)
-        if caps & 0x0800:
-            raise BuildError("CAPS %04X sets the reserved bit 11" % self.caps)
+        if caps & (1 << 11):
+            features.append("ERX")       # the Ethernet receiver (6.13, D-037)
         self.features = tuple(sorted(features))
         #: Width of one ``INQ_CNT``/``OUTQ_CNT`` field in the RTL vectors.
         self.fifo_width = self.fifo_depth.bit_length()

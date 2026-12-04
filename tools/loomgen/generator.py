@@ -150,8 +150,10 @@ UNBUILT_CSR_NAMES: Tuple[str, ...] = (
 #: The same list under the name the M2 build uses for it: built with ``"BE"``.
 M2_CSR_NAMES: Tuple[str, ...] = UNBUILT_CSR_NAMES
 
-#: The Ethernet receiver's CSRs (SEMANTICS 6.13, D-037). The generator does
-#: not build for ``"ERX"`` yet; without it they read 0 and ignore writes (6.6).
+#: The Ethernet receiver's CSRs (SEMANTICS 6.13, D-037). Without ``"ERX"``
+#: they read 0 and ignore writes (6.6). With it the generator builds for the
+#: receiver but does not yet touch it (its CSRs are neither read nor written,
+#: so it stays off); receive stimulus is gate 3's.
 ERX_CSR_NAMES: Tuple[str, ...] = ("ERX_CTRL", "ERX_STAT", "ERX_DATA")
 
 #: Features :func:`generate` can build for (the ones that change what an
@@ -165,7 +167,7 @@ ERX_CSR_NAMES: Tuple[str, ...] = ("ERX_CTRL", "ERX_STAT", "ERX_DATA")
 #: running thread the writer of the ETX CSRs and lets the others read them
 #: (:mod:`tools.loomgen.etxgen`); a build without it draws exactly the random
 #: stream it drew before the feature existed.
-FEATURES: FrozenSet[str] = frozenset(("FIFO", "BE", "SETPD", "BEENC", "DMEM", "ETX"))
+FEATURES: FrozenSet[str] = frozenset(("FIFO", "BE", "SETPD", "BEENC", "DMEM", "ETX", "ERX"))
 #: The M2 chip: ``CAPS`` reports the FIFOs (depth 4), the manual bit engine
 #: and the deadline-latched ``SETP``. What :func:`generate` assumes unless told.
 DEFAULT_FEATURES: Tuple[str, ...] = ("BE", "FIFO", "SETPD")
