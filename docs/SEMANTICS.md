@@ -989,6 +989,9 @@ the invariant "in `P_TAIL`, `POS < IDL`" of 6.12.1.
 
 ### 6.13 Ethernet receiver **[ERX]** (D-037)
 
+Draft 0.12, 2026-12-04 (draft 0.11 with W-183's `c1n`, the end word's
+`LONG` bit, the gate 5 rows and the readings of gate 2's questions).
+
 One shared receive block. It samples the receive line, recovers the bit
 phase with a digital PLL, finds the preamble and the SFD, decodes the
 Manchester bits, checks the CRC-32, finds the end of the frame, and
@@ -1010,7 +1013,8 @@ none collides with a name this file already uses (`POS`, `CRC32`, `RDY`,
 the stages; the X cycle `x`; `rd`, the destination register). Phases are
 `Q_OFF`, `Q_HUNT`, `Q_SFD`, `Q_DATA`, `Q_E1`, `Q_E2`. The sticky status
 bits are `OVFL`, `ELOST` and `FALSC`; the live status bits `RRDY` and
-`REND`. Also used: `OCT`, `NOCD`, `FOFF`, `FLUSH`; the board signals
+`REND`; the end word's fields `DRIB`, `ONE`, `FCSOK`, `WLOST`, `CAUSE`
+and `LONG` (6.13.6; `LONG` is fed by the octet counter `RLEN`). Also used: `OCT`, `NOCD`, `FOFF`, `FLUSH`; the board signals
 `RXD`, `RXC`, `RXD1`, `RXD2`, `RXD3`; the carrier `CR`; the constants
 `SPB`, `PM`, `PA`, `PB`, `NLOCK`, `NREC`, `NWALK`, `KS`, `KD`; the filter
 limit `K` (local to 6.13.5, not 6.12.6's load edge `K_m`) and shift `S`;
@@ -1208,7 +1212,7 @@ the host (the host has no window on CSRs 0x1B to 0x1D).
 | `RVA` | 1 | 0 | the sample at position `PA` of the current cell |
 | `RADJ` | 2 (-1, 0, +1) | 0 | cell length change pending at the cell's end |
 | `RVOTE` | 12 (-2047 .. +2047) | 0 | the phase filter's accumulator, in sixteenths of a sample |
-| `RFRQ` | 14 (-8191 .. +8191) | 0 | the frequency term: with `OCT = 1` the sum of `64 t` over the blocks of `Q_DATA` (6.13.5), with `OCT = 0` the sum of the phase errors seen in `Q_DATA`; since reset, the last change of `OCT` or the last write of `FOFF = 1`, saturating; not cleared between frames and not decayed |
+| `RFRQ` | 14 (-8191 .. +8191) | 0 | the frequency term: with `OCT = 1` the sum of `64 t` over the blocks of `Q_DATA` (6.13.5), halved at every lock (`RFRQ - (RFRQ >>> 1)`, 6.13.5's chain rule), with `OCT = 0` the sum of the phase errors seen in `Q_DATA`; since reset, the last change of `OCT` or the last write of `FOFF = 1`, saturating; not cleared between frames; not changed at a lock with `OCT = 0` |
 | `RMN`, `RMX` | 5 each (-15 .. +15) | 0 | the smallest and largest phase error recorded by the midrange lock (`Q_HUNT`) or, with `OCT = 1`, in the current block of `Q_SFD` or `Q_DATA` (6.13.5) |
 | `RBK` | 4 | 0 | with `OCT = 1`, the number of runs in the current block: 0 .. 7 in `Q_SFD`, 0 .. 15 in `Q_DATA` (6.13.5) |
 | `RU0`, `RU1`, `RD0`, `RD1` | 5 each, signed (-15 .. +15) | 0 | with `OCT = 1`, min and max `err` of the rising (`RU`) and falling (`RD`) runs of the hunt's midrange record (`Q_HUNT`, -15 .. +15) or of the current `Q_DATA` block (-7 .. +7) (6.13.5) |
@@ -1221,6 +1225,7 @@ the host (the host has no window on CSRs 0x1B to 0x1D).
 | `RSFR` | 8 | 0 | the last 8 bits decoded, newest in bit 7 (`Q_SFD`) |
 | `RSW`, `RWB` | 16, 4 | 0 | the word being assembled; its bit count |
 | `ROCT` | 1 | 0 | at least one whole octet in this frame |
+| `RLEN` | 11 | 0 | the whole octets of this frame after the SFD, saturating at 1519: cleared when the SFD is found, plus 1 at every completed octet in `Q_DATA` until it reads 1519 (6.13.5); read only by the end word's `LONG` (6.13.6) |
 | `RCRC` | 32 | 0 | the CRC-32 register (its own, not 6.12's `CRC32`) |
 | `RCRCB` | 1 | 0 | the residue matched at the last octet boundary |
 | `ROVF` | 1 | 0 | a word of this frame was dropped |
@@ -1229,13 +1234,13 @@ the host (the host has no window on CSRs 0x1B to 0x1D).
 | `RQN` | 3 | 0 | FIFO occupancy, 0 .. 4 |
 | `OVFL`, `ELOST`, `FALSC` | 1 each | 0 | sticky: a data word dropped; an end word dropped; a false start |
 
-plus the sampler flops of 6.13.2: about 270 flops in all [E: W-141 SF-6
+plus the sampler flops of 6.13.2: about 281 flops in all [E: W-141 SF-6
 counted 185 for draft 0.1; draft 0.3 about 190; draft 0.4 about 207 with
 `RFRQ` and `FOFF`; draft 0.6 adds 6 sampler flops, one bit of `RPOS`,
 two of `RFRQ` and the 15 of `RMN`, `RMX`, `RWLK`; draft 0.8 adds the 4
 of `RBK`; draft 0.9 the 28 of `RU0`, `RU1`, `RD0`, `RD1`, `RUP`, `RDN`
 and `RDO`; draft 0.10 one more bit on each pair register and one fewer
-on `RDO` (+3); W-151's throwaway synthesis of the line logic counted 69 state
+on `RDO` (+3); draft 0.12 the 11 of `RLEN` (about 270 before it; its 11-bit increment and compare sit in part (b) beside the CRC, off the path through the samples); W-151's throwaway synthesis of the line logic counted 69 state
 bits and 20 sampler flops for W-149's loop]. Mode constants, from `OCT` as visible in the cycle (the
 limits `KS`, `KD` and every `K` are in sixteenths of a sample):
 
@@ -1351,7 +1356,10 @@ nothing else. In `Q_HUNT` with `RHLD == 0`, `Q_SFD` and `Q_DATA`, the
    a vote or as a midrange record): a **mid crossing**. `RMC <= 1`, and
    the phase detector (below) runs with `err = p - PM`. ("Earlier in this
    cycle" is a cycle-local fact, not a register: it is false at the
-   start of part (c).)
+   start of part (c). Every firing of this rule is a detector run,
+   including one at `r >= NWALK`, where the midrange lock writes
+   nothing: it still counts as a midrange record, as 6.13.5a's "a run"
+   says (W-181 Q1).)
 
    Why. In `Q_HUNT` a second crossing in the window in one cycle is not a
    mid crossing, so rule 3 makes it a chain start: one run a cycle is
@@ -1445,7 +1453,11 @@ run's error, `F` the value of `RFRQ` before the run, and `B` 8 in
   up`, `RDN <= !up`; else `RMN <= min(RMN, err)`, `RMX <= max(RMX,
   err)`, and in `Q_DATA` `RUP <= RUP | up`, `RDN <= RDN | !up`;
 - `RBK <= (RBK + 1) mod B`;
-- if that makes `RBK == 0` (the block's last run, a **block end**): `t =
+- if that makes `RBK == 0` (the block's last run, a **block end**;
+  the same as `RBK == B - 1` before the run, CF-3's form, in every
+  state of ERX-10, where `RBK <= 7` in `Q_SFD`; the two differ only
+  outside it, so the model may use this form and the RTL CF-3's, and
+  ERX-12 compares them on ERX-10's states only; W-181 Q6, W-182 Q3): `t =
   RMN + RMX` (the values just written, -14 .. +14). In `Q_DATA`, with
   `tU = RU0 + RU1` and `tD = RD0 + RD1` (the values just written):
   - if `RUP` and `RDN` are both 1 (the block has runs of both
@@ -1464,8 +1476,11 @@ run's error, `F` the value of `RFRQ` before the run, and `B` 8 in
   in `Q_SFD`). The block end is a **hit** if `t > 0` and `RMX == PB -
   PM` (+7), or `t < 0` and `RMN == PA + 1 - PM` (-7), with `t` as above
   (in `Q_DATA` after the correction of a one-direction block, if any;
-  a two-direction block is not corrected) and `RMN`, `RMX` the values just written, and,
-  in `Q_SFD`, only if `|t| <= 6`. At every other run `d = 0` and there
+  a two-direction block is not corrected) and `RMN`, `RMX` the values just written,
+  in both phases and whatever `|t|`: a `Q_SFD` block that touched the
+  window edge it leans toward is a hit even when `|t| > 6`, where its
+  `d` is 0 (draft 0.11 counted a `Q_SFD` hit only with `|t| <= 6`;
+  W-183 `sfdnc`). At every other run `d = 0` and there
   is no hit;
 - the vote: at a hit, `RADJ <= sgn t` and `RVOTE <= 0` (the vote
   **saturates**: one sample's correction at this cell's end, whatever
@@ -1489,7 +1504,7 @@ sample at its own cell end (`RADJ` is one step; the vote keeps at most
 mean several samples a block. The frequency term moves `64 t` a
 block, eight times draft 0.7's `err` a cell (`8 t` a block) [E: the
 proportional time constant is about 64 cells, and the term settles over
-about five 64-octet frames from 0, 6.13.7; what removes the losses is
+about five 64-octet frames from 0 without draft 0.12's halving (with it, on one run, the end-of-frame value was level from the third or fourth frame, W-183 `t813_c1.log`: 1,344, 1,504, 2,160, 1,976), 6.13.7; what removes the losses is
 that the block midpoint carries almost none of the crossing jitter,
 W-156 `RESULT.md` section 2]. In `Q_SFD` (blocks of 8, eight cells of
 `64 * midpoint` against `KS` 1024) the same vote pulls the lock's phase
@@ -1500,7 +1515,19 @@ SFD (W-156 `RESULT.md` section 3, run 34). The clip at `|t| <= 6`
 ignores a block of 8 that saw only one limit of two-level jitter (one
 block in 128); blocks of 4 without it lost frames, and blocks of 4 with
 it lost `d3d` frames at 8.0 ns (W-156 `RESULT.md` section 2). The block
-length and the clip were each chosen on one screen, not swept.
+length and the clip were each chosen on one screen, not swept. The clip
+does not stop a hit (above): a block whose run reached the edge it
+leans toward has a crossing one sample from a missing transition, and
+leaving it unvoted lost a frame in draft 0.11's gate 5 grid (uni 14.0
+ns, hub corner 5, run 266, the first frame after the change of sender:
+the lock was about 2.5 samples off, the one `Q_SFD` block that reached
+-7 read `t = -7` and did not vote, and the frame was lost after 24 data
+bits; W-183 `RESULT.md` section 2). The clip cannot tell a phase step
+from a run of crossings of one sign under two-level jitter: a block of
+8 such crossings at one level 3 samples off reads `t = -6` and votes,
+which is draft 0.12's second limit (6.13.7, W-183 section 1). A smaller
+clip (4) removes that loss but loses a real lock residue that 6 keeps
+(W-183 section 4, run 813), so the clip stays 6.
 
 A hit saturates the vote because the window clips the record: a
 crossing past `PB` (or before `PA + 1`) is not a run but a missing
@@ -1636,6 +1663,8 @@ recorded instead of voted; their midpoint then corrects the phase:
   zero: with `t = RMN + RMX` (from the values just written), `m = (t + 1)
   >>> 1` if `t >= 0`, else `m = -((1 - t) >>> 1)`;
 - if `r >= NWALK`: nothing (the phase is held while the walk runs).
+  The crossing is still a mid crossing and a detector run (rule 2:
+  `RMC <= 1`, and no second run in the cycle; W-181 Q1).
 
 So with `OCT = 1` the crossings that find `RNG` = 9 to 32 (the chain's
 10th to 33rd, 24 of them) are recorded, `RWLK` is written at the 33rd,
@@ -1670,17 +1699,41 @@ vote a cell and a correction takes `KD`, so in steady state `RFRQ /
 learns from the `Q_DATA` block detector, `64 t` a block (at most 896 a
 block end of both directions, 1,792 a one-direction block end with
 `RDO` at +-224); with `OCT = 0` it learns `err` a cell, as in draft 0.7. It
-is not cleared between frames and **not decayed at the lock** (draft
-0.7's quarter decay is removed: the block detector carries the first
-frame after a change of sender without it, and the decay cost
-one-sender margin, W-156 `RESULT.md` section 2). A change of sender 400
-ppm away therefore starts the next frame with the old sender's term, of
-the wrong sign; the block detector carries that frame through and
-relearns the term within a few frames (6.13.7). Measured at `OCT = 1`
-it holds the rate plus what each frame's pull-in adds: from `rst_n`, at
-+-200 ppm, it settles at 3,100 to 4,500 (median about 3,750, 112 % of
-the rate's value), well inside its +-8,191 limit (about +-490 ppm)
-(6.13.7), for random payloads; without `RDO` (draft 0.8), frames padded
+is not cleared between frames. With `OCT = 1` it is **halved at every
+lock**: `RFRQ <= RFRQ - (RFRQ >>> 1)`, that is `RFRQ - floor(RFRQ /
+2)`, which is `ceil(RFRQ / 2)`, half the value rounded toward plus
+infinity (3 becomes 2, -3 becomes -1, -8191 becomes -4095, +8191
+becomes +4096; 0 stays 0; +1 stays +1 and -1 becomes 0, so a positive
+term never halves to 0, which does not matter to a vote since `f` is 0
+below 128 in `Q_DATA`). With `OCT = 0` the lock leaves it alone.
+Draft 0.7 had a quarter decay at the lock (`RFRQ - (RFRQ >>> 2)`);
+drafts 0.8 to 0.11 had none, since the block detector carried the
+first frame after a change of sender without it and the decay cost
+one-sender margin (W-156 `RESULT.md` section 2). Draft 0.11's gate 5
+grid then lost two first frames after a change of sender at 14.0 ns
+(`uni`, mixed payloads, hub corners 5 and 6), each because the old
+sender's term, of the wrong sign, worked against the phase votes: in
+the corner 6 frame it took back about 3,000 sixteenths over 250 bits
+where the votes needed 2,048 (W-183 `RESULT.md` sections 2 and 3). The
+halving (W-183 `hdec`, with `sfdnc` its candidate `c1n`) keeps both
+frames. A change of sender 400 ppm away therefore starts the next frame
+with half the old sender's term, still of the wrong sign; the block
+detector carries that frame through and relearns the term within a few
+frames (6.13.7). The halving also lowers a settled sender's term: on
+one `uni` 14.0 ns hub run (one sender at +200 ppm, warm-up frames 5 to
+39) the term ended each frame at 1,827 to 2,523 (about 2,130 in the
+middle) and so started the next, after the lock, at 914 to 1,262,
+where draft 0.11's ended and started at 3,584 to 4,224 (about 3,840);
+the rate's own value is 3,355, so with the halving the term of a
+64-octet frame runs from about 32 % to about 63 % of the rate and the
+block detector's `d` carries the rest on every frame (W-183
+`logs/t813_c1.log` against `t813_d011.log`, `c1` being the halving
+alone; one run, one corner, random payloads) [C]. Measured at `OCT = 1` without the halving
+(drafts 0.8 to 0.11) it holds the rate plus what each frame's pull-in
+adds: from `rst_n`, at +-200 ppm, it settles at 3,100 to 4,500 (median
+about 3,750, 112 % of the rate's value), well inside its +-8,191 limit
+(about +-490 ppm) (6.13.7), for random payloads; with the halving these
+settling figures were not measured [U]; without `RDO` (draft 0.8), frames padded
 with 46 zero octets under 12 ns of pulse-width distortion drove it to
 the limit (W-160 `pay.log`). Draft 0.9's `RFRQ` on such frames was not
 recorded [U: W-162 logged lost frames, not `RFRQ`]. At `OCT = 0` the limit is about +-1,950 ppm, and the learning
@@ -1708,8 +1761,9 @@ again (W-146 N-9).
   cell's mid;
 - else (a mid crossing with `RNG >= 1`): `RNG <= RNG + 1`; if that makes
   `RNG == NLOCK` (41), **lock**: `RPH <= Q_SFD`, `RSFR <= 0`, `RBK <= 0`
-  (`RWLK` and `RFRQ` keep their values: draft 0.7's decay is removed);
-  with `OCT = 1`, `RDO <= 16 * max(-14, min(14, dm))` (the **offset
+  (`RWLK` keeps its value); with `OCT = 1`, `RFRQ <= RFRQ - (RFRQ >>>
+  1)` (the **halving**, `ceil(RFRQ / 2)`; with `OCT = 0` `RFRQ` keeps
+  its value), and `RDO <= 16 * max(-14, min(14, dm))` (the **offset
   load**), where, from the pairs as the midrange record left them (the
   registered values: the record's last run was at `r = NWALK - 1`, at
   least eight cells earlier), `dl = RU0 - RD0` and `dh = RU1 - RD1`
@@ -1732,16 +1786,18 @@ again (W-146 N-9).
 - `REV == 1`, the bit `b = RBIT`, in `Q_SFD`: `RSFR <= {b, RSFR[7:1]}`. If
   the new `RSFR == 0xD5` (the SFD 10101011 in line order, clause 3.2.2
   [2nd: as 6.12.3]): `RPH <= Q_DATA`, `RCRC <= 0xFFFF_FFFF`, `RSW <= 0`,
-  `RWB <= 0`, `ROCT <= 0`, `RCRCB <= 0`, `ROVF <= 0`, `RBK <= 0` (the
+  `RWB <= 0`, `ROCT <= 0`, `RCRCB <= 0`, `ROVF <= 0`, `RLEN <= 0`, `RBK <= 0` (the
   first block of `Q_DATA` starts at the first data bit). There is no limit on
   the bits searched (W-141 SF-9): a steady 5 MHz tone keeps `RPH ==
   Q_SFD`, and `RLCK` then reads 1, which is true.
 - `REV == 1`, the bit `b = RBIT`, in `Q_DATA`: `RSW[RWB] <= b`; the CRC
   update of 6.12.3 on `RCRC` with `v = b` (`fb = RCRC[31] ^ b; RCRC <=
   {RCRC[30:0], 0} ^ (fb ? 0x04C1_1DB7 : 0)`); `RWB <= RWB + 1` (mod 16).
-  If the old `RWB` is 7 or 15 (an octet is complete): `ROCT <= 1`, and
+  If the old `RWB` is 7 or 15 (an octet is complete): `ROCT <= 1`,
   `RCRCB <= 1` iff the updated `RCRC == 0xC704_DD7B`, else 0 [R: the
-  residue of 6.12.3]. If the old `RWB == 15`: a **data push** of `{0, RSW
+  residue of 6.12.3], and `RLEN <= RLEN + 1` if `RLEN < 1519`, else
+  `RLEN` unchanged (it saturates at 1519: "more than 1518 octets" is
+  all the end word needs). If the old `RWB == 15`: a **data push** of `{0, RSW
   with bit 15 = b}` at this edge.
 
 Since part (b) comes before the samples, a bit that finds the SFD puts
@@ -1769,7 +1825,12 @@ consecutive cycles (400 ns; the gap between frames is 9.6 us).
 3. If `ph0 == Q_E1`: if `RWB >= 8`, a data push of `{0, {8'h00,
    RSW[7:0]}}` at this edge. `RPH <= Q_E2`.
 4. If `ph0 == Q_E2`: an **end push** of `{1, EW}` at this edge (6.13.6).
-   Then, if `REN`, enter `Q_HUNT`; else `RPH <= Q_OFF`.
+   Then, if `REN`, enter `Q_HUNT`; else `RPH <= Q_OFF` and nothing else:
+   `RNG`, `RPOS`, `RMC`, `RADJ`, `RVOTE`, `RWLK`, `REV`, `RHLD` and
+   `RQT` keep their values (W-181 Q5, W-182 Q4). No rule reads them in
+   `Q_OFF`, and the only way out of `Q_OFF` is an `ERX_CTRL` write with
+   `w[0] = 1`, which enters `Q_HUNT` with its clears, so an RTL that also clears them here
+   is equal at every CSR and pin.
 5. **The carrier filter**, in every phase: `RLOW <= 0` if `RXC(k)`, else
    `RLOW <= min(RLOW + 1, 8)`.
 
@@ -1865,7 +1926,15 @@ break below, and with `CR == 0` any crossing at or before `ce`).
   `Ae != -1` and `We < 0`, at the terminal visit only; otherwise at none.
   Each moves `RWLK` one toward 0. Only the visits with index at most `N -
   1` belong to this cycle; the rest are taken in the next cycle, which
-  starts at `P = SPB - 1` with `RADJ = 0`.
+  starts at `P = SPB - 1` with `RADJ = 0`. So with the cell end in the
+  cycle (`ce <= N - 1`), `Ae != -1` and `We > 0`, the cycle takes
+  `min(We, N - ce - [Ae == +1])` walk steps; that count is never
+  negative, since `ce <= N - 1` gives `N - ce >= 1` (it is 0 when `Ae ==
+  +1` and `ce == N - 1`). With `Ae != -1` and `We < 0` it takes one if
+  the terminal visit `ce + [Ae == +1]` is at most `N - 1`, else none.
+  With `Ae == -1`, or `We == 0`, it takes none. With no cell
+  end in the cycle (`ce > N - 1`) it takes none, and the count above is
+  not formed (W-182 Q5).
 - **After the cycle.** `RPOS` is `P + N` if `ce > N - 1`; `SPB - 1` if
   `ce <= N - 1 < ce + u` (the visits go on into the next cycle; with `ce + u == N - 1` the terminal visit is the cycle's last sample and the formula below applies, giving 0 or 1);
   else the position formula above with `j = N`. `RWLK` is `We` less the
@@ -1916,13 +1985,17 @@ of the registered pair with `err`, and the other pair is unchanged;
 `RBK = (RBK + 1) mod B`; at a block end (`RBK == B - 1` before the
 run; the two forms agree under ERX-10's `RBK <= 7` in `Q_SFD`, and
 differ outside it, as W-157's first co-simulation found with `RBK = 13`
-in `Q_SFD`) `t = RMN + RMX` (the new values); in `Q_DATA`, from the new
+in `Q_SFD`; ERX-12 compares the two only on ERX-10's states, so the
+RTL uses this form and the model may use 6.13.5's, W-181 Q6, W-182 Q3) `t = RMN + RMX` (the new values); in `Q_DATA`, from the new
 `RUP`, `RDN` and the new pairs, with the registered `RDO`: if `RUP` and
 `RDN`, `RDO = RDO + ((8 (tU - tD) - RDO + 8) >>> 4)` and `t`
 unchanged, else `t - dc` if `RUP`, `t + dc` if `RDN`, with `dc =
 (RDO + 8) >>> 4`; `d` as 6.13.5 gives it from this `t` (in `Q_SFD` 0 if
 `|t| > 6`), else (no block end) `d = 0`. The hit is 6.13.5's, from this
-`t` and the new `RMN`, `RMX` (in `Q_SFD` only with `|t| <= 6`): at a
+`t` and the new `RMN`, `RMX`, in both phases and whatever `|t|`
+(since draft 0.12 a `Q_SFD` block end with `|t| > 6` is a hit if it
+touched the edge it leans toward; its `d` is 0 but a hit does not read
+`d`): at a
 hit `RADJ = sgn t`, `RVOTE = 0`; otherwise `vs = V + d + f` with `f`
 from `F` (the registered `RFRQ`), then the vote against `K` of the
 phase; in `Q_DATA` at a block end with `FOFF == 0`, `RFRQ =
@@ -2006,13 +2079,18 @@ starts.**
   NWALK`, does not write them): `dl = RU0 - RD0`, `dh = RU1 - RD1`; `dm
   = 0` if `dl <= 0 <= dh` or `dh <= 0 <= dl`; else `dm = min(dl, dh)`
   when `dl > 0` and `dm = max(dl, dh)` when `dl < 0`. `RUP` and `RDN`
-  are not read (ERX-10: both 1 at `RNG >= NREC + 2`). The lock leaves
-  `RFRQ` at `F` (no decay, 6.13.5's chain rule; no run in the cycle
-  touches `RFRQ` in `Q_HUNT`).
+  are not read (ERX-10: both 1 at `RNG >= NREC + 2`). With `OCT = 1`
+  the lock sets `RFRQ = F - (F >>> 1)` (6.13.5's halving, `ceil(F /
+  2)`), with `OCT = 0` it leaves `RFRQ` at `F`; no run in the cycle
+  touches `RFRQ` in `Q_HUNT`, and no run follows the lock in the same
+  cycle (above), so nothing in the cycle reads the halved value (`f`
+  of the first `Q_SFD` run, in a later cycle, is taken from it).
   [E: the offset load is two 6-bit subtracts (`dl`, `dh` in -30 ..
   +30), a 6-bit compare of `dl` with `dh` and their sign bits to select
   `dl`, `dh` or 0, and a saturate to -14 .. +14 (`|dm| > 14`), times 16
-  by wiring; from registers only, selected into `RDO` by the lock; it is
+  by wiring; the halving is a 14-bit subtract of `F` shifted right by 1
+  (or `F >>> 1` plus `F[0]`, an increment); both from registers only,
+  selected into `RDO` and `RFRQ` by the lock; they are
   off every path through the samples except the lock select itself,
   which `RPH` already has. Not timed.]
 - **Chain starts.** Every crossing of the cycle that is not run A and
@@ -2066,7 +2144,7 @@ cycle), the comparisons of CF-4 that the registers alone determine, and
 after the selects **one** detector evaluation: with `OCT = 0` one 13-bit
 add (`Q_SFD`, `Q_DATA`), with `OCT = 1` one min/max stage, a 5-bit sum
 and one 15-bit add, after the `RDO` correction of `t` (the block detectors, CF-3), or, in `Q_HUNT`, one
-narrow vote or one min/max stage, a 6-bit sum `t` (-30 .. +30) and its 5-bit midpoint `m` (W-160 N-2), beside it the record run's direction pair min/max; at the lock, the two subtracts, the compare and the saturate of CF-4's [E] note. No vote reads
+narrow vote or one min/max stage, a 6-bit sum `t` (-30 .. +30) and its 5-bit midpoint `m` (W-160 N-2), beside it the record run's direction pair min/max; at the lock, the two subtracts, the compare and the saturate of CF-4's [E] note, and the halving of `RFRQ`. No vote reads
 another vote's result in the same cycle (draft 0.7 had run B's vote read
 run A's `RVOTE`, and run B's position read A's `RADJ`/`RWLK` through
 `u`). Run A's result reaches only the cell end's `u`, `st` and the walk
@@ -2148,6 +2226,17 @@ pair whose flag is 0 or with `RBK == 0`, and all four flag values at
 record runs, 2,496 two-direction and 1,241 one-direction `Q_DATA` block
 ends and 1,821 hits. No difference between this text and `step(v)` was
 found, so no text was changed by the check.
+For draft 0.12 (the halving at the lock in CF-4, the `Q_SFD` hit
+without the clip in CF-3; `RLEN` is part (b)'s, outside this
+subsection) no check has been run [pending: a transcription of this
+subsection against `step(v)` of W-183 `hazel_code/erx13.py` with
+`CAND=sat,rdc,hmm,rnd,nclp,sfdnc,hdec`, with negative controls as
+draft 0.11 (`sfdnc` alone, which must differ at locks with `RFRQ` not 0
+or +1; `hdec` alone, which must differ at `Q_SFD` block ends with `|t|
+> 6` that touched the edge), the state generator drawing both, with
+`RFRQ` odd and of each sign at a lock; to be run before gate 2 accepts
+the delta; until then ERX-12's random-state test in gate 2 is the only
+check of CF-3 and CF-4 as amended].
 
 #### 6.13.6 End of frame, the FIFO and the CSR writes (normative)
 
@@ -2169,7 +2258,8 @@ start instead (6.13.5), the third a restart, and nothing is pushed.
 | 4 | `FCSOK` | `ROCT & RCRCB`: the CRC residue matched at the last octet boundary |
 | 5 | `WLOST` | `ROVF`: a data word of this frame was dropped |
 | 7:6 | `CAUSE` | `RCAUSE`: 0 missing transition (the normal end), 1 carrier lost, 2 `ERX_CTRL` written |
-| 15:8 | | 0 |
+| 8 | `LONG` | `RLEN == 1519`: the frame had more than 1518 whole octets after the SFD |
+| 15:9 | | 0 |
 
 The four FCS octets are delivered as data like every other octet; a frame
 of `n` octets including the FCS is `ceil(n / 2)` data words, the last with
@@ -2179,6 +2269,22 @@ CRC check is the one taken at that octet boundary, so a frame with up to 7
 dribble bits whose octets are good reads `FCSOK = 1, DRIB != 0` [U: the
 802.3 MAC rule for dribble bits, 4.2.4.2.1 from memory, is firmware's to
 apply].
+
+**Frame too long.** 1518 octets from the destination address to the
+FCS is 802.3's largest basic frame (`maxBasicFrameSize`, `maxUntaggedFrameSize` before 802.3as, 4.4.2
+[U: clause and value from memory]). `LONG` reports a frame with more
+whole octets than that after the SFD; dribble bits do not count. It is
+a report only: delivery does not change, every word of a long frame is
+delivered as of any other (with `FCSOK` as its CRC gives), and firmware
+decides what it keeps (its frame buffer is 768 bytes, W-185's brief
+[U: the receive firmware is not written]). A tagged frame (up to 1522
+octets) or an envelope frame (up to 2000, 802.3as) reads `LONG = 1`
+[U: sizes from memory]; firmware that accepts them ignores the bit.
+`LONG` is the same whatever ended the frame (`CAUSE` 0, 1 or 2): it
+counts the octets decoded before the end. `RLEN` saturates at 1519, so
+an 11-bit counter suffices; it is cleared at the SFD match (and otherwise by `rst_n` only) and is not
+read anywhere else (6.13.5; draft 0.11 had no length rule, W-181 Q4,
+W-182 Q2).
 
 **The FIFO at edge `e`** (step 2 of 6.13.5). Let `n = RQN` before `e`.
 
@@ -2209,7 +2315,8 @@ and the FIFO):
 
 - `REN <= w[0]`, `OCT <= w[1]`, `NOCD <= w[2]`, `FOFF <= w[4]`; `w[3]`
   is `FLUSH` (step 2). If `w[1] != OCT` (the old value) or `w[4] == 1`:
-  `RFRQ <= 0` (this wins over step 1's update at the same edge). A
+  `RFRQ <= 0` (this wins over step 1's update at the same edge,
+  including a lock's halving). A
   write that changes `OCT` (`w[1] != OCT`) also clears `RDO` (likewise
   winning over step 1, including a lock's offset load); `w[4] == 1`
   alone does not. The clear is defensive: every lock loads `RDO`, and `RDO` is read only in
@@ -2223,12 +2330,19 @@ and the FIFO):
   (`Q_OFF`, `Q_HUNT`, `Q_SFD`): if `w[0]`, enter `Q_HUNT` (6.13.5, with
   its hold-off and its clears of `RNG`, `RPOS`, `RMC`, `RADJ`, `RVOTE`,
   `RWLK`,
-  `REV`); else `RPH <= Q_OFF` with the same clears. `FALSC` is not set.
+  `REV`); else the writes of "Entering `Q_HUNT`" with `RPH <= Q_OFF`
+  in place of `Q_HUNT`: the seven clears and `RHLD <= 1`, `RQT <= 0`,
+  as gate 2's model and RTL do (W-182 Q4). `Q_OFF` runs no cell rule
+  and every way out of it is a write that enters `Q_HUNT`, which sets
+  both, so an implementation that leaves `RHLD` and `RQT` here is equal
+  at every CSR and pin. `FALSC` is not set.
   Nothing else is cleared: the FIFO (unless `FLUSH`), the sticky bits,
-  `RLOW`, `RPV`, `RFRQ` when `OCT` is unchanged and `w[4] == 0`, and
+  `RLOW`, `RPV`, `RLEN`, `RFRQ` when `OCT` is unchanged and `w[4] == 0`, and
   `RDO` when `OCT` is unchanged, keep their values; a lock at the same
-  edge still loads `RDO` (step 1), though the write then restarts the
-  hunt (W-171 SF-4.3). The clears keep `RPOS` inside 0 .. `SPB - 1` after a
+  edge still loads `RDO` and, with `OCT = 1` (the old value), still
+  halves `RFRQ` (step 1), though the write then restarts the hunt
+  (W-171 SF-4.3): after such an edge `RFRQ` is the halved value if the
+  write keeps `OCT` and has `w[4] == 0`, and 0 otherwise. The clears keep `RPOS` inside 0 .. `SPB - 1` after a
   `OCT` change before any cell rule runs (W-141 SF-4; a write in `Q_DATA`,
   `Q_E1` or `Q_E2` leaves `RPOS` as it was until the end sequence enters
   `Q_HUNT`, and no cell rule runs in between, W-146 N-4).
@@ -2242,7 +2356,20 @@ keeps the learned rate. Firmware writes `ERX_CTRL` between frames.
 
 #### 6.13.7 Consequences (derived from 6.13.4 to 6.13.6)
 
-**Jitter tolerance (measured).** Draft 0.11's figures (the table "draft
+**Jitter tolerance (measured).** Draft 0.12's figures (the rows
+labelled "draft 0.12") are measured by the same `s13.py`, `SFDC=6`,
+seeds per corner, on the laptop, 2026-12-03/04, by the author of the
+draft 0.12 change's model (W-183), so not an independent
+transcription: W-184's rows (`logs/c10_*.log`, the ten one-sender
+corners) on W-184 `erx13.py` (identical to W-183 `hazel_code/erx13.py`:
+W-173's with the token `hdec`) with
+`CAND=sat,rdc,hmm,rnd,nclp,sfdnc,hdec`; W-183's three-corner rows
+(`logs/g_c1n_*.log`, `two` and `uni` on hub corners 5, 6 and 20) on
+W-173's `erx13.py` unchanged with `ERX10VAR=h:1:0:1:0` and
+`CAND=sat,rdc,hmm,rnd,nclp,sfdnc`, the same rule by another switch
+(the two agree on W-183's three frames, `hz_sanity.log`; no line was
+run both ways). No other line, and no 6.13.5a
+check, has been run on draft 0.12. Draft 0.11's figures (the table "draft
 0.11" below and the rows after it) are measured on W-173
 `scripts/erx13.py` (W-167's `erx12.py` with the candidate `hmm`, by
 W-173, the author of the draft 0.11 change, so not an independent
@@ -2322,7 +2449,7 @@ and `uni` at 13.5 ns lost 0 of 19,200 each (`box.log`); `dcd` there was
 not run. Tap errors inside the box (not at +-1 or 0) and duty values
 between the three are not run. Each row below gives its own count.
 
-| `OCT = 1`, **draft 0.11**, lost of the count, 13.5 / 14.0 ns | `uni` | `two` | `dcd` |
+| `OCT = 1`, lost of the count, 13.5 / 14.0 ns, **draft 0.11** unless the row names another draft (in the gate 5 rows "/" is random / mixed payloads and each row names its `J`) | `uni` | `two` | `dcd` |
 |---|---|---|---|
 | one sender, ten corners, random payloads, 4,000 a point | 0 / 0 | 0 / 0 | 0 / 0 |
 | one sender, ten corners, mixed payloads, 4,000 a point | 0 / 0 | 0 / 0 | 0 / 0 |
@@ -2331,8 +2458,18 @@ between the three are not run. Each row below gives its own count.
 | change of rate, mixed payloads, 14.0 ns only, 24,000 (60 phases) | draft 0.9: 0 | not run | draft 0.9: 0 |
 | draft 0.10, the four screen rows above (seeds the same at every corner) | 0 everywhere | 0 everywhere | 0 everywhere |
 | draft 0.9, the four screen rows above (seeds the same at every corner) | 0 everywhere | 0 everywhere | 0 everywhere |
-| **gate 5** (25,000 a shape a corner; one sender ten corners and change of rate, random and mixed payloads) | run in progress (NIGHTS.md) | hub two 14.0 ns mixed 0 of 500,000 (draft 0.11, local, per-corner seeds, W-174); the other lines are recorded in `.loom_agent_scratch/win/NIGHTS.md` as they finish | run in progress (NIGHTS.md) |
-| gate 5, W-173 jobs 15 and 16 (plain `two`, ten corners, 250,000 a line; per-corner seeds, W-174) | not run | 13.5 ns all ones 0, mixed 0; 14.0 ns all ones 0, mixed 0 | not run |
+| **gate 5, draft 0.11** (Hazel, W-173 `run9.sh` jobs 1 to 8), one sender, ten corners, 250,000 a shape a line, random / mixed payloads, 13.5 ns | 0 / 0 | 0 / 0 | 0 / 0 |
+| the same, 14.0 ns | 0 / 0 | 0 / 0 | 0 / 0 |
+| **gate 5, draft 0.11**, change of rate (hub, twenty corners), 500,000 a shape a line, random / mixed payloads, 13.5 ns | 0 / 0 | 0 / 0 | 0 / 0 |
+| the same, 14.0 ns | 0 / **2** (corners 5 and 6, each the first counted frame after the change) | **1** (corner 20, counted frame 8) / 0 | 0 / 0 |
+| **gate 5, draft 0.12** (W-184, laptop), one sender, ten corners, 250,000 a shape a line, mixed payloads, 14.0 ns | 0 | 0 | 0 |
+| draft 0.12 (W-184), one sender, ten corners, 250,000 a shape a line, random payloads, 14.0 ns | 0 | 0 | 0 |
+| draft 0.12, one sender, every 13.5 ns line | [pending gate 5 grid] | [pending gate 5 grid] | [pending gate 5 grid] |
+| draft 0.12 (W-183), change of rate, hub corners 5, 6 and 20 only, 75,000 a shape a line, random / mixed payloads, 13.5 ns | 0 / 0 | 0 / 0 | not run |
+| the same, 14.0 ns | 0 / 0 | **1** (corner 20, the frame draft 0.11 lost) / 0 | not run |
+| draft 0.12, change of rate, the other seventeen corners | [pending gate 5 grid] | [pending gate 5 grid] | [pending gate 5 grid] |
+| gate 5, W-173 jobs 15 and 16 (plain `two`, ten corners, 250,000 a line; per-corner seeds), draft 0.11 | not run | 13.5 ns all ones 0, mixed 0 (503 frames tagged with one direction's record at one limit, 0 of them lost); 14.0 ns all ones 0, mixed 0 (W-174 locally, and the Hazel grid) | not run |
+| **gate 5, draft 0.11**, W-173 `run9.sh` jobs 9 to 14 (a sender whose pulse-width distortion is mirrored, `dcd` to `dcdm` and back, and cold start), per-corner seeds | | | mirrored, mixed payloads, hub: 0 of 2 x 500,000 at 13.5 ns and 0 of 2 x 500,000 at 14.0 ns; broadcast and zero-padded, ten corners: 0 of 3 x 250,000 at 13.5 ns and 0 of 3 x 250,000 at 14.0 ns; broadcast, hub: 0 of 500,000 at 13.5 and at 14.0 ns; cold start (`WARM=0`), ten corners, 13.5 ns: 0 of 4 x 250,000 |
 | draft 0.8 (`fin`), one sender, ten corners, mixed payloads, 250,000 (W-161 jobs 2189609-2189612) | 0 / 1 | 0 / 0 | 188,437 / 190,416 |
 | draft 0.8 (`fin`), change of sender, mixed payloads, 13.5 ns, 500,000 (W-161 jobs 2189613-2189616; 14.0 ns not collected) | 0 | 0 | 381,296 |
 
@@ -2345,7 +2482,14 @@ between the three are not run. Each row below gives its own count.
 | the record event forced against a real offset (`two` J plus pulse-width shift D each way, W-173 `x173f.py` with `DTW`), 160 event frames a line: 9 + 4.5 ns ones; 6.75 + 6.75 ns ones (rising early, falling late), zeros, mixed; 7 + 7 ns ones (rising early, falling late); 4.5 + 9, 5.5 + 8, 8 + 5.5 ns ones | 1; 6, 9, 9, 5; 29, 20; 1, 2, 1 | 1; 4, 3, 3, 4; 15, 8; 0, 0, 0 | not run |
 | change to a mirrored sender (W-167's twelve lines) and cold start (five lines), 800 a line | 0 on every line | 0 on every line (W-167) | 120 to 760; 0 to 14 |
 
-[C: draft 0.11: W-173 `logs/s_hmm_c10_rand.log`, `s_hmm_c10_mix.log`,
+[C: gate 5, draft 0.11: Hazel, `CAND=sat+rdc+hmm+rnd+nclp`, finished
+2026-12-03 14:01 ET, logs in `/share/qrc/tlgilbe2/agents/loom-w173/`
+`run_d011_{rand,mix,mir}/results`, summarised in
+`.loom_agent_scratch/win/NIGHTS.md` (2026-12-03 day; the three lost
+frames: `uni` corner 5 run 266 and corner 6 run 1145, mixed payloads;
+`two` corner 20 run 1186, random payloads), diagnosed in W-183
+`RESULT.md`; gate 5, draft 0.12: W-184 `logs/c10_140_mix.log`, `c10_140_rand.log`, W-183
+`logs/g_c1n_rand.log`, `g_c1n_mix.log`. Draft 0.11's local rows: W-173 `logs/s_hmm_c10_rand.log`, `s_hmm_c10_mix.log`,
 `s_hmm_hub_rand.log`, `s_hmm_hub_mix.log` (`n 20`, W-162's points and
 phases, seeds per corner); `p_*.log`, `f_*.log`, `m_hmm.log`,
 `c_hmm.log`. Draft 0.10: W-167 `logs/s3_hlk_c10_rand.log`,
@@ -2360,9 +2504,53 @@ and keep the line's shape, its distortion and its sign (W-166 MF-1);
 they are not a change to a sender of other distortion, which the next
 paragraph gives. Gate 5's eight lines (W-173 `hazel_code/run9.sh` jobs
 1 to 8, as W-167 `run8.sh` for draft 0.10) hold no such change either;
-its jobs 9 to 14 stage one, and jobs 15 and 16 are W-171 MF-1's plain
+its jobs 9 to 14 run one (draft 0.11: none lost, the table), and jobs
+15 and 16 are W-171 MF-1's plain
 `two` lines (`x173c.py`, ten corners, all ones and mixed payloads, 13.5
 and 14.0 ns, 250,000 frames a line).
+
+**Gate 5 on draft 0.11** (the director's reading, NIGHTS 2026-12-03
+day): Q15's 13.5 ns rule passes on the model (0 lost on every 13.5 ns
+line); the 14.0 ns rule ("0 at 14.0 ns on each shape's worst corner")
+does not, since `uni` lost 2 frames and `two` 1 on hub corners at
+14.0 ns. W-183 reproduced all three alone, on the same frames; drafts
+0.8 and 0.10 lose the same three at the same bit, the offset load
+plays no part (it loaded 0 in all three), and none is W-176's limit.
+Two of them (`uni`, corners 5 and 6) are the old sender's `RFRQ` and
+the `Q_SFD` clip; draft 0.12's halving at the lock and its `Q_SFD` hit
+without the clip (6.13.5) keep both. The third is a limit, below.
+
+**A run of one sign under two-level jitter (the second limit, W-183
+section 1).** With two-level jitter (each crossing at `+J` or `-J` at
+random), a run of crossings all at one level in the preamble looks to
+the `Q_SFD` block detector like a phase step. In the lost frame (`two`
+14.0 ns, random payloads, hub corner 20, run 1186, counted frame 8, a
+settled frame of one sender) the lock left the two levels at -3 and +5
+samples; 18 consecutive crossings drew `-J`; two `Q_SFD` blocks of 8
+read `t = -6` and `t = -4`, within the clip, and each moved the sample
+point one sample early; the next `+J` crossing then fell at +8, past
+`PB`, a missing transition in `Q_SFD`: a false start, the SFD missed,
+the frame lost. Draft 0.11's grid lost 1 of 500,000 two-level 14.0 ns
+frames after a change of rate (random payloads) and 0 of 500,000 mixed,
+0 of 250,000 random and 0 of 250,000 mixed from one sender; draft 0.12
+loses the same frame (W-183 `g_c1n_rand.log`, `hz_sanity.log`), and so
+do drafts 0.8 and 0.10. The run of 18 of one sign has a probability
+of about 2^-17 at a given place [E: W-183]; the loss also needs the
+lock a sample off centre toward the run. Seen: 1 of 500,000 on the
+line where it fell, 1 of 2,000,000 over every two-level 14.0 ns line
+of draft 0.11's grid (hub random and mixed, one sender random and
+mixed, jobs 16's plain lines) [E: one event]; the frame was a settled
+one (counted frame 8), so the change of rate is not part of the
+mechanism. Draft 0.12 has 500,000 two-level one-sender 14.0 ns frames
+(random and mixed, W-184), 0 lost. At 13.5 ns none of 2,000,000
+two-level frames of draft 0.11's grid was lost (150,000 on draft
+0.12); the mechanism is not excluded there [U]. A
+clip of 4 removes it but loses a frame that 6 keeps (W-183 section 4),
+and no clip value separates the two, since a lock residue and a run
+of one sign give the same block: there is no small fix. It is
+disclosed, as W-176's is (the next paragraphs). As Q15's 14.0 ns rule
+is written, this one frame fails it on draft 0.12 too; whether the rule
+is met with the limit disclosed is the director's to decide [pending].
 
 On draft 0.11, locally [C: W-173 `logs/`, W-176 `r1.log`, `r3.log`]:
 on a two-level line with no pulse-width distortion the forced event
@@ -2599,11 +2787,18 @@ of its settled value after one 64-octet frame, 70 % after two and 95 %
 after five, and settles at 3,100 to 4,500 (median about 3,750, 112 % of
 the rate's 3,355; with no rate error within +-830) [C: W-156
 `rfrq_mrn_two.log`, `rfrq_mrn_uni.log`, 13.5 ns, 30 runs a corner;
-measured without the `Q_SFD` blocks, which do not touch `RFRQ`]. It is
-not decayed at the lock: a change of sender (a hub or repeater segment)
-starts the next frame with the old sender's term, the wrong sign for a
-sender 400 ppm away, and the block detector carries that frame through
-while relearning (the table above). `RFRQ` follows the line's jitter
+measured without the `Q_SFD` blocks, which do not touch `RFRQ`, and
+without draft 0.12's halving at the lock; with the halving the learning
+curve and the settled range were not measured [U]]. Draft 0.12 halves
+it at every lock (6.13.5): a change of sender (a hub or repeater
+segment) starts the next frame with half the old sender's term, still
+the wrong sign for a sender 400 ppm away, and the block detector
+carries that frame through while relearning (the table above: draft
+0.11, with no halving, lost two such first frames at 14.0 ns, `uni`,
+mixed payloads, of 500,000; draft 0.12 on the three hub corners
+where they were lost, none of 75,000 a line, and on the ten
+one-sender corners at 14.0 ns, random and mixed payloads, none of 250,000 a
+shape; the rest of its grid [pending gate 5 grid]). `RFRQ` follows the line's jitter
 pattern as well as its rate (6.13.5), so a change of cable or traffic
 on a one-sender link moves it as a change of sender does. Sender steps
 smaller than 400 ppm were not run. A change of sender whose earlier
@@ -2611,9 +2806,9 @@ frames carried a pattern (the old sender can leave `RFRQ` at its limit,
 about 490 ppm wrong) was not run from that state. `RDO` is not kept
 across a change of sender: the lock loads it from each frame's
 preamble (6.13.5), and a sender whose pulse-width distortion is
-mirrored lost no frame locally (the draft 0.10 and 0.11 paragraphs above; not
-in gate 5's eight lines, see W-173 `hazel_code/run9.sh`, whose jobs 9
-to 14 stage it).
+mirrored lost no frame locally (the draft 0.10 and 0.11 paragraphs
+above) nor on draft 0.11's gate 5 grid (W-173 `hazel_code/run9.sh`
+jobs 9 to 14, the table above); not run on draft 0.12.
 
 **Long frames** (1,518 octets) were run on draft 0.5's loops, and on
 draft 0.8 by W-160 (`long.log`, random octets, 2 uncounted and 4
@@ -2632,37 +2827,45 @@ sender, 0 of 18 each; from `rst_n` long mixed frames 0 of 24. These
 are tiny counts; the line that would show a slow wind-up (1,518-octet
 all-zero and all-one frames under `dcd` and `uni` at 13.5 ns, a few
 thousand frames, one sender and after a change of rate) is not in the
-gate 5 grid (W-166 SF-5). No long frame was run on draft 0.11.
+gate 5 grid (W-166 SF-5). No long frame was run on draft 0.11 or
+0.12. A frame of 1,518 octets reads `LONG = 0` and one of 1,519 or more
+`LONG = 1` (6.13.6); the bit only reports, so these loss figures are
+unchanged by it. Gate 2's model and RTL tests deliver 1,518-, 200- and
+2,000-octet frames whole (W-181 Q4, W-182 Q2), as draft 0.12 still
+requires.
 
 **Rate.** 802.3 allows 10 Mb/s +-0.01 % [S 7.3.2 via R], and the board
 clock adds 100 ppm: up to 200 ppm, one 3.125 ns sample of drift in about
-156 bits at `OCT = 1`. The frequency term supplies the votes the drift
-needs once it has learnt the sender (about 112 % of the rate's value,
-above). Without it (`FOFF = 1`) the block detectors alone hold the
+156 bits at `OCT = 1`. Without the halving (drafts 0.8 to 0.11) the
+frequency term supplies the votes the drift needs once it has learnt
+the sender (about 112 % of the rate's value, above). With draft 0.12's
+halving it holds about a third to two thirds of the rate's value
+through a 64-octet frame on the one run logged (6.13.5), and the block
+detectors' `d` supplies the rest; longer frames were not run [U].
+Without it (`FOFF = 1`) the block detectors alone hold the
 phase: without the `Q_SFD` blocks (`mrn`) they lost none of 10,000 a
 shape at 13.5 and 14.0 ns from `rst_n` (the paragraph under the first
 table above), where draft 0.7's proportional loop with `FOFF = 1` lost
 none at 13.5 ns and was not run at 14.0.
 
 **What may be claimed** (for `docs/ETHERNET.md` and the write-up). Draft
-0.11 has passed the local points of its tables only, and every gate 5
-count for draft 0.11 below is "[pending gate 5 grid]". Draft 0.11's
-grid is W-173 `hazel_code/run9.sh` with `CAND=sat+rdc+hmm+rnd+nclp`
-(`submit9.sh`, seeds per corner); W-174 runs some of its lines locally
-(jobs 16, 5 and 15, mixed payloads: job 5 is one `two` line of the
-eight; 15 and 16 are the plain `x173c.py` lines, which are not in Q15's
-rule; the `uni` and `dcd` lines, every random-payload line and jobs 9
-to 14 are not in that script, and the docs commit needs the eight
-lines, not these three). W-163's grid was staged for draft
-0.9 and W-167's `run8.sh` for draft 0.10; neither tests draft 0.11.
-Lines that have reported for earlier drafts only, on seeds shared by
+0.11's gate 5 grid has reported (W-173 `hazel_code/run9.sh` jobs 1 to
+16 with `CAND=sat+rdc+hmm+rnd+nclp`, seeds per corner, on Hazel; the
+table above): 0 lost on every 13.5 ns line, 3 frames lost at 14.0 ns
+on the change-of-rate lines. Draft 0.12 is draft 0.11 with the halving
+and the `Q_SFD` hit (6.13.5); of its grid only the one-sender 14.0 ns
+random- and mixed-payload lines (0 lost, W-184) and three hub corners (W-183) have
+run, and every other gate 5 count for draft 0.12 below is "[pending
+gate 5 grid]" (W-183 `hazel_code/submit9.sh`, default `CAND` =
+draft 0.12's, stages it). Draft 0.11's counts are not draft 0.12's: the
+two rules change the loop. Lines that reported for earlier drafts only, on seeds shared by
 all corners: draft 0.9, hub (change of rate), mixed payloads, `dcd`
 14.0 ns, 0 of 500,000 (W-163 `local_g5/mix/results/hub140_dcd.log`);
 draft 0.10, the same line, 0 of 500,000 (W-168
-`local_g5/run/results/hub140_dcd.log`). Neither is a draft 0.11 count.
+`local_g5/run/results/hub140_dcd.log`). Neither is a draft 0.12 count.
 The quoted sentences carry draft 0.8's measured gate 5 counts, marked
-as such, for random payloads; they are to be replaced by draft 0.11's
-once the grid has reported, and the sentence on payloads stands only if
+as such, for random payloads; they are to be replaced by draft 0.12's
+once its grid has reported, and the sentence on payloads stands only if
 the mixed grid loses none. Every
 figure is simulated [C], at 20 to 1,250 starting clock phases, at the ten corners
 above (duty 45 to 55 %, each tap within +-1 ns, the two ends' clocks up
@@ -2671,7 +2874,8 @@ to 200 ppm apart or matched), with the carrier input ignored (`NOCD =
 skew beyond the tap budget (W-141 SF-1). The quoted sentences carry
 those caveats themselves, since 6.13.9 item 7 sends only them to
 ETHERNET.md. Gate 5's pass rule (Thomas, 2026-11-30, QUESTIONS Q15) is
-stricter than anything run here: zero frames lost in 25,000 per jitter
+stricter than anything run on draft 0.8 (draft 0.11's grid ran it in
+full, above): zero frames lost in 25,000 per jitter
 shape (uniform, two-level, duty-cycle) at 13.5 ns at each corner (duty
 45/50/55 %, taps +-1 ns, +-200 and 0 ppm), both for one sender and for a
 change of sender, and zero lost in 25,000 at 14.0 ns at the worst corner
@@ -2692,20 +2896,25 @@ run, and not covered by the quoted sentences: `FOFF = 1` with the
 (draft 0.6's loop with one hunt rule changed, not re-run, and that rule
 never swept there); 7.5.2.2's jitter at gate 5's count; a change of
 sender starting from `RFRQ` at its limit; a new sender with different
-pulse-width distortion at gate 5's count (locally 0 lost, 6.13.7; W-173
-`hazel_code/run9.sh` jobs 9 to 14 stage it) (W-160 SF-8); a sender
+pulse-width distortion at gate 5's count on draft 0.12 (draft 0.11: 0
+lost on W-173 `hazel_code/run9.sh` jobs 9 to 14, the table above;
+locally 0 lost) (W-160 SF-8); a sender
 whose distortion differs between preamble and data, beyond W-171's six
 lines (W-171 SF-6); random jitter together with pulse-width
 distortion, beyond forced-event lines (with two-level jitter about 1
 frame in 2,000 on such a line loads too small an offset, and 5 % of
 those with 60 equal octets were lost at 6.75 + 6.75 ns, 15 % at 7 + 7
-ns; uniform jitter with a shift was not run) (W-176 MF-1). The first
-quote names these itself (W-166 SF-7).
+ns; uniform jitter with a shift was not run) (W-176 MF-1); and
+two-level jitter at 14.0 ns with a long run of crossings of one sign in
+the preamble (about 1 frame in 500,000 lost [E]: 1 of 500,000 on draft
+0.11's change-of-rate line, random payloads, the same frame lost on
+drafts 0.8, 0.10 and 0.12; none of 2,000,000 at 13.5 ns, the mechanism not excluded there) (W-183, the second limit
+above). The first quote names these itself (W-166 SF-7).
 
 > With `OCT = 1` (RXD and three copies delayed about 3.125, 6.25 and
 > 9.375 ns, each within +-1 ns, on IN0 and IN2 to IN4, and a 40 MHz
 > clock at 45 to 55 % duty at the sampling flops), the simulated
-> receiver (draft 0.8's loop; draft 0.11's counts [pending gate 5 grid])
+> receiver (draft 0.8's loop; draft 0.12's counts [pending gate 5 grid])
 > lost no 64-octet frame of random octets when each zero crossing moved by up to
 > +-13.5 ns, independently and uniformly, at random at either limit, or
 > as a fixed pulse-width distortion (rising and falling crossings at
@@ -2729,7 +2938,7 @@ quote names these itself (W-166 SF-7).
 > +-14.0 ns, nor any of 140,000 all-ones or mixed frames on a
 > two-level line (112,000 different sequences, 126 of them with such a
 > record; where draft 0.10 lost 2 to 6 in 10,000) (draft 0.9 also none of 24,000 at +-14.0 ns after a change
-> of rate; draft 0.11's gate 5 count [pending gate 5 grid]). The
+> of rate; draft 0.12's gate 5 count [pending gate 5 grid]). The
 > runs cover 20 to 1,250 starting clock phases at ten corners of duty,
 > tap error and rate (the two ends' clocks up to 200 ppm apart or
 > matched; the corners chosen as the worst of an earlier loop's sweep),
@@ -2749,14 +2958,26 @@ quote names these itself (W-166 SF-7).
 > the carrier input in use, the frequency term switched off, frames
 > longer than 64 octets, a new sender whose pulse-width distortion
 > differs from the last one's (800 to 4,000 frames a line locally, none
-> lost), and a preamble whose pulse-width distortion differs from its
+> lost; with the previous draft's loop none of 250,000 or 500,000 a
+> line on twelve such lines), and a preamble whose pulse-width distortion differs from its
 > data's (800 frames a line locally on six lines; with none on the
 > preamble and 13.5 ns on the data, 164 of 800 broadcast frames were
 > lost), and random jitter together with pulse-width distortion, beyond
 > forced-event lines (with two-level jitter about 1 frame in 2,000 on
 > such a line loads too small an offset, and 5 % of those with 60 equal
 > octets were lost at 6.75 + 6.75 ns, 15 % at 7 + 7 ns; uniform jitter
-> with a shift was not run). Two other shapes, the preamble
+> with a shift was not run). On the larger grid (500,000 frames a
+> shape after a change of rate, 250,000 from one sender, the previous
+> draft's loop) none was lost at +-13.5 ns and three at +-14.0 ns, all
+> after a change of rate: two of 500,000 mixed frames under uniform
+> jitter, each the first frame from the new sender, which this draft's
+> loop keeps (none of 75,000 a line on the three corners run; the rest
+> of its grid [pending gate 5 grid]); and one of 500,000 frames of
+> random octets under two-level jitter, where a run of about 18
+> crossings at one limit in the preamble moves the receiver's phase,
+> which this draft's loop loses too (none of 2,000,000 two-level frames
+> at +-13.5 ns on that grid, though the mechanism is not excluded
+> there). Two other shapes, the preamble
 > and the data at opposite limits and the alternating pulse widths of the
 > IEEE 802.3d test signal, are decoded to +-9.5 and +-8.5 ns (400
 > frames a point, no loss): no receiver that sets its phase on the
@@ -2776,7 +2997,7 @@ quote names these itself (W-166 SF-7).
 > third to a half of 802.3's +-13.5 ns. It is meant for loopback and
 > short cables.
 
-Shorter, for ETHERNET.md's table: "`OCT = 1`: +-13.5 ns uniform and two-level jitter, pulse-width jitter with random payloads, none lost of 250,000 a shape from one sender (25,000 a corner; 4,000 two-level and pulse-width at 15.5 ns) and of 8,000 after a change of rate (draft 0.8; draft 0.11 [pending gate 5 grid]); pulse-width jitter with runs of equal bits: none lost of 4,000 to 8,000 a point at 13.5 and 14.0 ns, and none of 140,000 all-ones or mixed frames on a two-level line with no steady shift (draft 0.11; draft 0.8 lost broadcast frames above +-12 ns; two-level jitter with a steady shift as well loses about 2 in 100,000 such frames at 6.75 + 6.75 ns [E], forced-event lines only); +-9.5 and +-8.5 ns preamble-offset and 802.3d shapes; `OCT = 0`:
+Shorter, for ETHERNET.md's table: "`OCT = 1`: +-13.5 ns uniform and two-level jitter, pulse-width jitter with random payloads, none lost of 250,000 a shape from one sender (25,000 a corner; 4,000 two-level and pulse-width at 15.5 ns) and of 8,000 after a change of rate (draft 0.8; draft 0.12 [pending gate 5 grid]); pulse-width jitter with runs of equal bits: none lost of 4,000 to 8,000 a point at 13.5 and 14.0 ns, and none of 140,000 all-ones or mixed frames on a two-level line with no steady shift (draft 0.11; draft 0.8 lost broadcast frames above +-12 ns; two-level jitter with a steady shift as well loses about 2 in 100,000 such frames at 6.75 + 6.75 ns [E], forced-event lines only); two-level jitter at 14.0 ns loses about 1 frame in 500,000 to a long run of one sign in the preamble [E] (1 of 500,000 after a change of rate; none of 2,000,000 at 13.5 ns, mechanism not excluded there); uniform jitter at 14.0 ns after a change of rate: 2 of 500,000 mixed frames lost with draft 0.11's loop, none of 75,000 a line on three corners with draft 0.12's (grid [pending gate 5 grid]); +-9.5 and +-8.5 ns preamble-offset and 802.3d shapes; `OCT = 0`:
 +-6.5 ns uniform, +-4 ns every other shape; simulated, 64-octet frames, 20 to 1,250 clock phases, 200 ppm, taps
 +-1 ns, duty 45 to 55 %, offset and pad skew not modelled; 802.3
 7.5.2.2 tests a decoder with 18 ns of random jitter: random octets, 12 of
@@ -2804,7 +3025,7 @@ tests with 47 preamble bits (9 lost); the receiver needs 40 [S: W-140
 (W-160 `pre.log`); not run on draft 0.9 except within the 7.5.2.2
 model (47 bits); on draft 0.10 with 16 bits lost, mixed payloads, 13.5
 ns, `dcd` and `two` each lost 0 of 800 (W-171 `pre16.log`, ten corners,
-80 different sequences); not run on draft 0.11 except within the 7.5.2.2
+80 different sequences); not run on draft 0.11 or 0.12 except within the 7.5.2.2
 model (47 bits). (CS8900A loses 1 to 2 bits [2nd].) The lock cell decides its bit at its `PB` sample if the
 locking crossing is at `p <= PB`; a later locking crossing leaves the
 lock cell undecided (6.13.5, chain rule; W-146 SF-8), and when the lock
@@ -2927,8 +3148,8 @@ The other edits of the docs commit:
    bits 15 and 22.
 7. `docs/ETHERNET.md`: "No receive" is replaced, with the two modes and
    their tolerances in the words of 6.13.7 "What may be claimed", and a
-   line saying that with `OCT = 1` no frame was lost in simulation after
-   a change of sender 400 ppm away (6.13.7's counts: 64-octet frames,
+   line saying that with `OCT = 1` no frame was lost in simulation at +-13.5 ns after
+   a change of sender 400 ppm away, and at +-14.0 ns the losses of 6.13.7's second limit and table (6.13.7's counts: 64-octet frames,
    `NOCD = 1`, one step size), so a hub segment is run with `FOFF = 0`;
    `FOFF = 1` remains for segments where that is found not to hold; and
    that with `OCT = 0` a hub segment sets `ERX_CTRL.FOFF`.
@@ -2985,7 +3206,19 @@ The other edits of the docs commit:
   octets then 46 zero octets; 60 x `FF`; 60 x `00` (W-160 MF-1; W-161
   `PAY=mix` cycles these four frame by frame); and `0x55` fill, which
   has no run of equal bits. Bins: every end cause; `ONE` and every
-  `DRIB`; a refused data push and a refused end push; `FLUSH` at an edge
+  `DRIB`; `LONG` (draft 0.12): frames of 1,518 octets (`LONG = 0`),
+  1,518 octets and 1 to 7 dribble bits (`LONG = 0`), 1,519 octets
+  (`LONG = 1`) and 2,000 or more (`RLEN` held at 1519, `LONG = 1`),
+  each delivered whole; a long frame ended by the carrier and by an
+  `ERX_CTRL` write after its 1,519th octet (`LONG = 1` with `CAUSE` 1,
+  2); a short frame after a long one (`RLEN` cleared at the SFD, `LONG
+  = 0`); the 1,519th octet completed by part (b) at the edge where the
+  carrier is lost (cycle rule 1) and at the edge where an `ERX_CTRL`
+  write commits, with and without `FLUSH` (`LONG = 1` in each: part (b)
+  comes first); the same for the 1,518th (`LONG = 0`); an `ERX_CTRL`
+  write in `Q_E1` and in `Q_E2` of a long frame (`RLEN` kept, `LONG =
+  1`); a write in `Q_HUNT` and `Q_SFD` after a long frame (`RLEN` stays
+  1519 until the next SFD, and no end word reads it); a refused data push and a refused end push; `FLUSH` at an edge
   with a push and with a pop; `ERX_CTRL` writes in every phase, including
   `Q_E1` and `Q_E2`, and one that changes `OCT`; `ERX_STAT` clears at the
   edge of a set; `CSRR ERX_DATA` on an empty FIFO; `RADJ` both ways and a
@@ -2996,7 +3229,13 @@ The other edits of the docs commit:
   (about +-490 ppm at `OCT = 1`, so the generator needs a 500 ppm line,
   or `pat` jitter on a 300 ppm one; binned at `OCT = 1` only); a detector run in `Q_SFD` and in `Q_DATA` with `RFRQ < 0` and
   with `RFRQ > 0`, and one with `RFRQ` odd multiple of 128 and 256 (the
-  rounding of `f`); an `ERX_CTRL` write that changes `OCT` while `RFRQ !=
+  rounding of `f`); the lock's halving (draft 0.12, `OCT = 1`) with
+  `RFRQ` positive and negative, odd and even, at +-1 (+1 stays 1, -1
+  becomes 0), at 0 and at +-8191 (4096, -4095), a lock with `OCT = 0`
+  (`RFRQ` unchanged), and an `ERX_CTRL` write committing at the edge
+  of a lock with `OCT = 1`: one that keeps `OCT` and has `w[4] == 0`
+  (`RFRQ` is halved, `RDO` loaded, `RPH` is `Q_HUNT` or `Q_OFF`), one
+  that changes `OCT` and one with `w[4] == 1` (`RFRQ` is 0); an `ERX_CTRL` write that changes `OCT` while `RFRQ !=
   0`, one with `FOFF = 1` while `RFRQ != 0`, and one of either kind at the
   edge of a `Q_DATA` detector run. The midrange lock (`OCT = 1`): a chain
   reaching `NREC`, `NWALK` and `NLOCK`; `RWLK` set to each sign and to 0,
@@ -3043,7 +3282,11 @@ The other edits of the docs commit:
   with `RVOTE` of either sign before it, including a one-direction
   block whose correction flips the sign of `t` (no hit, or a hit at
   the other edge); a block that reached both edges; a block in `Q_SFD`
-  that reached `+7` with `t > 6` (no vote, no hit); an `ERX_CTRL` write
+  that reached `+7` with `t > 6` and one that reached `-7` with `t < -6`
+  (each a hit since draft 0.12: `RADJ <= sgn t`, `RVOTE <= 0`; draft
+  0.11 gave no vote and no hit), and one with `|t| > 6` that did not
+  reach the edge it leans toward (for example `RMN = 3`, `RMX = 4`: `d = 0`,
+  no hit); an `ERX_CTRL` write
   that changes `OCT` while `RDO != 0`; a frame that ends
   inside a block (`RBK != 0` at the next lock); the SFD found with `RBK
   != 0` in `Q_SFD`; an `ERX_CTRL` write at the edge of a `Q_DATA` block
@@ -3071,7 +3314,12 @@ The other edits of the docs commit:
   `x171b.py` (W-171 SF-6). The `two` shape with pulse-width distortion
   added (rising `+D`, falling `-D`, `J + D` up to the 6.13.7 limit, with
   `D` below, at and above `J / 2`), all-ones and all-zeros payloads,
-  seeds by corner (W-173 `x173.py`'s `DTW`; W-176 SF-5). Not binned: two
+  seeds by corner (W-173 `x173.py`'s `DTW`; W-176 SF-5). W-183's three
+  frames as directed tests (draft 0.12 keeps the two `uni` first frames
+  after a change of sender and loses the `two` frame of the second
+  limit, 6.13.7): a preamble with a run of crossings of one sign under
+  two-level jitter, and a first frame after a change of sender whose
+  `Q_SFD` block reaches the edge with `|t| > 6`. Not binned: two
   readers (6.13.6).
 
 #### 6.13.11 Properties for `formal/` (proposed IDs)
@@ -3109,10 +3357,13 @@ Over reachable states, from reset.
   = 0` by that run's `err`, at most 1; with `OCT = 1` only at a block
   end, by `64 t` (`t` after the `RDO` correction of a one-direction
   block), `|64 t| <= 896` at a block end of both directions and `<=
-  1,792` at a one-direction one; saturating at `+-8191`), or by
-  `rst_n`, or by an `ERX_CTRL` write that changes `OCT` or writes `FOFF
-  = 1` (to 0); it changes at most once an edge, and never at a lock;
-  while `FOFF == 1`, `RFRQ == 0`.
+  1,792` at a one-direction one; saturating at `+-8191`), or at an
+  edge whose step 1 locked with `OCT = 1`, to `RFRQ - (RFRQ >>> 1)`
+  (the halving, draft 0.12), unless an `ERX_CTRL` write at the same
+  edge clears it, or by `rst_n`, or by an `ERX_CTRL` write that changes
+  `OCT` or writes `FOFF = 1` (to 0); it changes at most once an edge
+  (a lock and a `Q_DATA` run never share an edge), and not at a lock
+  with `OCT = 0`; while `FOFF == 1`, `RFRQ == 0`.
 - ERX-8 (one detector run, W-146 SF-6; one hunt run, W-156): in every
   phase at most one detector run happens in a cycle. In `Q_SFD` and
   `Q_DATA` no cell end in that cycle reads `RADJ` after it; in `Q_HUNT`
@@ -3124,7 +3375,7 @@ Over reachable states, from reset.
   NWALK`; across an edge `RWLK` either moves toward 0 by at most `N`, or
   becomes 0, or is written by the run with `r == NWALK - 1`; an edge
   that starts and ends in `Q_HUNT` with `RNG >= NREC` and has no chain
-  start leaves `RVOTE` and `RFRQ` unchanged; in `Q_HUNT` with `RNG >
+  start, at which no `ERX_CTRL` write commits and step 1 does not lock, leaves `RVOTE` and `RFRQ` unchanged; in `Q_HUNT` with `RNG >
   NREC`, `RADJ == 0`.
 - ERX-10 (the invariants): in every reachable state with `RPH` in
   `Q_SFD`, `Q_DATA`, or `Q_HUNT` with `RHLD == 0`: `RPOS <= SPB - 1`;
@@ -3139,14 +3390,15 @@ Over reachable states, from reset.
   and `RD0 <= RD1` while `RDN`; with `RNG == NREC + 1`, `RUP == RPV` and
   `RDN == !RPV`; with `RNG >= NREC + 2`, `RUP & RDN`; and
   in every state `RMN`, `RMX`, `RU0`, `RU1`, `RD0`, `RD1` in -15 .. +15,
-  `RFRQ` in -8,191 .. +8,191, `RDO` in -224 .. +224 (inductive together
+  `RFRQ` in -8,191 .. +8,191 (the halving keeps it inside), `RLEN` in
+  0 .. 1519, `RDO` in -224 .. +224 (inductive together
   with the `Q_DATA` pair clause above: the offset load is `16 dm` with
   `dm` saturated to -14 .. +14; at a two-direction `Q_DATA` block end
   both pairs are within -7 .. +7, so the target `8 (tU - tD)` is within
   +-224, and the rounded update moves `RDO` toward it by at most the
   distance; W-171 SF-3), `RADJ` in -1
   .. +1 (the encodings 6.13.3 does not use, such as `RMN = -16`, `RU0 =
-  -16`, `RFRQ = -8,192`, `RDO` outside -224 .. +224, `RADJ`'s fourth
+  -16`, `RFRQ = -8,192`, `RLEN` above 1519, `RDO` outside -224 .. +224, `RADJ`'s fourth
   code and `RPH`'s two spare codes, are never written). (Stated for the phases in which cell rules run, it is a
   one-step fact: every way into them after an `ERX_CTRL` write goes
   through the clears of "Entering `Q_HUNT`". In `Q_E1`, `Q_E2` and
@@ -3191,6 +3443,22 @@ Over reachable states, from reset.
   size nor takes the other sign; the property the design rests on; a
   corollary of ERX-13 (b) by arithmetic alone, W-176 N-2). An `ERX_CTRL` write with
   `w[1] != OCT` at the same edge clears `RDO` to 0, which meets it.
+- ERX-15 (the length report, proposed, draft 0.12): `RLEN <= 1519`;
+  `RLEN` changes only to 0 at an edge whose part (b) found the SFD, to
+  `RLEN + 1` at an edge whose part (b) completed an octet in `Q_DATA`
+  with `RLEN < 1519` before it, or to 0 by `rst_n`; every end word
+  pushed has bit 8 equal to `RLEN == 1519` in its `Q_E2` cycle and bits
+  15:9 equal to 0. So `LONG` is 1 exactly when more than 1518 octets
+  were completed after the frame's SFD (`RLEN` counts them from 0 at
+  the SFD, and `Q_E1`, `Q_E2` are reached only from `Q_DATA`).
+- ERX-16 (the halving, proposed, draft 0.12): at an edge whose step 1
+  locked with `OCT = 1` and with no `ERX_CTRL` write committing, `RFRQ`
+  after the edge is `RFRQ - (RFRQ >>> 1)` of the cycle before; so its
+  size is at most `floor((|RFRQ| + 1) / 2)`, that is `ceil(|RFRQ| / 2)`
+  (equal for every positive value and 0; a negative one gives
+  `floor(|RFRQ| / 2)`), and it never takes the other sign. With a write
+  committing at that edge that keeps `OCT` and has `w[4] == 0` the same
+  holds; with any other write `RFRQ` is 0 (ERX-7).
 - Re-proved: SCHED-1..4, TIMER-1B/C, TIMER-2, PIN-1, PIN-2, ETX-1..5 and
   ISO-1 with the new precondition (6.13.8).
 

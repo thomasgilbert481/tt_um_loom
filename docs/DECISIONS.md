@@ -1034,7 +1034,15 @@ ppm), both for one sender and for a change of sender, and zero lost in
 25,000 at 14.0 ns at the worst corner of each shape." The spec reached
 draft 0.11 and was reviewed by Fable 5.2 three times on
 its last drafts (W-166 on 0.9, W-171 on 0.10, W-176 on 0.11), every
-must-fix applied (W-176: one must-fix, text only, applied by W-177). The
+must-fix applied (W-176: one must-fix, text only, applied by W-177).
+Draft 0.12 (2026-12-04, W-185) amends it after draft 0.11's gate 5
+grid: the frequency term is halved at every lock with `OCT = 1`, a
+`Q_SFD` block that touched the window edge it leans toward votes
+whatever `|t|` (W-183's `c1n`, which keeps the two `uni` frames draft
+0.11 lost at 14.0 ns after a change of sender), the end word gains bit
+8 `LONG` (more than 1518 octets after the SFD; delivery unchanged),
+and gate 2's questions are answered in the text; Fable 5.2 reviewed it
+(W-186: four must-fixes, text only, applied by W-185). The
 802.3 figures were checked against IEEE 802.3-2022 7.5.2.2 and 14.3.1.3
 (W-140 `IEEE_7522.md`): 14.3.1.3.1 is the front end's +-13.5 ns per
 crossing, the receiver's target; 7.5.2.2's decoder test (18 ns of random
@@ -1094,14 +1102,24 @@ Gates, in order, all by 2026-12-20 (W-139 section 4):
    groups. All pass.
 8. **The whole tools suite and CI** pass on the new RTL.
 
-Where gate 5 stands at this commit (6.13.7's table, draft 0.11, local,
-per-corner seeds, W-174): the hub `two` line at 14.0 ns, mixed payloads,
-0 of 500,000; plain `two` at ten corners, 13.5 and 14.0 ns, all ones and
-mixed, 0 of 250,000 each (W-173 jobs 15 and 16). The other lines are
-running and are recorded in `.loom_agent_scratch/win/NIGHTS.md` as they
-finish; gate 5 closes when every line is 0. The two-level-plus-shift
-line (W-176 MF-1) is measured and disclosed in 6.13.7, not part of the
-pass rule (director's decision, 2026-12-02).
+Where gate 5 stands at this commit (6.13.7's table): draft 0.11's grid
+(Hazel, W-173 `run9.sh` jobs 1 to 16, per-corner seeds) lost 0 on every
+13.5 ns line, so Q15's 13.5 ns rule passes on the model for draft 0.11,
+and 3 frames at 14.0 ns after a change of rate (`uni` mixed 2 of
+500,000, `two` random 1 of 500,000), so its 14.0 ns rule does not pass
+as written. Draft 0.12 keeps the two `uni` frames (0 of 75,000 a line on
+the three hub corners run, W-183) and loses the `two` frame, which
+6.13.7 discloses as a second limit (a run of one sign in the preamble
+under two-level jitter; 1 of 2,000,000 two-level 14.0 ns frames on
+draft 0.11's grid, no small fix). Draft 0.12's own grid has run only the
+one-sender 14.0 ns lines (mixed payloads 0 of 250,000 a shape, random
+payloads 0 of 250,000 a shape; W-184) and is otherwise pending; its lines
+are recorded in `.loom_agent_scratch/win/NIGHTS.md` as they finish.
+Gate 5 closes on draft 0.12's grid with the 13.5 ns lines at 0; whether
+the 14.0 ns rule is met with the second limit disclosed is the
+director's decision [pending]. The two-level-plus-shift line (W-176
+MF-1) is measured and disclosed in 6.13.7, not part of the pass rule
+(director's decision, 2026-12-02).
 
 What it does not fix (W-139 section 6): still no bench, transceiver or
 board (D-024, D-029), so the proof is simulation, as for transmit; half
