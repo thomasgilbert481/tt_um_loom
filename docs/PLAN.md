@@ -1397,3 +1397,26 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   Decision: gate 1 does not wait for the model-level gate 5 grid, since
   the same pass rule is applied again at gate 5 on the model and the RTL.
   Main and erx commits unchanged.
+- 2026-12-03/04 (twenty-third night), Opus 5.5, scheduled director.
+  D-037 receive, gates 1 and 2. The Hazel link was down. Gate 1 was
+  committed on erx (4581c35, the D-037 docs at spec draft 0.11 with ISA
+  0.6.0; e62f32d, the formal ISA properties) after the tools suite: the
+  only real failure was the random-program generator's stream for builds
+  without the receiver, which moved because three CSR numbers stopped
+  being undefined; the generator now treats them as undefined in such a
+  build. Gate 2: a model agent and an RTL agent built the receiver from
+  6.13 in parallel without reading each other. The model passes 73 unit
+  tests and matches the closed form on 1,000,000 random states; the RTL
+  passes 10 unit tests, including 12,500 random states against a
+  transcription of the per-rule text, which found two RTL bugs before
+  integration. Merged on erx (a985cdc, a1a0019, f4de5cc), lints clean,
+  every cocotb unit module passes, co-simulation of random programs
+  with the receiver built (and idle) agrees on 47,265 retired slots. The
+  RTL adds about 3,300 generic cells and 270 flops, more than the study
+  estimated. The agents found one gap in the spec: no "frame too long"
+  bit, which the goal asks for. Draft 0.12 adds it, adopts W-183's fix
+  for the frames lost after a change of sender (one sender at 14.0 ns
+  lost none of 1,500,000 with it), discloses the remaining two-level
+  loss as a second limit, and writes the agents' readings into the text;
+  a Fable 5.2 review asked for four text fixes, all applied. Main
+  unchanged; erx not pushed yet.

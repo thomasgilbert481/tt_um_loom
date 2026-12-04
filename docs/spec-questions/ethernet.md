@@ -173,3 +173,133 @@ the one 6.12.2 marks unchecked; 450 ns is the upper end those sources give,
 and agrees with 6.12.2's "IDL 5 to 8": 8 after a last 1 is 450 ns at N = 2,
 40 MHz). They are constants in `tools/protomodels/ethernet.py`
 (`TP_IDL_MIN_NS`, `TP_IDL_MAX_NS`) to change once clause 14 is read.
+
+---
+
+# Spec questions: the Ethernet receiver (D-037)
+
+From gate 2 (night 2026-12-03/04): W-181 (golden model) and W-182 (RTL), each
+from SEMANTICS 6.13 draft 0.11 without reading the other. The agents' files
+are copied below unchanged; the director's rulings follow. Draft 0.12
+(W-185, reviewed by Fable 5.2 in W-186) writes the clarifications into 6.13.
+
+## Rulings (director, 2026-12-04)
+
+- W-181 Q1, Q5, Q6 and W-182 Q3, Q4, Q5: the readings taken stand; draft 0.12 states them in the text, no behaviour change. W-182 Q4: 0.12 says what both agents built (a write to Q_OFF also sets RHLD = 1, RQT = 0).
+- W-181 Q2: VERSION reads 6 whenever ERX is built, whatever else is (as 6.12 read 5).
+- W-181 Q3: a model API choice, accepted. The co-simulation harness must pass the falling-edge value explicitly once it drives the receive line (gate 3).
+- W-181 Q4, W-182 Q2 (no frame-length limit): a gap against the D-037 goal, which lists "frame too long" among the error bits. Draft 0.12 adds end word bit 8 LONG (more than 1518 octets after the SFD; RLEN, 11 bits, saturating). Every word is still delivered.
+- W-182 Q1: the twelve sampler flops stay in loom_erx; a separate module is only needed if the hardening constraints ask for one (gate 6).
+
+## W-181
+
+# W-181 questions (golden model of SEMANTICS 6.13)
+
+Each: the sentence, the reading taken, where it is marked in the code.
+
+## Q1. Does a mid crossing in Q_HUNT with r >= NWALK count as "a detector run" for rule 2's once-a-cycle condition?
+
+6.13.5 rule 2: "in `Q_HUNT`, `CR == 1` and no detector run has happened
+earlier in this cycle (rule 2 of an earlier sample of the cycle ran the
+detector, as a vote or as a midrange record)". For `r >= NWALK` the midrange
+lock does "nothing (the phase is held while the walk runs)", which is neither
+a vote nor a record write.
+
+Reading: yes, every rule-2 firing counts. 6.13.5a's notation defines "A run is
+a detector run of 6.13.5 rule 2 (a vote, or in `Q_HUNT` with `r >= NREC` a
+midrange record)", so `r >= NWALK` is a "midrange record" by that definition,
+and CF-4 says every crossing after a run A that did not lock is a chain start.
+Unobservable in practice: a second rule-2 candidate in the same cycle needs
+`RMC == 0`, i.e. a cell end between two crossings within 8 samples.
+Code: `erx.py` `_step`, comment "W-181 Q1".
+
+## Q2. CTRL.VERSION with both ETX and ERX built
+
+6.13: "`CAPS[11]` reads 1 and `VERSION` reads 6 when it is built". Reading:
+6 whenever ERX is built, whatever else is (as W-117 Q2 read 6.12's 5).
+Code: `hostmap.ERX_VERSION`, `Machine.__init__`.
+
+## Q3. The falling-edge sample when a caller does not give one
+
+Section 10 gives the model `ui[0,2,3,7]` at every falling edge; the
+existing callers of `Machine.set_pad_inputs` give only the rising values.
+Reading (model API, not a spec question): a new `ui_in` without `ui_fall`
+also sets the falling value, i.e. the pad holds the value from before the
+falling edge inside the cycle through the coming rising edge. Note for the
+co-simulation harness: `test/test_cosim.py` drives `ui_in` at the falling
+edge of cycle k, which is exactly the falling sampling instant; 6.13.10 asks
+for quarter-cycle drive points, and the harness must pass `ui_fall` (the
+value it drove at the previous quarter point) explicitly.
+Code: `Machine.set_pad_inputs`.
+
+## Q4. Frame length: no maximum (brief X3 "too long")
+
+6.13 has no length rule ("too long" appears nowhere in 6.13; the
+receiver pushes a word every 16 bits until a missing transition, the
+carrier or an `ERX_CTRL` write ends the frame). Reading: a frame longer than
+802.3's 1518 octets is delivered whole with `FCSOK`, and the length check is
+firmware's, like the dribble-bit rule 6.13.6 leaves to it. Tested with 1518
+and 2000 octets (`test_frames_read_word_by_word`). Not marked in the model:
+nothing to implement.
+
+## Q5. Cycle rule 4's `RPH <= Q_OFF` without the clears
+
+6.13.5 (d) rule 4: "Then, if `REN`, enter `Q_HUNT`; else `RPH <= Q_OFF`."
+6.13.6's `ERX_CTRL` restart says "else `RPH <= Q_OFF` with the same clears".
+Reading: literal, rule 4 sets only `RPH` (the model leaves `RNG`, `RPOS`,
+`RMC`, `RADJ`, `RVOTE`, `RWLK`, `REV` as they were). Unobservable: nothing
+reads them in `Q_OFF`, and the only way out of `Q_OFF` is an `ERX_CTRL`
+write, which applies the clears. The RTL may clear them or not.
+
+## Q6. Block end: `(RBK + 1) mod B == 0` (6.13.5) vs `RBK == B - 1` (CF-3)
+
+6.13.5: "`RBK <= (RBK + 1) mod B`; if that makes `RBK == 0` (the block's
+last run, a block end)". CF-3: "at a block end (`RBK == B - 1` before the
+run; the two forms agree under ERX-10's `RBK <= 7` in `Q_SFD`, and differ
+outside it". Reading: the model uses 6.13.5's form (the reference); the two
+agree in every reachable state (`RBK` is 0 at the lock, so `Q_SFD` never
+sees `RBK > 7`). No mark needed.
+
+## W-182
+
+# W-182 questions (readings taken; the director rules)
+
+Q1. Where the sampler flops live. 6.13.2: "The RTL puts the twelve flops
+`FAi`, `FBi`, `FCi` (`i` = 0, 2, 3, 7) and the four synchroniser first flops
+of the data inputs in one small module, so that they are placed together and
+easy to find in the timing reports."
+Reading taken: the twelve flops are `fa`, `fb`, `fc` (4 bits each) in
+`loom_erx` (instance `u_erx`), in their own always blocks at the top of the
+file; the rising samples reuse loom_pins' existing `loom_sync` unchanged
+(6.13.2: "the RTL reuses those flops"). Moving the four first flops into a
+new module would split `loom_sync`'s 13-bit instance and change loom_pins
+and its formal harnesses beyond "the fewest changes", and add a source file.
+Marked in the loom_erx header. If the director wants the module, it is a
+mechanical move (a `loom_erx_smp` holding fa/fb/fc plus a 4-bit ff1, and
+loom_pins taking those ff1 outputs into its second stage).
+
+Q2. "Too long" (brief X3). 6.13 has no frame-length rule: nothing in 6.13.5
+or 6.13.6 ends a frame on its length ("There is no limit on the bits
+searched" is said of Q_SFD only). Reading taken: the receiver delivers a
+frame of any length; firmware applies 802.3's maximum. The test sends a
+200-octet frame and checks it is delivered whole.
+
+Q3. Block end. 6.13.5: "`RBK <= (RBK + 1) mod B`; if that makes `RBK == 0`
+(the block's last run, a block end)"; CF-3: "at a block end (`RBK == B - 1`
+before the run; the two forms agree under ERX-10's `RBK <= 7` in `Q_SFD`,
+and differ outside it". Reading taken: CF-3's (normative for the RTL),
+`RBK == B - 1` before the run, and `RBK <= (RBK + 1) mod B`.
+
+Q4. An `ERX_CTRL` write that goes to `Q_OFF`. 6.13.6: "else `RPH <= Q_OFF`
+with the same clears" (the clears listed are `RNG`, `RPOS`, `RMC`, `RADJ`,
+`RVOTE`, `RWLK`, `REV`). Reading taken: those clears, and also `RHLD <= 1`,
+`RQT <= 0` as entering `Q_HUNT` does (not observable: `Q_OFF` runs no cell
+rule and every way out of it is a write that enters `Q_HUNT` with them).
+6.13.5 cycle rule 4's `Q_E2` -> `Q_OFF` (REN = 0) clears nothing, as written.
+
+Q5. The brief's closed form of the walk ("for `we > 0`: `max(0, we - d)`")
+with `d = N - ce - [Ae == +1]` can be negative when the cell end is not in
+the cycle; `max(0, we - d)` would then exceed `we`. Reading taken (CF-1's
+"walk steps ... Only the visits with index at most N - 1 belong to this
+cycle"): steps = `min(We, max(d, 0))`, so `RWLK = We - max(d, 0)` floored at
+0. Not a SEMANTICS question; checked by the ERX-12 random-state test.
