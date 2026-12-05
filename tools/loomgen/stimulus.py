@@ -46,6 +46,10 @@ UI_BIT: Dict[int, int] = {8: 0, 9: 1, 10: 2, 11: 3, 12: 7}
 #: Bits of ``ui_in`` that are Loom inputs; bits 4..6 are the host SPI pins.
 UI_MASK = 0x8F
 
+#: D-037: the receive line's pins (IN0..IN4) and their ``ui_in`` bits.
+LINE_PINS: Tuple[int, ...] = (8, 9, 10, 11, 12)
+LINE_UI_MASK = 0x8F
+
 WAVE_KINDS = ("const", "square", "noise")
 
 _M64 = (1 << 64) - 1
@@ -103,9 +107,13 @@ class PinWave:
 class StimulusPlan:
     """What the input pads hold at every clock edge."""
 
-    def __init__(self, waves: Sequence[PinWave], cycles: int = 0):
+    def __init__(self, waves: Sequence[PinWave], cycles: int = 0, line=None):
         self.waves: List[PinWave] = sorted(waves, key=lambda w: w.index)
         self.cycles = int(cycles)
+        #: D-037 gate 3: an :class:`tools.loomgen.erxgen.LinePlan` that owns
+        #: IN0..IN4 (``ui[0..3]``, ``ui[7]``), or None. With a line no wave
+        #: drives those pins (:meth:`with_line`).
+        self.line = line
         for wave in self.waves:
             if wave.index not in INPUT_PINS:
                 raise ValueError("pin %d is not an input pad" % wave.index)
@@ -136,25 +144,52 @@ class StimulusPlan:
                     uio |= 1 << wave.index
                 else:
                     ui |= 1 << UI_BIT[wave.index]
+        if self.line is not None:
+            ui |= self.line.rise(cycle)
         return ui, uio
+
+    def fall_at(self, cycle: int) -> int:
+        """``ui_in`` (Loom bits) at the **falling** edge inside cycle
+        ``cycle`` (SEMANTICS 6.13.2, 10). A wave changes only at the
+        quarter point after that edge, so it still holds ``at(cycle - 1)``;
+        the line gives its own falling-edge samples."""
+        if cycle <= 0:
+            return 0              # the pads as the reset left them (0 here)
+        ui = self.at(cycle - 1)[0]
+        if self.line is None:
+            return ui
+        return (ui & ~LINE_UI_MASK) | self.line.fall(cycle)
+
+    def with_line(self, line) -> "StimulusPlan":
+        """The same plan with ``line`` on IN0..IN4 instead of their waves."""
+        waves = [w for w in self.waves if w.index not in LINE_PINS]
+        return StimulusPlan(waves, self.cycles, line)
 
     @property
     def toggling(self) -> FrozenSet[int]:
         """Pin indices that change during the run: safe for an untimed wait."""
-        return frozenset(w.index for w in self._moving)
+        line = LINE_PINS if self.line is not None else ()
+        return frozenset([w.index for w in self._moving] + list(line))
 
     @property
     def constant(self) -> FrozenSet[int]:
         return frozenset(w.index for w in self.waves if not w.toggles)
 
     def to_obj(self) -> Dict:
-        return {"cycles": self.cycles,
-                "waves": [w.to_obj() for w in self.waves]}
+        obj = {"cycles": self.cycles,
+               "waves": [w.to_obj() for w in self.waves]}
+        if self.line is not None:
+            obj["line"] = self.line.to_obj()
+        return obj
 
     @staticmethod
     def from_obj(obj: Dict) -> "StimulusPlan":
+        line = None
+        if obj.get("line") is not None:
+            from .erxgen import LinePlan
+            line = LinePlan.from_obj(obj["line"])
         return StimulusPlan([PinWave.from_obj(w) for w in obj["waves"]],
-                            int(obj.get("cycles", 0)))
+                            int(obj.get("cycles", 0)), line)
 
     def __eq__(self, other) -> bool:
         return isinstance(other, StimulusPlan) and self.to_obj() == other.to_obj()

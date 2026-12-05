@@ -52,6 +52,9 @@ from cosim_coverage import Coverage, pin_class
 from cosim_coverage_etx import UNREACHABLE as ETX_UNREACHABLE
 from cosim_coverage_etx import EtxCoverage
 from cosim_coverage_etx import bins as etx_bins
+from cosim_coverage_erx import UNREACHABLE as ERX_UNREACHABLE
+from cosim_coverage_erx import ErxCoverage
+from cosim_coverage_erx import bins as erx_bins
 from tools.loomgen import (M2_CSR_NAMES, M2_MNEMONICS, WAITB_BE_IDLE,
                            WAITB_INQ_NE, WAITB_OUTQ_NF, WAITB_TICK,
                            instruction_built)
@@ -69,7 +72,7 @@ BE_CFG_M2_MASK = BE_CFG_DIR | BE_CFG_INV | BE_CFG_CRC_EN
 BE_CFG_ENC_SHIFT, BE_CFG_STUFF_SHIFT, BE_CFG_DIFF = 3, 5, 1 << 10
 
 M2_GROUPS = ("m2_fifo", "m2_be", "m2_csr", "m2_setpd", "m2_irq", "m2_host",
-             "m3a_be", "m3b_mem", "etx")
+             "m3a_be", "m3b_mem", "etx", "erx")
 
 IRQ_CAUSES = ("SWIRQ", "SFLAGS", "INQ_NOT_FULL", "OUTQ_NOT_EMPTY", "HALTED")
 PIN_CLASSES = ("bidir", "bidir_od", "out", "readonly", "reserved")
@@ -118,6 +121,10 @@ class M2Coverage(Coverage):
         # D-036 (SEMANTICS 6.12.9): the serializer's bins, fed per cycle by
         # the harness through self.etx (test/cosim_coverage_etx.py).
         self.etx = EtxCoverage(isa, self.hit)
+        # D-037 gate 3 (SEMANTICS 6.13.10): test/cosim_coverage_erx.py.
+        self.erx = ErxCoverage(isa, self.hit)
+        for name, why in ERX_UNREACHABLE.items():
+            cosim_coverage.UNREACHABLE.setdefault(name, why)
         for name, why in ETX_UNREACHABLE.items():
             cosim_coverage.UNREACHABLE.setdefault(name, why)
         self.builds = set()
@@ -147,12 +154,14 @@ class M2Coverage(Coverage):
         # the slice-B bins only with the data memory (CAPS[5]).
         for group, feature, why in (("m3a_be", "BEENC", "slice A (the encoders) is not built: CAPS[9] = 0"),
                                     ("m3b_mem", "DMEM", "slice B (LD/ST) is not built: CAPS[5] = 0"),
-                                    ("etx", "ETX", "the serializer is not built: CAPS[10] = 0")):
+                                    ("etx", "ETX", "the serializer is not built: CAPS[10] = 0"),
+                                    ("erx", "ERX", "the receiver is not built: CAPS[11] = 0")):
             present = any(feature in f for f, _ in self.builds)
             for g, bin_name in _m2_bins():
                 if g != group:
                     continue
-                if present and bin_name not in ETX_UNREACHABLE:
+                if present and bin_name not in ETX_UNREACHABLE \
+                        and bin_name not in ERX_UNREACHABLE:
                     cosim_coverage.UNREACHABLE.pop(bin_name, None)
                 else:
                     cosim_coverage.UNREACHABLE.setdefault(bin_name, why)
@@ -190,6 +199,12 @@ class M2Coverage(Coverage):
                 return
             if name in ("CSRR", "CSRW") and "ETX" in ctx.features                     and fields["csr"] in self.etx.csr_names:
                 # Built CSRs of the serializer; the etx group has their bins.
+                self.slots += 1
+                self.hit("mnemonic", "%s@t%d" % (name, record.thread))
+                return
+            if name in ("CSRR", "CSRW") and "ERX" in ctx.features \
+                    and fields["csr"] in self.erx.csr_names:
+                # Built CSRs of the receiver; the erx group has their bins.
                 self.slots += 1
                 self.hit("mnemonic", "%s@t%d" % (name, record.thread))
                 return
@@ -322,6 +337,8 @@ class M2Coverage(Coverage):
                          % self.etx.mismatch_count)
             lines += ["      " + m for m in self.etx.mismatches[:20]]
             lines.append("")
+        lines.append(self.erx.report())
+        lines.append("")
         empty = self.holes()
         lines.append("  empty bins at the end of the run: %d%s" % (
             len(empty), "" if not empty else ":"))
@@ -391,6 +408,7 @@ def _m2_bins() -> List[Tuple[str, str]]:
     add("m2_setpd", *["staged:%s" % c for c in PIN_CLASSES])
     add("m2_setpd", *["fired:%s" % c for c in PIN_CLASSES])
     add("etx", *etx_bins())
+    add("erx", *erx_bins())
     add("m2_irq", "HOST_IRQ:rise", "HOST_IRQ:clear")
     add("m2_irq", *["cause:%s" % c for c in IRQ_CAUSES])
     add("m2_host", "BADOP14:host_push_full", "BADOP14:host_read_empty",

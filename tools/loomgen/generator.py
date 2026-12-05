@@ -92,7 +92,7 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 from tools.loomisa import Isa
 from tools.loomisa import load as load_isa
 
-from . import etxgen
+from . import erxgen, etxgen
 from .hostplan import HostPlan, build_host_plan
 from .stimulus import StimulusPlan, build_plan
 
@@ -486,6 +486,12 @@ PROFILES: Dict[str, Dict[str, int]] = {
 #: one that opens its main loop.
 ETX_OBS_WEIGHT = 6
 ETX_FRAME_WEIGHT = 5
+#: D-037 gate 3: with the receiver and its line (:mod:`tools.loomgen.erxgen`)
+#: every thread reads its status and one thread, the owner, drains it.
+ERX_OBS_WEIGHT = 4
+ERX_OWN_WEIGHT = 24
+#: Cycles the SPI variant may spend loading before RUN; the line covers them.
+ERX_SPI_LOAD_CYCLES = 150000
 
 #: Probability that a thread's program contains one ``HALT``.
 HALT_RATE = 0.12
@@ -509,7 +515,8 @@ class _ThreadBuilder:
                  avoid: FrozenSet[str], features: Sequence[str] = (),
                  fifo_depth: int = DEFAULT_FIFO_DEPTH,
                  host_traffic: bool = False, entry: int = 0,
-                 etx_writer: bool = False):
+                 etx_writer: bool = False, erx: bool = False,
+                 erx_owner: bool = False):
         self.rng = rng
         self.isa = isa
         self.thread = thread
@@ -526,6 +533,9 @@ class _ThreadBuilder:
         # D-036: the serializer; one thread writes its CSRs (etx_writer).
         self.etx = "ETX" in self.features
         self.etx_writer = self.etx and etx_writer
+        # D-037 gate 3: the receiver with its line; one thread owns its CSRs.
+        self.erx = erx and "ERX" in self.features
+        self.erx_owner = self.erx and erx_owner
         # Slice B: the top DATA_WORDS words of the region are data, never code.
         self.dmem = "DMEM" in self.features
         self.data_base = entry + size - DATA_WORDS
@@ -1197,8 +1207,30 @@ class _ThreadBuilder:
             self.push(words)
 
     # ------------------------------------------------------------- assembly
+    # ---------------------------------------- D-037: the receiver (6.13)
+    def _emit_erx_own(self) -> None:
+        """A piece of the owner's loop (:func:`tools.loomgen.erxgen.owner_block`)."""
+        if not self.erx_owner:
+            return self._emit_erx_obs()
+        words = erxgen.owner_block(self)
+        if len(words) <= self.room:
+            self.push(words)
+
+    def _emit_erx_obs(self) -> None:
+        """A status read (:func:`tools.loomgen.erxgen.observer_block`)."""
+        if not self.erx:
+            return self._emit_nop()
+        words = erxgen.observer_block(self)
+        if len(words) <= self.room:
+            self.push(words)
+
     def build(self, weights: Dict[str, int], want_halt: bool) -> List[_Block]:
         self.emit_prologue()
+        if self.erx_owner:
+            # The receiver goes on once, before the loop (6.13.6: every
+            # ERX_CTRL write restarts it); later writes are the loop's.
+            self.push(erxgen.enable_block(self), targetable=False)
+            self.loop_head_index = len(self.blocks)
         # The main loop starts by signalling the shared flags (most of the
         # time), so an untimed WAITS in another thread has something to wait
         # for on every lap.
@@ -1213,6 +1245,12 @@ class _ThreadBuilder:
             if self.etx_writer:
                 weights["etx_frame"] = ETX_FRAME_WEIGHT
                 self._emit_etx_frame()       # every lap of the writer sends a frame
+        if self.erx:
+            weights = dict(weights)
+            weights["erx_obs"] = ERX_OBS_WEIGHT
+            if self.erx_owner:
+                weights["erx_own"] = ERX_OWN_WEIGHT
+                self._emit_erx_own()         # every lap of the owner drains
         names = sorted(n for n in weights if weights[n] > 0)
         totals = [weights[n] for n in names]
         halt_at = None
@@ -1415,7 +1453,8 @@ def generate(seed: int, threads: int = 1, imem_words: int = 256,
              features: Iterable[str] = DEFAULT_FEATURES,
              fifo_depth: int = DEFAULT_FIFO_DEPTH,
              host_traffic: bool = False,
-             weights: Optional[Dict[str, int]] = None) -> GeneratedProgram:
+             weights: Optional[Dict[str, int]] = None,
+             erx_line: bool = True) -> GeneratedProgram:
     """Build one random program.
 
     Args:
@@ -1498,13 +1537,23 @@ def generate(seed: int, threads: int = 1, imem_words: int = 256,
     # D-036: one running thread writes the ETX CSRs (SEMANTICS 6.12.7); drawn
     # only in a build with the serializer.
     etx_writer = rng.choice(running) if "ETX" in feature_names else None
+    # D-037 gate 3: with the receiver, a receive line on IN0..IN4 and one
+    # running thread that owns the ERX CSRs (6.13.8). ``erx_line=False``
+    # gives the stream of f4de5cc (the receiver built and left off).
+    erx = erx_line and "ERX" in feature_names
+    erx_owner = None
+    if erx:
+        line_cycles = cycles + 4 + 64 + (ERX_SPI_LOAD_CYCLES if host_traffic else 0)
+        plan = plan.with_line(erxgen.LinePlan(seed, line_cycles))
+        erx_owner = rng.choice(running)
     for thread in running:
         builder = _ThreadBuilder(rng, isa, thread, stride, profile, plan,
                                  len(running) > 1, flag_pool, avoid,
                                  features=feature_names, fifo_depth=fifo_depth,
                                  host_traffic=host_traffic,
                                  entry=entry_list[thread],
-                                 etx_writer=thread == etx_writer)
+                                 etx_writer=thread == etx_writer,
+                                 erx=erx, erx_owner=thread == erx_owner)
         blocks = builder.build(chosen_weights, rng.random() < HALT_RATE)
         _place(blocks, entry_list[thread])
         loop_head = blocks[builder.loop_head_index].addr
