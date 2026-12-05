@@ -1253,7 +1253,8 @@ class _Run:
             prev_rtl, prev_model, prev_od = rtl, model, od_now
 
             # D-037 gate 3: the receiver's bins (SEMANTICS 6.13.10).
-            COVERAGE.erx.cycle(k, model, context.regs, context.ingrp)
+            COVERAGE.erx.cycle(k, model, context.regs, context.ingrp,
+                               getattr(m, "erx", None))
 
             if deposits or plan.line is not None:
                 await RisingEdge(dut.clk)

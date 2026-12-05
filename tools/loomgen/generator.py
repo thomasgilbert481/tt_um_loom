@@ -516,7 +516,8 @@ class _ThreadBuilder:
                  fifo_depth: int = DEFAULT_FIFO_DEPTH,
                  host_traffic: bool = False, entry: int = 0,
                  etx_writer: bool = False, erx: bool = False,
-                 erx_owner: bool = False):
+                 erx_owner: bool = False, erx_oct: int = 1,
+                 erx_disrupt: bool = False):
         self.rng = rng
         self.isa = isa
         self.thread = thread
@@ -536,6 +537,10 @@ class _ThreadBuilder:
         # D-037 gate 3: the receiver with its line; one thread owns its CSRs.
         self.erx = erx and "ERX" in self.features
         self.erx_owner = self.erx and erx_owner
+        self.erx_oct = erx_oct                 # the mode the line was drawn for
+        # A "disrupt" seed (seed % 4 == 3): the owner writes ERX_CTRL unguarded
+        # about one block in 8 (erxgen.owner_block).
+        self.erx_disrupt = erx_disrupt
         # Slice B: the top DATA_WORDS words of the region are data, never code.
         self.dmem = "DMEM" in self.features
         self.data_base = entry + size - DATA_WORDS
@@ -1249,8 +1254,16 @@ class _ThreadBuilder:
             weights = dict(weights)
             weights["erx_obs"] = ERX_OBS_WEIGHT
             if self.erx_owner:
-                weights["erx_own"] = ERX_OWN_WEIGHT
-                self._emit_erx_own()         # every lap of the owner drains
+                # The owner is mostly a receive loop (as firmware is, 6.13.7
+                # "Pace"): every other construct stays in, at a quarter of
+                # its weight, and about half the blocks are the owner's. It
+                # never halts, and every lap starts with a full drain.
+                weights = {n: max(1, w // 4) if w > 0 else 0
+                           for n, w in weights.items()}
+                weights["erx_own"] = max(ERX_OWN_WEIGHT, sum(weights.values()))
+                want_halt = False
+                self.push(erxgen.drain_block(self))
+                self._emit_erx_own()
         names = sorted(n for n in weights if weights[n] > 0)
         totals = [weights[n] for n in names]
         halt_at = None
@@ -1544,7 +1557,8 @@ def generate(seed: int, threads: int = 1, imem_words: int = 256,
     erx_owner = None
     if erx:
         line_cycles = cycles + 4 + 64 + (ERX_SPI_LOAD_CYCLES if host_traffic else 0)
-        plan = plan.with_line(erxgen.LinePlan(seed, line_cycles))
+        erx_oct = 1 if rng.random() < 0.6 else 0
+        plan = plan.with_line(erxgen.LinePlan(seed, line_cycles, oct_mode=erx_oct))
         erx_owner = rng.choice(running)
     for thread in running:
         builder = _ThreadBuilder(rng, isa, thread, stride, profile, plan,
@@ -1553,7 +1567,9 @@ def generate(seed: int, threads: int = 1, imem_words: int = 256,
                                  host_traffic=host_traffic,
                                  entry=entry_list[thread],
                                  etx_writer=thread == etx_writer,
-                                 erx=erx, erx_owner=thread == erx_owner)
+                                 erx=erx, erx_owner=thread == erx_owner,
+                                 erx_oct=plan.line.oct if erx else 1,
+                                 erx_disrupt=erx and seed % 4 == 3)
         blocks = builder.build(chosen_weights, rng.random() < HALT_RATE)
         _place(blocks, entry_list[thread])
         loop_head = blocks[builder.loop_head_index].addr

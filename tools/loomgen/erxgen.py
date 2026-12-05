@@ -80,6 +80,11 @@ FLP_PULSES = (17, 33)
 
 CRC_POLY = 0x04C11DB7
 
+#: 6.13.10's long frames: octets after the SFD, FCS included (``2000+``:
+#: 2000 to 2104).
+LONG_KINDS = ("1518", "1518+drib", "1519", "2000+")
+LONG_OCTETS = {"1518": 1518, "1518+drib": 1518, "1519": 1519, "2000+": 2104}
+
 
 # ------------------------------------------------------------------ clause 3
 def crc32_bits(bits: Sequence[int]) -> int:
@@ -346,10 +351,24 @@ def payload(rng: random.Random, kind: str, n: int) -> List[int]:
     return [rng.randrange(256) for _ in range(n)]
 
 
-def random_sender(rng: random.Random, prev: Optional[Sender] = None) -> Sender:
-    """A sender within the 6.13.7 limits: +-200 ppm (sometimes 450 to 500,
-    6.13.10's RFRQ saturation line), a shape, J up to 13.5 ns (sometimes
-    14.0), and the squelch notch around each crossing (0 to 27 ns, 6.13.1)."""
+#: 6.13.7's limits by mode and shape (J in ns, the measured figures):
+#: ``OCT = 1``: +-13.5 ns uniform, two-level and pulse-width ("Jitter
+#: tolerance"; 14.0 ns measured with no loss at gate 5 for these three),
+#: ``pat`` 9.0 ns (the bound ``J <= (25 - q) / 2`` is 9.8 to 10.9 ns, measured
+#: 9.0 / 9.5); ``OCT = 0``: +-6.5 ns uniform, +-4 ns every other shape.
+J_LIMITS = {1: {"uni": 13.5, "two": 13.5, "dcd": 13.5, "dtw": 13.5,
+                "pat+": 9.0, "pat-": 9.0},
+            0: {"uni": 6.5, "two": 4.0, "dcd": 4.0, "dtw": 4.0,
+                "pat+": 4.0, "pat-": 4.0}}
+
+
+def random_sender(rng: random.Random, prev: Optional[Sender] = None,
+                  oct_mode: int = 1) -> Sender:
+    """A sender within the 6.13.7 limits of the receiver's mode
+    (:data:`J_LIMITS`): +-200 ppm (sometimes 450 to 500, 6.13.10's RFRQ
+    saturation line), a shape, J up to its limit (at ``OCT = 1`` sometimes
+    14.0 ns for ``uni``/``two``/``dcd``), and the squelch notch around each
+    crossing (0 to 27 ns, 6.13.1)."""
     if prev is not None and rng.random() < 0.25:
         return prev.mirror()
     if rng.random() < 0.08:
@@ -358,13 +377,15 @@ def random_sender(rng: random.Random, prev: Optional[Sender] = None) -> Sender:
         ppm = rng.choice((-200.0, 200.0, 0.0)) if rng.random() < 0.3 \
             else rng.uniform(-200.0, 200.0)
     shape = rng.choice(SHAPES)
+    lim = J_LIMITS[1 if oct_mode else 0][shape]
     d = 0.0
     if shape == "dtw":
-        j = rng.choice((4.0, 6.0, 9.0))
-        d = min(J_LIMIT_NS - j, rng.choice((0.5, 1.0, 1.5)) * j / 2) \
-            * rng.choice((-1, 1))
+        j = rng.choice((0.3, 0.45, 0.65)) * lim
+        d = min(lim - j, rng.choice((0.5, 1.0, 1.5)) * j / 2) * rng.choice((-1, 1))
     else:
-        j = rng.choice((0.0, 3.0, 6.75, 10.0, J_LIMIT_NS, J_LIMIT_NS, J_MAX_NS))
+        j = rng.choice((0.0, 0.25 * lim, 0.5 * lim, 0.75 * lim, lim, lim))
+        if oct_mode and shape in ("uni", "two", "dcd") and rng.random() < 0.1:
+            j = J_MAX_NS
     return Sender(ppm, shape, j, d, notch=rng.uniform(0.0, 27.0))
 
 
@@ -397,15 +418,19 @@ class LinePlan:
     it. ``events`` lists what was sent, with ``c0``/``c1`` the cycles it
     spans, for the coverage report."""
 
-    VERSION = 1
+    VERSION = 2
 
     def __init__(self, seed: int, cycles: int, compress: float = 1e-3,
-                 flp_compress: float = 0.02, long_ok: Optional[bool] = None):
+                 flp_compress: float = 0.02, long_ok: Optional[bool] = None,
+                 oct_mode: int = 1):
         self.seed, self.cycles = int(seed), int(cycles)
+        #: The receiver mode the line is drawn for (6.13.7 limits by mode).
+        self.oct = 1 if oct_mode else 0
         self.compress, self.flp_compress = compress, flp_compress
-        self.long_ok = (cycles >= 90000) if long_ok is None else bool(long_ok)
-        rng = random.Random("erxline|%d|%d|%r|%r|%d" % (
-            self.seed, self.cycles, compress, flp_compress, int(self.long_ok)))
+        self.long_ok = (cycles >= 60000) if long_ok is None else bool(long_ok)
+        rng = random.Random("erxline|%d|%d|%r|%r|%d|%d" % (
+            self.seed, self.cycles, compress, flp_compress, int(self.long_ok),
+            self.oct))
         self.corner = Corner(rng)
         self._build(rng)
         self._rise: Optional[bytearray] = None
@@ -416,13 +441,16 @@ class LinePlan:
         end = (self.cycles + 16) * CLK_NS + self.corner.phase
         b = LineBuilder(rng, idle_level=rng.randrange(2))
         b.idle(rng.uniform(3000.0, 12000.0), noise=rng.choice((0.0, 0.0, 150.0)))
-        sender = random_sender(rng)
+        sender = random_sender(rng, oct_mode=self.oct)
         self.senders = [sender.describe()]
-        long_left = 1 if (self.long_ok and rng.random() < 0.7) else 0
+        # Long frames (6.13.10 LONG bins): the four kinds in an order turned by
+        # the seed, as many as fit.
+        longs = list(LONG_KINDS[self.seed % 4:] + LONG_KINDS[:self.seed % 4]) \
+            if self.long_ok else []
         while b.t < end:
             roll = rng.random()
             if roll < 0.07:
-                sender = random_sender(rng, sender)
+                sender = random_sender(rng, sender, self.oct)
                 self.senders.append(sender.describe())
                 b.events.append({"kind": "sender", "t0": b.t, "t1": b.t,
                                  "sender": sender.describe()})
@@ -442,10 +470,10 @@ class LinePlan:
                 b.idle(rng.uniform(500.0, 6000.0), noise=rng.uniform(20.0, 400.0))
                 b.events[-1]["t1"] = b.t
             else:
-                long_now = long_left > 0 and (end - b.t) > 1.4 * 2000 * 8 * BT_NS \
-                    and rng.random() < 0.5
-                if long_now:
-                    long_left -= 1
+                long_now = ""
+                if longs and rng.random() < 0.6 and end - b.t > \
+                        (LONG_OCTETS[longs[0]] + 40) * 8 * sender.bt + 20000.0:
+                    long_now = longs.pop(0)
                 self._frame(rng, b, sender, long_now)
                 b.idle(rng.choice((rng.uniform(400.0, 3000.0),
                                    rng.uniform(3000.0, 12000.0),
@@ -466,15 +494,13 @@ class LinePlan:
         return max(0, int((t - self.corner.phase) // CLK_NS))
 
     def _frame(self, rng: random.Random, b: LineBuilder, sender: Sender,
-               long_now: bool) -> None:
+               long_now: str) -> None:
         kind = rng.choice(PAYLOADS)
         fcs = rng.choices(("good", "bad", "none"), (8, 1, 1))[0]
         dribble = rng.randint(1, 7) if rng.random() < 0.15 else 0
-        label = ""
+        label = long_now
         if long_now:
-            label = rng.choice(("1518", "1518+drib", "1519", "2000+"))
-            n = {"1518": 1514, "1518+drib": 1514, "1519": 1515}.get(
-                label, rng.randint(1996, 2100))
+            n = LONG_OCTETS[label] - 4 if label != "2000+" else rng.randint(1996, 2100)
             fcs, dribble = "good", (rng.randint(1, 7) if label == "1518+drib" else 0)
         else:
             n = rng.choices((60, rng.randint(46, 100), rng.randint(1, 45),
@@ -535,7 +561,7 @@ class LinePlan:
     def to_obj(self) -> Dict:
         return {"version": self.VERSION, "seed": self.seed, "cycles": self.cycles,
                 "compress": self.compress, "flp_compress": self.flp_compress,
-                "long_ok": self.long_ok}
+                "long_ok": self.long_ok, "oct": self.oct}
 
     @staticmethod
     def from_obj(obj: Dict) -> "LinePlan":
@@ -543,7 +569,7 @@ class LinePlan:
             raise ValueError("line plan version %r" % obj.get("version"))
         return LinePlan(int(obj["seed"]), int(obj["cycles"]),
                         float(obj["compress"]), float(obj["flp_compress"]),
-                        bool(obj["long_ok"]))
+                        bool(obj["long_ok"]), int(obj.get("oct", 1)))
 
     def summary(self) -> str:
         frames = [e for e in self.events if e["kind"] == "frame"]
@@ -565,12 +591,16 @@ CTRL_REN, CTRL_OCT, CTRL_NOCD, CTRL_FLUSH, CTRL_FOFF = 1, 2, 4, 8, 16
 STAT_VALUES = (0x700, 0x700, 0x100, 0x200, 0x400, 0x7FF, 0x0FF, 0x000, 0x300)
 
 
-def ctrl_value(rng: random.Random, enable: Optional[bool] = None) -> int:
+def ctrl_value(rng: random.Random, enable: Optional[bool] = None,
+               oct_mode: int = 1, keep_mode: bool = False) -> int:
     """A random ``ERX_CTRL`` write: mostly enabled; both modes; ``NOCD``,
     ``FOFF`` and ``FLUSH`` sometimes; now and then bits 15:5 set (not
     stored)."""
     ren = (rng.random() < 0.85) if enable is None else enable
-    v = (CTRL_REN if ren else 0) | (CTRL_OCT if rng.random() < 0.6 else 0)
+    # The mode the line was drawn for (6.13.7 limits), changed now and then
+    # (the OCT change bins).
+    keep = keep_mode or rng.random() < 0.92
+    v = (CTRL_REN if ren else 0) | (CTRL_OCT if bool(oct_mode) == keep else 0)
     if rng.random() < 0.4:
         v |= CTRL_NOCD
     if rng.random() < 0.15:
@@ -584,8 +614,42 @@ def ctrl_value(rng: random.Random, enable: Optional[bool] = None) -> int:
 
 def enable_block(b) -> List:
     """The owner's first write: the receiver on, in a random mode."""
-    return b.load_scratch(ctrl_value(b.rng, enable=True)) + [
+    return b.load_scratch(ctrl_value(b.rng, enable=True, oct_mode=b.erx_oct, keep_mode=True)) + [
         b.enc("CSRW", csr=b.csr["ERX_CTRL"], ra=7)]
+
+
+def drain_block(b, pops: Optional[int] = None) -> List:
+    """Drain the data words, then the end word: guarded pops, unrolled (the
+    generator allows no backward JP, so every loop is bounded)."""
+    data = b.csr["ERX_DATA"]
+    words = []
+    for _ in range(pops or b.rng.randint(2, 4)):
+        words += [b.enc("JP", pin=PIN_RRDY, val=0, rel=1),
+                  b.enc("CSRR", rd=b.reg(), csr=data)]
+    return words + [b.enc("JP", pin=PIN_REND, val=0, rel=1),
+                    b.enc("CSRR", rd=b.reg(), csr=data)]
+
+
+def disrupt_block(b) -> List:
+    """An unguarded ``ERX_CTRL`` write for a "disrupt" seed: whatever phase
+    the receiver is in (6.13.6: in ``Q_DATA`` it ends the frame, CAUSE 2),
+    with ``FLUSH``, ``FOFF``, a change of ``OCT`` or off-drain-on often."""
+    rng, csr = b.rng, b.csr
+
+    def write(value):
+        return b.load_scratch(value) + [b.enc("CSRW", csr=csr["ERX_CTRL"], ra=7)]
+
+    v = ctrl_value(rng, True, oct_mode=b.erx_oct)
+    roll = rng.random()
+    if roll < 0.2:
+        return write(v & ~CTRL_REN) + drain_block(b, 2) + write(v)
+    if roll < 0.4:
+        v |= CTRL_FLUSH
+    elif roll < 0.55:
+        v |= CTRL_FOFF
+    elif roll < 0.7:
+        v ^= CTRL_OCT
+    return write(v)
 
 
 def owner_block(b) -> List:
@@ -595,38 +659,49 @@ def owner_block(b) -> List:
     ``ERX_CTRL`` write (restart, ``FLUSH``, a mode change, a disable)."""
     rng, csr = b.rng, b.csr
     data = csr["ERX_DATA"]
+    if getattr(b, "erx_disrupt", False) and rng.random() < 0.125:
+        return disrupt_block(b)
     roll = rng.random()
-    if roll < 0.22:                     # drain the data words, then the end word
-        # Unrolled: the generator allows no backward JP (bounded loops).
-        words = []
-        for _ in range(rng.randint(2, 4)):
-            words += [b.enc("JP", pin=PIN_RRDY, val=0, rel=1),
-                      b.enc("CSRR", rd=b.reg(), csr=data)]
-        return words + [b.enc("JP", pin=PIN_REND, val=0, rel=1),
-                        b.enc("CSRR", rd=b.reg(), csr=data)]
-    if roll < 0.36:                     # one guarded pop
+    if roll < 0.30:
+        return drain_block(b)
+    if roll < 0.42:                     # one guarded pop
         pin = rng.choice((PIN_RRDY, PIN_REND))
         return [b.enc("JP", pin=pin, val=0, rel=1), b.enc("CSRR", rd=b.reg(), csr=data)]
-    if roll < 0.46:                     # raw pops, empty or not
+    if roll < 0.50:                     # raw pops, empty or not
         return [b.enc("CSRR", rd=b.reg(), csr=data) for _ in range(rng.randint(1, 3))]
-    if roll < 0.56:                     # paced on a status pin, with a timeout
+    if roll < 0.62:                     # paced on a status pin, with a timeout
         pin = rng.choice((PIN_RRDY, PIN_REND, PIN_REND))
-        return [b.enc("SETD", imm=rng.choice((8, 16, 32, 64, 128, 255))),
+        return [b.enc("SETD", imm=rng.choice((8, 16, 32, 64))),
                 b.enc("WAITP", pin=pin, val=1, tmo=1),
                 b.enc("JP", pin=pin, val=0, rel=1),
                 b.enc("CSRR", rd=b.reg(), csr=data)]
-    if roll < 0.72:
+    if roll < 0.78:
         return [b.enc("CSRR", rd=b.reg(), csr=csr["ERX_STAT"])]
-    if roll < 0.80:
+    if roll < 0.88:
         return b.load_scratch(rng.choice(STAT_VALUES)) + [
             b.enc("CSRW", csr=csr["ERX_STAT"], ra=7)]
-    if roll < 0.86:
+    if roll < 0.94:
         return [b.enc("CSRR", rd=b.reg(), csr=csr["ERX_CTRL"])]
-    if roll < 0.90:                     # wait for the end of a frame, then restart
-        return [b.enc("SETD", imm=rng.choice((64, 128, 255))),
-                b.enc("WAITP", pin=PIN_REND, val=1, tmo=1)] + \
-            b.load_scratch(ctrl_value(rng)) + [b.enc("CSRW", csr=csr["ERX_CTRL"], ra=7)]
-    return b.load_scratch(ctrl_value(rng)) + [b.enc("CSRW", csr=csr["ERX_CTRL"], ra=7)]
+    # An ERX_CTRL write restarts the receiver and ends a frame in Q_DATA
+    # (6.13.6), and the owner runs about a hundred blocks a frame: almost
+    # every write is therefore guarded, made only while an end word is at the
+    # head (the receiver is then in Q_E2 or in Q_HUNT's hold-off), and about
+    # one block in 300 writes unguarded (CAUSE 2, writes in Q_DATA, Q_SFD).
+    def ctrl_write(enable):
+        return b.load_scratch(ctrl_value(rng, enable, oct_mode=b.erx_oct)) + [
+            b.enc("CSRW", csr=csr["ERX_CTRL"], ra=7)]
+
+    if roll < 0.997 and rng.random() < 0.2:
+        # Off, drain with REN = 0 (6.13.6), on again: a guarded write never
+        # leaves the receiver off, or nothing would ever turn it back on.
+        write = ctrl_write(False) + drain_block(b, 2) + ctrl_write(True)
+    else:
+        write = ctrl_write(True if roll < 0.997 else None)
+    if roll < 0.997:
+        return [b.enc("SETD", imm=rng.choice((16, 32, 64))),
+                b.enc("WAITP", pin=PIN_REND, val=1, tmo=1),
+                b.enc("JP", pin=PIN_REND, val=0, rel=len(write))] + write
+    return write
 
 
 def observer_block(b) -> List:
