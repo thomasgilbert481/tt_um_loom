@@ -64,9 +64,11 @@ def words_of(octets):
     return out
 
 
-def end_word(drib=0, one=0, fcsok=0, wlost=0, cause=0):
-    """``EW`` of 6.13.6: ``{CAUSE[7:6], WLOST, FCSOK, ONE, DRIB[2:0]}``."""
-    return (drib & 7) | (one << 3) | (fcsok << 4) | (wlost << 5) | (cause << 6)
+def end_word(drib=0, one=0, fcsok=0, wlost=0, cause=0, long=0):
+    """``EW`` of 6.13.6: ``{LONG, CAUSE[7:6], WLOST, FCSOK, ONE, DRIB[2:0]}``
+    (``LONG`` in bit 8 since draft 0.12, bits 15:9 zero)."""
+    return ((drib & 7) | (one << 3) | (fcsok << 4) | (wlost << 5)
+            | (cause << 6) | (long << 8))
 
 
 class Line:
@@ -506,16 +508,20 @@ def payload(n, seed):
 
 
 @pytest.mark.parametrize("oct_mode", [0, 1])
-@pytest.mark.parametrize("size", [64, 1518, 2000])
+@pytest.mark.parametrize("size", [64, 1518, 1519, 2000])
 def test_frames_read_word_by_word(size, oct_mode):
-    """A 64-octet frame, a maximum-length 1518-octet one and a 2000-octet one
-    (longer than 802.3 allows: 6.13 has no length limit, firmware checks it)
-    are read through the FIFO by the owner's loop: every octet in order, two a
-    word, then the end word with FCSOK."""
+    """A 64-octet frame, a maximum-length 1518-octet one (802.3's largest
+    untagged frame, 4.4.2), a 1519-octet one and a 2000-octet one are read
+    through the FIFO by the owner's loop: every octet in order, two a word,
+    then the end word with FCSOK.  Draft 0.12: delivery is unchanged, and
+    the end word's LONG is 1 exactly for more than 1518 octets after the
+    SFD (6.13.6)."""
     octets = with_fcs(payload(size - 4, size + oct_mode))
     line = Line(frame_line_bits(octets), tpidl=96)
     m, reads = receive(line, REN | NOCD | (OCT if oct_mode else 0))
-    assert split(reads) == [(words_of(octets), end_word(fcsok=1))]
+    assert split(reads) == [(words_of(octets),
+                             end_word(one=size % 2, fcsok=1,
+                                      long=int(size > 1518)))]
     assert m.erx.stat & 0x700 == 0 and m.erx.rph == E.Q_HUNT
 
 
@@ -785,7 +791,8 @@ def test_walk_steps_oct1():
                                         ((-18, -30), -224)])
 def test_lock_and_offset_load(dl_dh, rdo):
     """Chain rule (OCT = 1): the 41st crossing locks (Q_SFD, RSFR 0, RBK 0,
-    RFRQ and RWLK kept) and loads RDO = 16 * clamp(dm, -14, 14), dm the one of
+    RWLK kept, RFRQ halved since draft 0.12: 77 becomes ceil(77 / 2) = 39)
+    and loads RDO = 16 * clamp(dm, -14, 14), dm the one of
     dl = RU0 - RD0, dh = RU1 - RD1 nearer 0, or 0 if one is 0 or the signs
     differ; rules 4 and 5 then run in Q_SFD with p unchanged."""
     dl, dh = dl_dh
@@ -793,7 +800,7 @@ def test_lock_and_offset_load(dl_dh, rdo):
              rsfr=0x3C, ru0=dl, rd0=0, ru1=dh + 1, rd1=1, rdo=-100)
     feed(b, [1] * 8)                         # a crossing at p = 15, err -1
     assert (b.rph, b.rsfr, b.rbk, b.rfrq, b.rwlk, b.rng) == \
-        (E.Q_SFD, 0, 0, 77, -2, 41)
+        (E.Q_SFD, 0, 0, 39, -2, 41)
     assert b.rdo == rdo and b.rpos == 23 and b.rev == 0
     b = hunt(oct=1, rpos=20, rng=40, rpv=0, rmc=0, rva=0)
     feed(b, [1] * 8)                         # lock at p = 20; PB = 23 follows
@@ -854,7 +861,9 @@ def test_block_detector_one_direction_end():
 def test_block_detector_two_directions_and_hits():
     """A two-direction block end moves RDO by floor((8 (tU - tD) - RDO + 8)
     / 16) and leaves t; a block end with t > 0 and RMX at +7 is a hit
-    (RADJ +1, RVOTE 0); in Q_SFD a block with |t| > 6 votes no phase."""
+    (RADJ +1, RVOTE 0); in Q_SFD a block with |t| > 6 votes no phase (d = 0)
+    and, since draft 0.12, is still a hit when it touched the edge it leans
+    toward (6.13.5; draft 0.11 gave no hit)."""
     b = data_block(rpos=17, rbk=15, rmn=-4, rmx=5, rup=1, rdn=1, ru0=1,
                    ru1=5, rd0=-4, rd1=-1, rdo=10, rvote=0, rfrq=0)
     feed(b, [1] * 8)                         # rising, err +1
@@ -868,7 +877,11 @@ def test_block_detector_two_directions_and_hits():
     assert b.rfrq == -5000 + 64 * 5
     b = block(rph=E.Q_SFD, ren=1, nocd=1, oct=1, rpos=23, rpv=0, rmc=0,
               rbk=7, rmn=2, rmx=6, rvote=40, rfrq=1000)
-    feed(b, [1] * 8)                         # t = 9 > 6: no vote, no hit
+    feed(b, [1] * 8)                         # t = 9 > 6, RMX 7: a hit (0.12)
+    assert (b.radj, b.rvote, b.rbk, b.rfrq) == (1, 0, 0, 1000)
+    b = block(rph=E.Q_SFD, ren=1, nocd=1, oct=1, rpos=21, rpv=0, rmc=0,
+              rbk=7, rmn=2, rmx=6, rvote=40, rfrq=1000)
+    feed(b, [1] * 8)                         # err +5: t = 8 > 6, RMX 6: d = 0
     assert (b.radj, b.rvote, b.rbk) == (0, 40 + ((1000 + 256) >> 9), 0)
     b = block(rph=E.Q_SFD, ren=1, nocd=1, oct=1, rpos=23, rpv=0, rmc=0,
               rbk=7, rmn=-1, rmx=6, rvote=40, rfrq=1000)
@@ -958,6 +971,11 @@ def test_frame_from_a_sender_200_ppm_off_with_jitter(oct_mode, ppm):
 # A transcription of 6.13.5a (CF-1 to CF-5), written from that subsection's
 # text for this test only, compared with the model's part (c) (6.13.5's
 # step(v) applied in order) on random states of ERX-10 (ERX-12).
+#: Draft 0.12's two changes to CF-3 and CF-4; the negative controls switch
+#: one off (``cf_variant``) and must then differ from ``step(v)``.
+SFD_HIT_ANY_T = True
+LOCK_HALVES = True
+
 CF_REGS = ("rph", "rpv", "rpos", "rng", "rmc", "rva", "radj", "rvote", "rfrq",
            "rwlk", "rev", "rbit", "rsfr", "rbk", "rup", "rdn", "ru0", "ru1",
            "rd0", "rd1", "rdo", "rmn", "rmx")
@@ -1028,7 +1046,6 @@ def cf_block(s, err, up, m):
     d, hit, t = 0, False, 0
     if s["rbk"] == blen - 1:
         t = o["rmn"] + o["rmx"]
-        valid = True
         if data:
             pairs = {k: o.get(k, s[k]) for k in ("ru0", "ru1", "rd0", "rd1")}
             if o["rup"] and o["rdn"]:
@@ -1042,10 +1059,12 @@ def cf_block(s, err, up, m):
                 o["rfrq"] = max(-8191, min(8191, s["rfrq"] + 64 * t))
         elif abs(t) <= 6:
             d = 256 * t
-        else:
-            valid = False
-        hit = valid and ((t > 0 and o["rmx"] == m.pb - m.pm)
-                         or (t < 0 and o["rmn"] == m.pa + 1 - m.pm))
+        # CF-3, draft 0.12: "in Q_SFD 0 if |t| > 6"; the hit "in both phases
+        # and whatever |t|".  Draft 0.11 (the negative control) had no hit
+        # in Q_SFD with |t| > 6.
+        hit = (SFD_HIT_ANY_T or data or abs(t) <= 6) and (
+            (t > 0 and o["rmx"] == m.pb - m.pm)
+            or (t < 0 and o["rmn"] == m.pa + 1 - m.pm))
     if hit:
         o["radj"], o["rvote"] = (1 if t > 0 else -1), 0
     else:
@@ -1194,6 +1213,8 @@ def cf_hunt(s, o, m, q, c, crossings, ce, n):
         return o, True
     if lock:
         o.update(rph=E.Q_SFD, rsfr=0, rbk=0)
+        if s["oct"] and LOCK_HALVES:         # CF-4, draft 0.12: F - (F >>> 1)
+            o["rfrq"] = s["rfrq"] - (s["rfrq"] >> 1)
         if s["oct"]:
             dm = E.offset_load(s["ru0"] - s["rd0"], s["ru1"] - s["rd1"])
             o["rdo"] = 16 * max(-14, min(14, dm))
@@ -1254,6 +1275,15 @@ def erx10_state(rng):
     s["rup"], s["rdn"] = rng.randrange(2), rng.randrange(2)
     if rph == E.Q_DATA and oct_mode and s["rbk"] and not (s["rup"] | s["rdn"]):
         s["rup"] = 1
+    # Draft 0.12 (6.13.5a's pending check): RFRQ odd and of each sign, and
+    # its corners, at a lock; Q_SFD block ends leaning to one edge (|t| > 6).
+    if rph == E.Q_HUNT and s["rng"] == 40 and rng.random() < 0.5:
+        s["rfrq"] = rng.choice((1, -1, 0, 2, -2, 3, -3, 8191, -8191, 8190,
+                                -8190, 2 * rng.randint(-4095, 4095) + 1))
+    if rph == E.Q_SFD and oct_mode and s["rbk"] == 7 and rng.random() < 0.5:
+        hi = rng.randint(3, 7)
+        lo = rng.randint(0, hi)
+        s["rmn"], s["rmx"] = (lo, hi) if rng.random() < 0.5 else (-hi, -lo)
     if rph == E.Q_HUNT and oct_mode:
         if s["rng"] == m.nrec + 1:
             s["rup"], s["rdn"] = s["rpv"], 1 - s["rpv"]
@@ -1289,20 +1319,67 @@ def compared(o, s):
     return keys + (["rmn", "rmx"] if hunt_rec or block else [])
 
 
-@pytest.mark.parametrize("seed", range(4))
-def test_closed_form_equals_step_on_erx10_states(seed):
-    """ERX-12: 6.13.5a's closed form (transcribed above from its text) and
-    step(v) applied in order agree on every register it names, on random
-    states of ERX-10 in both modes."""
+def erx16_holds(f, after):
+    """ERX-16 at a lock with ``OCT = 1`` and no write: ``F - (F >>> 1)``,
+    size at most ``ceil(|F| / 2)``, never the other sign."""
+    return (after == f - (f >> 1) and abs(after) <= (abs(f) + 1) // 2
+            and after * f >= 0)
+
+
+def cf_compare(seed, cases, stop=True):
+    """Run ``cases`` random ERX-10 states; returns the counts (``differ``,
+    the states where 6.13.5a and step(v) disagree, and ``erx16``, the locks
+    where ERX-16 fails on the model) and the first differing cases."""
     rng = random.Random(seed)
-    for case in range(5000):
+    n = dict(states=0, differ=0, erx16=0, locks=0, locks_odd_neg=0,
+             locks_odd_pos=0, sfd_ends=0, sfd_wide=0, sfd_wide_hits=0)
+    bad = []
+    for case in range(cases):
         s = erx10_state(rng)
         q = samples_for(rng, 8 if s["oct"] else 2)
         cr = int(rng.random() < 0.85)
         want, wx = cf_cycle(dict(s), q, cr)
         got, gx = model_part_c(dict(s), q, cr)
+        n["states"] += 1
         diff = {k: (want[k], got[k]) for k in compared(got, s) if want[k] != got[k]}
-        assert not diff and wx == gx, (case, s, q, cr, diff)
+        if diff or wx != gx:
+            n["differ"] += 1
+            bad.append((case, s, q, cr, diff))
+            assert not stop, bad[-1]
+        if s["oct"] and s["rph"] == E.Q_HUNT and got["rph"] == E.Q_SFD:
+            f = s["rfrq"]
+            n["locks"] += 1
+            n["locks_odd_neg"] += f < 0 and f % 2 == 1
+            n["locks_odd_pos"] += f > 0 and f % 2 == 1
+            n["erx16"] += not erx16_holds(f, got["rfrq"])
+        if s["oct"] and s["rph"] == E.Q_SFD and got["rbk"] == 0 and s["rbk"] == 7:
+            t = got["rmn"] + got["rmx"]
+            n["sfd_ends"] += 1
+            if abs(t) > 6:
+                n["sfd_wide"] += 1
+                n["sfd_wide_hits"] += (got["rmx"] == 7 if t > 0
+                                       else got["rmn"] == -7)
+    return n, bad[:5]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_closed_form_equals_step_on_erx10_states(seed):
+    """ERX-12: 6.13.5a's closed form (transcribed above from its text, draft
+    0.12) and step(v) applied in order agree on every register it names, on
+    random states of ERX-10 in both modes; ERX-16 holds at every lock."""
+    n, _ = cf_compare(seed, 5000)
+    assert n["differ"] == 0 and n["erx16"] == 0
+    assert n["locks_odd_neg"] and n["locks_odd_pos"] and n["sfd_wide_hits"]
+
+
+@pytest.mark.parametrize("switch", ["LOCK_HALVES", "SFD_HIT_ANY_T"])
+def test_closed_form_negative_controls(switch, monkeypatch):
+    """With either of draft 0.12's two changes taken out of the closed form
+    (back to draft 0.11's text) the comparison must find states that
+    differ: the check can see each change."""
+    monkeypatch.setitem(globals(), switch, False)
+    n, _ = cf_compare(11, 20000, stop=False)
+    assert n["differ"] > 0
 
 
 @pytest.mark.parametrize("oct_mode", [0, 1])
@@ -1357,3 +1434,253 @@ def test_loopback_from_the_serializer():
         if record is not None and record.thread == 0 and record.mnemonic == "CSRR":
             reads.append((record.pc, record.val))
     assert split(reads) == [(words_of(with_fcs(data)), end_word(fcsok=1))]
+
+
+# -------------------------------------------------- draft 0.12 (W-188)
+def locking(oct_mode, **state):
+    """A Q_HUNT state whose next cycle's first sample is the 41st mid
+    crossing (r = 40): at OCT = 1 a rising crossing at p = 15 (err -1), at
+    OCT = 0 at p = 3 (err -1, a hunt vote with K(40) = 256)."""
+    base = dict(oct=oct_mode, rpos=15 if oct_mode else 3, rng=40, rpv=0,
+                rmc=0)
+    base.update(state)
+    return hunt(**base)
+
+
+@pytest.mark.parametrize("rfrq, half", [(0, 0), (1, 1), (-1, 0), (2, 1),
+                                        (-2, -1), (3, 2), (-3, -1), (77, 39),
+                                        (-78, -39), (8191, 4096),
+                                        (-8191, -4095), (8190, 4095)])
+def test_lock_halves_rfrq(rfrq, half):
+    """6.13.5 chain rule, draft 0.12: a lock with OCT = 1 sets RFRQ <= RFRQ -
+    (RFRQ >>> 1), ceil(RFRQ / 2) (the text's own values: 3 -> 2, -3 -> -1,
+    +1 stays 1, -1 -> 0, +-8191 -> 4096, -4095); with OCT = 0 the lock
+    leaves RFRQ alone.  ERX-16: never larger than ceil(|RFRQ| / 2), never
+    the other sign."""
+    b = feed(locking(1, rfrq=rfrq), [1] * 8)
+    assert b.rph == E.Q_SFD and b.rfrq == half
+    assert abs(half) <= (abs(rfrq) + 1) // 2 and half * rfrq >= 0
+    b = feed(locking(0, rfrq=rfrq), [1, 1])
+    assert b.rph == E.Q_SFD and b.rfrq == rfrq
+
+
+@pytest.mark.parametrize("w, rph, rfrq, rdo", [
+    (REN | OCT | NOCD, E.Q_HUNT, -150, 32),      # OCT kept, FOFF 0: halved
+    (OCT | NOCD, E.Q_OFF, -150, 32),             # the same, to Q_OFF
+    (REN | NOCD, E.Q_HUNT, 0, 0),                # OCT changed: both cleared
+    (REN | OCT | NOCD | FOFF, E.Q_HUNT, 0, 32)])  # FOFF = 1: RFRQ cleared
+def test_ctrl_write_at_the_edge_of_a_lock(w, rph, rfrq, rdo):
+    """6.13.6, draft 0.12: a lock with OCT = 1 at the edge where an ERX_CTRL
+    write commits still halves RFRQ (-301 -> -150) and loads RDO (dl 2, dh
+    3: 32) in step 1, then the write restarts the hunt; RFRQ is the halved
+    value if the write keeps OCT with w[4] == 0, else 0; RDO is cleared
+    only by a change of OCT."""
+    b = locking(1, rfrq=-301, ru0=2, rd0=0, ru1=3, rd1=0, rdo=-100)
+    feed(b, [1] * 8, write=(E.CSR_ERX_CTRL, w))
+    assert (b.rph, b.rfrq, b.rdo) == (rph, rfrq, rdo)
+    assert (b.rhld, b.rqt, b.rng) == (1, 0, 0)
+
+
+def test_sfd_block_hit_at_minus_7_whatever_t():
+    """6.13.5, draft 0.12: a Q_SFD block end that reached -7 with t = -9 <
+    -6 is a hit (RADJ -1, RVOTE 0), where draft 0.11 gave no hit; RFRQ is
+    not touched in Q_SFD."""
+    b = block(rph=E.Q_SFD, ren=1, nocd=1, oct=1, rpos=9, rpv=0, rmc=0,
+              rbk=7, rmn=-6, rmx=-2, rvote=40, rfrq=1000)
+    feed(b, [1] * 8)                         # crossing at p = 9: err -7
+    assert (b.rmn, b.rmx, b.rbk) == (-7, -2, 0)
+    assert (b.radj, b.rvote, b.rfrq) == (-1, 0, 1000)
+
+
+def test_rlen_clears_at_the_sfd_and_counts_octets():
+    """6.13.3 / 6.13.5 part (b), draft 0.12: RLEN is 0 after reset, cleared
+    when the SFD is found, plus 1 at every completed octet in Q_DATA (old
+    RWB 7 or 15) and held at 1519."""
+    assert E.Erx().rlen == 0
+    b = block(rph=E.Q_SFD, ren=1, nocd=1, rev=1, rbit=1, rsfr=0xAA, rlen=1519)
+    feed(b, [0, 0])
+    assert b.rph == E.Q_DATA and b.rlen == 0
+    for start, after in ((0, (1, 2)), (1517, (1518, 1519)), (1518, (1519, 1519)),
+                         (1519, (1519, 1519))):
+        b = block(rph=E.Q_DATA, ren=1, nocd=1, rcrc=0xFFFFFFFF, rlen=start)
+        seen = []
+        for bit in octet_bits(b"\x5A\xC3"):
+            b.rev, b.rbit = 1, bit
+            feed(b, [0, 0])
+            seen.append(b.rlen)
+        assert seen == [start] * 7 + [after[0]] * 8 + [after[1]], start
+
+
+@pytest.mark.parametrize("phase", [E.Q_HUNT, E.Q_SFD, E.Q_E1, E.Q_E2])
+@pytest.mark.parametrize("w", [REN | NOCD, NOCD | FLUSH, REN | OCT | NOCD | FOFF])
+def test_rlen_kept_by_ctrl_writes(phase, w):
+    """6.13.6, draft 0.12: an ERX_CTRL write clears nothing but what it
+    lists, so RLEN keeps its value (it is cleared at the SFD and by rst_n
+    only): in Q_HUNT and Q_SFD after a long frame it stays 1519, and in
+    Q_E1 / Q_E2 of a long frame the end word still reads LONG = 1."""
+    b = block(rph=phase, ren=1, nocd=1, rlen=1519, rhld=1)
+    feed(b, [0, 0], write=(E.CSR_ERX_CTRL, w))
+    assert b.rlen == 1519
+    while b.rph in (E.Q_E1, E.Q_E2):
+        feed(b, [0, 0])
+    if phase in (E.Q_E1, E.Q_E2):
+        assert b.last_push[0] == 1 and b.last_push[1] >> 8 == 1
+
+
+@pytest.mark.parametrize("rlen, long", [(1519, 1), (1518, 0), (0, 0)])
+@pytest.mark.parametrize("cause", [0, 1, 2])
+def test_end_word_long_bit(rlen, long, cause):
+    """6.13.6, draft 0.12: the end word pushed in the Q_E2 cycle has bit 8
+    LONG = (RLEN == 1519), whatever ended the frame, and bits 15:9 zero."""
+    b = block(rph=E.Q_E2, ren=1, nocd=1, rlen=rlen, rcause=cause, rwb=3,
+              roct=1, rcrcb=1)
+    feed(b, [0, 0])
+    assert b.fifo == [(1, end_word(drib=3, fcsok=1, cause=cause, long=long))]
+
+
+@pytest.mark.parametrize("before, long", [(1518, 1), (1517, 0)])
+@pytest.mark.parametrize("event", ["carrier", "write", "write+flush"])
+def test_octet_completed_at_the_ending_edge(before, long, event):
+    """6.13.10's bins, draft 0.12: the 1,519th (or 1,518th) octet completed
+    by part (b) at the edge where the carrier is lost (cycle rule 1, CR == 0
+    in the cycle) or where an ERX_CTRL write commits, with and without
+    FLUSH: part (b) comes first, so RLEN counts it and the end word reads
+    LONG = 1 (0 for the 1,518th), with CAUSE 1 or 2."""
+    write = None
+    if event == "carrier":
+        b = block(rph=E.Q_DATA, ren=1, nocd=0, rlow=8, rwb=7, rlen=before)
+    else:
+        b = block(rph=E.Q_DATA, ren=1, nocd=1, rwb=7, rlen=before)
+        write = (E.CSR_ERX_CTRL,
+                 REN | NOCD | (FLUSH if event == "write+flush" else 0))
+    b.rev, b.rbit, b.roct = 1, 1, 1
+    feed(b, [0, 0], rxc=0, write=write)
+    assert b.rph == E.Q_E1 and b.rlen == before + 1
+    feed(b, [0, 0], rxc=0)                   # Q_E1: the lone octet
+    feed(b, [0, 0], rxc=0)                   # Q_E2: the end word
+    rqe, ew = b.last_push
+    assert rqe == 1 and ew >> 8 == long
+    assert (ew >> 6) & 3 == (1 if event == "carrier" else 2)
+    assert ew & 0xF == 8                     # ONE, DRIB 0
+
+
+@pytest.mark.parametrize("drib", [1, 7])
+def test_1518_octets_with_dribble_bits_is_not_long(drib):
+    """6.13.6, draft 0.12: dribble bits do not count, so a 1,518-octet frame
+    with 1 to 7 more bits reads LONG = 0 (and FCSOK, DRIB as before)."""
+    octets = with_fcs(payload(1514, 40 + drib))
+    bits = frame_line_bits(octets) + [1, 0, 1, 1, 0, 0, 1][:drib]
+    m, reads = receive(Line(bits), REN | NOCD | OCT)
+    assert split(reads) == [(words_of(octets), end_word(drib=drib, fcsok=1))]
+
+
+def test_long_frame_cut_by_the_carrier_then_a_short_frame():
+    """A 1,530-octet frame whose carrier drops in its 1,526th octet ends
+    with CAUSE 1 and LONG = 1 (more than 1,518 whole octets decoded before
+    the end, 6.13.6), every decoded word delivered; the next frame, 64
+    octets, starts RLEN from 0 at its SFD and reads LONG = 0."""
+    octets = with_fcs(payload(1526, 5))
+    line0 = Line(frame_line_bits(octets))
+    e0 = cycle_of(mid(line0, 64 + 8 * 1525 + 3))
+    one = Line(frame_line_bits(octets),
+               rxc=lambda t: int(line0.start - 64 <= t < UNITS * e0))
+    short = with_fcs(payload(60, 6))
+    two = Line(frame_line_bits(short), start=int(one.end) + 2000)
+    m, reads = receive(Train([one, two]), REN | OCT)
+    end = e0 + 10                            # as test_carrier_lost_in_data
+    bits = sum(1 for j in range(64, 64 + 8 * len(octets))
+               if acts_at(one, j, 1) <= end)
+    assert 8 * 1519 <= bits < 8 * 1526
+    words = words_of(octets)[:bits // 16]
+    if bits % 16 >= 8:
+        words.append(octets[2 * (bits // 16)])
+    ew = end_word(drib=bits % 8, one=int(bits % 16 >= 8), cause=1, long=1)
+    assert split(reads) == [(words, ew), (words_of(short), end_word(fcsok=1))]
+
+
+# ERX-15 and ERX-16 (6.13.11, proposed by draft 0.12) over whole edges of the
+# model (parts (a) to (d), the FIFO, the CSR write) on random states.
+def edge_state(rng):
+    """A random whole-block state: ERX-10's line registers (as above) and
+    part (b)'s, the FIFO, the carrier filter and the end sequence."""
+    s = erx10_state(rng)
+    s["rph"] = rng.choice((s["rph"],) * 3 + (E.Q_OFF, E.Q_E1, E.Q_E2))
+    s.update(ren=rng.randrange(2), nocd=rng.randrange(2),
+             rlow=rng.choice((0, 3, 7, 8, 8)), rqt=rng.randrange(17),
+             rlen=rng.choice((0, 1, 700, 1517, 1518, 1519, 1519,
+                              rng.randint(0, 1519))),
+             rev=rng.choice((0, 1, 1, 2)), rwb=rng.choice((7, 15, rng.randrange(16))),
+             rsw=rng.randrange(1 << 16), rcrc=rng.randrange(1 << 32),
+             roct=rng.randrange(2), rcrcb=rng.randrange(2), rovf=rng.randrange(2),
+             rcause=rng.randrange(3))
+    if s["rph"] == E.Q_SFD and rng.random() < 0.5:
+        s["rsfr"] = rng.choice((0xAA, 0xAB))         # one bit from the SFD
+    if s["rph"] not in (E.Q_SFD, E.Q_DATA):
+        s["rev"] = 0
+    return s
+
+
+def random_write(rng):
+    kind = rng.random()
+    if kind < 0.7:
+        return None
+    if kind < 0.9:
+        return (E.CSR_ERX_CTRL, rng.randrange(32))
+    return (E.CSR_ERX_STAT, rng.randrange(1 << 11))
+
+
+def erx15_16_compare(seed, cases):
+    """Counts of edges where ERX-15 or ERX-16 fails on the model, and of the
+    events they cover."""
+    rng = random.Random(seed)
+    n = dict(edges=0, erx15=0, erx16=0, sfd=0, octets=0, saturated=0,
+             ends=0, long_ends=0, locks=0, locks_written=0)
+    for _ in range(cases):
+        s = edge_state(rng)
+        q = samples_for(rng, 8 if s["oct"] else 2)
+        rxc, write = rng.randrange(2), random_write(rng)
+        fifo = [(rng.randrange(2), rng.randrange(1 << 16))
+                for _ in range(rng.choice((0, 0, 1, 2, 3, 4)))]
+        bare = block(**s, fifo=list(fifo))       # the same edge, no write
+        feed(bare, q, rxc)
+        b = block(**s, fifo=list(fifo))
+        feed(b, q, rxc, write)
+        n["edges"] += 1
+        # ERX-15 from the text: part (b) is the only writer of RLEN.
+        sfd = (s["rph"] == E.Q_SFD and s["rev"] == 1
+               and ((s["rbit"] << 7) | (s["rsfr"] >> 1)) == E.SFD)
+        octet = s["rph"] == E.Q_DATA and s["rev"] == 1 and s["rwb"] in (7, 15)
+        want = 0 if sfd else (min(s["rlen"] + 1, 1519) if octet else s["rlen"])
+        n["sfd"] += sfd
+        n["octets"] += octet
+        n["saturated"] += octet and s["rlen"] == 1519
+        ok15 = b.rlen == want and 0 <= b.rlen <= 1519
+        if b.last_push is not None and b.last_push[0] == 1:
+            n["ends"] += 1
+            n["long_ends"] += s["rlen"] == 1519
+            ok15 &= b.last_push[1] >> 8 == int(s["rlen"] == 1519)
+        n["erx15"] += not ok15
+        # ERX-16: a lock with OCT = 1 in step 1 (seen on the bare edge).
+        if s["oct"] and s["rph"] == E.Q_HUNT and bare.rph == E.Q_SFD:
+            f, half = s["rfrq"], s["rfrq"] - (s["rfrq"] >> 1)
+            n["locks"] += 1
+            if write is not None and write[0] == E.CSR_ERX_CTRL:
+                n["locks_written"] += 1
+                w = write[1]
+                want16 = half if ((w >> 1) & 1) == s["oct"] and not (w >> 4) & 1 else 0
+            else:
+                want16 = half
+            n["erx16"] += not (b.rfrq == want16 and erx16_holds(f, bare.rfrq))
+    return n
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_erx15_erx16_on_random_edges(seed):
+    """ERX-15 (RLEN changes only at the SFD, to 0, and at a completed octet
+    in Q_DATA, by 1 up to 1519; every end word's bit 8 is RLEN == 1519 in
+    its Q_E2 cycle and bits 15:9 are 0) and ERX-16 (a lock with OCT = 1
+    halves RFRQ; with an ERX_CTRL write at that edge it is halved if the
+    write keeps OCT and has w[4] == 0, else 0) on random states."""
+    n = erx15_16_compare(seed, 5000)
+    assert n["erx15"] == 0 and n["erx16"] == 0, n
+    assert n["sfd"] and n["saturated"] and n["long_ends"] and n["locks_written"]
