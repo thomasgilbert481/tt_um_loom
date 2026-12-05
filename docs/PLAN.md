@@ -1420,3 +1420,33 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   loss as a second limit, and writes the agents' readings into the text;
   a Fable 5.2 review asked for four text fixes, all applied. Main
   unchanged; erx not pushed yet.
+- 2026-12-04/05 (twenty-fourth night), Opus 5.5, scheduled director.
+  D-037 receive, gate 2 at draft 0.12 and most of gate 3. The Hazel link
+  was cold. The mutation list was re-keyed to the RTL with the receiver
+  (7ed18ba). Model (W-188) and RTL (W-189), each blind to the other, took
+  the 0.12 delta: lock halving, the Q_SFD edge hit and the RLEN/LONG "too
+  long" bit; 127 model tests, closed form against step 0 of 1,000,000
+  differ, test_erx 16/16, lints clean, loom_erx 279 flops; merged
+  (df4a9a4, b018844), tools suite 3,677 passed. W-190 drives the RX pins
+  in co-simulation with a 10BASE-T line source written from 802.3 and
+  6.13 only (jitter shapes to 14.0 ns, sender changes, carrier dips, long
+  frames) and adds receiver coverage. Gate 3 co-simulation: 200 seeds
+  (192 at 40,000 cycles, 8 at 130,000) agree with the model on every
+  cycle, 137 of 154 receiver bins hit; the first attempt stopped on a
+  line-generator bug (a frame's first jittered crossing could precede the
+  last line event), fixed in eedd71e. Formal (W-191, on 0.11): receiver
+  properties proved unbounded (ERX-1..14, ERX-12 against a reference
+  written from 6.13.5), SCHED-ERX proved, every older group passes with
+  the receiver in; the 0.12 properties (erx012) proved unbounded on the
+  0.12 RTL in 166 s. One finding, F-8: an unreachable OCT=0 state not
+  excluded by ERX-10, now covered by ERX-10A. ISO-1 is not yet re-proved
+  unbounded with the receiver (four threads at the 3 h limit, no
+  counterexample). The first erx gds run failed at power-grid generation:
+  the newer LibreLane in the ttihp27a action (3.1.0.dev8) adds a short
+  check that flags the SRAM macro's blocked band, which the D-021 stripes
+  cross on purpose; 19a5513 would fail the same way under that flow. The
+  fix gives the band under each stripe to the macro's array supply pin as
+  pin geometry (src/pdn_cfg.tcl, 6012bcb, pushed); its gds run got past
+  that step (the failed run stopped there after 5 minutes) and was
+  still building after 3.5 hours at the end of the night. Main
+  unchanged; 19a5513 stays the submission.
