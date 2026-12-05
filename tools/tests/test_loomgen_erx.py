@@ -191,3 +191,83 @@ def test_without_the_line_nothing_changes():
     # Without a line the falling-edge value is the value the pads already held.
     for k in range(1, 4000, 7):
         assert plain.stimulus.fall_at(k) == plain.stimulus.at(k - 1)[0]
+
+
+@pytest.mark.parametrize("oct_mode", (0, 1))
+def test_senders_stay_within_the_6_13_7_limits_of_their_mode(oct_mode):
+    rng = random.Random(21)
+    sender = None
+    for _ in range(3000):
+        sender = g.random_sender(rng, sender, oct_mode)
+        lim = g.J_LIMITS[oct_mode][sender.shape]
+        if oct_mode and sender.shape in ("uni", "two", "dcd"):
+            lim = max(lim, g.J_MAX_NS)
+        assert sender.j + abs(sender.d) <= lim + 1e-9, sender.describe()
+        assert abs(sender.ppm) <= 500.0
+    assert g.J_LIMITS[0]["uni"] == 6.5 and g.J_LIMITS[1]["pat+"] <= 9.8
+
+
+def test_long_frames_are_scheduled_in_long_runs():
+    kinds = set()
+    for seed in range(4):
+        lp = g.LinePlan(seed, 130000)
+        longs = [e for e in lp.events if e["kind"] == "frame" and e["long"]]
+        assert longs, seed
+        for e in longs:
+            kinds.add(e["long"])
+            n = e["octets"] + 4
+            assert n == g.LONG_OCTETS[e["long"]] or (e["long"] == "2000+" and 2000 <= n <= 2104)
+            assert e["c1"] < 130000
+    assert kinds == set(g.LONG_KINDS)
+    assert not [e for e in g.LinePlan(1, 40000).events if e.get("long")]
+
+
+def test_the_owner_enables_the_lines_mode():
+    for seed in range(1, 7):
+        prog = generate(seed=seed, threads=4, imem_words=512, cycles=8000, features=FEATS)
+        oct_mode = prog.stimulus.line.oct
+        owner = [t for t, k in _erx_users(prog).items() if "w" in k][0]
+        lo, _ = prog.region(owner)
+        words = [prog.image[a] for a in range(lo, lo + 40)]
+        dec = [ISA.decode(w) for w in words]
+        first = next(i for i, d in enumerate(dec) if d and d[0].name == "CSRW"
+                     and d[1]["csr"] == ISA.csr_by_name["ERX_CTRL"])
+        ldi = dec[first - 1] if dec[first - 1][0].name == "LDI" else dec[first - 2]
+        assert (ldi[1]["imm"] >> 1) & 1 == oct_mode
+        assert ldi[1]["imm"] & 1 == 1
+
+
+class _Stub:
+    """Just enough of the generator's thread builder for erxgen's blocks."""
+
+    def __init__(self, seed, disrupt):
+        self.rng, self.csr = random.Random(seed), ISA.csr_by_name
+        self.erx_oct, self.erx_disrupt = 1, disrupt
+
+    def enc(self, name, **ops):
+        return (name, ops)
+
+    def load_scratch(self, value):
+        return [("LDI", {"imm": value & 0xFF})] + ([("LDIH", {})] if value > 0xFF else [])
+
+    def reg(self):
+        return self.rng.randrange(1, 7)
+
+
+def _unguarded_ctrl_blocks(disrupt, n=4000):
+    b, ctrl, count = _Stub(9, disrupt), ISA.csr_by_name["ERX_CTRL"], 0
+    for _ in range(n):
+        words = g.owner_block(b)
+        guarded = any(w[0] in ("JP", "WAITP") and w[1].get("pin") == 22 for w in words)
+        count += any(w[0] == "CSRW" and w[1]["csr"] == ctrl for w in words) and not guarded
+    return count / n
+
+
+def test_disrupt_seeds_write_erx_ctrl_unguarded():
+    # seed % 4 == 3 is a disrupt seed; its owner writes ERX_CTRL unguarded
+    # about one block in 8; other seeds one block in 300 or so.
+    assert 0.10 <= _unguarded_ctrl_blocks(True) <= 0.16
+    assert _unguarded_ctrl_blocks(False) <= 0.01
+    for seed in (3, 7):
+        prog = generate(seed=seed, threads=4, imem_words=512, cycles=4000, features=FEATS)
+        assert prog.stimulus.line is not None
