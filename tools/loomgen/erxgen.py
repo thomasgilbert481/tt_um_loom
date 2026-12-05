@@ -288,7 +288,12 @@ class LineBuilder:
         the squelch drops for ``ns`` from the middle of bit ``bit`` while
         the data goes on (a weak signal, 6.13.1)."""
         rng, bt = self.rng, sender.bt
+        # The first crossing may come up to J + D early; hold the frame
+        # back so it never lands before the line's last event (a noise
+        # toggle or link-pulse undershoot just before it).
         t0 = self.t
+        if self.rxd.times:
+            t0 = max(t0, self.rxd.times[-1] + abs(sender.j) + abs(sender.d) + 1.0)
         first_cross = None
         prev = self.rxd.last
         crossings = []
