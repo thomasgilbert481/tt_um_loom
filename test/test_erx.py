@@ -17,6 +17,7 @@ import random
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, Timer
+from cocotb.utils import get_sim_time
 
 import erx_ref as R
 
@@ -301,6 +302,13 @@ def rand_state(rnd, oct_):
         s["rvote"] = rnd.randint(-lim + 1, lim - 1)
         if oct_ and s["rng"] >= nwalk:
             s["rwlk"] = rnd.choice([rnd.randint(-15, 15), 0, 15, -15])
+        if s["rng"] == 40 and rnd.randrange(2):
+            # Draft 0.12's halving at the lock: RFRQ odd and even, of each
+            # sign, at +-1, 0 and +-8191.
+            s["rfrq"] = rnd.choice([rnd.randint(-8191, 8191) | 1,
+                                    rnd.randint(-8191, 8191) & ~1,
+                                    rnd.randint(-40, 40),
+                                    1, -1, 0, 2, -2, 3, -3, 8191, -8191])
         if oct_ and s["rng"] > nrec:
             for a, b in (("ru0", "ru1"), ("rd0", "rd1")):
                 if s[a] > s[b]:
@@ -325,6 +333,15 @@ def rand_state(rnd, oct_):
                 s["rbk"] = rnd.choice([rnd.randrange(16), 15])
             if s["rbk"]:
                 a, b = sorted((rnd.randint(-7, 7), rnd.randint(-7, 7)))
+                if ph == R.SFD and rnd.randrange(2):
+                    # Draft 0.12's Q_SFD hit whatever |t|: a record at the
+                    # edge it leans toward with |t| > 6, or |t| > 6 short
+                    # of the edge (3, 4), or near the clip.
+                    a, b = rnd.choice([(rnd.randint(0, 7), 7),
+                                       (-7, rnd.randint(-7, 0)),
+                                       (3, 4), (-4, -3), (3, 5), (-5, -3),
+                                       (rnd.randint(-1, 1), 7),
+                                       (-7, rnd.randint(-1, 1))])
                 s["rmn"], s["rmx"] = a, b
                 if ph == R.DATA:
                     if not (s["rup"] or s["rdn"]):
@@ -375,6 +392,7 @@ async def closed_form_vs_step(dut, oct_, n, seed):
     eu = dut.erx_unit
     rnd = random.Random(seed)
     bad = []
+    R.EVENTS.clear()
     for it in range(n):
         s = rand_state(rnd, oct_)
         smp = rand_samples(rnd, oct_)
@@ -411,7 +429,19 @@ async def closed_form_vs_step(dut, oct_, n, seed):
                 dut._log.error(f"#{it} differs in {diff}: state {s} "
                                f"samples {smp} foff {foff} cr {cr} "
                                f"rtl/text {[(k, got[k], ref[k]) for k in diff]}")
+    ev = {k: v for k, v in R.EVENTS.items() if k[0] == "sfd_end"
+          or k[1] == oct_}
+    dut._log.info(f"draft 0.12 cases met at OCT = {oct_}: {sorted(ev.items())}")
     assert not bad, f"{len(bad)} of {n} states differ"
+    # The draft 0.12 rules were exercised: locks with RFRQ of each sign,
+    # odd and even (the halving with OCT = 1, none with OCT = 0), and at
+    # OCT = 1 Q_SFD block ends with |t| > 6 that are hits and that are not.
+    for sg in (-1, 1):
+        for odd in (0, 1):
+            assert ev.get(("lock", oct_, sg, odd), 0) > 0, (sg, odd)
+    if oct_:
+        assert ev.get(("sfd_end", True, True), 0) > 0
+        assert ev.get(("sfd_end", False, True), 0) > 0
 
 
 @cocotb.test()
@@ -506,9 +536,9 @@ async def test_erx_carrier_lost_and_ctrl_write(dut):
 async def test_erx_false_start_and_long_frame(dut):
     """A preamble cut after the lock (the line then holds TP_IDL's level,
     a missing transition in Q_SFD) is a false start: FALSC, nothing
-    pushed, back to the hunt (6.13.5). Then a 200-octet frame (no length
-    limit in 6.13: it is delivered whole, firmware applies 802.3's
-    maximum) at OCT = 0."""
+    pushed, back to the hunt (6.13.5). Then a 200-octet frame at OCT = 0,
+    delivered whole with LONG = 0 (6.13.6; the 1,518-octet limit is
+    test_erx_long_frames')."""
     if skip_gl(dut):
         return
     u = await unit(dut)
@@ -521,6 +551,343 @@ async def test_erx_false_start_and_long_frame(dut):
     f = octet_frame(196, seed=41)
     await send(u, f, ctrl=0x5, t0=25.0 * u.k + 2000)
     check_frame(u, f)
+
+
+# ------------------------------------------------- draft 0.12 (W-189)
+PWIDTH = dict(WIDTH, rwb=4, rlen=11, rlow=4, ren=1, oct=1, nocd=1, foff=1,
+              rcause=2, roct=1, rcrcb=1, rovf=1, rsw=16, rqt=5)
+
+
+def poke(u, **regs):
+    """Deposit register values in erx_unit (they hold until the RTL next
+    assigns them at an edge); the state tests of ERX-12 do the same."""
+    eu = u.dut.erx_unit
+    for k, v in regs.items():
+        _put(getattr(eu, RTL_NAME.get(k, k)), v, PWIDTH[k])
+
+
+def peek(u, name):
+    return _get(getattr(u.dut.erx_unit, RTL_NAME.get(name, name)), name)
+
+
+async def poke_edge(u, samples, oct_, we=0, val=0, **regs):
+    """One edge from a deposited state: the cycle's samples q0..q7 (OCT = 1)
+    or the two of OCT = 0 are put on the sampler flops as ERX-12 does, and
+    an optional access (`we`, `val`) commits at the edge."""
+    d = u.dut
+    poke(u, oct=oct_, **regs)
+    q = samples if oct_ else [0, 0, 0, samples[0], 0, 0, 0, samples[1]]
+    d.erx_unit.fc.value = q[3] | (q[2] << 1) | (q[1] << 2) | (q[0] << 3)
+    d.erx_sync_u.ff2.value = q[7] | (q[6] << 2) | (q[5] << 3) | (q[4] << 4)
+    d.erx_we.value = we
+    d.erx_val.value = val
+    await Timer(5, unit="ns")
+    await RisingEdge(d.clk_erx)
+    await Timer(1, unit="ns")
+    d.erx_we.value = 0
+    u.k += 1
+
+
+# A lock (6.13.5 chain rule) from a deposited Q_HUNT state: RNG = 40, no
+# record at RNG >= NWALK (OCT = 1), one crossing in the window; run A is
+# the 41st mid crossing. OCT = 1: RPOS 10, the crossing at sample 2
+# (position 12); OCT = 0: RPOS 2, the crossing at sample 1 (position 3).
+LOCK1 = dict(ph=R.HUNT, rhld=0, rng=40, rmc=0, rpos=10, radj=0, rwlk=0,
+             rvote=0, rpv=0, ru0=3, ru1=5, rd0=0, rd1=1, ren=1, nocd=1,
+             foff=0, rlow=8)
+LOCK0 = dict(LOCK1, rpos=2)
+SMP1 = [0, 0, 1, 1, 1, 1, 1, 1]
+SMP0 = [0, 1]
+
+
+@cocotb.test()
+async def test_erx_lock_halving(dut):
+    """Draft 0.12's halving (6.13.5 chain rule, CF-4): with OCT = 1 a lock
+    sets RFRQ <= RFRQ - (RFRQ >>> 1) = ceil(RFRQ / 2), the text's values
+    (3 -> 2, -3 -> -1, -8191 -> -4095, +8191 -> +4096, 0, +1 -> +1, -1 ->
+    0) and others; with OCT = 0 the lock leaves RFRQ. An ERX_CTRL write
+    committing at the lock's edge (6.13.6): keeping OCT with w[4] = 0 the
+    halved value stays (RDO loaded, RPH Q_HUNT or Q_OFF by w[0]); a write
+    that changes OCT, or has w[4] = 1, leaves 0."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    text = {3: 2, -3: -1, -8191: -4095, 8191: 4096, 0: 0, 1: 1, -1: 0,
+            2: 1, -2: -1, 4: 2, -4: -2, 5: 3, -5: -2, 1000: 500,
+            -1001: -500, 8190: 4095, -8190: -4095}
+    for f, want in text.items():
+        await poke_edge(u, SMP1, 1, rfrq=f, **LOCK1)
+        assert peek(u, "ph") == R.SFD, "no lock"
+        assert peek(u, "rfrq") == want, f"OCT 1 lock: {f} -> " \
+            f"{peek(u, 'rfrq')}, want {want}"
+        assert peek(u, "rdo") == 48                # dl 3, dh 4: dm 3
+        await poke_edge(u, SMP0, 0, rfrq=f, **LOCK0)
+        assert peek(u, "ph") == R.SFD, "no lock at OCT 0"
+        assert peek(u, "rfrq") == f, "OCT 0 lock changed RFRQ"
+    # ERX_CTRL writes at the lock's edge (old OCT = 1, RFRQ = 5).
+    for val, ph, rfrq, rdo in ((0x03, R.HUNT, 3, 48), (0x02, R.OFF, 3, 48),
+                               (0x01, R.HUNT, 0, 0), (0x13, R.HUNT, 0, 48),
+                               (0x12, R.OFF, 0, 48)):
+        await poke_edge(u, SMP1, 1, we=CTRL, val=val, rfrq=5, rdo=-32,
+                        **LOCK1)
+        got = (peek(u, "ph"), peek(u, "rfrq"), peek(u, "rdo"))
+        assert got == (ph, rfrq, rdo), f"write {val:#x}: {got}"
+
+
+@cocotb.test()
+async def test_erx_halving_on_the_line(dut):
+    """The halving on a real lock: two 64-octet frames at OCT = 1 on a line
+    200 ppm slow. RFRQ is not changed in Q_HUNT, so the value F the first
+    frame left is the lock's input; in the first cycle with RLCK = 1 of the
+    second frame RFRQ reads F - (F >>> 1) (Q_SFD does not touch RFRQ,
+    6.13.5). Both frames are delivered whole."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    tb = 100.0 * (1 + 200e-6)
+    f1 = octet_frame(60, seed=91)
+    await send(u, f1, ctrl=0x7, t0=1007.1, tb=tb)
+    check_frame(u, f1)
+    F = peek(u, "rfrq")
+    assert F not in (0, 1), f"the first frame left RFRQ {F}"
+    u.words = []
+    f2 = octet_frame(60, seed=92)
+    u.line = R.Line(wire_bits(f2), 25.0 * u.k + 2011.3, tb)
+    end = int((u.line.t_end + 400) / 25) + 40
+    while not u.stat() & 0x20:
+        assert peek(u, "rfrq") == F, "RFRQ moved before the lock"
+        await u.cycle()
+        assert u.k < end, "no lock"
+    assert peek(u, "rfrq") == F - (F >> 1), \
+        f"after the lock RFRQ {peek(u, 'rfrq')}, F {F}"
+    await u.run(end - u.k)
+    check_frame(u, f2)
+
+
+@cocotb.test()
+async def test_erx_sfd_hit_whatever_t(dut):
+    """Draft 0.12's Q_SFD hit (6.13.5, CF-3; W-183 `sfdnc`): a Q_SFD block
+    end (RBK 7 before the run) that reached the window edge it leans
+    toward is a hit whatever |t|: RADJ <= sgn t, RVOTE <= 0 (draft 0.11:
+    no vote, no hit). One with |t| > 6 short of the edge (RMN 3, RMX 4)
+    has d = 0 and no hit: RVOTE takes V + f only. One run per case, its
+    crossing at sample 7, no cell end in the cycle; RVOTE 100, RFRQ 0."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    base = dict(ph=R.SFD, rhld=0, rmc=0, rbk=7, rvote=100, rfrq=0, radj=0,
+                rwlk=0, rpv=0, rsfr=0, rev=0, ren=1, nocd=1, foff=0, rlow=8)
+    smp = [0] * 7 + [1]
+    # (RPOS, RMN, RMX) -> the run's err is RPOS + 7 - 16; (RADJ, RVOTE).
+    cases = [((14, 3, 7), (1, 0)),        # err +5: t = 10, RMX = +7: hit
+             ((4, -7, -3), (-1, 0)),      # err -5: t = -10, RMN = -7: hit
+             ((13, 3, 4), (0, 100)),      # err +4: t = 7, no edge: d = 0
+             ((5, -4, -3), (0, 100)),     # err -4: t = -7, no edge: d = 0
+             ((9, -1, 7), (1, 0))]        # err 0: t = 6, inside the clip
+    for (rpos, rmn, rmx), want in cases:
+        await poke_edge(u, smp, 1, rpos=rpos, rmn=rmn, rmx=rmx, **base)
+        got = (peek(u, "radj"), peek(u, "rvote"))
+        assert got == want, f"RPOS {rpos} RMN {rmn} RMX {rmx}: {got}"
+        assert peek(u, "rbk") == 0 and peek(u, "ph") == R.SFD
+
+
+async def fast_line(u, ncyc, taps=False):
+    """u.run(ncyc) for long frames: the same pad values at the same
+    quarter points (the value a sampling instant sees is driven 6.25 ns
+    before it), but a wake-up only where a pad changes, and a reader that
+    pops each word at the edge after RQN > 0 is seen, as u.cycle() does.
+    Without `taps` IN2..IN4 stay 0 (they are not sampled with OCT = 0)."""
+    d = u.dut
+    k0 = u.k
+    e0 = get_sim_time("ps") - 1000                     # rising edge k0
+    ln = u.line
+
+    def pv(t):
+        v = ln.rxd(t) | ((u.rxc(t) if u.rxc else 0) << 1)
+        if taps:
+            for b, dt in enumerate(D_TAPS):
+                v |= ln.rxd(t - dt) << (b + 2)
+        return v
+
+    async def reader():
+        while True:
+            if not int(d.erx_nempty.value):
+                await RisingEdge(d.erx_nempty)
+                await Timer(1, unit="ns")
+                continue
+            u.words.append((int(d.erx_rend.value), u.data()))
+            d.erx_we.value = POP
+            await RisingEdge(d.clk_erx)
+            await Timer(1, unit="ns")
+            d.erx_we.value = 0
+
+    task = cocotb.start_soon(reader()) if u.popping else None
+    last = int(d.erx_pad.value)
+    for j in range(1, 2 * ncyc + 1):
+        v = pv(25.0 * k0 + 12.5 * j)
+        if v != last:
+            at = e0 + round((12.5 * j - 6.25) * 1000)
+            await Timer(at - get_sim_time("ps"), unit="ps")
+            d.erx_pad.value = v
+            last = v
+    end = e0 + ncyc * 25000 + 500                     # between edge and reader
+    await Timer(end - get_sim_time("ps"), unit="ps")
+    if task:
+        task.cancel()
+    d.erx_we.value = 0
+    await Timer(500, unit="ps")
+    u.k = k0 + ncyc
+
+
+async def fast_send(u, octets, ctrl, extra=(), gap=2000.0, tail=40):
+    """`send` with fast_line, OCT = 0: the ERX_CTRL write at the next edge,
+    then the frame `gap` ns of line time later."""
+    u.line = R.Line(wire_bits(octets, extra), 25.0 * u.k + gap, 100.0)
+    u.rxc = None
+    await u.write(CTRL, ctrl)
+    await fast_line(u, int((u.line.t_end + 400) / 25) - u.k + tail)
+
+
+def long_bit(u):
+    return (u.frames()[0][0][1] >> 8) & 1
+
+
+@cocotb.test()
+async def test_erx_long_frames(dut):
+    """Draft 0.12's LONG (6.13.6, end word bit 8): 1 when the frame had
+    more than 1518 whole octets after the SFD (802.3's largest basic frame,
+    destination address to FCS, is 1518 octets). Expected from those
+    numbers: 1518 octets LONG 0; 1519 octets LONG 1; 2000 octets LONG 1
+    with RLEN held at 1519, every word delivered (delivery does not
+    change); an ERX_CTRL write in Q_HUNT after it keeps RLEN 1519; a
+    64-octet frame after it LONG 0 (RLEN cleared at the SFD). OCT = 0,
+    NOCD = 1, clean line, every frame read word by word; about 90 s of
+    Icarus (the dribble-bit and end-edge cases are test_erx_rlen_edges')."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    for n, extra, want in ((1518, (), 0), (1519, (), 1), (2000, (), 1)):
+        u.words = []
+        f = octet_frame(n - 4, seed=n + len(extra))
+        await fast_send(u, f, ctrl=0x5, extra=extra)
+        check_frame(u, f, nbits=8 * n + len(extra))
+        assert long_bit(u) == want, f"{n} octets: LONG {long_bit(u)}"
+        assert peek(u, "rlen") == min(n, 1519), f"RLEN {peek(u, 'rlen')}"
+    await u.write(CTRL, 0x5)
+    assert peek(u, "ph") == R.HUNT and peek(u, "rlen") == 1519
+    u.words = []
+    f = octet_frame(60, seed=64)
+    await fast_send(u, f, ctrl=0x5)
+    check_frame(u, f)
+    assert long_bit(u) == 0 and peek(u, "rlen") == 64
+
+
+async def end_words(u, n=6):
+    """Run n cycles with the reader and return the end words popped."""
+    u.words = []
+    await u.run(n)
+    frames, rest = u.frames()
+    assert rest == [], rest
+    return [ew for _, ew in frames]
+
+
+def ew_of(drib, one, fcsok, cause, long_):
+    """6.13.6's end word from its fields (bit 8 LONG, draft 0.12)."""
+    return drib | (one << 3) | (fcsok << 4) | (cause << 6) | (long_ << 8)
+
+
+# Q_DATA with a decided bit (REV 1) completing octet RLEN + 1 at this edge.
+OCTET = dict(ph=R.DATA, rhld=0, rev=1, rbit=1, rwb=7, rpos=0, rpv=0,
+             rmc=0, radj=0, rwlk=0, rvote=0, rfrq=0, rsw=0, roct=1,
+             rcrcb=0, rovf=0, rcause=0, ren=1, foff=0)
+
+
+@cocotb.test()
+async def test_erx_rlen_edges(dut):
+    """RLEN at the edges 6.13.9 lists (draft 0.12, from deposited states,
+    OCT = 0, the line idle): part (b) completes the 1,519th octet (LONG 1)
+    or the 1,518th (LONG 0) at the edge where the carrier is lost (CAUSE
+    1) or where an ERX_CTRL write commits (CAUSE 2, with and without
+    FLUSH): part (b) comes first, so the end word counts that octet. A
+    frame of 1,518 octets and 3 dribble bits ended by a missing transition
+    reads DRIB 3, LONG 0 (dribble bits do not count). A write in Q_E1 or
+    Q_E2 of a long frame and in Q_SFD after one keeps RLEN (1519) and the
+    end word reads LONG 1. FCSOK is masked where the CRC was not set up."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    smp = [0, 0]
+    for L, long_ in ((1518, 1), (1517, 0)):
+        # The carrier lost at the edge (RLOW 8, NOCD 0: CR = 0).
+        await poke_edge(u, smp, 0, rlen=L, nocd=0, rlow=8, **OCTET)
+        assert peek(u, "rlen") == L + 1 and peek(u, "ph") == R.E1
+        ew = await end_words(u)
+        assert [w & ~0x10 for w in ew] == [ew_of(0, 1, 0, 1, long_)], ew
+        for val in (0x5, 0xD):                       # without, with FLUSH
+            await poke_edge(u, smp, 0, we=CTRL, val=val, rlen=L, nocd=1,
+                            rlow=0, **OCTET)
+            assert peek(u, "rlen") == L + 1 and peek(u, "ph") == R.E1
+            ew = await end_words(u)
+            assert [w & ~0x10 for w in ew] == [ew_of(0, 1, 0, 2, long_)], \
+                f"{L} {val:#x}: {ew}"
+    # 1518 octets and 3 dribble bits, then a missing transition.
+    await poke_edge(u, smp, 0, rlen=1518, nocd=1, rlow=0,
+                    **dict(OCTET, rwb=0, rcrcb=1))
+    for b in (1, 1):
+        await poke_edge(u, smp, 0, rev=1, rbit=b, rpos=0, rpv=0)
+    await poke_edge(u, smp, 0, rev=2, rpos=0, rpv=0)
+    assert peek(u, "rlen") == 1518 and peek(u, "ph") == R.E1
+    assert await end_words(u) == [ew_of(3, 0, 1, 0, 0)]
+    # Writes in Q_E1, Q_E2 of a long frame, and in Q_SFD after it.
+    for ph in (R.E1, R.E2):
+        await poke_edge(u, smp, 0, we=CTRL, val=0x5,
+                        **dict(OCTET, ph=ph, rev=0, rwb=0, rlen=1519,
+                               rcrcb=1, nocd=1, rlow=0))
+        assert peek(u, "rlen") == 1519
+        ew = await end_words(u)
+        assert ew == [ew_of(0, 0, 1, 0, 1)], f"phase {ph}: {ew}"
+    await poke_edge(u, smp, 0, we=CTRL, val=0x5, ph=R.SFD, rhld=0, rev=0,
+                    rsfr=0, rlen=1519, nocd=1, rlow=0)
+    assert peek(u, "ph") == R.HUNT and peek(u, "rlen") == 1519
+    assert await end_words(u) == []
+
+
+@cocotb.test()
+async def test_erx_rlen_random(dut):
+    """ERX-15 (proposed, draft 0.12) on 2,000 random part-(b) states:
+    RLEN goes to 0 at an edge whose part (b) finds the SFD, to RLEN + 1 at
+    one that completes an octet in Q_DATA with RLEN < 1519, and is
+    otherwise unchanged; it stays within 0 .. 1519. Q_SFD or Q_DATA, REV
+    0, 1 or 2, RWB 0 .. 15, RLEN biased to 1517 .. 1519 and 0, RSFR biased
+    so that the bit completes 0xD5; OCT = 0, the line idle."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    rnd = random.Random(1215)
+    seen = {}
+    for _ in range(2000):
+        ph = rnd.choice([R.SFD, R.DATA])
+        rev, rbit = rnd.choice([0, 1, 1, 2]), rnd.randrange(2)
+        rwb = rnd.choice([rnd.randrange(16), 7, 15])
+        rlen = rnd.choice([rnd.randrange(1520), 1517, 1518, 1519, 0])
+        rsfr = rnd.choice([rnd.randrange(256), 0xAA, 0xAB])  # 0xD5 <- 1
+        await poke_edge(u, [0, 0], 0, ph=ph, rhld=0, rev=rev, rbit=rbit,
+                        rwb=rwb, rlen=rlen, rsfr=rsfr, rpos=0, rpv=0,
+                        rmc=0, ren=1, nocd=1, rlow=0)
+        want = rlen
+        if rev == 1 and ph == R.SFD and ((rbit << 7) | (rsfr >> 1)) == 0xD5:
+            want, case = 0, "sfd"
+        elif rev == 1 and ph == R.DATA and rwb in (7, 15):
+            want, case = min(rlen + 1, 1519), "octet"
+        else:
+            case = "none"
+        case += "@1519" if rlen == 1519 else ""
+        seen[case] = seen.get(case, 0) + 1
+        got = peek(u, "rlen")
+        assert got == want, f"ph {ph} rev {rev} rwb {rwb} RLEN {rlen}: {got}"
+    dut._log.info(f"RLEN cases: {sorted(seen.items())}")
+    assert seen.get("sfd", 0) and seen.get("octet", 0) \
+        and seen.get("octet@1519", 0)
 
 
 # ===================================================================== chip

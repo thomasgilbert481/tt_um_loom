@@ -47,10 +47,13 @@ def words_of(octets):
 
 
 def end_word(nbits, fcsok, wlost=0, cause=0):
-    """EW of 6.13.6 for a frame of nbits data bits (after the SFD)."""
+    """EW of 6.13.6 for a frame of nbits data bits (after the SFD). Bit 8
+    LONG (draft 0.12): more than 1518 whole octets after the SFD (802.3's
+    largest basic frame is 1518 octets); dribble bits do not count."""
     rwb = nbits % 16
+    long_ = 1 if nbits // 8 > 1518 else 0
     return (rwb % 8) | ((1 if rwb >= 8 else 0) << 3) | (fcsok << 4) \
-        | (wlost << 5) | (cause << 6)
+        | (wlost << 5) | (cause << 6) | (long_ << 8)
 
 
 class Line:
@@ -86,6 +89,10 @@ class Line:
 
 # ---------------------------------------------------------------- step(v)
 OFF, HUNT, SFD, DATA, E1, E2 = 0, 1, 2, 3, 4, 5
+
+# Counts of the draft 0.12 cases step() met (coverage for ERX-12's log):
+# ("lock", OCT, sign of RFRQ, RFRQ odd) and ("sfd_end", hit, |t| > 6).
+EVENTS = {}
 
 
 def consts(oct_):
@@ -198,8 +205,13 @@ def detector(s, err, r, v, oct_, foff):
             else:
                 ok = abs(t) <= 6
                 d = 256 * t if ok else 0
-            hit = ok and ((t > 0 and s["rmx"] == pb - pm)
-                          or (t < 0 and s["rmn"] == pa + 1 - pm))
+            # Draft 0.12: the hit in both phases and whatever |t| (the
+            # clip zeroes a Q_SFD block's d only; W-183 `sfdnc`).
+            hit = ((t > 0 and s["rmx"] == pb - pm)
+                   or (t < 0 and s["rmn"] == pa + 1 - pm))
+            if ph == SFD:
+                EVENTS[("sfd_end", hit, abs(t) > 6)] = \
+                    EVENTS.get(("sfd_end", hit, abs(t) > 6), 0) + 1
             if hit:
                 s["radj"] = sgn(t)
                 s["rvote"] = 0
@@ -247,7 +259,12 @@ def step(s, v, oct_, foff, cr, ran):
             s["rng"] += 1
             if s["rng"] == 41:
                 s.update(ph=SFD, rsfr=0, rbk=0)
+                f = s["rfrq"]
+                key = ("lock", oct_, (f > 0) - (f < 0), f & 1)
+                EVENTS[key] = EVENTS.get(key, 0) + 1
                 if oct_:
+                    # Draft 0.12: the halving, RFRQ - (RFRQ >>> 1).
+                    s["rfrq"] = f - (f >> 1)
                     dl = s["ru0"] - s["rd0"]
                     dh = s["ru1"] - s["rd1"]
                     if dl == 0 or dh == 0 or (dl > 0) != (dh > 0):

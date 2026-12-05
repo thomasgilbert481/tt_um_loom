@@ -38,6 +38,11 @@
  * are {F7, F3, F2, F0, R7, R3, R2, R0}(k - 1); with OCT = 0 the cycle's two
  * samples are q3, q7; RXC(k) is R1(k - 1).
  *
+ * Draft 0.12 of 6.13 (W-189): RFRQ halved at every lock with OCT = 1, a
+ * Q_SFD block end that touched the edge it leans toward is a hit whatever
+ * |t|, and RLEN (11 bits, saturating at 1519) feeds the end word's bit 8
+ * LONG. Delivery is unchanged by LONG.
+ *
  * The line logic (6.13.5) is computed by the closed form of 6.13.5a
  * (CF-1 to CF-6), never as the literal chain of step(v). Names follow
  * 6.13.3 in lower case; 6.13.5a's local names (P, A, M, W, G, V, F, ce, u,
@@ -119,6 +124,7 @@ module loom_erx (
   reg [15:0] rsw;
   reg [3:0]  rwb;
   reg        roct;
+  reg [10:0] rlen;                        // octets after the SFD, sat. 1519
   reg [31:0] rcrc;
   reg        rcrcb, rovf;
   reg [1:0]  rcause;
@@ -303,6 +309,8 @@ module loom_erx (
                              : c_spb1);
   wire       rmcA  = a_ltv & rmc;                     // RMC entering i1
   wire       rngA  = (rng != 6'd0) & (a_lce | rmc);   // RNG >= 1, no break
+  // Run A is a detector run at every RNG, including r >= NWALK where the
+  // midrange lock writes nothing (6.13.5 rule 2, draft 0.12; W-181 Q1).
   wire       runA  = s_hunt & cr & anyx & (posA != 6'd0) & ~rmcA & rngA;
   wire [5:0] errA6 = posA - c_pm;                     // -16 .. +15
   wire [4:0] errA  = errA6[4:0];
@@ -384,6 +392,10 @@ module loom_erx (
   wire [5:0] dms = ($signed(dmm) > 6'sd14) ? 6'd14
                  : ($signed(dmm) < -6'sd14) ? 6'h32 : dmm;    // -14 = 6'h32
   wire [8:0] rdo_ld = {dms[4:0], 4'd0};
+  // The halving at a lock with OCT = 1 (draft 0.12, W-183 `hdec`; CF-4):
+  // RFRQ - (RFRQ >>> 1) = ceil(RFRQ / 2) = (RFRQ >>> 1) + RFRQ[0], from the
+  // register only (+8191 -> +4096, -8191 -> -4095, -1 -> 0, +1 -> +1).
+  wire [13:0] rfrq_h = {rfrq[13], rfrq[13:1]} + {13'd0, rfrq[0]};
 
   // --------------------------------------- CF-3: Q_SFD and Q_DATA, one run
   reg [7:0] win;
@@ -436,8 +448,12 @@ module loom_erx (
   wire [6:0] tc   = (s_data & ~two) ? (rupR ? t7 - dc7 : t7 + dc7) : t7;
   wire       clip = ($signed(t6) <= 6'sd6) & ($signed(t6) >= -6'sd6);
   wire       bvot = bend & (s_data | clip);          // the block votes d
-  wire       hit  = bvot & ((~tc[6] & (tc != 7'd0) & (rmxR == 5'd7))
-                            | (tc[6] & (rmnR == 5'h19)));       // -7
+  // The hit (draft 0.12, W-183 `sfdnc`): a block end that touched the
+  // window edge it leans toward, in both phases and whatever |t|; the clip
+  // only zeroes a Q_SFD block's d (bvot above). Gated by OCT: with OCT = 0
+  // there is no block detector (RBK is 0 there in every reachable state).
+  wire       hit  = oct & bend & ((~tc[6] & (tc != 7'd0) & (rmxR == 5'd7))
+                                  | (tc[6] & (rmnR == 5'h19)));  // -7
   wire signed [16:0] dS = bvot ? $signed({{2{tc[6]}}, tc, 8'd0}) : 17'sd0;
   wire signed [16:0] fS17 = $signed({{10{f7[6]}}, f7});
   wire signed [16:0] vS = $signed({{5{rvote[11]}}, rvote}) + fS17
@@ -527,7 +543,9 @@ module loom_erx (
         end
         if (lockA) begin
           rsfr <= 8'd0; rbk <= 4'd0;
-          if (oct) rdo <= rdo_ld;
+          // OCT = 1: the offset load and the halving; OCT = 0 keeps RFRQ.
+          // Step 3's ERX_CTRL write below still wins over both (6.13.6).
+          if (oct) begin rdo <= rdo_ld; rfrq <= rfrq_h; end
         end
       end
       if (s_sd | s_hunt) begin                            // CF-2
@@ -544,8 +562,9 @@ module loom_erx (
         if (hrel) begin rhld <= 1'b0; rng <= 6'd0; rwlk <= 5'd0; end
       end
       rlow <= rxc ? 4'd0 : (rlow[3] ? 4'd8 : rlow + 4'd1);
-      // Entering Q_HUNT, and a restart to Q_OFF with the same clears plus
-      // RHLD/RQT (not observable in Q_OFF; W-182 Q4).
+      // Entering Q_HUNT, and an ERX_CTRL restart to Q_OFF with the same
+      // clears and RHLD/RQT (6.13.6 since draft 0.12; W-182 Q4). Rule 4's
+      // Q_E2 -> Q_OFF (REN = 0) clears nothing (W-181 Q5).
       if (hunt1 | wc_rst) begin                           // the clears
         rhld <= 1'b1; rqt <= 5'd0; rng <= 6'd0; rev <= 2'd0; rpos <= 5'd0;
         rmc <= 1'b0; radj <= 2'd0; rvote <= 12'd0; rwlk <= 5'd0;
@@ -573,7 +592,10 @@ module loom_erx (
   wire       acc_d  = push_d & (rqn < 3'd3);
   wire       acc_e  = push_e & (rqn != 3'd4);
   wire       ref_d  = push_d & ~acc_d;
-  wire [15:0] ew = {8'd0, rcause, rovf, roct & rcrcb, rwb[3], rwb[2:0]};
+  // The end word (6.13.6); bit 8 LONG = (RLEN == 1519), draft 0.12.
+  wire        long_f = (rlen == 11'd1519);
+  wire [15:0] ew = {7'd0, long_f, rcause, rovf, roct & rcrcb, rwb[3],
+                    rwb[2:0]};
   wire [16:0] pushv = push_e ? {1'b1, ew}
                     : b_push ? {1'b0, rsw_new}
                     : {1'b0, 8'd0, rsw[7:0]};
@@ -581,15 +603,19 @@ module loom_erx (
   always @(posedge clk) begin
     if (!rst_n) begin
       rsw <= 16'd0; rwb <= 4'd0; roct <= 1'b0; rcrc <= 32'd0;
-      rcrcb <= 1'b0; rovf <= 1'b0;
+      rcrcb <= 1'b0; rovf <= 1'b0; rlen <= 11'd0;
     end else begin
       if (b_sfd) begin
         rcrc <= 32'hFFFF_FFFF; rsw <= 16'd0; rwb <= 4'd0; roct <= 1'b0;
-        rcrcb <= 1'b0; rovf <= 1'b0;
+        rcrcb <= 1'b0; rovf <= 1'b0; rlen <= 11'd0;
       end
       if (b_dbit) begin
         rsw <= rsw_new; rcrc <= crc_b; rwb <= rwb + 4'd1;
-        if (b_oct) begin roct <= 1'b1; rcrcb <= (crc_b == CRC_RES); end
+        if (b_oct) begin
+          roct <= 1'b1; rcrcb <= (crc_b == CRC_RES);
+          // RLEN: +1 a completed octet, saturating at 1519 (draft 0.12).
+          if (rlen < 11'd1519) rlen <= rlen + 11'd1;
+        end
       end
       if (ref_d) rovf <= 1'b1;
     end
