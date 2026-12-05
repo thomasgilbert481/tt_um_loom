@@ -1,0 +1,45 @@
+[tasks]
+c0 eq
+c1 eq
+c2 eq
+c3 eq
+c4 eq
+cover
+
+[options]
+# ERX-12 (formal/README.md, "ERX"): one edge of loom_erx from any state
+# meeting ERX-10 against the literal step(v) chain (erx_ref.v). Two steps
+# are the whole claim (state free at step 0, compared at step 1), so a
+# bmc of depth 2 is a proof. Split by case (ERX12_CASE in erx_cf.v) to keep
+# each SAT call small; c0..c4 together cover every state: c0 OCT = 0, c1
+# Q_HUNT, c2 Q_SFD, c3 Q_DATA with OCT = 1, c4 the other phases with OCT = 1.
+eq:    mode bmc
+eq:    depth 2
+cover: mode cover
+cover: depth 2
+timeout 10800
+
+[engines]
+eq:    smtbmc yices
+cover: smtbmc yices
+
+[script]
+plugin -i slang
+c0:    read_slang -DERX12_CASE=0 --top loom_erx_cf loom_erx.v erx_ref.v erx_cf.v
+c1:    read_slang -DERX12_CASE=1 --top loom_erx_cf loom_erx.v erx_ref.v erx_cf.v
+c2:    read_slang -DERX12_CASE=2 --top loom_erx_cf loom_erx.v erx_ref.v erx_cf.v
+c3:    read_slang -DERX12_CASE=3 --top loom_erx_cf loom_erx.v erx_ref.v erx_cf.v
+c4:    read_slang -DERX12_CASE=4 --top loom_erx_cf loom_erx.v erx_ref.v erx_cf.v
+cover: read_slang --top loom_erx_cf loom_erx.v erx_ref.v erx_cf.v
+prep -top loom_erx_cf
+setparam -set CLK_POLARITY 1 t:$dff r:CLK_POLARITY=0 %i
+memory_map
+setundef -undriven -anyseq
+
+[files]
+../src/loom_erx.v
+erx_ref.v
+erx_ref_vote.vh
+erx_ref_mid.vh
+erx_ref_blk.vh
+erx_cf.v

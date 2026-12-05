@@ -35,14 +35,18 @@ source scripts/dev_env.sh
 
 # Every group, cheapest first so a broken harness shows up in seconds. `iso`
 # is last and is by far the most expensive: it is the only two-copy harness.
-GROUPS_ALL="isa fifo timer pins etx spi isacore sched wait iso"
+# `erx` and `erx12` are the Ethernet receiver (D-037); `erx:deep` holds the
+# four assertions that need a lock or Q_DATA and runs long (abc pdr), so
+# `quick` skips it, with `erx:bmc`. `erx012.sby` (draft 0.12) is not listed
+# until W-189's RTL is merged: it does not elaborate on 0.11.
+GROUPS_ALL="isa fifo timer pins etx erx erx12 spi isacore sched wait iso"
 
 # What `quick` leaves out: bounded runs that an unbounded proof in the same
 # group already subsumes, plus the long ISO-1 and WAIT-1 runs, which belong
 # to the `formal-full` nightly of docs/VERIFICATION.md and not to
 # `formal-quick` (iso:prove is about 33 minutes since F-7, iso:bmc 14 to
 # 37, wait:bmc 3).
-QUICK_SKIP="sched:bmc isacore:bmc spi:bmc iso:bmc iso:prove wait:bmc wait:cover"
+QUICK_SKIP="sched:bmc isacore:bmc spi:bmc erx:bmc erx:deep iso:bmc iso:prove wait:bmc wait:cover"
 
 mode="full"
 case "${1:-}" in

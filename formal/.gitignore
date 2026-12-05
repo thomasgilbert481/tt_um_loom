@@ -18,3 +18,8 @@ wait/
 etx_t[0-9]*/
 etx_term/
 etx/
+*_deep/
+erx/
+erx12/
+erx12_c[0-9]/
+erx012/
