@@ -54,9 +54,14 @@ Why this is exact:
   cocotb 2 applies writes in the ReadWrite phase, after the edge's processes
   ran, so that edge sampled ``rst_n`` low: it is edge 0, and the next falling
   edge is in cycle 0 (``ph`` reads 0 there, which the guard checks).
-* Pad values written at the falling edge of cycle ``k`` are what the pads hold
-  at edge ``k + 1``; the model is told the same values before it steps cycle
-  ``k``.
+* Pad values written at the quarter point after the falling edge of cycle
+  ``k`` (5 ns from it and from edge ``k + 1``) are what the pads hold at edge
+  ``k + 1``; the model is told the same values before it steps cycle ``k``.
+  With a receive line (D-037 gate 3) the harness also writes, at the quarter
+  point after edge ``k``, what the falling edge inside cycle ``k`` samples,
+  and gives the model that value as ``ui_fall`` (SEMANTICS 6.13.2, 6.13.10,
+  10; W-181 Q3). Without a line ``ui_fall`` is the value held since the
+  previous cycle.
 * A deposit written right after ``RisingEdge`` lands in the ReadWrite phase of
   edge ``k + 1``, after every always block ran for that edge, which is
   indistinguishable from the register having been loaded at that edge. The
@@ -135,6 +140,9 @@ Environment
 seed, counted from ``RUN``) size the random run; ``LOOM_COSIM_SEED_BASE``
 (default 1) is the first seed; ``LOOM_COSIM_SPI_SEEDS`` (default 2) and
 ``LOOM_COSIM_SPI_CYCLES`` (default 8000) size the host-path variant;
+``LOOM_COSIM_ERX_LINE`` (default 1) drives the Ethernet receiver's line
+(D-037 gate 3, ``tools/loomgen/erxgen.py``) in a build with ``CAPS[11]``;
+0 generates the programs of a receiver left off;
 ``LOOM_COSIM_STATE_EVERY`` (default 500) sets how often the full state is
 compared; ``LOOM_COSIM_KEEP_GOING=1`` records a failure and moves on to the
 next seed instead of stopping; ``LOOM_COSIM_REPLAY=path.json`` runs one saved
@@ -184,6 +192,8 @@ from tools.loomisa import load as load_isa                            # noqa: E4
 from tools.loomsim import Machine                                     # noqa: E402
 
 THREADS = 4
+#: SEMANTICS 6.13.10: pad changes at quarter-cycle points only.
+QUARTER_NS = CLK_NS // 4
 #: Instruction memory size of the default build: the 512 x 16 SRAM macro
 #: (D-020). The harness takes the real size from CAPS[15:12] and checks it
 #: against the RTL array.
@@ -202,6 +212,9 @@ SPI_CYCLES = _env_int("LOOM_COSIM_SPI_CYCLES", 8000)
 STATE_EVERY = _env_int("LOOM_COSIM_STATE_EVERY", 500)
 KEEP_GOING = os.environ.get("LOOM_COSIM_KEEP_GOING", "") not in ("", "0")
 REPLAY = os.environ.get("LOOM_COSIM_REPLAY", "")
+#: D-037 gate 3: with the receiver built, drive its line and give one thread
+#: its CSRs (tools/loomgen/erxgen.py). 0 gives the programs of f4de5cc.
+ERX_LINE = os.environ.get("LOOM_COSIM_ERX_LINE", "1") not in ("", "0")
 
 #: The profiles the seeds rotate through. ``m2`` comes first and the seeds
 #: with fewer than four running threads are the last of every six, so the
@@ -1143,12 +1156,20 @@ class _Run:
                 deposits = self.backdoor_deposits(k)
 
             # ---- pads held at edge k+1, the same on both sides
+            # SEMANTICS 6.13.10 / W-181 Q3: pads change only at quarter-cycle
+            # points (5 ns from either edge at CLK_NS = 20): the value for
+            # edge k+1 at the quarter point after this falling edge, and,
+            # with a receive line, the falling-edge value of cycle k+1 at
+            # the quarter point after edge k+1 (below). The model is told
+            # both values explicitly.
             ui, uio = plan.at(k)
+            ui_fall = plan.fall_at(k)
+            await Timer(QUARTER_NS, "ns")
             if self.host is not None:
                 self.host.ui_ext = ui
             dut.ui_in.value = ui | self.ui_host_bits()
             dut.uio_drv.value = uio
-            m.set_pad_inputs(ui_in=ui, uio_in=uio)
+            m.set_pad_inputs(ui_in=ui, uio_in=uio, ui_fall=ui_fall)
 
             # ---- one model cycle: the slot in W during cycle k
             # The W slot of cycle k belongs to thread (k - 3) mod 4 and commits
@@ -1231,10 +1252,20 @@ class _Run:
                 COVERAGE.note(model, context)
             prev_rtl, prev_model, prev_od = rtl, model, od_now
 
-            if deposits:
+            # D-037 gate 3: the receiver's bins (SEMANTICS 6.13.10).
+            COVERAGE.erx.cycle(k, model, context.regs, context.ingrp)
+
+            if deposits or plan.line is not None:
                 await RisingEdge(dut.clk)
                 for handle, value in deposits:
                     handle.value = value
+                if plan.line is not None:
+                    # Q1 of cycle k+1: what the falling edge of k+1 samples.
+                    await Timer(QUARTER_NS, "ns")
+                    fall = plan.fall_at(k + 1)
+                    if self.host is not None:
+                        self.host.ui_ext = fall
+                    dut.ui_in.value = fall | self.ui_host_bits()
             k += 1
 
         # ---- end of seed: the whole state, both as visible in cycle k
@@ -1350,6 +1381,7 @@ async def _run_programs(dut, programs, spi=False):
                                                         prog.imem_words))
         COVERAGE.note_build(build.features, build.fifo_depth)
         COVERAGE.etx.begin(prog.seed, build.features)
+        COVERAGE.erx.begin(prog.seed, build.features, prog.stimulus.line)
         run = _Run(dut, probe, prog, label, cycles, build, spi=spi)
         try:
             spent = await run.run()
@@ -1395,7 +1427,8 @@ async def test_cosim_random_programs(dut):
                                 imem_words=build.imem_words, profile=profile,
                                 cycles=CYCLES, avoid=avoid, isa=ISA,
                                 features=build.features,
-                                fifo_depth=build.fifo_depth)
+                                fifo_depth=build.fifo_depth,
+                                erx_line=ERX_LINE)
             programs.append((make, "backdoor profile=%s threads=%d"
                              % (profile, threads), CYCLES))
     try:
@@ -1418,7 +1451,8 @@ async def test_cosim_over_the_host_port(dut):
                             profile=profile, cycles=SPI_CYCLES, avoid=avoid,
                             isa=ISA, features=build.features,
                             fifo_depth=build.fifo_depth,
-                            host_traffic="FIFO" in build.features)
+                            host_traffic="FIFO" in build.features,
+                            erx_line=ERX_LINE)
         programs.append((make, "spi profile=%s threads=2" % profile, SPI_CYCLES))
     try:
         await _run_programs(dut, programs, spi=True)
