@@ -19,7 +19,11 @@ SEMANTICS only, never from ``src/`` (``docs/VERIFICATION.md``, METH-1).  State
 names are those of 6.13.3 in lower case.
 
 Where the text left something open the reading taken is marked ``W-181 Qn``
-(the questions are in the W-181 scratch ``QUESTIONS.md``).
+(the questions are in the W-181 scratch ``QUESTIONS.md``; draft 0.12 writes
+the rulings on them into the text).  Brought to draft 0.12 (2026-12-04) by
+W-188: the halving of ``RFRQ`` at every lock with ``OCT = 1``, the ``Q_SFD``
+hit whatever ``|t|``, the octet counter ``RLEN`` and the end word's bit 8
+``LONG``; readings marked ``W-188 Qn`` (W-188 scratch ``QUESTIONS.md``).
 """
 
 from __future__ import annotations
@@ -56,6 +60,9 @@ NLOCK = 41
 RFRQ_MAX = 8191
 RLOW_MAX = 8
 RQT_HOLDOFF = 16
+#: ``RLEN`` saturates here (6.13.3, 6.13.5 part (b)); the end word's ``LONG``
+#: is ``RLEN == RLEN_MAX``: more than 1518 whole octets after the SFD (6.13.6).
+RLEN_MAX = 1519
 
 
 class Mode:
@@ -110,6 +117,13 @@ def midpoint(t: int) -> int:
     return (t + 1) >> 1 if t >= 0 else -((1 - t) >> 1)
 
 
+def halve(rfrq: int) -> int:
+    """The lock's halving of ``RFRQ`` (draft 0.12, 6.13.5 chain rule):
+    ``RFRQ - (RFRQ >>> 1)``, half rounded toward plus infinity (+1 stays 1,
+    -1 becomes 0, +8191 becomes 4096, -8191 becomes -4095)."""
+    return rfrq - (rfrq >> 1)
+
+
 def offset_load(dl: int, dh: int) -> int:
     """``dm`` of the offset load (6.13.5, chain rule): the one of ``dl``, ``dh``
     nearer 0, or 0 if either is 0 or they have opposite signs."""
@@ -140,6 +154,7 @@ class Erx:
         self.rlow = RLOW_MAX
         self.rev = self.rbit = self.rsfr = self.rsw = self.rwb = 0
         self.roct = self.rcrc = self.rcrcb = self.rovf = self.rcause = 0
+        self.rlen = 0                            # draft 0.12; reset by rst_n only
         self.fifo: List[Tuple[int, int]] = []        # (RQE, RQD), head first
         self.ovfl = self.elost = self.falsc = 0
         # 6.13.2: FBi and FCi (i = 0, 2, 3, 7), reset to 0, kept as ui-bit masks.
@@ -296,14 +311,17 @@ class Erx:
             if self.ren:
                 self._enter_hunt()
             else:
+                # RPH <= Q_OFF "and nothing else" (draft 0.12, W-181 Q5).
                 self.rph = Q_OFF
         self.rlow = 0 if rxc else min(self.rlow + 1, RLOW_MAX)   # 5
 
     def end_word(self) -> int:
-        """``EW`` of 6.13.6 from the current state."""
+        """``EW`` of 6.13.6 from the current state: ``DRIB``, ``ONE``,
+        ``FCSOK``, ``WLOST``, ``CAUSE`` and (draft 0.12) bit 8 ``LONG =
+        (RLEN == 1519)``; bits 15:9 are 0."""
         return ((self.rwb % 8) | (int(self.rwb >= 8) << 3)
                 | ((self.roct & self.rcrcb & 1) << 4) | ((self.rovf & 1) << 5)
-                | ((self.rcause & 3) << 6))
+                | ((self.rcause & 3) << 6) | (int(self.rlen == RLEN_MAX) << 8))
 
     def _enter_hunt(self) -> None:
         """**Entering ``Q_HUNT``** (6.13.5)."""
@@ -336,6 +354,7 @@ class Erx:
                 self.rcrc = CRC32_INIT
                 self.rsw = self.rwb = self.roct = self.rcrcb = 0
                 self.rovf = self.rbk = 0
+                self.rlen = 0                    # draft 0.12
             return
         old = self.rwb
         self.rsw = (self.rsw & ~(1 << old) | (b << old)) & 0xFFFF
@@ -344,6 +363,8 @@ class Erx:
         if old in (7, 15):
             self.roct = 1
             self.rcrcb = int(self.rcrc == CRC32_RESIDUE)
+            if self.rlen < RLEN_MAX:             # draft 0.12: saturates at 1519
+                self.rlen += 1
         if old == 15:
             self._push_entry(0, self.rsw)
 
@@ -412,9 +433,13 @@ class Erx:
             self.rph = Q_SFD
             self.rsfr = 0
             self.rbk = 0
-            if self.oct:                                         # offset load
+            if self.oct:
+                # Draft 0.12, the halving: RFRQ - (RFRQ >>> 1), ceil(RFRQ / 2).
+                # With OCT = 0 RFRQ keeps its value.  A CSR write at this edge
+                # that changes OCT or writes FOFF = 1 clears it after (step 3).
+                self.rfrq = halve(self.rfrq)
                 dm = offset_load(self.ru0 - self.rd0, self.ru1 - self.rd1)
-                self.rdo = 16 * clamp(dm, -14, 14)
+                self.rdo = 16 * clamp(dm, -14, 14)               # offset load
         return p
 
     # ------------------------------------------------------------ detectors
@@ -495,8 +520,9 @@ class Erx:
         self.rbk = (self.rbk + 1) % blen
         d, hit, t = 0, False, 0
         if self.rbk == 0:                                        # a block end
+            # (6.13.5's form; CF-3's RBK == B - 1 before the run agrees on
+            # ERX-10's states, which draft 0.12 now says: W-181 Q6.)
             t = self.rmn + self.rmx
-            counted = True
             if data:
                 if self.rup and self.rdn:
                     tu, td = self.ru0 + self.ru1, self.rd0 + self.rd1
@@ -510,12 +536,13 @@ class Erx:
                 d = 256 * t
                 if not self.foff:
                     self.rfrq = clamp(f_before + 64 * t, -RFRQ_MAX, RFRQ_MAX)
-            elif abs(t) <= 6:
+            elif abs(t) <= 6:                    # Q_SFD: the clip, d only
                 d = 256 * t
-            else:
-                counted = False
-            hit = counted and ((t > 0 and self.rmx == m.pb - m.pm)
-                               or (t < 0 and self.rmn == m.pa + 1 - m.pm))
+            # Draft 0.12 (sfdnc): the hit in both phases and whatever |t|; a
+            # Q_SFD block with |t| > 6 has d = 0 but is a hit if it touched
+            # the window edge it leans toward.
+            hit = ((t > 0 and self.rmx == m.pb - m.pm)
+                   or (t < 0 and self.rmn == m.pa + 1 - m.pm))
         if hit:
             self.radj = sgn(t)
             self.rvote = 0
@@ -561,5 +588,10 @@ class Erx:
         elif self.ren:
             self._enter_hunt()
         else:
-            self._enter_hunt()         # the same clears ...
-            self.rph = Q_OFF           # ... with RPH <= Q_OFF (6.13.6)
+            # "the writes of Entering Q_HUNT with RPH <= Q_OFF in place of
+            # Q_HUNT": the seven clears and RHLD <= 1, RQT <= 0 (draft 0.12).
+            self._enter_hunt()
+            self.rph = Q_OFF
+        # Not cleared here: the FIFO (unless FLUSH), the sticky bits, RLOW,
+        # RPV, RLEN, RFRQ and RDO except as above (a lock's halving and
+        # offset load at this edge stand unless cleared above).
