@@ -1,0 +1,50 @@
+[tasks]
+prove
+bmc
+cover
+
+[options]
+# 0.12, RUN AFTER MERGE (W-189 moves loom_erx.v to draft 0.12; this file
+# does not elaborate on 0.11, which has no RLEN). erx.sby with ERX_012:
+# ERX-7 with the halving, ERX-10 with RLEN, ERX-15, ERX-16, LONG in ERX-6.
+# Not in scripts/formal.sh GROUPS_ALL until then.
+# ERX-1 to ERX-10, ERX-13, ERX-14 and ERX-READ on the receiver beside the
+# pins (formal/README.md, "ERX"). prove: unbounded; bmc: the bounded check
+# from reset that backs the prove task while it is open (depth in README).
+prove: mode prove
+prove: depth 8
+bmc:   mode bmc
+bmc:   depth 40
+cover: mode cover
+cover: depth 40
+timeout 7200
+
+[engines]
+prove: abc pdr
+bmc:   smtbmc yices
+cover: smtbmc yices
+
+[script]
+plugin -i slang
+# Yosys's own frontend ignores `bind`; slang implements it (formal/README.md).
+read_slang -DERX_012 --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
+prep -top loom_erx_fv
+# The CRC register decides only RCRCB (6.13.5); no property here reads its
+# value, so it is freed every cycle: an over-approximation, sound for
+# every assertion, which spares the solvers 32 bits of polynomial.
+cutpoint loom_erx_fv/w:u_erx.rcrc
+# FA (the falling-edge sampler flops, 6.13.2) as one more rising stage:
+# SEMANTICS 6.13.11, "every flop steps once a time step whatever its edge,
+# so FAi behaves as one more rising stage". Yosys refuses a clock used with
+# both polarities, so the polarity is set here; the pads are free inputs,
+# so the reachable behaviour is the same (W-141 N-4).
+setparam -set CLK_POLARITY 1 t:$dff r:CLK_POLARITY=0 %i
+memory_map
+setundef -undriven -anyseq
+
+[files]
+../src/loom_erx.v
+../src/loom_pins.v
+../src/loom_sync.v
+erx_top.v
+props/loom_erx_props.v

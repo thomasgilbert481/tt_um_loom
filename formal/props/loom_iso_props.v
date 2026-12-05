@@ -76,6 +76,9 @@ module loom_iso_view #(
     input wire        csr_etx_last,
     input wire        csr_etx_last1,
     input wire        csr_etx_stat,
+    input wire        csr_erx_ctrl,
+    input wire        csr_erx_stat,
+    input wire        csr_erx_data,
     input wire        is_csrr,
     input wire        cond_hit,
     input wire        x_stall,
@@ -368,8 +371,17 @@ module loom_iso_view #(
                     | csr_etx_cfg | csr_etx_data | csr_etx_last
                     | csr_etx_last1 | csr_etx_stat));
 
+  // Since D-037, the same for the Ethernet receiver, reads included:
+  // SEMANTICS 6.13.8, "ISO-1's precondition gains 'no other thread reads or
+  // writes ERX_*'" (a CSRR of ERX_DATA pops, so a read is a write of the
+  // shared FIFO). Only CSRR and CSRW reach a CSR (6.13.4). pin_in(15/22)
+  // stay free to read.
+  wire x_erx_access = (is_csrw | is_csrr)
+                    & (csr_erx_ctrl | csr_erx_stat | csr_erx_data);
+
   always @(*) if (f_past_valid && rst_n) begin
     if (vx && (tx_th != TT)) assume (!x_writes_shared);
+    if (vx && (tx_th != TT)) assume (!x_erx_access);
   end
 
   // The same precondition on the host's side of the deadline latch. Debug
@@ -448,6 +460,8 @@ bind loom_core loom_iso_view #(.T(`ISO_T), .FAW(2), .AW(IMEM_AW)) u_view (
     .csr_etx_cfg(csr_etx_cfg), .csr_etx_data(csr_etx_data),
     .csr_etx_last(csr_etx_last), .csr_etx_last1(csr_etx_last1),
     .csr_etx_stat(csr_etx_stat), .is_csrr(is_csrr), .cond_hit(cond_hit), .x_stall(x_stall),
+    .csr_erx_ctrl(csr_erx_ctrl), .csr_erx_stat(csr_erx_stat),
+    .csr_erx_data(csr_erx_data),
     .h_reset(h_reset), .h_dbg_req(h_dbg_req), .h_dbg_wr(h_dbg_wr),
     .h_dbg_thread(h_dbg_thread), .h_dbg_sel(h_dbg_sel), .h_dbg_reg(h_dbg_reg),
     .pc_all(pc_all), .z_all(z_all), .c_all(c_all), .t_all(t_all),
