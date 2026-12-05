@@ -1438,7 +1438,8 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   properties proved unbounded (ERX-1..14, ERX-12 against a reference
   written from 6.13.5), SCHED-ERX proved, every older group passes with
   the receiver in; the 0.12 properties (erx012) proved unbounded on the
-  0.12 RTL in 166 s. One finding, F-8: an unreachable OCT=0 state not
+  0.12 RTL in 166 s, and ERX-12 holds against the 0.12 reference in
+  all five cases. One finding, F-8: an unreachable OCT=0 state not
   excluded by ERX-10, now covered by ERX-10A. ISO-1 is not yet re-proved
   unbounded with the receiver (four threads at the 3 h limit, no
   counterexample). The first erx gds run failed at power-grid generation:
