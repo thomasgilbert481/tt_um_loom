@@ -1451,3 +1451,27 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   that step (the failed run stopped there after 5 minutes) and was
   still building after 3.5 hours at the end of the night. Main
   unchanged; 19a5513 stays the submission.
+- 2026-12-05 day and 2026-12-05/06 (twenty-fifth night), Opus 5.5,
+  director (day session with Thomas, then the night run). D-037 receive,
+  gate 4 done and gate 5 groundwork. GitHub's gds job on erx hit the
+  6 h limit, so chip builds moved to Hazel, using the same LibreLane image,
+  PDK and config as the gds action. A Hazel rebuild of 19a5513
+  reproduced the submission netlist exactly. The erx build (6696264,
+  job 2342030) passed power-grid generation under the newer flow and
+  reached detailed routing. ISO-1 with the receiver was submitted as one
+  12 h job (2342041). Neither has been collected; the link went cold.
+  The 0.12 jitter grid on Hazel (W-193, 24 jobs) lost no frame at
+  13.5 ns on any line. Gate 4: all 1,363 mutants of loom_erx.v ran on
+  Hazel (test_erx joined the ladder, 5f3a03c): 1,155 killed and 208
+  survived. W-194 triaged every survivor against 6.13: six new test_erx
+  checks kill 36 (hold-off count, false start, carrier filter, state
+  rules, pop after flush, closed-form vote corners), 172 are equivalent
+  with written reasons (reset values never read, sign bits, equal
+  branches, unread values), no RTL bug, 0 open; test_erx 22 tests in
+  52 s. W-195 wrote the receive firmware (firmware/eth_rx.loom, 59
+  words), an 802.3 reference transmitter and L3 tests: 10/10 on the RTL,
+  including loopback through 13.5 ns jitter. Both merged into erx
+  (78b33f9, pushed); on the merge test_erx 22/22, eth_rx firmware 10/10,
+  mutate tests 98 of 99 (the rekey test cannot read a worktree's
+  Windows git path from WSL). Main unchanged; 19a5513 stays the
+  submission.
