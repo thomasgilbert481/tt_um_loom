@@ -108,8 +108,14 @@ def sgn(x):
     return (x > 0) - (x < 0)
 
 
+# Every vote step() takes, as (vs, K), for the corner test of ERX-12 that
+# aims RVOTE at the vote's limits (test_erx.closed_form_corners).
+VOTES = []
+
+
 def vote(s, vs, k):
     """The three cases of 6.13.5's vote."""
+    VOTES.append((vs, k))
     if vs >= k:
         s["radj"] = 1
         s["rvote"] = min(vs - k, k - 1)

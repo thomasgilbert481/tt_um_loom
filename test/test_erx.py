@@ -890,6 +890,378 @@ async def test_erx_rlen_random(dut):
         and seen.get("octet@1519", 0)
 
 
+# ------------------------------------------- gate 4 survivors (W-194)
+class ComposedLine:
+    """RXD from a list of (from time, function of t) pieces, the last
+    piece whose start is <= t wins; for lines a single R.Line cannot
+    give (a pulse during the hold-off, a frame right after a cut)."""
+
+    def __init__(self, pieces):
+        self.pieces = sorted(pieces, key=lambda p: p[0])
+
+    def rxd(self, t):
+        f = None
+        for t0, g in self.pieces:
+            if t >= t0:
+                f = g
+        return f(t) if f else 0
+
+
+async def reset_pads(u, pad, clock=True):
+    """Unit.reset with IN0 held at `pad` through the reset edges and
+    returned to 0 just after edge 0 (before the falling edge that edge 1's
+    F0 sample comes from)."""
+    d = u.dut
+    if clock:
+        try:
+            clk = Clock(d.clk_erx, CLK_PS, unit="ps", impl="py")
+        except TypeError:
+            clk = Clock(d.clk_erx, CLK_PS, unit="ps")
+        cocotb.start_soon(clk.start())
+    d.rst_n_erx.value = 0
+    d.erx_we.value = 0
+    d.erx_val.value = 0
+    d.erx_pad.value = pad
+    for _ in range(3):
+        await RisingEdge(d.clk_erx)
+    await Timer(1, unit="ns")
+    d.rst_n_erx.value = 1
+    d.erx_pad.value = 0
+    u.k = 0
+
+
+def first_seen(c):
+    """A line time for a 0 -> 1 step first seen by the samples of cycle c:
+    cycle c samples line times 25 (c - 1) - 12.5 (q3, F0) and 25 (c - 1)
+    (q7, R0) (6.13.2), so a step 6.25 ns before the first of them."""
+    return 25.0 * (c - 1) - 18.75
+
+
+async def holdoff_case(dut, c_first, pulse=None, pad_reset=0, clock=True):
+    """REN | NOCD written at edge 1 (Q_HUNT, RHLD 1 from cycle 1), OCT 0;
+    optionally one pulse on IN0 during the hold-off; a 10-octet frame whose
+    first crossing is first seen in cycle c_first. Returns the unit."""
+    u = Unit(dut)
+    await reset_pads(u, pad_reset, clock)
+    f = octet_frame(10, seed=c_first)
+    frame = R.Line(wire_bits(f), first_seen(c_first) - 50.0, 100.0)
+    pieces = [(0.0, frame.rxd)]
+    if pulse:
+        a, b = pulse
+        pieces = [(0.0, lambda t: 0), (a, lambda t: 1), (b, lambda t: 0),
+                  (frame.t0, frame.rxd)]
+    u.line = ComposedLine(pieces)
+    u.line.t_end = frame.t_end
+    await u.write(CTRL, 0x5)
+    await u.run(int((frame.t_end + 400) / 25) - u.k + 40)
+    return u, f
+
+
+@cocotb.test()
+async def test_erx_holdoff_count(dut):
+    """6.13.5 (d) rule 2, the hold-off, counted from the edge that enters
+    Q_HUNT: REN written at edge 1 enters it with RHLD 1 and RQT 0, the
+    samples of cycles 0 and 1 are 0 whatever IN0 did during reset
+    (6.13.2), and the cell rules run from the cycle after 16 consecutive
+    cycles with no crossing (cycles 1 .. 16). So a frame whose first
+    crossing is first seen in cycle 17 is hunted from that crossing and
+    delivered, and one first seen in cycle 16 restarts the count, and its
+    crossings (every 2 cycles) keep the hold-off on to its end: nothing is
+    locked or delivered. After a pulse whose last crossing is seen in cycle
+    8, the same holds for cycles 25 and 24. IN0 high through reset changes
+    nothing."""
+    if skip_gl(dut):
+        return
+    first = True
+    for c, pulse, pad, ok in ((17, None, 1, True), (16, None, 0, False),
+                              (25, (105.0, 155.0), 0, True),
+                              (24, (105.0, 155.0), 0, False)):
+        u, f = await holdoff_case(dut, c, pulse, pad, first)
+        first = False
+        if ok:
+            check_frame(u, f)
+        else:
+            assert u.words == [], f"cycle {c}: {len(u.words)} words"
+            assert not any(s & 0x20 for s in u.stat_log), \
+                f"cycle {c}: RLCK during the hold-off"
+        await Timer(1, unit="us")
+
+
+@cocotb.test()
+async def test_erx_false_start_holds_off(dut):
+    """A false start enters Q_HUNT with the hold-off (6.13.5 "Entering
+    Q_HUNT", W-141 SF-2): a preamble cut after the lock (a missing
+    transition in Q_SFD) followed within 16 cycles by a whole frame, whose
+    crossings never leave 16 quiet cycles, sets FALSC and delivers
+    nothing; it is not hunted inside its own crossings."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    cut = R.Line(R.octet_bits(R.PREAMBLE)[:52], 1000.0, 100.0)
+    f = octet_frame(10, seed=51)
+    frame = R.Line(wire_bits(f), cut.t_end + 300.0 + 100.0, 100.0)
+    u.line = ComposedLine([(0.0, cut.rxd), (frame.t0, frame.rxd)])
+    await u.write(CTRL, 0x5)
+    await u.run(int((frame.t_end + 400) / 25) + 40)
+    assert any(s & 0x20 for s in u.stat_log), "no lock"
+    assert u.stat() & 0x400, f"FALSC: stat {u.stat():#x}"
+    assert u.words == [], f"{len(u.words)} words after a false start"
+
+
+@cocotb.test()
+async def test_erx_carrier_filter_fall(dut):
+    """6.13.5 (d) rule 5 and 6.13.4: with NOCD 0, RCR = (RLOW < 8). RXC
+    (pin 9) high for a while, then sampled 0 first at rising edge e:
+    RXC(e) = 1, RXC(e + 1) = 0 (6.13.2), RLOW is 0 after edge e + 1 and
+    reaches 8 at edge e + 9, so RCR reads 1 through cycle e + 8 and 0 from
+    cycle e + 9, and stays 0."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    await u.write(CTRL, 0x1)
+    e = u.k + 20
+    u.rxc = lambda t: 1 if t <= 25.0 * (e - 1) else 0
+    fell = None
+    for _ in range(40):
+        await u.cycle()
+        if u.k > 5 and fell is None and not u.stat() & 0x80:
+            fell = u.k
+    assert fell == e + 9, f"RCR fell in cycle {fell}, want {e + 9}"
+    assert not u.stat() & 0x80
+
+
+@cocotb.test()
+async def test_erx_state_rules_w194(dut):
+    """Single-edge rules from deposited states (OCT 0 unless said):
+    - RFRQ is 0 after rst_n and, in Q_DATA with OCT 0, FOFF 0, a run adds
+      its err: from reset a run at position 5 (err +1) leaves RFRQ 1;
+    - the hold-off's end (RQT 15, no crossing) sets RHLD 0, RQT 16,
+      RNG 0, RWLK 0 (6.13.5 (d) rule 2);
+    - a bit that finds the SFD sets RBK 0 before the cycle's samples, so
+      a run of the same cycle at OCT 1 leaves RBK 1 (6.13.5 "Applying a
+      decision", block detectors);
+    - only an ERX_CTRL write touches RFRQ: an edge with no write and any
+      value on the write bus leaves it (6.13.4, 6.13.6);
+    - RFRQ saturates at +-8191 (6.13.5): 8191 + 1 and -8191 - 1."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    assert peek(u, "rfrq") == 0
+    data = dict(ph=R.DATA, rhld=0, rev=0, rpos=4, rpv=0, rmc=0, radj=0,
+                rwlk=0, rvote=0, ren=1, nocd=1, foff=0, rlow=0, rwb=0)
+    await poke_edge(u, [0, 1], 0, **data)
+    assert peek(u, "rfrq") == 1, f"RFRQ {peek(u, 'rfrq')} after err +1"
+    for f0, smp, want in ((8191, [0, 1], 8191), (-8191, [1, 1], -8191),
+                          (8190, [0, 1], 8191), (-8190, [1, 1], -8191)):
+        await poke_edge(u, smp, 0, rfrq=f0, **dict(data, rpos=3 if
+                                                     smp == [1, 1] else 4))
+        assert peek(u, "rfrq") == want, f"{f0}: RFRQ {peek(u, 'rfrq')}"
+    await poke_edge(u, [0, 0], 0, ph=R.HUNT, rhld=1, rqt=15, rng=0, rwlk=0,
+                    rpv=0, ren=1, nocd=1, rlow=0)
+    got = [peek(u, k) for k in ("rhld", "rqt", "rng", "rwlk")]
+    assert got == [0, 16, 0, 0], f"hold-off end: {got}"
+    await poke_edge(u, [0, 0, 1, 1, 1, 1, 1, 1], 1, ph=R.SFD, rhld=0, rev=1,
+                    rbit=1, rsfr=0xAA, rbk=5, rpos=10, rpv=0, rmc=0, radj=0,
+                    rwlk=0, rvote=0, rfrq=0, ren=1, nocd=1, foff=0, rlow=0)
+    assert peek(u, "ph") == R.DATA and peek(u, "rbk") == 1, \
+        f"SFD with a run: RBK {peek(u, 'rbk')}"
+    for val in (0xFFFF, 0x0010, 0x001A):
+        await poke_edge(u, [0] * 8, 1, we=0, val=val, ph=R.OFF, rfrq=1234,
+                        ren=0, nocd=0, foff=0, rlow=8)
+        assert peek(u, "rfrq") == 1234 and u.ctrl() == 0x2
+
+
+@cocotb.test()
+async def test_erx_pop_after_flush(dut):
+    """6.13.6: a pop removes the head only if the FIFO is not empty. A
+    CSRR ERX_DATA in X cycle x that saw RQN > 0 commits its pop at x + 2;
+    a FLUSH committing at x + 1 empties the FIFO first, so the pop finds it
+    empty: RQN stays 0, and the next frame is delivered whole."""
+    if skip_gl(dut):
+        return
+    u = await unit(dut)
+    u.popping = False
+    f1 = octet_frame(10, seed=61)
+    await send(u, f1, ctrl=0x5)
+    assert u.stat() & 0x7 == 4
+    await u.write(CTRL, 0x5 | 0x8)
+    await u.cycle(POP, 0)
+    assert u.stat() & 0x7 == 0 and not int(dut.erx_nempty.value), \
+        f"stat {u.stat():#x}"
+    u.popping = True
+    u.words = []
+    f2 = octet_frame(10, seed=62)
+    await send(u, f2, ctrl=0x5, t0=25.0 * u.k + 2000)
+    check_frame(u, f2)
+
+
+VS_TARGETS = (16, 32, 64, 128, 256, 1024, 2048)
+
+
+def aim_rvote(rnd, s, smp, oct_, foff, cr):
+    """Aim RVOTE so that the first vote of the cycle meets a limit of the
+    vote (6.13.5: vs = K, -K, K - 1, 2K - 1, 2K, ...), or a neighbouring
+    gear's, keeping RVOTE inside ERX-10's bound for the state."""
+    probe = dict(s, rvote=0)
+    R.VOTES.clear()
+    R.cycle_c(probe, smp, oct_, foff, cr)
+    if not R.VOTES:
+        return
+    vs0, k = R.VOTES[0]
+    if s["ph"] == R.HUNT:
+        bound = R.gear(s["rng"]) - 1
+    else:
+        bound = (1024 if s["ph"] == R.SFD else 2048) - 1
+    tg = [k, k - 1, 2 * k - 1, 2 * k, 2 * k + 1] + list(VS_TARGETS)
+    tg = [x for t in tg for x in (t, -t)]
+    ok = [t for t in tg if abs(t - vs0) <= bound]
+    lim = [t for t in ok if abs(t) in (k, 2 * k - 1, 2 * k, 2 * k + 1)]
+    if lim and rnd.randrange(2):
+        ok = lim
+    if ok:
+        s["rvote"] = rnd.choice(ok) - vs0
+
+
+def corner_samples(rnd, s, oct_):
+    """One step at or just after the cell end's index (the repeated
+    visits of a +1 step or a walk), else rand_samples."""
+    spb = R.consts(oct_)[0]
+    n = 8 if oct_ else 2
+    ce = spb - 1 - s["rpos"]
+    if 0 <= ce < n - 1 and rnd.randrange(2):
+        i = rnd.randint(ce + 1, n - 1)
+        v0 = rnd.randrange(2)
+        s["rpv"] = v0
+        return [v0] * i + [1 - v0] * (n - i)
+    return rand_samples(rnd, oct_)
+
+
+def corner_state(rnd, oct_, spb):
+    s = rand_state(rnd, oct_)
+    if rnd.randrange(2):                         # a cell end in this cycle
+        s["rpos"] = spb - 1 - rnd.randrange(8 if oct_ else 2)
+        if s["ph"] == R.HUNT and rnd.randrange(2):
+            s["rmc"] = 1
+            if s["rng"] < R.consts(oct_)[4] or not oct_:
+                s["radj"] = rnd.choice([1, 1, 0, -1])
+    smp = corner_samples(rnd, s, oct_)
+    foff = rnd.randrange(2)
+    cr = 1 if s["ph"] != R.HUNT else rnd.choice([1, 1, 0])
+    if s["ph"] == R.DATA and rnd.randrange(3) == 0:
+        s["rfrq"] = rnd.choice([8191, -8191, 8190, -8190, 8191 - 64,
+                                -8191 + 64, 8128, -8128])
+    aim_rvote(rnd, s, smp, oct_, foff, cr)
+    return s, smp, foff, cr
+
+
+def directed_votes(oct_):
+    """The vote's limits met exactly, by hand: Q_HUNT, RNG 1 (K 16), one
+    crossing in the window with no cell end in the cycle, err -2 .. +2,
+    and RVOTE 0, +-1, so vs = 16 err + RVOTE is +-K, +-(2K - 1), +-2K,
+    +-(2K + 1) and their neighbours. OCT 0: RPOS p, crossing at sample 1,
+    position p + 1, err p - 3; OCT 1: RPOS p, crossing at sample 4,
+    err p - 12."""
+    base = dict(ph=R.HUNT, rhld=0, rev=0, rbit=0, rsfr=0, rpv=0, rva=0,
+                rmc=0, rng=1, radj=0, rwlk=0, rfrq=0, rbk=0, rup=0, rdn=0,
+                ru0=0, ru1=0, rd0=0, rd1=0, rdo=0, rmn=0, rmx=0)
+    out = []
+    for err in (-2, -1, 1, 2):
+        for rv in (-1, 0, 1):
+            if oct_:
+                s = dict(base, rpos=12 + err, rvote=rv)
+                smp = [0, 0, 0, 0, 1, 1, 1, 1]
+            else:
+                s = dict(base, rpos=3 + err, rvote=rv)
+                smp = [0, 1]
+            out.append((s, smp, 0, 1))
+    if not oct_:
+        # The gear steps (6.13.5: K 16 for r 0, 1; 32 to 7; 64 to 15; 128
+        # to 23; 256 from 24): at each r next to a step, err +2 and RVOTE
+        # chosen so that vs is this gear's K and the neighbouring gears'.
+        for r in (1, 2, 7, 8, 15, 16, 23, 24):
+            g = R.gear(r)
+            for t in (g, g - 1, -g, 2 * g, g // 2, -(g // 2)):
+                for err in (2, -2):
+                    rv = t - 16 * err
+                    if abs(rv) <= g - 1:
+                        out.append((dict(base, rng=r, rpos=3 + err,
+                                         rvote=rv), [0, 1], 0, 1))
+    # CF-5: with CR 0, a crossing at the last repeated visit of a +1 step
+    # (index ce + 1) or just after it.
+    spb = R.consts(oct_)[0]
+    n = 8 if oct_ else 2
+    for ce in range(n - 1):
+        for i in range(ce + 1, n):
+            s = dict(base, rng=5, rmc=1, radj=1, rpos=spb - 1 - ce, rvote=0)
+            out.append((s, [0] * i + [1] * (n - i), 0, 0))
+    return out
+
+
+async def closed_form_corners(dut, oct_, n, seed):
+    u = await unit(dut)
+    eu = dut.erx_unit
+    rnd = random.Random(seed)
+    bad = []
+    spb = R.consts(oct_)[0]
+    hits = {}
+    fixed = directed_votes(oct_)
+    for it in range(n + len(fixed)):
+        if it < len(fixed):
+            s, smp, foff, cr = fixed[it]
+            s = dict(s)
+        else:
+            s, smp, foff, cr = corner_state(rnd, oct_, spb)
+        for k, w in WIDTH.items():
+            _put(getattr(eu, RTL_NAME.get(k, k)), s[k], w)
+        eu.oct.value = oct_
+        eu.foff.value = foff
+        eu.nocd.value = cr
+        eu.ren.value = 1
+        eu.rlow.value = 8
+        q = smp if oct_ else [0, 0, 0, smp[0], 0, 0, 0, smp[1]]
+        eu.fc.value = q[3] | (q[2] << 1) | (q[1] << 2) | (q[0] << 3)
+        dut.erx_sync_u.ff2.value = q[7] | (q[6] << 2) | (q[5] << 3) \
+            | (q[4] << 4)
+        R.VOTES.clear()
+        ref = R.cycle_c(dict(s), smp, oct_, foff, cr)
+        for vs, k in R.VOTES:
+            for name, at in (("K", k), ("2K-1", 2 * k - 1), ("2K", 2 * k),
+                             ("2K+1", 2 * k + 1)):
+                if abs(vs) == at:
+                    key = (name, "+" if vs > 0 else "-")
+                    hits[key] = hits.get(key, 0) + 1
+        await Timer(5, unit="ns")
+        await RisingEdge(dut.clk_erx)
+        await Timer(1, unit="ns")
+        got = {k: _get(getattr(eu, RTL_NAME.get(k, k)), k) for k in FIELDS}
+        diff = [k for k in FIELDS if got[k] != ref[k]]
+        if diff:
+            bad.append(it)
+            if len(bad) <= 5:
+                dut._log.error(f"#{it} differs in {diff}: state {s} "
+                               f"samples {smp} foff {foff} cr {cr} "
+                               f"rtl/text {[(k, got[k], ref[k]) for k in diff]}")
+    dut._log.info(f"vote limits met at OCT = {oct_}: {sorted(hits.items())}")
+    assert not bad, f"{len(bad)} of {n} corner states differ"
+    for name in ("K", "2K-1", "2K", "2K+1"):
+        for sg in "+-":
+            assert hits.get((name, sg), 0) > 0, (name, sg)
+
+
+@cocotb.test()
+async def test_erx_closed_form_corners(dut):
+    """ERX-12 on corner states: RVOTE aimed so that the cycle's first
+    vote lands on the limits of 6.13.5's vote (vs = +-K, +-(K - 1),
+    +-(2K - 1), +-2K, +-(2K + 1)) and on the hunt's gear steps, RFRQ at
+    and next to +-8191 in Q_DATA, cell ends in the cycle with RADJ +1 and
+    a crossing at or after the repeated visits (with CR 0 as well), both
+    modes; the RTL's cycle against erx_ref.step()."""
+    if skip_gl(dut):
+        return
+    await closed_form_corners(dut, 1, 5000, seed=1941)
+    await closed_form_corners(dut, 0, 5000, seed=1940)
+
+
 # ===================================================================== chip
 from spi_host import (                                        # noqa: E402
     LoomHost, asm, run_snippet, SP_CTRL, CTRL_CAPS, CTRL_VERSION,
