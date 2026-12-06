@@ -1,0 +1,130 @@
+; eth_rx.loom
+; A 10BASE-T receiver: Ethernet frames from the Ethernet receiver's FIFO
+; (ERX, SEMANTICS 6.13) into a buffer in data memory, with a length and a
+; status word for every frame. Receive only.
+;
+; Written on 2026-12-06, after the hardware was complete (D-032), for D-037
+; gate 5. It uses the Ethernet receiver of D-037 (SEMANTICS 6.13), built for
+; this: it recovers the bit clock, finds the preamble and the SFD, decodes
+; the Manchester bits, checks the CRC-32 and hands over 16-bit words, the
+; first octet in bits 7:0, then one end word. It also uses `LD`/`ST` (slice
+; B, 6.11), built for device emulation, for the frame buffer. What the
+; firmware does that no hardware does: the buffer and its limit, the frame
+; length in bytes, the merge of the end word with the sticky FIFO errors
+; into one status word, the single error bit, and the report to the host.
+; Not done: address filtering (every frame is kept), the 802.3 MAC's
+; dribble-bit rule beyond reporting DRIB, the link integrity test (link
+; pulses are not counted: `tenbaset_link_rx.loom` does that on IN1), and
+; frames above MAXB bytes (data memory; the rest is counted and dropped).
+;
+; Clock and board: a 40 MHz board clock (6.13.1) and the receive front end of
+; 6.13.1: RXD on IN0, the squelch comparator RXC on IN1, and the tapped delay
+; (RXD1..RXD3 on IN2, IN3, IN4 = ui[7]) for OCT = 1, eight samples a clock.
+; IN2..IN4 are therefore not free beside this program. CTRL = 0x03: REN and
+; OCT, carrier used (NOCD = 0), the frequency term learned (FOFF = 0).
+;
+; Results, two words a frame in OUTQ[0] (guarded PUSHes: if OUTQ is full the
+; pair is dropped, never a frame), and the same pair at RES, RES + 1:
+;   LEN     bytes delivered, the FCS included: 2 * words - ONE. A good
+;           frame is 64 .. MAXB; the payload is the first LEN - 4 bytes.
+;   STATUS  bits 8:0  the end word EW of 6.13.6: DRIB 2:0, ONE 3, FCSOK 4,
+;                     WLOST 5, CAUSE 7:6 (0 missing transition, the normal
+;                     end; 1 carrier lost; 2 ERX_CTRL written), LONG 8
+;           bits 11:9 ERX_STAT's sticky OVFL, ELOST, FALSC (since the last
+;                     frame's report; read and cleared at each end word)
+;           bit 12    TRUNC: more than MAXB bytes; the rest were dropped
+;           bit 15    ERR = !FCSOK | WLOST | CAUSE != 0 | LONG | OVFL |
+;                     ELOST | TRUNC. 0x8000 clear: a good frame.
+;   So a good frame of even length reads STATUS = 0x0010, odd 0x0018.
+;   FALSC (a start that found no SFD) is reported, not an error of the frame.
+;   An end word refused by a full FIFO (ELOST) joins that frame's words to
+;   the next frame's; the next report carries ELOST and ERR.
+;
+; Buffer: BUF = 0x080, the three quarters after the code, 384 words; MAXB =
+; 768 bytes, the FCS included. The program runs alone (thread 0). The words
+; of a frame are overwritten by the next frame: the host reads the buffer
+; (halted, through IMEM) before the next frame ends, or takes LEN/STATUS only.
+;
+; Timing (thread 0 alone: a slot every 4 clocks; a word every 64 clocks, 16
+; slots, at 10 Mbit/s). The word loop is JP, CSRR, CMP, BC, ST (2), ADDI and
+; JP back to the CSRR while RRDY holds: 7 slots a word (CSRR to CSRR).
+; Waiting, the spin is JP RRDY, JP REND, JMP: a word at the head is popped
+; at most 4 slots after RRDY is visible. Worst case a word: 4 + 7 = 11
+; slots, under 16. The FIFO keeps 3 data words (6.13.6), so the loop could
+; also fall 32 slots behind once and recover. The end path (the CSRR of the
+; end word to the next spin) is 46 slots with both PUSHes (4.6 us), under
+; the 96-bit gap plus the next preamble and SFD (16 us) before that frame's
+; first word. Words: 59 of thread 0's 128 (RES at 0x07E, 0x07F).
+;
+; Registers: r1 the buffer pointer (counts on past the limit), r2 the limit,
+; r4 LEN / scratch, r5 STATUS, r6 a word / the end word, r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .equ    CTRL  = 0x03            ; ERX_CTRL: OCT, REN (NOCD = 0, FOFF = 0)
+        .equ    STK   = 0x0700          ; ERX_STAT FALSC, ELOST, OVFL (write 1 to clear)
+        .equ    BUF   = 0x080           ; the frame buffer, two bytes a word
+        .equ    MAXW  = 384             ; to the end of the 512 words
+        .equ    MAXB  = 2 * MAXW        ; 768 bytes, the FCS included
+        .equ    RES   = 0x07E           ; LEN, STATUS of the last frame (thread 0's quarter)
+        .equ    FCSOK = 0x0010          ; STATUS bit 4
+        .equ    TRUNC = 0x1000          ; STATUS bit 12
+        .equ    ERR   = 0x8000          ; STATUS bit 15
+        .equ    EMASK = 0x17F0          ; FCSOK (inverted), WLOST, CAUSE, LONG, OVFL, ELOST, TRUNC
+
+start:  .csr    ERX_STAT, STK           ; clear the sticky bits
+        .csr    ERX_CTRL, CTRL          ; enable: the receiver enters Q_HUNT
+
+; One frame: words to BUF, BUF + 1, ... until the end word.
+frame:  MOV16   r1, BUF
+        MOV16   r2, BUF + MAXW
+next:   JP      ERX_RDY, 1, word        ; a data word at the head
+        JP      ERX_END, 1, fin         ; the end word at the head
+        JMP     next
+word:   CSRR    r6, ERX_DATA            ; pops the word (6.13.4)
+        CMP     r1, r2                  ; C = (r1 >= BUF + MAXW): full, drop
+        BC      skip
+        ST      r6, r1, 0
+skip:   ADDI    r1, 1
+        JP      ERX_RDY, 1, word        ; the next word is already there
+        JMP     next
+
+; The end word: build LEN and STATUS, report, start the next frame.
+fin:    CSRR    r6, ERX_DATA            ; EW, popped
+        CSRR    r5, ERX_STAT
+        .csr    ERX_STAT, STK           ; clear OVFL, ELOST, FALSC (r7)
+        SHRI    r5, 8                   ; FALSC, ELOST, OVFL in bits 2:0
+        ANDI    r5, 7
+        SHLI    r5, 9                   ; to bits 11:9
+        OR      r5, r5, r6              ; EW in bits 8:0
+        CMP     r2, r1                  ; C = (BUF + MAXW >= r1): it fitted
+        BC      fit
+        MOV16   r7, TRUNC
+        OR      r5, r5, r7
+fit:    LDI     r7, FCSOK
+        XOR     r4, r5, r7              ; FCSOK inverted: 1 = bad
+        MOV16   r7, EMASK
+        TEST    r4, r7                  ; Z = no error bit
+        BZ      good
+        MOV16   r7, ERR
+        OR      r5, r5, r7
+good:   MOV16   r7, BUF
+        SUB     r4, r1, r7              ; words delivered
+        ADD     r4, r4, r4              ; bytes, if the last word is full
+        MOV     r7, r6
+        SHRI    r7, 4                   ; C = EW bit 3, ONE
+        BNC     even
+        SUBI    r4, 1
+even:   MOV16   r7, RES
+        ST      r4, r7, 0               ; LEN
+        ST      r5, r7, 1               ; STATUS
+        SETD    0                       ; TD = now: the WAITBs below are tests
+        WAITB   OUTQ_NF, T
+        BT      frame                   ; OUTQ full: the pair is dropped
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only this thread pushes OUTQ[0]"
+        PUSH    r4
+        WAITB   OUTQ_NF, T
+        BT      frame
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only this thread pushes OUTQ[0]"
+        PUSH    r5
+        JMP     frame
