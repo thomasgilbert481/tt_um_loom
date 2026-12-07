@@ -2249,6 +2249,18 @@ end word, then the receiver enters `Q_HUNT` with its hold-off, or
 `Q_OFF` (cycle rules 3 and 4). In `Q_SFD` the first two are a false
 start instead (6.13.5), the third a restart, and nothing is pushed.
 
+**A frame that just stops** (a clarification, W-195 Q1, 2026-12-06; no
+change of behaviour) reads `CAUSE = 0`, not 1. When the pair goes quiet,
+the missing mid-cell transition ends the frame before the carrier does:
+the next decision position `PB` comes about 1.2 cells (about 5 clocks)
+after the last mid crossing and its registered decision is applied one
+edge later (6.13.5 rule 4 and part (b)), while `CR` falls only after 8
+consecutive cycles with `RXC == 0` (part (a), `RLOW`). The cut shows in
+the end word's `DRIB` (the bits after the last whole octet) and
+`FCSOK`, not in `CAUSE`. `CAUSE = 1` appears only when `CR` falls while
+the frame is still in `Q_DATA`, that is when `RXC` falls while crossings
+continue; with `NOCD = 1`, `CR` is 1 and `CAUSE = 1` never occurs.
+
 **The end word** `EW`, computed from the state in the `Q_E2` cycle:
 
 | Bits | Field | Value |
@@ -2464,10 +2476,14 @@ between the three are not run. Each row below gives its own count.
 | the same, 14.0 ns | 0 / **2** (corners 5 and 6, each the first counted frame after the change) | **1** (corner 20, counted frame 8) / 0 | 0 / 0 |
 | **gate 5, draft 0.12** (W-184, laptop), one sender, ten corners, 250,000 a shape a line, mixed payloads, 14.0 ns | 0 | 0 | 0 |
 | draft 0.12 (W-184), one sender, ten corners, 250,000 a shape a line, random payloads, 14.0 ns | 0 | 0 | 0 |
-| draft 0.12, one sender, every 13.5 ns line | [pending gate 5 grid] | [pending gate 5 grid] | [pending gate 5 grid] |
+| **gate 5, draft 0.12** (Hazel, W-193 jobs 2342145-2342152 random, 2342457-2342464 mixed; per-corner seeds), one sender, ten corners, 250,000 a shape a line, random / mixed payloads, 13.5 ns | 0 / 0 | 0 / 0 | 0 / 0 |
+| the same, 14.0 ns | 0 / 0 | 0 / 0 | 0 / 0 |
 | draft 0.12 (W-183), change of rate, hub corners 5, 6 and 20 only, 75,000 a shape a line, random / mixed payloads, 13.5 ns | 0 / 0 | 0 / 0 | not run |
 | the same, 14.0 ns | 0 / 0 | **1** (corner 20, the frame draft 0.11 lost) / 0 | not run |
-| draft 0.12, change of rate, the other seventeen corners | [pending gate 5 grid] | [pending gate 5 grid] | [pending gate 5 grid] |
+| **gate 5, draft 0.12** (W-193, the same jobs), change of rate (hub, every corner, as the draft 0.11 rows), 500,000 a shape a line, random / mixed payloads, 13.5 ns | 0 / 0 | 0 / 0 | 0 / 0 |
+| the same, 14.0 ns | 0 / 0 | **1** (corner 20, run 1186, seed 196186, counted frame 8: the frame draft 0.11 lost) / 0 | 0 / 0 |
+| **gate 5, draft 0.12** (W-193 jobs 2342667-2342674), a mirrored sender, broadcast and zero-padded frames, cold start, the lines of the draft 0.11 row below | | | every line 0 (of 250,000 ten corners, 500,000 hub) |
+| gate 5, draft 0.12 (W-193), plain `two` (W-171 MF-1's line, `x173c`), 250,000 a line | not run | 13.5 and 14.0 ns, all ones and mixed: 0 each (240 and 263 frames tagged with one direction's record at one limit, 0 of them lost) | not run |
 | gate 5, W-173 jobs 15 and 16 (plain `two`, ten corners, 250,000 a line; per-corner seeds), draft 0.11 | not run | 13.5 ns all ones 0, mixed 0 (503 frames tagged with one direction's record at one limit, 0 of them lost); 14.0 ns all ones 0, mixed 0 (W-174 locally, and the Hazel grid) | not run |
 | **gate 5, draft 0.11**, W-173 `run9.sh` jobs 9 to 14 (a sender whose pulse-width distortion is mirrored, `dcd` to `dcdm` and back, and cold start), per-corner seeds | | | mirrored, mixed payloads, hub: 0 of 2 x 500,000 at 13.5 ns and 0 of 2 x 500,000 at 14.0 ns; broadcast and zero-padded, ten corners: 0 of 3 x 250,000 at 13.5 ns and 0 of 3 x 250,000 at 14.0 ns; broadcast, hub: 0 of 500,000 at 13.5 and at 14.0 ns; cold start (`WARM=0`), ten corners, 13.5 ns: 0 of 4 x 250,000 |
 | draft 0.8 (`fin`), one sender, ten corners, mixed payloads, 250,000 (W-161 jobs 2189609-2189612) | 0 / 1 | 0 / 0 | 188,437 / 190,416 |
@@ -2798,7 +2814,7 @@ carries that frame through while relearning (the table above: draft
 mixed payloads, of 500,000; draft 0.12 on the three hub corners
 where they were lost, none of 75,000 a line, and on the ten
 one-sender corners at 14.0 ns, random and mixed payloads, none of 250,000 a
-shape; the rest of its grid [pending gate 5 grid]). `RFRQ` follows the line's jitter
+shape; its whole grid, W-193: none lost of 500,000 on any hub uniform line). `RFRQ` follows the line's jitter
 pattern as well as its rate (6.13.5), so a change of cable or traffic
 on a one-sender link moves it as a change of sender does. Sender steps
 smaller than 400 ppm were not run. A change of sender whose earlier
@@ -2853,20 +2869,24 @@ none at 13.5 ns and was not run at 14.0.
 16 with `CAND=sat+rdc+hmm+rnd+nclp`, seeds per corner, on Hazel; the
 table above): 0 lost on every 13.5 ns line, 3 frames lost at 14.0 ns
 on the change-of-rate lines. Draft 0.12 is draft 0.11 with the halving
-and the `Q_SFD` hit (6.13.5); of its grid only the one-sender 14.0 ns
-random- and mixed-payload lines (0 lost, W-184) and three hub corners (W-183) have
-run, and every other gate 5 count for draft 0.12 below is "[pending
-gate 5 grid]" (W-183 `hazel_code/submit9.sh`, default `CAND` =
-draft 0.12's, stages it). Draft 0.11's counts are not draft 0.12's: the
-two rules change the loop. Lines that reported for earlier drafts only, on seeds shared by
+and the `Q_SFD` hit (6.13.5); draft 0.11's counts are not draft 0.12's,
+since the two rules change the loop. Draft 0.12's gate 5 grid has
+reported too (W-193, 2026-12-05, Hazel jobs 2342145-2342152,
+2342457-2342464, 2342667-2342674, `CAND` = draft 0.12's, the same 16
+lines and per-corner seeds; the table above): 0 lost on every 13.5 ns
+line, random and mixed payloads, one sender and change of rate, and on
+every mirrored-sender, broadcast, zero-padded and cold-start line; at
+14.0 ns 1 frame lost, hub (change of rate), two-level, random payloads,
+1 of 500,000 (corner 20, counted frame 8), the same single frame draft
+0.11 lost there (the two-level limit below, not a regression); draft
+0.11's two uniform-jitter losses at 14.0 ns are not lost (0 of 500,000). Lines that reported for earlier drafts only, on seeds shared by
 all corners: draft 0.9, hub (change of rate), mixed payloads, `dcd`
 14.0 ns, 0 of 500,000 (W-163 `local_g5/mix/results/hub140_dcd.log`);
 draft 0.10, the same line, 0 of 500,000 (W-168
 `local_g5/run/results/hub140_dcd.log`). Neither is a draft 0.12 count.
 The quoted sentences carry draft 0.8's measured gate 5 counts, marked
-as such, for random payloads; they are to be replaced by draft 0.12's
-once its grid has reported, and the sentence on payloads stands only if
-the mixed grid loses none. Every
+as such, for random payloads, beside draft 0.12's counts; the mixed
+grid lost none on draft 0.12, so the sentence on payloads stands. Every
 figure is simulated [C], at 20 to 1,250 starting clock phases, at the ten corners
 above (duty 45 to 55 %, each tap within +-1 ns, the two ends' clocks up
 to 200 ppm apart or matched), with the carrier input ignored (`NOCD =
@@ -2895,10 +2915,7 @@ run, and not covered by the quoted sentences: `FOFF = 1` with the
 0` rule (unobservable by argument only); `OCT = 0` on draft 0.8 or 0.9
 (draft 0.6's loop with one hunt rule changed, not re-run, and that rule
 never swept there); 7.5.2.2's jitter at gate 5's count; a change of
-sender starting from `RFRQ` at its limit; a new sender with different
-pulse-width distortion at gate 5's count on draft 0.12 (draft 0.11: 0
-lost on W-173 `hazel_code/run9.sh` jobs 9 to 14, the table above;
-locally 0 lost) (W-160 SF-8); a sender
+sender starting from `RFRQ` at its limit; a sender
 whose distortion differs between preamble and data, beyond W-171's six
 lines (W-171 SF-6); random jitter together with pulse-width
 distortion, beyond forced-event lines (with two-level jitter about 1
@@ -2914,7 +2931,7 @@ above). The first quote names these itself (W-166 SF-7).
 > With `OCT = 1` (RXD and three copies delayed about 3.125, 6.25 and
 > 9.375 ns, each within +-1 ns, on IN0 and IN2 to IN4, and a 40 MHz
 > clock at 45 to 55 % duty at the sampling flops), the simulated
-> receiver (draft 0.8's loop; draft 0.12's counts [pending gate 5 grid])
+> receiver (draft 0.8's loop; draft 0.12's loop: none of 250,000 a shape a line from one sender and none of 500,000 a shape after a change of rate at +-13.5 ns, random and mixed payloads, W-193)
 > lost no 64-octet frame of random octets when each zero crossing moved by up to
 > +-13.5 ns, independently and uniformly, at random at either limit, or
 > as a fixed pulse-width distortion (rising and falling crossings at
@@ -2938,7 +2955,7 @@ above). The first quote names these itself (W-166 SF-7).
 > +-14.0 ns, nor any of 140,000 all-ones or mixed frames on a
 > two-level line (112,000 different sequences, 126 of them with such a
 > record; where draft 0.10 lost 2 to 6 in 10,000) (draft 0.9 also none of 24,000 at +-14.0 ns after a change
-> of rate; draft 0.12's gate 5 count [pending gate 5 grid]). The
+> of rate; draft 0.12 none of 500,000 a shape at +-14.0 ns after a change of rate except one two-level frame, below, W-193). The
 > runs cover 20 to 1,250 starting clock phases at ten corners of duty,
 > tap error and rate (the two ends' clocks up to 200 ppm apart or
 > matched; the corners chosen as the worst of an earlier loop's sweep),
@@ -2971,8 +2988,8 @@ above). The first quote names these itself (W-166 SF-7).
 > draft's loop) none was lost at +-13.5 ns and three at +-14.0 ns, all
 > after a change of rate: two of 500,000 mixed frames under uniform
 > jitter, each the first frame from the new sender, which this draft's
-> loop keeps (none of 75,000 a line on the three corners run; the rest
-> of its grid [pending gate 5 grid]); and one of 500,000 frames of
+> loop keeps (none of 500,000 on the hub uniform lines, W-193; the rest
+> of its grid none either, but for the frame next); and one of 500,000 frames of
 > random octets under two-level jitter, where a run of about 18
 > crossings at one limit in the preamble moves the receiver's phase,
 > which this draft's loop loses too (none of 2,000,000 two-level frames
@@ -2997,7 +3014,7 @@ above). The first quote names these itself (W-166 SF-7).
 > third to a half of 802.3's +-13.5 ns. It is meant for loopback and
 > short cables.
 
-Shorter, for ETHERNET.md's table: "`OCT = 1`: +-13.5 ns uniform and two-level jitter, pulse-width jitter with random payloads, none lost of 250,000 a shape from one sender (25,000 a corner; 4,000 two-level and pulse-width at 15.5 ns) and of 8,000 after a change of rate (draft 0.8; draft 0.12 [pending gate 5 grid]); pulse-width jitter with runs of equal bits: none lost of 4,000 to 8,000 a point at 13.5 and 14.0 ns, and none of 140,000 all-ones or mixed frames on a two-level line with no steady shift (draft 0.11; draft 0.8 lost broadcast frames above +-12 ns; two-level jitter with a steady shift as well loses about 2 in 100,000 such frames at 6.75 + 6.75 ns [E], forced-event lines only); two-level jitter at 14.0 ns loses about 1 frame in 500,000 to a long run of one sign in the preamble [E] (1 of 500,000 after a change of rate; none of 2,000,000 at 13.5 ns, mechanism not excluded there); uniform jitter at 14.0 ns after a change of rate: 2 of 500,000 mixed frames lost with draft 0.11's loop, none of 75,000 a line on three corners with draft 0.12's (grid [pending gate 5 grid]); +-9.5 and +-8.5 ns preamble-offset and 802.3d shapes; `OCT = 0`:
+Shorter, for ETHERNET.md's table: "`OCT = 1`: +-13.5 ns uniform and two-level jitter, pulse-width jitter with random payloads, none lost of 250,000 a shape from one sender (25,000 a corner; 4,000 two-level and pulse-width at 15.5 ns) and of 8,000 after a change of rate (draft 0.8; draft 0.12: none of 250,000 a shape a line from one sender and of 500,000 after a change of rate, W-193); pulse-width jitter with runs of equal bits: none lost of 4,000 to 8,000 a point at 13.5 and 14.0 ns, and none of 140,000 all-ones or mixed frames on a two-level line with no steady shift (draft 0.11; draft 0.8 lost broadcast frames above +-12 ns; two-level jitter with a steady shift as well loses about 2 in 100,000 such frames at 6.75 + 6.75 ns [E], forced-event lines only); two-level jitter at 14.0 ns loses about 1 frame in 500,000 to a long run of one sign in the preamble [E] (1 of 500,000 after a change of rate; none of 2,000,000 at 13.5 ns, mechanism not excluded there); uniform jitter at 14.0 ns after a change of rate: 2 of 500,000 mixed frames lost with draft 0.11's loop, none of 75,000 a line on three corners with draft 0.12's, and none of 500,000 on its whole grid (W-193); +-9.5 and +-8.5 ns preamble-offset and 802.3d shapes; `OCT = 0`:
 +-6.5 ns uniform, +-4 ns every other shape; simulated, 64-octet frames, 20 to 1,250 clock phases, 200 ppm, taps
 +-1 ns, duty 45 to 55 %, offset and pad skew not modelled; 802.3
 7.5.2.2 tests a decoder with 18 ns of random jitter: random octets, 12 of
@@ -3404,8 +3421,22 @@ Over reachable states, from reset.
   through the clears of "Entering `Q_HUNT`". In `Q_E1`, `Q_E2` and
   `Q_OFF` after a write that changes `OCT`, `RPOS` and `RWLK` may hold
   values outside it, W-152 MF-5.)
+- ERX-10A (no stale block at `OCT = 0`, W-191 finding F-8; stated
+  2026-12-06, W-196, no change of behaviour): in every reachable state
+  with `RPH` in `Q_SFD` or `Q_DATA` and `OCT = 0`, `RBK == 0`. With
+  `OCT = 0` no run writes `RBK`; the lock and the SFD match clear it; and
+  an `ERX_CTRL` write that changes `OCT` restarts the hunt in `Q_SFD`
+  and ends the frame in `Q_DATA` (6.13.6). ERX-10 alone does not
+  exclude a stale block there: in draft 0.11 the RTL's block end and hit
+  read `RBK`, `RMN`, `RMX` whatever `OCT` was, and from the unreachable
+  state `OCT = 0`, `Q_SFD`, `RBK = 7`, `RMX = 7` it voted `RADJ`
+  differently from `step(v)` (draft 0.12 gates the hit by `OCT`; the
+  block-end decode still reads `RBK`). ERX-12 is stated over states
+  meeting this invariant too. Proved unbounded from reset: the assertion marked
+  ERX-10A in `formal/props/loom_erx_props.v` (`erx012.sby:prove`), and
+  assumed by ERX-12 in `formal/erx_cf.v`.
 - ERX-12 (the closed form, W-151): for every state meeting the
-  invariants of ERX-10, every `OCT`, every `FOFF`, every `CR` and every
+  invariants of ERX-10 and ERX-10A, every `OCT`, every `FOFF`, every `CR` and every
   sample vector, `RPH`, `RPV`, `RPOS`, `RNG`, `RMC`, `RVA`, `RADJ`,
   `RVOTE`, `RFRQ`, `RWLK`, `REV`, `RBIT`, `RSFR`, `RBK`, `RUP`, `RDN`,
   `RU0`, `RU1`, `RD0`, `RD1`, `RDO` and `anyx` after part (c), and
