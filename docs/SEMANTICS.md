@@ -2566,7 +2566,10 @@ and no clip value separates the two, since a lock residue and a run
 of one sign give the same block: there is no small fix. It is
 disclosed, as W-176's is (the next paragraphs). As Q15's 14.0 ns rule
 is written, this one frame fails it on draft 0.12 too; whether the rule
-is met with the limit disclosed is the director's to decide [pending].
+is met with the limit disclosed was decided by the director on
+2026-12-07: gate 5 is judged at 13.5 ns, the standard's figure, where
+no frame was lost; the 14.0 ns margin line is not met by this one frame
+and is disclosed here and in the write-up.
 
 On draft 0.11, locally [C: W-173 `logs/`, W-176 `r1.log`, `r3.log`]:
 on a two-level line with no pulse-width distortion the forced event
