@@ -343,7 +343,7 @@ gate-level simulation, 2; lint, 1; formal, 1; mutation, 1; a protocol test,
 ## 9. Reproducing the numbers
 
 ```
-MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash /mnt/c/Users/Thoma/asic/tt_um_loom/scripts/check_all.sh
+bash scripts/check_all.sh                    # every local check, from the repo root
 bash scripts/formal.sh                       # in the WSL dev shell, from the repo root
 python -m tools.mutate --help                # tools/mutate/README.md has the full pass recipe
 bash scripts/harden_report.sh <run id>       # reads a CI hardening
