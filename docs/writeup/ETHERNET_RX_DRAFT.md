@@ -7,6 +7,10 @@
 > `docs/ETHERNET.md` is right to say "No receive". On adoption this text
 > moves into `docs/ETHERNET.md` as its receive section. Lines marked
 > **[pending: ...]** are gates that have not passed; they are not results.
+> Figures carry the marks the study used: **[E: ...]** is an estimate,
+> with where it comes from; **[U]** is a figure that is not known or not
+> checked, with why after the colon when given; **[S]** (not used on this
+> page) is a figure from a cited source.
 
 Loom sends 10BASE-T with one hardware block, the serializer of D-036.
 Receiving needs a second block, the receiver (`src/loom_erx.v` on `erx`).
