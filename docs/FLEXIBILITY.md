@@ -8,25 +8,14 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-157 such programs were written on fdd16ef's RTL (counted by
-`tools/counts.py`, [Counts](VERIFICATION_REPORT.md#counts)). Two more,
-`mfm_write` and `mfm_read` (MFM floppy, 2026-11-24), were written the
-same way on the submitted 19a5513 RTL, which runs the 157 unchanged.
-Decision (W-131): they count, so there are 159 programs for protocols
-Loom was not designed for, because they were written under the same
-rules and timed the same way as the others. Two more, `gen2_tag` and
-`gen2_reader` (EPC Gen2 UHF RFID at baseband, 2026-11-25), were written
-the same way on 19a5513 and count by the same decision: 161 programs for
-protocols Loom was not designed for, 157 on fdd16ef's RTL and four on
-19a5513's. Four more, `zb868_tx` and `zb868_rx` (the IEEE 802.15.4 BPSK
-PHY, 868 MHz band, chips at baseband) and `rds_enc` and `rds_dec`
-(RDS/RBDS at baseband), were written the same way on 19a5513 on
-2026-11-26 and count by the same decision: 165 programs for protocols
-Loom was not designed for, 157 on fdd16ef's RTL and eight on 19a5513's.
-Two more, `nfca_card` and `nfca_reader` (ISO/IEC 14443 Type A, NFC-A, at
-baseband), were written the same way on 19a5513 on 2026-11-26/27 and
-count by the same decision: 167 programs for protocols Loom was not
-designed for, 157 on fdd16ef's RTL and ten on 19a5513's.
+There are 167 programs for protocols Loom was not designed for: 157
+written on fdd16ef's RTL (counted by `tools/counts.py`,
+[Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
+the submitted 19a5513 RTL from 2026-11-24 to 2026-11-26/27 (MFM floppy,
+EPC Gen2 UHF RFID, IEEE 802.15.4 868 MHz, RDS/RBDS and NFC-A, one pair
+each, rows below), which count by decision W-131 because they were
+written under the same rules and timed the same way as the others;
+19a5513 also runs the 157 unchanged.
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
 judge-style trial, which is not one of the 167.
 This table records how long each took, from the first line of the
