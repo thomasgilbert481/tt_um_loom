@@ -5,6 +5,8 @@ bmc
 cover
 
 [options]
+# Draft 0.11 record (W-191): loom_erx.v is 0.12 since 78b33f9; ERX-7 and
+# ERX-6 here state 0.11 rules. scripts/formal.sh runs erx012.sby instead.
 # ERX-1 to ERX-10, ERX-13, ERX-14 and ERX-READ on the receiver beside the
 # pins (formal/README.md, "ERX"). prove: unbounded; bmc: the bounded check
 # from reset that backs the prove task while it is open (depth in README).

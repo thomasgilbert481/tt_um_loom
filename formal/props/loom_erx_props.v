@@ -404,7 +404,7 @@ module loom_erx_props (
       if (!oct) assert (rwlk == 5'd0);
       if (f_hunt) assert (rng <= 6'd40);
       if (rph == Q_SFD && oct) assert (rbk <= 4'd7);
-      // ERX-10A (W-191, not in 6.13.11's list; see README F-8): with OCT = 0
+      // ERX-10A (W-191, README F-8; in 6.13.11 since W-196): with OCT = 0
       // no block runs, and every way into Q_SFD / Q_DATA clears RBK.
       if ((rph == Q_SFD || rph == Q_DATA) && !oct) assert (rbk == 4'd0);
       if ((rph == Q_SFD || rph == Q_DATA) && oct && rbk != 4'd0)
