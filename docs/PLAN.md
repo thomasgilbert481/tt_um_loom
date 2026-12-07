@@ -1500,3 +1500,10 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   cocotb count is now 757 from CI. Open: ISO-1, gate 6 (Hazel build
   2342030, uncollected), gate 7, gate 8. Main unchanged; 19a5513 stays
   the submission.
+- 2026-12-07 (day): Hazel link warm. The erx build (2342030) missed
+  timing at the slow corner, worst setup -5.91 ns on 34 paths from the
+  instruction memory into decode, and hold by 0.012 ns on one path at the
+  fast corner. erx 1fba210 turns on timing repair after routing (off
+  before only for GitHub's 6 h limit); rebuild is Hazel job 2371930.
+  ISO-1 with the receiver timed out (pdr stalled at 34 proved), so it
+  needs a new proof setup. 19a5513 stays the submission.
