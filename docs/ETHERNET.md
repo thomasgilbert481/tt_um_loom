@@ -8,13 +8,28 @@ could not do the job, and what is and is not done. The full contract is
 `docs/SEMANTICS.md` section 6.12. The decision and its alternatives are
 D-036 in `docs/DECISIONS.md`.
 
+## In the organisers' terms
+
+The organisers say that for USB and Ethernet, "the more of the protocol
+work the chip does itself (line coding, CRC, clock recovery), the better"
+(FAQ, 2026-10-09, quoted in D-036). For Ethernet, Loom does two of the
+three, for transmit only: the line coding (Manchester) and the CRC-32 are
+done in hardware by the serializer. Receive is not in the submitted
+design, so there is no clock recovery for Ethernet on the chip.
+
+Ethernet and USB low speed need different board clocks. Ethernet needs
+40 MHz (see "The clock" below). USB low speed needs 50 MHz: its tick is
+fixed in the program, and at 45 MHz it fails every test (README,
+Limitations). One board clock cannot serve both at once.
+
 ## Why firmware alone cannot send 10BASE-T
 
 10BASE-T is Manchester coded at 10 Mbit/s. Every bit has two halves, so
 the line changes up to 20 million times a second. At Loom's 50 MHz clock a
 half bit is 2.5 clocks. A Loom thread acts once every four clocks. So no
 program, however clever, can place every half bit: the thread is too slow
-by a factor of about two before it does any other work (W-114, D-029).
+by a factor of 1.6 (4 clocks against 2.5) before it does any other work
+(W-114, D-029).
 
 The link pulses between frames are slow (a 100 ns pulse every 16 ms), and
 those were done in firmware first (`tenbaset_link`, 2026-11-08).
@@ -49,7 +64,10 @@ would steal fetch cycles and break the scheduling rules every timing
 proof rests on (SEMANTICS 2 and 6.11).
 
 The clock: exact 10 Mbit/s needs a 40 MHz board clock with N = 2 clocks a
-half bit. The datasheet clock stays 50 MHz for everything else. 10BASE-T
+half bit. The datasheet clock stays 50 MHz for everything else. At 40 MHz
+a program written for 50 MHz runs 20 per cent slow unless the host loads
+new ticks, and USB low speed then fails (W-114 section 1, in
+[`docs/reviews/d036-cost-study.md`](reviews/d036-cost-study.md)). 10BASE-T
 asks for 10 MHz within 0.01 per cent, so the board needs a 100 ppm
 oscillator.
 
@@ -60,7 +78,8 @@ for any N from 1 to 16.
 
 - **No receive.** A receiver needs clock recovery from the line. At 40 MHz
   the chip gets two samples a half bit and has no analog squelch, which is
-  too little to recover a 10 Mbit/s clock reliably (W-114 section 3). So
+  too little to recover a 10 Mbit/s clock reliably (W-114 section 3, in
+[`docs/reviews/d036-cost-study.md`](reviews/d036-cost-study.md)). So
   Loom sends frames and cannot receive them.
 - No auto-negotiation in hardware (the fast link pulse bursts exist in
   firmware, `tenbaset_link`), no collision detection, no jabber function.
