@@ -1,0 +1,508 @@
+# 10BASE-T receive on Loom (draft)
+
+> **Status: draft, not adopted.** This page describes the receiver of
+> D-037, which lives on branch `erx`. It becomes part of the submission
+> only if gates 6 (build), 7 (gate level) and 8 pass and the switch is
+> made by 2026-12-20. Until then the submission is 19a5513 and
+> `docs/ETHERNET.md` is right to say "No receive". On adoption this text
+> moves into `docs/ETHERNET.md` as its receive section. Lines marked
+> **[pending: ...]** are gates that have not passed; they are not results.
+
+Loom sends 10BASE-T with one hardware block, the serializer of D-036.
+Receiving needs a second block, the receiver (`src/loom_erx.v` on `erx`).
+This section says why firmware cannot do it, what the block does and
+what firmware does, what it does not do, and how it was built and
+checked. The full contract is `docs/SEMANTICS.md` section 6.13 (draft
+0.12). The decision, its history and its alternatives are D-037 in
+`docs/DECISIONS.md`.
+
+## Why firmware alone cannot receive 10BASE-T
+
+The reason is the one that stops firmware from sending it. A 10BASE-T
+half bit is 50 ns, and a Loom thread acts once every 4 clocks. At the
+40 MHz Ethernet clock a thread cannot even look at every half bit, let
+alone measure where in it the line changed (D-029, D-037).
+
+Receive is also harder than send. The sender decides when its line
+changes. The receiver has to find out, from a line that is not on its
+clock:
+
+- **Manchester coding.** Every bit has a crossing in its middle. A rising
+  middle crossing is a 1, a falling one a 0. The crossings at bit
+  boundaries carry nothing. The receiver must lock on to the middle
+  crossings and tell them from the others.
+- **Two clocks.** Each end's clock may be 100 ppm off, so the two may be
+  200 ppm apart. The receiver must keep tracking the sender's phase
+  through the whole frame.
+- **Jitter.** 802.3 asks the front end to pass crossings moved by up to
+  +-13.5 ns (14.3.1.3.1, read in IEEE 802.3-2022 by W-140). Three shapes
+  of jitter are used in every test here: **uniform** (each crossing moved
+  by a random amount up to +-J), **two-level** (each crossing at +J or -J
+  at random) and **duty-cycle** (pulse-width distortion: every rising
+  crossing at one limit and every falling one at the other).
+
+### Why 40 MHz makes it hard
+
+Transmit needs a 40 MHz clock (D-036), and 50 or 60 MHz was rejected
+(60 MHz is outside the 45 MHz sign-off). At 40 MHz one sample a clock is
+25 ns apart, which W-114 judged too coarse: its "no receive" stands in
+`docs/ETHERNET.md` today.
+
+The first plan (W-139 `STUDY.md`) sampled the line on both clock edges,
+a sample every 12.5 ns. Its margin was redone the same night and did not
+close for any decoder: two legal waveforms can give the same samples.
+Measured on a model with a phase-tracking loop, it held 8 ns of uniform
+and 6 ns of two-level jitter against the 13.5 ns needed. One extra copy
+of the line, delayed 6.25 ns on the board, held 13.5 ns uniform but only
+12.5 ns two-level (STUDY section 0).
+
+Thomas chose to build the receiver and improve it to meet 13.5 ns,
+rather than ship a narrower claim (Q13, 2026-11-30). A sweep (W-149)
+found that the 6.25 ns grid itself was the limit. With eight samples a
+clock, 3.125 ns apart, uniform and duty-cycle jitter lost 0 of 400
+frames up to 14.5 ns at every corner of duty and +-200 ppm. That is the
+design that was built.
+
+A simple timer that measures from one crossing to the next was rejected:
+it counts two crossings' jitter against one bit (W-139 section 1). The
+receiver instead tracks the middle of the bit, averaged over many bits,
+so each crossing's jitter counts once.
+
+## The hardware/firmware split
+
+One new block, the Ethernet receiver (`src/loom_erx.v`), does the parts
+that must happen every sample. Firmware does the rest.
+
+| Part of the job | Done by |
+|---|---|
+| Sampling the line, eight samples a clock (two in the fallback mode) | receiver |
+| Finding a preamble and locking to the middle of each bit | receiver |
+| Tracking the sender's phase and rate through the frame | receiver |
+| Measuring the line's duty-cycle offset and removing it | receiver |
+| Start-of-frame delimiter (SFD) search | receiver |
+| Manchester decoding into 16-bit words | receiver |
+| CRC-32 check (the transmitter's polynomial, its own register) | receiver |
+| End of frame, and an end word that says how it ended | receiver |
+| A 4-entry FIFO, read by `CSRR ERX_DATA` | receiver |
+| Copying words into data memory, frame length, frame status | firmware (`eth_rx`) |
+| Dropping the four FCS octets; anything above the frame | firmware |
+| Link pulse detection (`tenbaset_link_rx`, on the carrier pin) | firmware |
+| Magnetics, termination, receive filter, comparators, delay line | board |
+
+Why a FIFO and not memory writes: the one SRAM port carries an
+instruction fetch every clock, so the receiver reads and writes no
+memory, for the same reason the serializer reads none (SEMANTICS 2 and
+6.11). A word arrives every 1.6 us, which is 16 slots of one thread at
+40 MHz, the pace `eth_tx` already keeps on transmit. The receive
+program `firmware/eth_rx.loom` (59 words) spends 7 slots a word, 11 at
+worst [from its listing, not measured] (W-195).
+
+### Pins
+
+The receiver reads up to five dedicated inputs and drives none. The
+analog front end is on the board, as the line driver is for transmit.
+
+| Pin | Pad | Board signal | Used |
+|---|---|---|---|
+| IN0 | `ui[0]` | RXD, the data comparator: 1 while RD+ is above RD- | always |
+| IN1 | `ui[1]` | RXC, the carrier (squelch) comparator | unless `NOCD` |
+| IN2 | `ui[2]` | RXD delayed about 3.125 ns on the board | only with `OCT = 1` |
+| IN3 | `ui[3]` | RXD delayed about 6.25 ns | only with `OCT = 1` |
+| IN4 | `ui[7]` | RXD delayed about 9.375 ns | only with `OCT = 1` |
+
+`OCT = 0` is the fallback mode for a board without the delay line: it
+reads IN0 and IN1 only and leaves IN2 to IN4 free.
+
+### Registers and status pins
+
+| CSR | Name | What it does |
+|---|---|---|
+| 0x1B | `ERX_CTRL` | enable (`REN`), eight samples (`OCT`), ignore carrier (`NOCD`), hold the rate term (`FOFF`); bit 3 `FLUSH` empties the FIFO. Every write restarts the receiver |
+| 0x1C | `ERX_STAT` | FIFO count, word ready, end word ready, locked, in frame, carrier, and three sticky bits: a data word dropped, an end word dropped, a false start |
+| 0x1D | `ERX_DATA` | the word at the FIFO head; reading it pops it |
+
+Two status pins let a thread wait on the receiver like any pin:
+`pin_in(15)` is 1 when a data word is at the FIFO head, and `pin_in(22)`
+when the end word is. `CAPS[11]` reads 1 and `VERSION` reads 6 when the
+receiver is built (`CAPS` 0x9EBA).
+
+## How the receiver works
+
+The receiver moves through phases: off, **hunt** (looking for a
+preamble), **SFD** (locked, looking for the start-of-frame delimiter),
+**data** (decoding the frame), and two end cycles that push the last
+words. Everything below is for `OCT = 1`, the mode the figures are for.
+
+### Eight samples a clock
+
+Each clock the block takes eight samples of the line, 3.125 ns apart.
+It gets them from four inputs (RXD and its three delayed copies), each
+sampled on both clock edges:
+
+| Sample | Taken from | Line time, with the last rising edge at 0 |
+|---|---|---|
+| `q0` | RXD3, falling edge | `-t_lo - d3` |
+| `q1` | RXD2, falling edge | `-t_lo - d2` |
+| `q2` | RXD1, falling edge | `-t_lo - d1` |
+| `q3` | RXD, falling edge | `-t_lo` |
+| `q4` | RXD3, rising edge | `-d3` |
+| `q5` | RXD2, rising edge | `-d2` |
+| `q6` | RXD1, rising edge | `-d1` |
+| `q7` | RXD, rising edge | `0` |
+
+`d1`, `d2`, `d3` are the delays of the copies and `t_lo` is the clock's
+low time. At 50 % duty and nominal taps the spacings are all 3.125 ns,
+so a bit is 32 samples. The order stays right for any taps with `0 <
+d1 < d2 < d3` below the clock's high and low times; the figures below
+are stated for duty 45 to 55 % and each tap within +-1 ns, at the
+sampling flops.
+
+The cell library has no falling-edge flop, so synthesis puts four
+rising flops behind a clock inverter. They are the only flops in the
+design with no reset and clocked on the falling edge. Each sample then
+passes a second flop against metastability, as the rising samples
+already do. Where clock tree synthesis puts that inverter moves the
+falling samples against the rising ones, exactly as a duty error does,
+which is why the duty corners matter and why the build checks it.
+
+The design moved from STUDY's two samples a clock (both edges of one
+input) to eight for the reason above: two did not close for any
+decoder, and the 6.25 ns grid of one delayed copy was the measured
+limit (W-149). The two-sample mode is kept as `OCT = 0` for a board
+without the delay line, with weaker figures (6.13.7).
+
+### Finding a preamble: the midrange lock
+
+A preamble is 56 alternating bits, so its middle crossings come one bit
+apart, alternately rising and falling. In the hunt the block counts a
+**chain** of bit cells, each with exactly one crossing in a wide window
+around where the middle should be. A crossing elsewhere starts a new
+chain. Each time the hunt starts, it first waits for 16 quiet clocks
+(400 ns), so that a frame cut short is not hunted again inside its own
+payload.
+
+The chain's first crossing sets the phase, and crossings 2 to 9 pull
+it in with a simple proportional vote. Then the block stops voting and
+**records**: for crossings 10 to 33 it keeps the smallest and largest
+phase error, and the smallest and largest for rising and falling
+crossings apart (12 of each, since a preamble alternates). The phase is
+then walked to the midpoint of the smallest and largest error by
+lengthening or shortening the next bit cells, and the 41st crossing of
+the chain **locks**.
+
+Why the midpoint of the extremes and not the mean: under two-level
+jitter a run of crossings at one limit moves a mean as if the phase had
+moved. The midrange is exact once both limits have appeared, and
+limited only by the sample grid for uniform and duty-cycle jitter
+(W-150).
+
+### Two things learned at the lock
+
+**The duty-cycle offset.** A line with pulse-width distortion puts every
+rising crossing early and every falling one late (or the other way).
+The block keeps this offset in a register, `RDO`, in sixteenths of a
+sample. At the lock it **loads** `RDO` from the hunt's record: it
+compares the rising and falling minima, and the rising and falling
+maxima, and takes whichever difference is nearer zero (zero if they
+disagree in sign). So every frame starts with its own sender's offset,
+measured on 12 crossings each way.
+
+Why a load at every lock and not one learned value: an earlier draft
+learned the offset during data only and kept it from frame to frame.
+After a change to a sender whose distortion is mirrored, a frame that
+started with a run of equal bits (a broadcast address) was corrected
+the wrong way before the offset could move: 440 to 760 of 800 broadcast
+frames lost at 13.5 ns (draft 0.9, W-166 MF-1). With the load, the
+same lines lost none (W-167).
+
+Why the nearer-zero difference and not the mean of the two: under
+two-level jitter about 1 preamble in 1,024 has all 12 crossings of one
+direction at one limit. The mean of the two differences is then a whole
+jitter amplitude off, and a frame of equal bits never relearns it
+(draft 0.10 lost all-ones frames this way on a plain two-level line,
+W-171 MF-1).
+The nearer-zero rule takes the right difference in that case when the
+line has no real offset. With a real offset it can load too little,
+which is the first disclosed limit (below).
+
+**The rate term.** `RFRQ` (14 bits) holds the drift between the
+sender's clock and Loom's, learned during data and kept between frames.
+At every lock it is **halved**. Without the halving, the first frame
+after a change of sender started with the old sender's term, of the
+wrong sign, working against the phase votes; draft 0.11's grid lost two
+such frames at 14.0 ns (W-183). The halving keeps both.
+
+### Finding the SFD
+
+Once locked, the block decodes bits and shifts them into an 8-bit
+register until it reads the SFD (10101011 in line order). There is no
+limit on the bits searched. A missing transition before the SFD is a
+**false start**: the block sets a sticky bit and hunts again.
+
+During this phase the phase error is judged in **blocks** of 8
+crossings. At each block's end the block's smallest and largest error
+are added (`t`, in samples) and that sum votes on the phase, but only
+if it is within +-6: a block outside that saw only one limit of
+two-level jitter and is ignored. One exception: a block whose extreme
+touched the edge of the window it leans toward always corrects one
+sample (a **hit**). Such a crossing is one sample from a missing
+transition, and leaving it unvoted lost a frame in draft 0.11's grid
+(W-183).
+
+### Tracking through the frame: the block detector
+
+In the data phase the blocks are 16 crossings long. Each block's end
+votes with the midpoint of its smallest and largest error, and the
+same value feeds the rate term. A correction moves the bit cell by one
+sample (3.125 ns), at the cell's end. Every crossing also adds a small
+vote from the rate term, so a steady drift is followed between block
+ends.
+
+Why blocks: the midpoint of a block's extremes carries almost none of
+each crossing's own jitter, where a vote at every crossing does. Moving
+from per-crossing votes to blocks removed the losses draft 0.7 had at
+14.0 ns after a change of sender (W-156).
+
+**Runs of equal bits.** In a run of equal bits every middle crossing
+goes the same way. Under duty-cycle distortion they then all sit at
+one limit, and a block of them looks like a phase error. Without a
+correction, draft 0.8 lost 214 of 4,000 frames that start with the
+broadcast address (48 equal bits) at 13.5 ns, and frames padded with
+zero octets were lost at 12 ns and above (W-160 MF-1). Every test
+before that review had used random payloads. The fix uses the offset
+from the lock:
+
+- a block with crossings of both directions measures the offset itself
+  (the difference of its rising and falling midpoints), and `RDO`
+  follows it a sixteenth of the way each such block;
+- a block with crossings of one direction only subtracts `RDO` before
+  it votes and before it teaches the rate term.
+
+Since then every gate 5 line has been run with random payloads and,
+separately, with **mixed** payloads: broadcast then random, 46 zero
+octets of padding, all ones and all zeros, in turn frame by frame.
+
+### Deciding a bit
+
+Each bit cell has a sample about a quarter bit before the middle and a
+decision sample about a quarter bit after it. If the two differ, the
+bit is the value after the middle. If they are equal, there was no middle
+crossing: a **missing transition**. In the data phase that is the
+normal end of a frame, since the line goes idle (TP_IDL) after the
+last bit. The decision is registered and applied a clock later, which
+keeps the CRC, the SFD compare and the FIFO off the timing path through
+the samples.
+
+### One clock in closed form
+
+Eight samples arrive every clock, and the rules above are written one
+sample at a time. Done literally, eight steps in series did not fit a
+25 ns clock: 37.1 ns at the slow corner in a throwaway synthesis
+(W-151). So 6.13.5a states the same clock in **closed form**: what
+eight samples do to the state, computed in parallel, and the RTL must
+use it. The golden model has both forms, and they agreed on 1,000,000
+random states (W-188, draft 0.12); the formal proof ERX-12 shows the RTL's clock equals a literal reference
+written from 6.13.5 (below). Throwaway syntheses of the closed form
+for draft 0.10 gave 7.30 to 9.02 ns flop to flop at the slow corner,
+without wires [E: ABC, W-170, W-172]; the draft 0.12 RTL's receiver,
+mapped to the slow-corner cells, has 9.62 ns of logic without wires
+[E: W-189]. Whether it meets
+40 MHz after placement and routing is gate 6.
+
+### CRC, end of frame and the end word
+
+After the SFD, each bit goes into a 16-bit word and through the CRC-32
+of the transmitter (its own register). At every octet boundary the
+block notes whether the CRC register holds the good-frame residue. The
+FCS octets are delivered as data like the rest, and firmware drops the
+last four.
+
+A frame ends in one of three ways, and the end word says which:
+
+| `CAUSE` | Ending |
+|---|---|
+| 0 | a missing transition: the normal end, the line gone idle |
+| 1 | the carrier lost (RXC low for 8 clocks), unless `NOCD` |
+| 2 | firmware wrote `ERX_CTRL` during the frame |
+
+After the end the block pushes the last word if it holds one byte, then
+the **end word**, then hunts again (after its 400 ns hold-off) or stops
+if disabled.
+
+| Bits | Field | Meaning |
+|---|---|---|
+| 2:0 | `DRIB` | bits after the last whole octet (dropped) |
+| 3 | `ONE` | the last data word holds one byte, in bits 7:0 |
+| 4 | `FCSOK` | the CRC residue matched at the last octet boundary |
+| 5 | `WLOST` | a data word of this frame was dropped (FIFO full) |
+| 7:6 | `CAUSE` | how the frame ended (above) |
+| 8 | `LONG` | more than 1518 whole octets after the SFD (a report only) |
+
+### The FIFO
+
+Four 16-bit entries, each marked data or end. A data word is accepted
+only while fewer than three entries are full, so there is always room
+for the end word: a slow reader loses data words (`WLOST` and the
+sticky `OVFL`) but still learns where the frame ended. A refused end
+word sets the sticky `ELOST`. Reading `ERX_DATA` pops the head. Only a
+thread's `CSRR` pops; the host's debug window cannot reach it, and no
+tool may read it just to display it, since that would take a word from
+the program.
+
+## What it does not do
+
+- **No analog front end.** Magnetics, termination, the receive filter,
+  the data and carrier comparators and the tapped delay line are the
+  board's, and out of scope for the submission, as the line driver is
+  for transmit. The board's share of the timing budget is an estimate:
+  a 40 MHz oscillator at 48 to 52 % duty and within +-100 ppm, and taps
+  within +-0.5 ns [E, until gate 6]. The data comparator must have no
+  offset: 50 mV of offset is about 2.7 ns on every crossing at the
+  smallest signal 802.3 allows [E: W-141]. The skew between the TT
+  input pads is not known [U].
+- **Nothing has run on hardware.** Every figure on this page is
+  simulation.
+- **Not a conformance claim.** +-13.5 ns is the standard's figure for
+  what the front end must pass on (14.3.1.3.1). 14.0 ns is margin that
+  Thomas asked for (Q15), not a requirement. 802.3's decoder test
+  (7.5.2.2: random jitter up to 18 ns on the frame, 12 ns on the
+  preamble) is not met: in a model of it drafts 0.10 and 0.11 lost 1 of
+  4,000 frames at 16.5 ns and 12 of 4,000 at 18 ns (6.13.7). So this page
+  does not say "conforms to 802.3", "compliant" or "meets 14.3.1.3.1".
+- **Two disclosed limits**, both found by testing and neither fixed:
+  1. *A real duty-cycle offset plus two-level jitter* (W-176). About 1
+     preamble in 2,048 makes the offset load come out short. On a line
+     with 6.75 ns of two-level jitter and 6.75 ns of shift each way that
+     should cost about 2 in 100,000 frames of equal octets [E: from
+     forced-event lines, not run at a count that could show it]. Gate
+     5's lines are pure shapes and cannot see this case; it is measured
+     and disclosed, not part of the pass rule (director, 2026-12-02).
+  2. *A long run of one sign under two-level jitter at 14.0 ns*
+     (W-183). A run of about 18 preamble crossings all at the same limit
+     looks like a phase step, two SFD blocks move the sample point, and
+     the SFD is missed. Seen once: 1 of 500,000 frames on the
+     change-of-rate (hub) line at 14.0 ns, the same frame on drafts 0.8,
+     0.10, 0.11 and 0.12. None of 2,000,000 two-level frames at 13.5 ns
+     on draft 0.11's grid was lost, but the mechanism is not excluded
+     there [U]. A smaller vote clip removes it but loses a frame the
+     current one keeps, so there is no small fix.
+- **Other line shapes.** The preamble and data at opposite limits, and
+  the alternating pulse widths of the IEEE 802.3d test signal, are
+  decoded only to +-9.5 and +-8.5 ns (draft 0.8; later drafts no worse,
+  W-167). Any receiver that locks on the preamble is bounded at about
+  10.9 ns on them [E: W-149].
+- **The two-sample mode** (`OCT = 0`) is weaker (it cannot close the
+  margin, above; its measured figures are from draft 0.6 and older) and
+  was not run at gate 5's counts. A change of sender is not measured in
+  it, so a hub in that mode sets `FOFF = 1`.
+- **Not simulated at gate 5's counts:** the carrier input in use (the
+  grid ignores it, `NOCD = 1`), the rate term switched off (`FOFF = 1`),
+  frames longer than 64 octets, and two threads reading the FIFO.
+- Half duplex only: no collision detection, no jabber function, no
+  auto-negotiation in hardware (the link-pulse programs stay).
+- `eth_rx` keeps frames up to 768 bytes, limited by data memory; a
+  longer frame is reported truncated. `LONG` is a report, not a filter.
+
+## How it was built and checked
+
+The serializer's method, again: spec first, then two independent
+implementations, then checks that trust neither. The receiver is far
+larger, so the spec went through twelve drafts, and several real
+failures were found only by a review or by a new kind of payload.
+Gate numbers are D-037's.
+
+| Gate | Step | Result |
+|---|---|---|
+| 1 | Spec | SEMANTICS 6.13, drafts 0.1 to 0.12. Seven reviews by a different model (Fable 5.2) on drafts 0.4, 0.6, 0.8, 0.9, 0.10, 0.11 and 0.12 found 5, 5, 2, 1, 1, 1 and 4 must-fix problems, 19 in all; every one was applied. From draft 0.6 on, each draft's closed form was checked against its sample-by-sample rules by code written from the text alone (draft 0.11: 0 of 1,000,020 random states a mode differ). Committed on `erx` as 4581c35 and e62f32d (draft 0.11, ISA 0.6.0) and be7f449 (draft 0.12) |
+| 2 | Golden model and RTL | written by separate agents from 6.13, neither allowed to read the other (METH-1): model 77f4c27 and RTL 75dda03 on draft 0.11, then the draft 0.12 change by two fresh agents, model df4a9a4 and RTL b018844, merged as 27738d1. The RTL agent's own unit tests found and fixed 2 RTL bugs before the merge. Lints clean; tools suite 3,677 passed, 1 skipped, 1 expected failure (a rekey test that does not run in a local worktree) |
+| 3 | Random co-simulation | 200 seeds (192 of 40,000 clocks, 8 of 130,000), RTL against model every clock, with the receive line driven by a line source written from 802.3 (jitter, noise, link pulses, and in a quarter of the seeds unguarded `ERX_CTRL` writes): 0 divergences, on `erx` eedd71e. 137 of 154 reachable receiver bins hit; the 17 not hit are corners of internal state that ERX-12 covers formally |
+| 3 | Formal | receiver properties proved unbounded on draft 0.11's RTL (83 assertions in one group, 86 of 87 plus ERX-13 (a) in another) and again on draft 0.12's (`erx012`, and ERX-12 in all five cases). ERX-12 proves the RTL's clock equal to a literal reference written from 6.13.5's sample-by-sample text, from any state that meets the invariants ERX-10 and ERX-10A. The scheduler property SCHED-ERX and every older group (ISA, FIFO, timer, pins, ETX, SPI, scheduler, wait) pass with the receiver in. The four falling-edge sampler flops are modelled as rising flops in these runs, since the formal tool takes one clock. Merged as 6696264 |
+| 4 | Mutation | 1,363 mutants of `loom_erx.v`, run on Hazel: 1,155 killed at first; the 208 survivors were each killed by one of six new unit tests (36) or justified as equivalent with a written reason (172). Final: 1,363 = 1,191 killed + 172 equivalent, no RTL bug found. Merged as 2da9943 |
+| 5 | Model grid (Hazel) | draft 0.12, Q15's rule: one sender at ten corners (250,000 frames a shape a line) and a change of rate at twenty corners (500,000 a shape a line), uniform, two-level and duty-cycle jitter, random and mixed payloads. At 13.5 ns every line lost 0. At 14.0 ns every line lost 0 except the two-level change-of-rate line with random payloads, 1 of 500,000: the second disclosed limit. Mirrored-sender, broadcast, zero-padded and cold-start lines, and the plain two-level lines, lost 0 (W-193) |
+| 5 | Firmware | `firmware/eth_rx.loom` (59 words) and a reference transmitter written from 802.3, not from the spec. On the model 14 receive tests pass (frames of 42 to 768 bytes, both jitter shapes, bad FCS, cut frames, carrier loss, overflow, 800 bytes truncated). On the RTL 10 of 10 pass with no divergence, including `eth_tx`'s frames through a 13.5 ns jitter line into `eth_rx` (W-195, merged as 78b33f9) |
+| - | CI on `erx` 78b33f9 | test (47632704606), lint with the full tools suite (47632704630) and docs (47632704666): all pass |
+
+Size before the build: generic synthesis of the draft 0.11 RTL adds
+3,290 cells (+15.8 %) and 270 flops to Loom [E: Yosys generic cells,
+W-182]; the draft 0.12 receiver has 279 flops (W-189).
+
+Not passed yet:
+
+- [pending: gate 3, ISO-1 (thread isolation) proved unbounded with the
+  receiver in. So far only bounded: four laptop threads stopped at 3 h,
+  about 34 of 125 properties proved in each, with no counterexample;
+  the Hazel run is not collected.]
+- [pending: gate 3, the draft 0.12 formal groups (`erx012`, ERX-12 with
+  `ERX_012`) wired into `scripts/formal.sh` and run from there.]
+- [pending: gate 4, mutants of the receiver's wiring in `loom_core`, the
+  decoder, the pins and the top level.]
+- [pending: gate 5 remainder: on the RTL, frames of 512, 768 and 800
+  bytes, loopback with noise and link pulses between frames, dribble
+  bits, and the shared test bench's falling-edge input fix; the
+  director's ruling on whether Q15's 14.0 ns line is met with the second
+  limit disclosed.]
+- [pending: gate 6, a build that passes gds, precheck and gl_test with
+  setup and hold met at every corner at 40 MHz; final cell count and
+  area for `docs/AREA.md`.]
+- [pending: gate 7, every PHY-GL-SDF group re-run on the new netlist,
+  plus receiver groups.]
+- [pending: gate 8, the whole tools suite and CI on the final RTL.]
+- [pending: adoption, the switch from 19a5513 by 2026-12-20 (D-037).]
+
+### What the checks found
+
+Many of the receiver's design changes came from a check that failed,
+not from the first plan:
+
+- **Payloads.** Every sweep before draft 0.8's review used random
+  bytes. The review (W-160) tried a broadcast address and zero padding,
+  and draft 0.8 lost frames on both. That led to the learned offset.
+- **A test that did not test.** A sweep reported that a sender with
+  mirrored distortion lost nothing. The next review (W-166) found the
+  switch had flipped the sampler's duty, not the line's; really
+  mirrored, draft 0.9 lost most broadcast frames. That led to the load
+  at every lock.
+- **A noisy load.** The first load used the mean of the two
+  differences; the review of draft 0.10 (W-171) showed 1 preamble in
+  1,024 makes it wrong. That led to the nearer-zero rule.
+- **The full grid.** Draft 0.11's Hazel grid lost 3 frames at 14.0 ns.
+  W-183 traced each to its bit: two were fixed (the halving and the SFD
+  hit), one is the second disclosed limit.
+- **The RTL.** Its own unit tests found 2 bugs before the merge, and
+  formal found a state at `OCT = 0` where the RTL and the text differ
+  (F-8). The state is unreachable, and the proved invariant ERX-10A
+  says so [pending: ERX-10A written into 6.13.11].
+- **The test bench.** The first 200-seed run stopped on a bug in the
+  line source (a frame's first crossing could fall before the last
+  noise toggle). It was fixed in eedd71e; the seeds that had run showed
+  no divergence.
+
+## How AI was used for the receiver
+
+Thomas set the goal on 2026-11-29 ("lets aim for that hardware change
+to get tx and rx") and made the two calls that shaped it: build the
+receiver and improve it to meet 13.5 ns rather than ship a narrower
+claim (Q13), and a stricter gate 5 rule with zero frames lost (Q15,
+"Make it stricter"). He also opened the Hazel cluster link and approved
+its use. The rest was done by AI under the Loom delegation. A
+director session wrote the study, ran every gate, launched each agent
+with its own brief, and made the rulings the records mark as the
+director's (for example, that the offset-plus-two-level case is
+disclosed rather than added to the pass rule). Agents wrote the spec
+drafts; agents and the director ran the sweeps. The golden model and
+the RTL were written by separate agents from the spec, neither allowed
+to read the other (METH-1), and the draft 0.12 change was made the same
+way by two fresh agents. A different model, Fable 5.2, reviewed the
+spec seven times, and at least three of those reviews found real
+failures that the sweeps had missed (above). Simulation ran on the
+laptop and on Hazel.
+
+<!-- Editor's note, delete on the move into docs/ETHERNET.md:
+     - remove ETHERNET.md's "No receive" bullet in the same commit
+       (6.13.9 item 7);
+     - D-037 says receive tolerances are quoted only in the words of
+       6.13.7 "What may be claimed"; that quote still carries
+       "[pending gate 5 grid]" markers and draft 0.8 counts, so it must
+       be refreshed with W-193's draft 0.12 grid before it is quoted;
+     - replace every [pending: ...] line with its result or drop it;
+     - move the "How AI was used" paragraph to docs/writeup/AI_USE.md. -->
