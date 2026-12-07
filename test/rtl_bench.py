@@ -29,24 +29,33 @@ Why the design is what it is
   the per-cycle pad work maybe 35 us more, so a scenario is seconds, not
   minutes; one ``resume`` per 64 cycles costs nothing measurable, while one
   ``resume`` per cycle roughly doubles the cost of a cycle.
-* **The bench drives ``clk`` itself.** Two 10 ns timers per cycle, no
+* **The bench drives ``clk`` itself.** Three timers per cycle (5, 10 and
+  5 ns; four of 5 ns in a cycle with a separate falling-edge value), no
   ``Clock`` task: slightly cheaper than a Python clock plus an edge trigger,
   and nothing is left running when a test ends (the GPI clock pile-up that
   ``spi_host.py`` warns about segfaults Icarus at exit).
 * **Cycle numbering and pads as in the model.** SEMANTICS 1: edge 0 is the
   last rising edge that samples ``rst_n`` low and cycle ``k`` lies between
-  edges ``k`` and ``k + 1``. The bench releases ``rst_n`` in the middle of
-  cycle 0 and then, for every cycle ``k``, at the falling edge (every
-  register settled): reads ``uo_out``, ``uio_out`` and ``uio_oe`` (cycle-
+  edges ``k`` and ``k + 1``. The bench releases ``rst_n`` a quarter clock
+  into cycle 0 and then, for every cycle ``k``, a quarter clock after edge
+  ``k`` (every register settled): reads ``uo_out``, ``uio_out`` and ``uio_oe`` (cycle-
   ``k`` values), asks the models what they drive, resolves the pads with
   ``tools.protomodels.bench.resolve_pads`` (the arithmetic of
   ``Bench.step``: ``ui_in`` bits from the models over the idle value with
   the host CS_n high, each ``uio`` bit a wired line with the chip's own drive
   looped back, open-drain pulls, pull-ups, contention recorded), writes
   ``ui_in`` and ``uio_drv``, lets the models observe the lines and calls the
-  observers; then it raises ``clk`` for edge ``k + 1``, which samples those
+  observers; then it lowers ``clk`` a quarter later (the falling edge
+  inside cycle ``k``) and raises it for edge ``k + 1``, which samples those
   pads. That is exactly the order of ``Bench.step`` (drive, resolve, edge,
   observe), so a model sees the same lines in the same cycle on both.
+  Every pad is written a quarter clock clear of both edges, so neither edge
+  races a write: ``ui_in`` holds the value for edge ``k + 1`` from before
+  the falling edge, as the model takes it (``Machine.set_pad_inputs``),
+  unless a model gave a separate falling-edge value
+  (``Drive.set_fall``, the Ethernet receiver's sampler, SEMANTICS 6.13.2):
+  then that value is on the pad at the falling edge and the rising value
+  is written a quarter clock after it.
 * **Observers get a** ``tools.loomsim.state.RetireRecord`` built from the
   RTL's retire record (SEMANTICS 8, ``tr_*`` of ``loom_top``) in its W cycle,
   with ``x_cycle`` = W cycle - 1 and the mnemonic decoded through
@@ -98,9 +107,10 @@ from tools.loomisa import Isa                                     # noqa: E402
 from tools.loomisa import load as load_isa                        # noqa: E402
 from tools.loomsim.state import RetireRecord                      # noqa: E402
 from tools.protomodels.bench import (CS_N_BIT, Drive, Lines, Model,  # noqa: E402
-                                     PinSpec, pad_of, resolve_pads)
+                                     PinSpec, pad_of, resolve_fall, resolve_pads)
 
 HALF_NS = 10                            # 50 MHz, as test/spi_host.py
+QUARTER_NS = HALF_NS // 2
 RESET_CYCLES = 10
 
 _ISA: Optional[Isa] = None
@@ -163,6 +173,7 @@ class RtlBench:
         self._drive = Drive()
         self._cycle = 0
         self._half = Timer(HALF_NS, unit="ns")   # one trigger, reused
+        self._quarter = Timer(QUARTER_NS, unit="ns")
         self._ui = self._uio = -1
         self._mnemonic = {}
         try:
@@ -228,11 +239,12 @@ class RtlBench:
         await self._half
         for i in range(cycles):
             dut.clk.value = 1               # a rising edge that samples rst_n low
-            await self._half
-            dut.clk.value = 0
             if i + 1 < cycles:
                 await self._half
-        dut.rst_n.value = 1                 # mid cycle 0: the last edge was edge 0
+                dut.clk.value = 0
+                await self._half
+        await self._quarter
+        dut.rst_n.value = 1                 # a quarter into cycle 0: the last edge was edge 0
         self._cycle = 0
 
     def _record(self, cycle: int) -> Optional[RetireRecord]:
@@ -254,14 +266,15 @@ class RtlBench:
         dut = self.dut
         clk, ui_in, uio_drv = dut.clk, dut.ui_in, dut.uio_drv
         uo_out, uio_out, uio_oe = dut.uo_out, dut.uio_out, dut.uio_oe
-        half = self._half
+        half, quarter = self._half, self._quarter
         d = self._drive
         lines = self.lines
         models = self.models
         observers = self.observers
         pullups, ui_idle = self.pullups, self.ui_idle
         for _ in range(count):
-            # Mid cycle k: every register has settled since edge k.
+            # A quarter into cycle k (clk high): every register has settled
+            # since edge k, and the falling edge is a quarter away.
             cycle = self._cycle
             uo = _pads(uo_out)
             out = _int(uio_out)
@@ -272,9 +285,10 @@ class RtlBench:
             ui, uio, conflict = resolve_pads(d, out, oe, pullups, ui_idle)
             if conflict:
                 self.contentions.append((cycle, conflict))
-            if ui != self._ui:
-                ui_in.value = ui
-                self._ui = ui
+            fall = resolve_fall(d, ui) if d.fall_mask else ui
+            if fall != self._ui:
+                ui_in.value = fall
+                self._ui = fall
             if uio != self._uio:
                 uio_drv.value = uio
                 self._uio = uio
@@ -290,10 +304,17 @@ class RtlBench:
             for fn in observers:
                 fn(record)
             self._cycle = cycle + 1
-            await half
+            await quarter
+            clk.value = 0                   # the falling edge inside cycle k samples ``fall``
+            if fall != ui:
+                await quarter
+                ui_in.value = ui            # a quarter clear of both edges
+                self._ui = ui
+                await quarter
+            else:
+                await half
             clk.value = 1                   # edge k + 1 samples the pads above
-            await half
-            clk.value = 0
+            await quarter
 
 
 #: Host polls (FIFO status reads, about 400 clocks each) before ``Loom`` gives

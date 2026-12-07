@@ -23,6 +23,8 @@ from the standard rather than re-read tonight and are unchecked.
   by up to 13.5 ns (14.3.1.3.1 [S]). The line displaces every crossing of a
   frame by an amount drawn per edge: ``uniform`` in +-J, or ``two`` (+J or
   -J, a fair coin).
+* Dribble bits (4.2.4.2.1, 4.2.9 [S]): optional bits after the FCS, which a
+  receiving MAC drops, judging the FCS at the last whole octet.
 
 The line is two board signals (the front end of a 10BASE-T receiver, which a
 test chooses to map to pins): ``rxd``, the zero-crossing (data) comparator,
@@ -155,8 +157,17 @@ class Line:
 
     def frame(self, frame: bytes, *, jitter_ps: int = 0, shape: str = "uniform",
               preamble_octets: int = 7, cut_bits: Optional[int] = None,
-              dropout_ps: int = 0, squelch_bits: Optional[int] = None) -> "Line":
+              dropout_ps: int = 0, squelch_bits: Optional[int] = None,
+              dribble: Sequence[int] = ()) -> "Line":
         """Preamble, SFD, ``frame`` (its FCS included) and TP_IDL.
+
+        ``dribble``: bits sent after the last FCS octet and before TP_IDL,
+        each Manchester coded like any other (1 to 7 of them make a frame
+        that is not a whole number of octets). An 802.3 MAC never sends them;
+        the line can add them (a repeater, a slow carrier drop), and 4.2.4.2.1
+        and 4.2.9 [S] tell the receiving MAC to cut the frame to its last
+        whole octet and judge the FCS there: good, the frame is received;
+        bad, ``alignmentError`` when bits were cut, else ``frameCheckError``.
 
         ``cut_bits``: stop after that many bits of the whole stream (preamble
         included), with no TP_IDL: the pair goes quiet and the carrier drops
@@ -166,7 +177,7 @@ class Line:
         the data comparator still sees every crossing (a signal that sinks
         below the squelch level mid frame).
         """
-        halves = manchester(frame_bits(frame, preamble_octets))
+        halves = manchester(frame_bits(frame, preamble_octets) + [b & 1 for b in dribble])
         if cut_bits is not None:
             halves = halves[:2 * cut_bits]
         t0 = self.t

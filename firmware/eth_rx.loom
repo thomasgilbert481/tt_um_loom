@@ -12,8 +12,7 @@
 ; firmware does that no hardware does: the buffer and its limit, the frame
 ; length in bytes, the merge of the end word with the sticky FIFO errors
 ; into one status word, the single error bit, and the report to the host.
-; Not done: address filtering (every frame is kept), the 802.3 MAC's
-; dribble-bit rule beyond reporting DRIB, the link integrity test (link
+; Not done: address filtering (every frame is kept), the link integrity test (link
 ; pulses are not counted: `tenbaset_link_rx.loom` does that on IN1), and
 ; frames above MAXB bytes (data memory; the rest is counted and dropped).
 ;
@@ -37,6 +36,12 @@
 ;                     ELOST | TRUNC. 0x8000 clear: a good frame.
 ;   So a good frame of even length reads STATUS = 0x0010, odd 0x0018.
 ;   FALSC (a start that found no SFD) is reported, not an error of the frame.
+;   Dribble bits (1..7 bits after the last whole octet) follow the 802.3
+;   MAC's rule (4.2.4.2.1, 4.2.9 [S: from memory]): the frame is cut to its
+;   whole octets (LEN counts only those) and judged by the FCS there, so a
+;   good FCS with DRIB != 0 is a good frame (ERR clear); a bad FCS with
+;   DRIB != 0 is the MAC's alignmentError, with DRIB = 0 its
+;   frameCheckError (both ERR: the host tells them apart by DRIB).
 ;   An end word refused by a full FIFO (ELOST) joins that frame's words to
 ;   the next frame's; the next report carries ELOST and ERR.
 ;
