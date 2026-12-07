@@ -2,32 +2,42 @@
 prove
 bmc
 cover
+deep
 
 [options]
-# 0.12, RUN AFTER MERGE (W-189 moves loom_erx.v to draft 0.12; this file
-# does not elaborate on 0.11, which has no RLEN). erx.sby with ERX_012:
-# ERX-7 with the halving, ERX-10 with RLEN, ERX-15, ERX-16, LONG in ERX-6.
-# Not in scripts/formal.sh GROUPS_ALL until then.
+# Draft 0.12 (merged at 78b33f9): erx.sby with ERX_012, the receiver group
+# scripts/formal.sh runs since W-196. ERX-7 with the halving, ERX-10 with
+# RLEN, ERX-15, ERX-16, LONG in ERX-6. erx.sby is the 0.11 record.
 # ERX-1 to ERX-10, ERX-13, ERX-14 and ERX-READ on the receiver beside the
 # pins (formal/README.md, "ERX"). prove: unbounded; bmc: the bounded check
 # from reset that backs the prove task while it is open (depth in README).
 prove: mode prove
 prove: depth 8
+# deep: the same with the three assertions that need a lock or Q_DATA
+# (ERX_DEEP in props/loom_erx_props.v: ERX-3 (b), ERX-7's OCT = 0 step,
+# ERX-13 (a) the Q_DATA update value,
+# ERX-13 (b)); abc pdr, long. As in erx.sby.
+deep:  mode prove
+deep:  depth 8
 bmc:   mode bmc
 bmc:   depth 40
 cover: mode cover
 cover: depth 40
-timeout 7200
+timeout 14400
 
 [engines]
 prove: abc pdr
+deep:  abc pdr
 bmc:   smtbmc yices
 cover: smtbmc yices
 
 [script]
 plugin -i slang
 # Yosys's own frontend ignores `bind`; slang implements it (formal/README.md).
-read_slang -DERX_012 --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
+prove: read_slang -DERX_012 --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
+deep:  read_slang -DERX_012 -DERX_DEEP --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
+bmc:   read_slang -DERX_012 -DERX_DEEP --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
+cover: read_slang -DERX_012 --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
 prep -top loom_erx_fv
 # The CRC register decides only RCRCB (6.13.5); no property here reads its
 # value, so it is freed every cycle: an over-approximation, sound for

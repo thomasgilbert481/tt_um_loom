@@ -7,6 +7,8 @@ c4 eq
 cover
 
 [options]
+# Draft 0.11 record (W-191): loom_erx.v is 0.12 since 78b33f9, so this file
+# no longer matches the RTL; scripts/formal.sh runs erx12_d012.sby instead.
 # ERX-12 (formal/README.md, "ERX"): one edge of loom_erx from any state
 # meeting ERX-10 against the literal step(v) chain (erx_ref.v). Two steps
 # are the whole claim (state free at step 0, compared at step 1), so a

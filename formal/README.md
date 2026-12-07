@@ -78,6 +78,18 @@ precondition. `quick` gains `erx:prove`, `erx:cover`, `erx12:c0..c4` and
 `erx12:c1`, `c3` to the nightly if the budget needs it. Every group other
 than ISO-1's unbounded proof ended as recorded; ISO-1 is below.
 
+Re-run on 2026-12-06 for draft 0.12 (W-196, branch `w196` from 78b33f9,
+where `loom_erx.v` is 0.12): `scripts/formal.sh` now runs `erx012` and
+`erx12_d012` in place of `erx` and `erx12`, which state 0.11's rules
+(ERX-7 with no change at a lock, the end word's bit 8 always 0) and are
+kept as the 0.11 record, not run on 0.12. `erx012.sby` gained `erx.sby`'s
+`deep` task (and its `bmc` now compiles `ERX_DEEP`, as `erx.sby`'s
+does). Run from `formal.sh` (full): `erx012:prove` 134 s, `bmc` 58 s,
+`cover` 13 s; `erx12_d012:c0` 20 s, `c1` 460 s, `c2` 89 s, `c3` 432 s,
+`c4` 17 s, `cover` 19 s, all PASS; `quick` skips `erx012:bmc`,
+`erx012:deep`, `erx12_d012:c1` and `c3` (`formal.sh quick erx12_d012`:
+PASS, 2.5 minutes). `erx012:deep`: see the ERX section.
+
 | ID | Property | File / task | Mode | Engine | Depth | Result | Time |
 |---|---|---|---|---|---|---|---|
 | ISA-1A | every 16-bit pattern matches at most one instruction of `isa.yaml` | `isa.sby:prove` | prove | smtbmc yices | comb. | **proved** | 1 s |
@@ -124,15 +136,19 @@ than ISO-1's unbounded proof ended as recorded; ISO-1 is below.
 | ERX-8 | at most one detector run a cycle (`runA`, `runR`); a `Q_HUNT` run only with `CR == 1` and `\|vs\| <= 303`. The cell-end clauses are internal to 6.13.5a and covered by ERX-12 | `erx.sby:prove` | prove | abc pdr | unbounded | **proved** | 137 s |
 | ERX-9 | with `OCT = 1`: in `Q_HUNT` `RWLK != 0` only with `RNG >= 33`, `RADJ == 0` with `RNG > 9`; `RWLK` moves toward 0 by at most 8 an edge, becomes 0, or is written by the `r == NWALK - 1` run; a `Q_HUNT` edge with `RNG >= 9`, no chain start, write or lock leaves `RVOTE`, `RFRQ` | `erx.sby:prove` | prove | abc pdr | unbounded | **proved** | 137 s |
 | ERX-10 | every invariant of 6.13.11's list (the phases' `RPOS`, `RADJ`/`RMC`, `RVOTE` limits, `RWLK`, `RNG`, `RBK`, the record and block pairs, `RUP`/`RDN`; in every state the unused encodings never written, `RDO` in +-224), plus `RQT <= 16` (<= 15 in the hold-off) | `erx.sby:prove` | prove | abc pdr | unbounded | **proved** | 137 s |
-| ERX-10A | `OCT = 0` and `RPH` in `Q_SFD`, `Q_DATA` imply `RBK == 0` (W-191, not in 6.13.11; finding F-8) | `erx.sby:prove` | prove | abc pdr | unbounded | **proved** | 137 s |
-| ERX-12 | from every state meeting ERX-10 and ERX-10A, one edge of `loom_erx` (no write, no reset) equals `erx_ref.v`, the literal `step(v)` chain written from 6.13.5's text, on all 22 registers 6.13.11 lists plus `RHLD`, `RQT`, `anyx` (`RMN`, `RMX` where listed); five cases | `erx12.sby:c0`..`c4` | bmc from a free state | smtbmc yices | 2 (= proof) | **proved** (was F-8 before ERX-10A) | c0 39 s, c1 478 s, c2 103 s, c3 444 s, c4 28 s |
+| ERX-10A | `OCT = 0` and `RPH` in `Q_SFD`, `Q_DATA` imply `RBK == 0` (W-191, finding F-8; in SEMANTICS 6.13.11 since W-196) | `erx.sby:prove` (0.11); `erx012.sby:prove` (0.12) | prove | abc pdr | unbounded | **proved** | 137 s; 134 s (whole `prove` task) |
+| ERX-12 | from every state meeting ERX-10 and ERX-10A, one edge of `loom_erx` (no write, no reset) equals `erx_ref.v`, the literal `step(v)` chain written from 6.13.5's text, on all 22 registers 6.13.11 lists plus `RHLD`, `RQT`, `anyx` (`RMN`, `RMX` where listed); five cases | `erx12.sby:c0`..`c4` (0.11) | bmc from a free state | smtbmc yices | 2 (= proof) | **proved** (was F-8 before ERX-10A) | c0 39 s, c1 478 s, c2 103 s, c3 444 s, c4 28 s |
+| ERX-12 (draft 0.12) | the same against the 0.12 reference (`-DERX_012`: the lock halving and the `Q_SFD` hit), run from `scripts/formal.sh` (W-196, 2026-12-06) | `erx12_d012.sby:c0`..`c4` | bmc from a free state | smtbmc yices | 2 (= proof) | **proved** | c0 20 s, c1 460 s, c2 89 s, c3 432 s, c4 17 s |
 | ERX-13 (c), rest | `RDO` to 0 by a write that changes `OCT`, else unchanged except at a lock with `OCT = 1` or a two-direction `Q_DATA` block end; the update at most 28 in size | `erx.sby:prove` | prove | abc pdr | unbounded | **proved** | 137 s |
 | ERX-13 (a), (b) | the update value `floor((8 (tU - tD) - RDO + 8) / 16)`; the lock's load `16 * clamp(minmod(dl, dh))` | `erx.sby:deep` | prove | abc pdr | unbounded | **(b) proved** in `deep` (55 min); **(a) proved** in the first all-in-one `prove` run (3 min, 2026-12-04 23:36), open when `deep` was stopped at 55 min (pdr is not deterministic across assertion sets) |  |
 | ERX-14 | at a lock with `OCT = 1`, `RDO` a multiple of 16, `\|RDO\| <= 16 min(\|dl\|, \|dh\|)`, 0 or of the sign of both | `erx.sby:prove` | prove | abc pdr | unbounded | **proved** | 137 s |
 | ERX-1..14 | bounded cross-check from reset, every assertion including `deep`'s | `erx.sby:bmc` | bmc | smtbmc yices | 40 | pass | 68 s |
 | — | 5 cover points (hold-off counting and released, a hunt run, a chain start, a chain of 4) | `erx.sby:cover` | cover | smtbmc yices | 40 | 5/5 | 21 s |
 | — | 2 cover points (a lock, a `Q_DATA` block end at `OCT = 1`, both sides) | `erx12.sby:cover` | cover | smtbmc yices | 2 | 2/2 | 33 s |
-| ERX-15, ERX-16 | (draft 0.12) `RLEN` law and the end word's `LONG`; the halving at a lock | `erx012.sby` | | | | **0.12, run after merge** | |
+| ERX-15, ERX-16 | (draft 0.12) `RLEN <= 1519` and its change law, the end word's bit 8 = `LONG`; the halving `RFRQ - (RFRQ >>> 1)` at a lock with `OCT = 1`; with ERX-7's 0.12 wording and ERX-10's `RLEN` range | `erx012.sby:prove` | prove | abc pdr | unbounded | **proved** (W-196, from `scripts/formal.sh`) | 134 s |
+| ERX-1..16 (0.12) | bounded cross-check from reset, `deep`'s assertions included | `erx012.sby:bmc` | bmc | smtbmc yices | 40 | pass | 58 s |
+| — | the 5 cover points of `erx.sby:cover`, on 0.12 | `erx012.sby:cover` | cover | smtbmc yices | 40 | 5/5 | 13 s |
+| — | the 2 cover points of `erx12.sby:cover`, on 0.12 | `erx12_d012.sby:cover` | cover | smtbmc yices | 2 | 2/2 | 19 s |
 | SCHED-ERX | `loom_core`'s ERX strobes: at most one high, only with a valid slot in W, each after the X cycle of its CSRW / CSRR, the pop only for a CSRR of `ERX_DATA` that saw `RQN > 0` (the caller's half of 6.13.4) | `sched.sby:prove` | prove | abc pdr | unbounded | **proved** | 37 s |
 | — | 10 cover points (start, load-edge accept, a refusal setting `REF`, the tail, a release, an underrun end, a pin write mid-frame, `PIN_OUT` back on the pad, a half-bit boundary at N = 3) and `tcover` (a frame of the case under test) | `etx.sby:cover`, `etx.sby:tcover` | cover | smtbmc yices | 40 / 8 | 9/9 (the two tail covers are one signal after `opt`), 1/1 | 39 s, 3 s |
 | **TIMER-1** | `reached` is monotone: once true it stays true until TD changes | `timer.sby:xfail` | bmc | smtbmc yices | 16 | **FAILS, step 4, all four threads** — finding F-1 | 1 s |
@@ -488,6 +504,12 @@ ERX-10 plus ERX-10A. For the text: add ERX-10A to ERX-10's list (or gate
 `bend` by `OCT` in the RTL, which is a one-gate change). The 0.12 RTL
 should be re-run against it (`erx12.sby`).
 
+Resolved 2026-12-06 (W-196, director's ruling): no RTL change; ERX-10A
+is a stated invariant in SEMANTICS 6.13.11 next to ERX-10, and ERX-12 is
+stated over states meeting both. Draft 0.12 gates the hit by `OCT` but
+not `bend`. On the 0.12 RTL ERX-10A is proved by `erx012.sby:prove` and
+assumed by `erx12_d012.sby` (results in the table).
+
 ## ETX: the Ethernet serializer (D-036, SEMANTICS 6.12.10)
 
 Added 2026-11-08 (W-120) for `src/loom_etx.v` at 2ef9be2. The properties
@@ -585,10 +607,13 @@ about it.
   Its first run found F-8.
 - **Draft 0.12.** ERX-7's halving, ERX-10's `RLEN`, ERX-15, ERX-16 and
   the end word's `LONG` are written under `ifdef ERX_012` and run by
-  `erx012.sby`, which does not elaborate on 0.11. After W-189's RTL is
-  merged: run `erx012.sby` (and `erx12.sby` with `-DERX_012`, which
-  switches the reference to 0.12's halving and `Q_SFD` hit), then add
-  them to `scripts/formal.sh`.
+  `erx012.sby`, which does not elaborate on 0.11. Since W-196
+  (2026-12-06, 0.12 RTL merged at 78b33f9) `scripts/formal.sh` runs
+  `erx012.sby` (prove, bmc, cover, and `deep` as in `erx.sby`) and
+  `erx12_d012.sby` (`erx12.sby` with `-DERX_012`, which switches the
+  reference to 0.12's halving and `Q_SFD` hit); `erx.sby` and
+  `erx12.sby` are the 0.11 record. All passed from `formal.sh`, times
+  in the table and under Results. `erx012:deep` on 0.12: started 2026-12-06 23:20 ET, not finished at this commit.
 - **ISO-1 with the receiver** (6.13.8). Each copy of the miter has its own
   `loom_erx` on the shared pad bus; `loom_iso_props.v` adds "no other
   thread reads or writes `ERX_*`" (a `CSRR`/`CSRW` of 0x1B..0x1D in a
@@ -759,9 +784,10 @@ under that guard, and the unguarded version fails:
 | `iso.sby`, `iso_miter.v`, `props/loom_iso_props.v` | ISO-1, the two-copy thread-isolation miter: two `loom_core` and two `loom_pins` |
 | `wait.sby`, `props/loom_wait_props.v` | WAIT-1 (bounded liveness of a timed wait) and WAIT-1A (the completion rule of SEMANTICS 6.4) on `loom_core` |
 | `etx.sby`, `etx_top.v`, `props/loom_etx_props.v` | ETX-1..5 and ETX-READ, the Ethernet serializer (SEMANTICS 6.12) beside `loom_pins` |
-| `erx.sby`, `erx_top.v`, `props/loom_erx_props.v` | ERX-1..10, 10A, 13, 14 and ERX-READ, the Ethernet receiver (SEMANTICS 6.13) beside `loom_pins`; task `deep` adds the four assertions that need a lock or `Q_DATA` |
-| `erx12.sby`, `erx_cf.v`, `erx_ref.v`, `erx_ref_*.vh` | ERX-12: `loom_erx`'s cycle against the literal `step(v)` chain of 6.13.5 (`erx_ref.v`, written from the text; formal only, never built) |
-| `erx012.sby` | the same as `erx.sby` with `ERX_012`: ERX-7's halving, ERX-10's `RLEN`, ERX-15, ERX-16, `LONG`. Draft 0.12; run after W-189's RTL merges, then add it to `scripts/formal.sh` |
+| `erx.sby`, `erx_top.v`, `props/loom_erx_props.v` | ERX-1..10, 10A, 13, 14 and ERX-READ, the Ethernet receiver (SEMANTICS 6.13) beside `loom_pins`; task `deep` adds the four assertions that need a lock or `Q_DATA`. `erx.sby` itself is the draft 0.11 record (W-191) and no longer matches the RTL: `scripts/formal.sh` runs `erx012.sby` |
+| `erx12.sby`, `erx_cf.v`, `erx_ref.v`, `erx_ref_*.vh` | ERX-12: `loom_erx`'s cycle against the literal `step(v)` chain of 6.13.5 (`erx_ref.v`, written from the text; formal only, never built). `erx12.sby` itself is the draft 0.11 record: `scripts/formal.sh` runs `erx12_d012.sby` |
+| `erx012.sby` | the same as `erx.sby` with `ERX_012` (draft 0.12, the RTL since 78b33f9): ERX-7's halving, ERX-10's `RLEN`, ERX-15, ERX-16, `LONG`; tasks `prove`, `bmc`, `cover` and `deep` as in `erx.sby` (W-196). In `scripts/formal.sh` |
+| `erx12_d012.sby` | the same as `erx12.sby` with `ERX_012` (the reference's 0.12 lock halving and `Q_SFD` hit), cases `c0`..`c4` and `cover`. In `scripts/formal.sh` |
 
 The two ISA property files are generated. Everything else is hand-written from
 `docs/SEMANTICS.md`; each property carries the sentence it encodes in a comment
@@ -779,8 +805,8 @@ above it, and the RTL was read only for signal names.
 | `spi` | `loom_spi_host` | the three pads, minus the HOST_PROTOCOL electrical rules (SCK period >= 8 clocks, CPOL 0, `CS_n` low 4 clocks before the first edge and 4 after the last) |
 | `isa` | `loom_decode` | `ir`: all 2^16 words |
 | `etx` | `loom_etx_fv` (`loom_etx` + two `loom_pins`); `loom_etx` alone for `t0`..`t15` | the ETX write port minus "one ETX write per edge" (6.12.2, discharged by SCHED-ETX), the pin write ports, the pads |
-| `erx` | `loom_erx_fv` (`loom_erx` + two `loom_pins`) | the ERX write port minus "one ERX write or pop per edge" (6.13.4, discharged by SCHED-ERX), the pin write ports, the pads; `rcrc` freed every cycle |
-| `erx12` | `loom_erx_cf` (`loom_erx` and `loom_erx_ref`) | the whole state at step 0 within ERX-10 and ERX-10A (both proved in `erx`), the pads; `rst_n` held 1, no ERX write or pop |
+| `erx012` (`erx`, the 0.11 record) | `loom_erx_fv` (`loom_erx` + two `loom_pins`) | the ERX write port minus "one ERX write or pop per edge" (6.13.4, discharged by SCHED-ERX), the pin write ports, the pads; `rcrc` freed every cycle |
+| `erx12_d012` (`erx12`, the 0.11 record) | `loom_erx_cf` (`loom_erx` and `loom_erx_ref`) | the whole state at step 0 within ERX-10 and ERX-10A (both proved in `erx012`), the pads; `rst_n` held 1, no ERX write or pop |
 | `iso` | `loom_iso_miter` (two `loom_core` + two `loom_pins`, `IMEM_WORDS = 512`, `FIFO_DEPTH = 4`) | `imem_rdata` and the whole host port, per copy and independently, minus what the ISO-1 hypothesis ties together and the assumptions listed below |
 
 `loom_fifo` is proved at `DEPTH = 4`, the build parameter of `loom_top`; the
