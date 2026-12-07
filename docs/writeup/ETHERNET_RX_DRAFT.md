@@ -97,6 +97,13 @@ memory, for the same reason the serializer reads none (SEMANTICS 2 and
 program `firmware/eth_rx.loom` (59 words) spends 7 slots a word, 11 at
 worst [from its listing, not measured] (W-195).
 
+A second program, `firmware/eth_echo.loom`, shows receive and transmit
+working together on one chip. One thread receives a frame and another
+sends it back with the two MAC addresses swapped (two threads, 105 and
+128 words). It passes 5 tests on the model and 5 of 5 on the RTL, and
+its 10 deadline pairs are proved (W-198). It has one buffer and no
+address filter.
+
 ### Pins
 
 The receiver reads up to five dedicated inputs and drives none. The
@@ -338,6 +345,14 @@ if disabled.
 | 7:6 | `CAUSE` | how the frame ended (above) |
 | 8 | `LONG` | more than 1518 whole octets after the SFD (a report only) |
 
+A frame that just stops reads `CAUSE` 0, not 1: the missing transition
+ends it before the carrier falls, and the cut shows in `DRIB` and
+`FCSOK` (6.13.6). Dribble bits follow 802.3's rule, applied by `eth_rx`:
+cut the frame to its last whole octet and check the FCS there. A good
+FCS is received; a bad one is an alignment error if bits were cut, and
+a frame check error if not [U: 802.3 4.2.4.2.1 and 4.2.9, from memory]
+(W-198).
+
 ### The FIFO
 
 Four 16-bit entries, each marked data or end. A data word is accepted
@@ -385,7 +400,9 @@ the program.
      0.10, 0.11 and 0.12. None of 2,000,000 two-level frames at 13.5 ns
      on draft 0.11's grid was lost, but the mechanism is not excluded
      there [U]. A smaller vote clip removes it but loses a frame the
-     current one keeps, so there is no small fix.
+     current one keeps, so there is no small fix. This is the one
+     frame that keeps the 14.0 ns margin line from being met; gate 5
+     was ruled passed at 13.5 ns with it disclosed (below).
 - **Other line shapes.** The preamble and data at opposite limits, and
   the alternating pulse widths of the IEEE 802.3d test signal, are
   decoded only to +-9.5 and +-8.5 ns (draft 0.8; later drafts no worse,
@@ -413,14 +430,15 @@ Gate numbers are D-037's.
 
 | Gate | Step | Result |
 |---|---|---|
-| 1 | Spec | SEMANTICS 6.13, drafts 0.1 to 0.12. Seven reviews by a different model (Fable 5.2) on drafts 0.4, 0.6, 0.8, 0.9, 0.10, 0.11 and 0.12 found 5, 5, 2, 1, 1, 1 and 4 must-fix problems, 19 in all; every one was applied. From draft 0.6 on, each draft's closed form was checked against its sample-by-sample rules by code written from the text alone (draft 0.11: 0 of 1,000,020 random states a mode differ). Committed on `erx` as 4581c35 and e62f32d (draft 0.11, ISA 0.6.0) and be7f449 (draft 0.12) |
+| 1 | Spec | SEMANTICS 6.13, drafts 0.1 to 0.12. Seven reviews by a different model (Fable 5.2) on drafts 0.4, 0.6, 0.8, 0.9, 0.10, 0.11 and 0.12 found 5, 5, 2, 1, 1, 1 and 4 must-fix problems, 19 in all; every one was applied. From draft 0.6 on, each draft's closed form was checked against its sample-by-sample rules by code written from the text alone (draft 0.11: 0 of 1,000,020 random states a mode differ). Committed on `erx` as 4581c35 and e62f32d (draft 0.11, ISA 0.6.0) and be7f449 (draft 0.12). Later text with no change of behaviour (W-196, 8206dfc): the `CAUSE` 0 case in 6.13.6, W-193's counts in 6.13.7, and ERX-10A in 6.13.11 |
 | 2 | Golden model and RTL | written by separate agents from 6.13, neither allowed to read the other (METH-1): model 77f4c27 and RTL 75dda03 on draft 0.11, then the draft 0.12 change by two fresh agents, model df4a9a4 and RTL b018844, merged as 27738d1. The RTL agent's own unit tests found and fixed 2 RTL bugs before the merge. Lints clean; tools suite 3,677 passed, 1 skipped, 1 expected failure (a rekey test that does not run in a local worktree) |
 | 3 | Random co-simulation | 200 seeds (192 of 40,000 clocks, 8 of 130,000), RTL against model every clock, with the receive line driven by a line source written from 802.3 (jitter, noise, link pulses, and in a quarter of the seeds unguarded `ERX_CTRL` writes): 0 divergences, on `erx` eedd71e. 137 of 154 reachable receiver bins hit; the 17 not hit are corners of internal state that ERX-12 covers formally |
-| 3 | Formal | receiver properties proved unbounded on draft 0.11's RTL (83 assertions in one group, 86 of 87 plus ERX-13 (a) in another) and again on draft 0.12's (`erx012`, and ERX-12 in all five cases). ERX-12 proves the RTL's clock equal to a literal reference written from 6.13.5's sample-by-sample text, from any state that meets the invariants ERX-10 and ERX-10A. The scheduler property SCHED-ERX and every older group (ISA, FIFO, timer, pins, ETX, SPI, scheduler, wait) pass with the receiver in. The four falling-edge sampler flops are modelled as rising flops in these runs, since the formal tool takes one clock. Merged as 6696264 |
-| 4 | Mutation | 1,363 mutants of `loom_erx.v`, run on Hazel: 1,155 killed at first; the 208 survivors were each killed by one of six new unit tests (36) or justified as equivalent with a written reason (172). Final: 1,363 = 1,191 killed + 172 equivalent, no RTL bug found. Merged as 2da9943 |
-| 5 | Model grid (Hazel) | draft 0.12, Q15's rule: one sender at ten corners (250,000 frames a shape a line) and a change of rate at twenty corners (500,000 a shape a line), uniform, two-level and duty-cycle jitter, random and mixed payloads. At 13.5 ns every line lost 0. At 14.0 ns every line lost 0 except the two-level change-of-rate line with random payloads, 1 of 500,000: the second disclosed limit. Mirrored-sender, broadcast, zero-padded and cold-start lines, and the plain two-level lines, lost 0 (W-193) |
-| 5 | Firmware | `firmware/eth_rx.loom` (59 words) and a reference transmitter written from 802.3, not from the spec. On the model 14 receive tests pass (frames of 42 to 768 bytes, both jitter shapes, bad FCS, cut frames, carrier loss, overflow, 800 bytes truncated). On the RTL 10 of 10 pass with no divergence, including `eth_tx`'s frames through a 13.5 ns jitter line into `eth_rx` (W-195, merged as 78b33f9) |
+| 3 | Formal | receiver properties proved unbounded on draft 0.11's RTL (83 assertions in one group, 86 of 87 plus ERX-13 (a) in another) and again on draft 0.12's (`erx012`, and ERX-12 in all five cases). ERX-12 proves the RTL's clock equal to a literal reference written from 6.13.5's sample-by-sample text, from any state that meets the invariants ERX-10 and ERX-10A. The scheduler property SCHED-ERX and every older group (ISA, FIFO, timer, pins, ETX, SPI, scheduler, wait) pass with the receiver in. The four falling-edge sampler flops are modelled as rising flops in these runs, since the formal tool takes one clock. Merged as 6696264. The draft 0.12 groups now run from `scripts/formal.sh` (W-196, ac01c05): `erx012` prove, bmc and cover 5 of 5, and `erx12_d012` cases c0 to c4 and cover 2 of 2, all pass. ERX-13 (a), the one assertion `erx012:deep` left open, is proved alone on draft 0.12 with the other proved assertions assumed (task `a13`, f41d33c; a copy with an off-by-one fails). Every receiver assertion on draft 0.12 has an unbounded proof (merged as 9a16f50) |
+| 4 | Mutation | 1,363 mutants of `loom_erx.v`, run on Hazel: 1,155 killed at first; the 208 survivors were each killed by one of six new unit tests (36) or justified as equivalent with a written reason (172). Final: 1,363 = 1,191 killed + 172 equivalent, no RTL bug found. Merged as 2da9943. Then the receiver's wiring (W-197): 71 mutants on the 94 changed lines of `loom_core` (31), the decoder (12), the pins (6) and the top level (22). 65 killed and 6 equivalent (reset values of write enables that are only read together with a valid bit), 0 open, no RTL bug. Two survivors that made two taps read the same pad were killed by a new chip-level test. Merged as 82ff407 |
+| 5 | Model grid (Hazel) | draft 0.12, Q15's rule: one sender at ten corners (250,000 frames a shape a line) and a change of rate at twenty corners (500,000 a shape a line), uniform, two-level and duty-cycle jitter, random and mixed payloads. At 13.5 ns every line lost 0. At 14.0 ns every line lost 0 except the two-level change-of-rate line with random payloads, 1 of 500,000: the second disclosed limit. Mirrored-sender, broadcast, zero-padded and cold-start lines, and the plain two-level lines, lost 0 (W-193). Ruling (director, 2026-12-07): gate 5 passes. At 13.5 ns, the standard's figure, no frame was lost. The 14.0 ns margin line is not met: it loses 1 of 500,000 on one shape and one corner (two-level, change of rate, corner 20), and that loss is disclosed. Thomas can overrule |
+| 5 | Firmware | `firmware/eth_rx.loom` (59 words) and a reference transmitter written from 802.3, not from the spec. On the model 14 receive tests pass (frames of 42 to 768 bytes, both jitter shapes, bad FCS, cut frames, carrier loss, overflow, 800 bytes truncated). On the RTL 10 of 10 pass with no divergence, including `eth_tx`'s frames through a 13.5 ns jitter line into `eth_rx` (W-195, merged as 78b33f9). Then on the RTL too (W-198): frames of 512 and 768 bytes under both jitter shapes, 800 bytes reported truncated, link pulses and noise between frames, `eth_tx` looped back into `eth_rx` at 64, 512 and 768 bytes (the `eth_tx` side on the model only), and 1 to 7 dribble bits with good and bad FCS. 21 of 21 pass on the RTL (about 1.32 million clocks) and 21 on the model, with no divergence. The shared test benches now take a separate pad value for the falling edge, written a quarter clock off each edge, so there is no race; every bench user was re-run (model 104 passed, RTL 40 of 40). Merged as 752b467 |
 | - | CI on `erx` 78b33f9 | test (47632704606), lint with the full tools suite (47632704630) and docs (47632704666): all pass |
+| - | Tools suite on `erx` 752b467 | 3,710 passed, 1 skipped, 1 failed (the expected rekey test that does not run in a local worktree) |
 
 Size before the build: generic synthesis of the draft 0.11 RTL adds
 3,290 cells (+15.8 %) and 270 flops to Loom [E: Yosys generic cells,
@@ -431,16 +449,9 @@ Not passed yet:
 - [pending: gate 3, ISO-1 (thread isolation) proved unbounded with the
   receiver in. So far only bounded: four laptop threads stopped at 3 h,
   about 34 of 125 properties proved in each, with no counterexample;
-  the Hazel run is not collected.]
-- [pending: gate 3, the draft 0.12 formal groups (`erx012`, ERX-12 with
-  `ERX_012`) wired into `scripts/formal.sh` and run from there.]
-- [pending: gate 4, mutants of the receiver's wiring in `loom_core`, the
-  decoder, the pins and the top level.]
-- [pending: gate 5 remainder: on the RTL, frames of 512, 768 and 800
-  bytes, loopback with noise and link pulses between frames, dribble
-  bits, and the shared test bench's falling-edge input fix; the
-  director's ruling on whether Q15's 14.0 ns line is met with the second
-  limit disclosed.]
+  the Hazel run (2342041) is not collected. Every earlier version of
+  ISO-1 closed unbounded, the last one (D-036, 120 assertions) in 1.5
+  to 2.3 h a thread.]
 - [pending: gate 6, a build that passes gds, precheck and gl_test with
   setup and hold met at every corner at 40 MHz; final cell count and
   area for `docs/AREA.md`.]
@@ -471,7 +482,8 @@ not from the first plan:
 - **The RTL.** Its own unit tests found 2 bugs before the merge, and
   formal found a state at `OCT = 0` where the RTL and the text differ
   (F-8). The state is unreachable, and the proved invariant ERX-10A
-  says so [pending: ERX-10A written into 6.13.11].
+  says so. ERX-10A is now written into 6.13.11, with no change of
+  behaviour, and ERX-12 is stated over states that meet it (W-196).
 - **The test bench.** The first 200-seed run stopped on a bug in the
   line source (a frame's first crossing could fall before the last
   noise toggle). It was fixed in eedd71e; the seeds that had run showed
@@ -501,8 +513,14 @@ laptop and on Hazel.
      - remove ETHERNET.md's "No receive" bullet in the same commit
        (6.13.9 item 7);
      - D-037 says receive tolerances are quoted only in the words of
-       6.13.7 "What may be claimed"; that quote still carries
-       "[pending gate 5 grid]" markers and draft 0.8 counts, so it must
-       be refreshed with W-193's draft 0.12 grid before it is quoted;
+       6.13.7 "What may be claimed"; W-196 (8206dfc) removed its
+       "[pending gate 5 grid]" markers and added W-193's draft 0.12
+       counts (none of 250,000 a shape a line from one sender and none
+       of 500,000 a shape after a change of rate at +-13.5 ns; at
+       +-14.0 ns after a change of rate one two-level frame of 500,000).
+       The quote still carries draft 0.8's counts beside them, marked
+       as such. 6.13.7 still says the 14.0 ns ruling is [pending]; the
+       director has ruled (gate 5 row above), so that line needs
+       updating on erx before the quote moves;
      - replace every [pending: ...] line with its result or drop it;
      - move the "How AI was used" paragraph to docs/writeup/AI_USE.md. -->
