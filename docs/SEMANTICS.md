@@ -2228,15 +2228,32 @@ ends and 1,821 hits. No difference between this text and `step(v)` was
 found, so no text was changed by the check.
 For draft 0.12 (the halving at the lock in CF-4, the `Q_SFD` hit
 without the clip in CF-3; `RLEN` is part (b)'s, outside this
-subsection) no check has been run [pending: a transcription of this
-subsection against `step(v)` of W-183 `hazel_code/erx13.py` with
-`CAND=sat,rdc,hmm,rnd,nclp,sfdnc,hdec`, with negative controls as
-draft 0.11 (`sfdnc` alone, which must differ at locks with `RFRQ` not 0
-or +1; `hdec` alone, which must differ at `Q_SFD` block ends with `|t|
-> 6` that touched the edge), the state generator drawing both, with
-`RFRQ` odd and of each sign at a lock; to be run before gate 2 accepts
-the delta; until then ERX-12's random-state test in gate 2 is the only
-check of CF-3 and CF-4 as amended].
+subsection), W-201 (2026-12-07) wrote a fresh transcription of this
+subsection as it reads here (`W-201/cf19.py`, from the text alone, by
+an agent that opened no earlier `cf*.py` and no `erx*.py`) and ran it
+with W-175's state generator extended (`W-201/cmp19.py`, two processes)
+against `step(v)` of W-183 `hazel_code/erx13.py` with
+`CAND=sat,rdc,hmm,rnd,nclp,sfdnc,hdec`: 0 differ in 1,000,020 random
+ERX-10 states a mode (`W-201/cf19.log`), comparing every register
+ERX-12 names. Negative controls: with `step(v)` run without `sfdnc`
+(draft 0.11's `Q_SFD` hit) it differs on 1,186 `OCT = 1` states,
+exactly the `Q_SFD` block ends with `|t| > 6` that hit; without `hdec`
+(no halving) on 19,517, exactly the locks at which the halving changes
+`RFRQ` (0 at `OCT = 0` in each; `cf19_neg_nosfdnc.log`,
+`cf19_neg_nohdec.log`). The generator adds to `cmp18.py` `Q_SFD`
+states at a block end leaning on an edge and `OCT = 1` states one run
+before the lock with `RFRQ` odd, and clamps `RNG` to 40 (ERX-10;
+`cmp18.py` also drew `RNG = 41` at `OCT = 0`, outside ERX-10, where
+`NREC = NWALK = 41` and 6.13.5's `r == NREC` and `r >= NWALK` lines
+overlap: with those states kept, 7,860 `OCT = 0` states differ, in
+`RMN`, `RMX` only, `cf19_keep41.log`). It reaches 26,892 locks and
+offset loads a million `OCT = 1` states (`RFRQ` odd and positive
+8,121, odd and negative 8,134; halving changes `RFRQ` 19,517;
+saturated loads 1,493), 62,287 record runs, 3,261 `Q_SFD` block ends
+(1,275 with `|t| > 6`, 1,186 of them hits), 2,548 two-direction and
+1,177 one-direction `Q_DATA` block ends and 3,562 hits. No difference
+between this text and `step(v)` was found on ERX-10's states, so no
+text was changed by the check.
 
 #### 6.13.6 End of frame, the FIFO and the CSR writes (normative)
 
