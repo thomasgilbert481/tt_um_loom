@@ -51,8 +51,8 @@ model, no assembler code, no test and no firmware program; in particular,
 none of the programs written after the hardware was complete. No line
 in the repository is recorded as written or edited by him, and the
 sources do not record a file he reviewed line by line or an agent output
-he rejected. `git log` cannot show the split either way: all 417 commits
-on this branch (2026-09-17 to 2026-11-24, 965f1ca) are under his account, because
+he rejected. `git log` cannot show the split either way: all 466 commits
+on this branch (2026-09-17 to 2026-12-07, ca3fa39) are under his account, because
 the director session commits as him and his standing rule forbids AI
 attribution trailers. So git authorship is not evidence of hand work.
 
@@ -393,8 +393,10 @@ items: the two D-035 batches and backlog items W-001 to W-101.
   three nightly sessions (2026-10-24 to 2026-10-29) and one day session
   (2026-10-11). `docs/PLAN.md`'s session log has 34 director entries from
   2026-09-14 to 2026-11-07, some covering two days.
-- **Commits.** 417 on this branch to 2026-11-24 (965f1ca), on 40 dates
-  (372 to 2026-11-14, 2151ec0, on 31 dates). All are under Thomas's
+- **Commits.** 466 on this branch to 2026-12-07 (ca3fa39), on 52 dates
+  (417 to 2026-11-24, 965f1ca, on 40 dates; 372 to 2026-11-14, 2151ec0,
+  on 31 dates). Counted with `git rev-list --count` and the distinct
+  author dates in `git log`. All are under Thomas's
   account (see above), so they measure the director's integrations, not
   a human share.
 
