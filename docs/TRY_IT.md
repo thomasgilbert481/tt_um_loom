@@ -67,7 +67,7 @@ the WSL run measured above.
 
 ## 2. Write your own protocol in 15 minutes
 
-The examples on this page use ten instructions. [ISA.md](ISA.md) has
+The first examples on this page use ten instructions. [ISA.md](ISA.md) has
 all 64, and [demo/LISTINGS.md](demo/LISTINGS.md) shows three real
 listings with their timing annotated.
 
@@ -195,7 +195,24 @@ The worked example only drives pins. Most receivers in `firmware/` use
 one pattern: wait for the first edge, re-anchor the deadline schedule on
 it, then sample in the middle of each bit. This is the core of
 `firmware/baudot_rx.loom` (a 5-bit start-stop receiver, 32 ticks a bit;
-`firmware/uart_rx.loom` is the same idea with 8 data bits):
+`firmware/uart_rx.loom` is the same idea with 8 data bits).
+
+The rest of this page, and most programs in `firmware/`, also use these.
+Each line is the meaning given in [ISA.md](ISA.md):
+
+| Instruction | What it does |
+|---|---|
+| `JMP label` | jump, always |
+| `SHRI rd, n` / `ORI rd, n` | shift a register right by `n` / OR a 6-bit constant into it |
+| `WAITE pin, edge` | wait for an edge (`RISE`, `FALL` or `ANY`) seen on the pin since the thread's previous slot; `, T` gives up at the deadline as `WAITP` does |
+| `BT label` | jump if the T flag is set, for example after a wait gave up |
+| `WAITB cond, T` | wait for one of: bit engine idle, OUTQ not full, INQ not empty, a tick since the previous slot |
+| `IN rd` / `OUT ra` | read the input pin group into a register / write a register's low bits to the output pin group |
+| `OEP pin, v` | set a pin's output enable (`PIN_OE`); pins 0 to 7 only |
+| `SHO` / `SHI` | bit engine: shift one bit of SR out to its pin / sample its pin into SR, and count CNT down; Z is set when CNT reaches 0 |
+| `LD rd, ra, n` / `ST rd, ra, n` | read / write the word at `ra + n` of the instruction memory, which is also the data memory; two slots each |
+
+The receiver:
 
 ```
         .pins   RX = IN0
