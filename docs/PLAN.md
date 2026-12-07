@@ -1475,3 +1475,28 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   mutate tests 98 of 99 (the rekey test cannot read a worktree's
   Windows git path from WSL). Main unchanged; 19a5513 stays the
   submission.
+- 2026-12-06/07 (twenty-sixth night), Opus 5.5, director. D-037
+  receive, gates 3, 4 and 5 closed except ISO-1. The Hazel link was cold
+  all night (not asked: finals), so the work was local. W-196 wired the
+  draft 0.12 formal groups into formal.sh and ran them from there
+  (erx012 prove, bmc and cover; ERX-12 against the 0.12 reference in
+  all five cases; all pass), then proved ERX-13 (a) on its own, so every
+  receiver assertion on 0.12 has an unbounded proof. Rulings written
+  into 6.13: ERX-10A is a stated, proved invariant (no RTL change), and
+  a frame that just stops reads CAUSE 0. W-201 checked 6.13.5a's closed
+  form from the text against the algorithm: 0 of 1,000,020 states
+  differ in each mode, and both negative controls differ. W-197 mutated
+  the wiring lines the receiver changed outside loom_erx.v: 71 mutants,
+  65 killed, 6 equivalent, 0 open. W-198 finished the firmware tests:
+  eth_rx 21/21 on the RTL (512, 768 and 800 bytes, loopback from eth_tx
+  with link pulses and noise, dribble bits), a new echo program
+  (eth_echo, receive and transmit on one chip, 5/5 on the RTL) and a
+  fix to the shared benches' falling-edge input. Gate 5 is judged at
+  13.5 ns, the standard's figure, where nothing was lost; the one
+  14.0 ns frame stays disclosed. Tools suite 3,710 passed on erx
+  752b467; CI formal, lint and docs passed on 9a16f50; erx pushed at
+  73faa1f. The weekly judge pass scored 34 of 40 (36 if the receiver is
+  adopted); W-202 fixed the items the repository can settle, and the
+  cocotb count is now 757 from CI. Open: ISO-1, gate 6 (Hazel build
+  2342030, uncollected), gate 7, gate 8. Main unchanged; 19a5513 stays
+  the submission.
