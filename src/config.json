@@ -29,8 +29,15 @@
   "//": "path whose routed nets reached 6 ns slew, because no repair ran after global routing.",
   "//": "RUN_POST_GRT_DESIGN_REPAIR fixes slew and capacitance again on routed parasitics. Timing",
   "//": "repair after routing as well (RUN_POST_GRT_RESIZER_TIMING) pushed the build past GitHub's",
-  "//": "6 h job limit (runs 44370914865 and 44370916112), so it stays off.",
+  "//": "6 h job limit (runs 44370914865 and 44370916112), so it stayed off there.",
   "RUN_POST_GRT_DESIGN_REPAIR": 1,
+
+  "//": "Branch erx (receiver, D-037): Hazel job 2342030 built erx 6696264 with the setting above",
+  "//": "and missed setup at nom_slow_1p08V_125C on 34 paths (worst -5.91 ns, from the imem macro's",
+  "//": "A_DOUT through an a221oi_1 driving 0.175 pF at 3.4 ns slew) and hold at nom_fast_1p32V_m40C",
+  "//": "on one path (-0.012 ns). The receiver's cells raised utilisation from 48.3 % to 54.6 %.",
+  "//": "erx builds run on Hazel, which has no 6 h limit, so timing repair after global routing is on.",
+  "RUN_POST_GRT_RESIZER_TIMING": 1,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
