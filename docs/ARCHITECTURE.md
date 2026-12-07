@@ -1,7 +1,11 @@
 # Loom: a barrel-threaded protocol emulator ASIC
 
-Status: the architecture as built. The hardware has been complete since
-2026-09-27 (D-032) and the RTL freezes on 2026-11-08 (D-030). The first
+Status: the architecture as built. The hardware was declared complete on
+2026-09-27 (D-032). One RTL fix followed on 2026-10-06 (e52759a, BUGS 11),
+and D-036 added the Ethernet serializer (060094f, 2026-11-13). D-030
+planned the RTL freeze for 2026-11-08; it was declared on 060094f's
+design on 2026-11-17. The submission, 19a5513, changes only
+`src/config.json` from it. The first
 version of this file (2026-09-14) set the direction; architecture by
 Fable 5.1, implementation by Opus 5 and Opus 5.5, Thomas Gilbert owner.
 Every change since went through `docs/DECISIONS.md`, and this file names
