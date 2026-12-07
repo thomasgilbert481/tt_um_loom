@@ -29,6 +29,14 @@
 `else
 `define ERX_DEEP_ASSERT(x) begin end
 `endif
+// ERX-13 (a) alone (erx012.sby task `a13`, W-196): with ERX_13A it is the
+// only assertion left after the script turns every other one (each proved
+// in `prove`) into an assumption; otherwise it is one of the deep four.
+`ifdef ERX_13A
+`define ERX_13A_ASSERT(x) assert (x);
+`else
+`define ERX_13A_ASSERT(x) `ERX_DEEP_ASSERT(x)
+`endif
 
 `default_nettype none
 
@@ -361,7 +369,7 @@ module loom_erx_props (
   always @(posedge clk) if (f_edge) begin
     if (p_wclr_do)              assert (rdo == 9'd0);                 // (c)
     else if (p_lock && p_oct)   `ERX_DEEP_ASSERT(s_rdo == p_load)          // (b)
-    else if (f_blk2)            `ERX_DEEP_ASSERT(s_rdo == p_rdo + f_upd)   // (a)
+    else if (f_blk2)            `ERX_13A_ASSERT(s_rdo == p_rdo + f_upd)    // (a)
     else                        assert (s_rdo == p_rdo);
     if (f_blk2 && !p_wclr_do)
       assert (f_upd >= -13'sd28 && f_upd <= 13'sd28);
