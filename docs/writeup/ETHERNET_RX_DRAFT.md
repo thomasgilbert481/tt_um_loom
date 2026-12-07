@@ -11,6 +11,23 @@
 > with where it comes from; **[U]** is a figure that is not known or not
 > checked, with why after the colon when given; **[S]** (not used on this
 > page) is a figure from a cited source.
+>
+> **Records cited.** Repository paths on this page (`src/loom_erx.v`,
+> `firmware/eth_rx.loom`, `firmware/eth_echo.loom`, `docs/SEMANTICS.md`
+> 6.13, D-037 in `docs/DECISIONS.md`, `formal/README.md`) exist on branch
+> `erx`, not yet on the submission branch. W-numbers (W-139 to W-198) are
+> items in the project's internal work item log, and Q13 and Q15 are
+> questions answered by Thomas; neither is in the repository, but D-037
+> and SEMANTICS 6.13 record what they decided. "The study" is W-139's
+> `STUDY.md`, also internal; D-037 summarises it. Hazel job numbers are
+> runs on the NC State cluster, kept in the same log.
+
+The receive path has eight samples a clock, from a delay line on the
+board, so the board does part of the clock recovery (taps within +-0.5
+ns, an estimate; see "What it does not do"). The four falling-edge
+sampler flops are the new risk, and so far they have RTL simulation
+evidence only: formal models them as rising flops, and gate-level
+evidence is [pending: gate 7] (see "Eight samples a clock").
 
 Loom sends 10BASE-T with one hardware block, the serializer of D-036.
 Receiving needs a second block, the receiver (`src/loom_erx.v` on `erx`).
@@ -52,16 +69,16 @@ Transmit needs a 40 MHz clock (D-036), and 50 or 60 MHz was rejected
 25 ns apart, which W-114 judged too coarse: its "no receive" stands in
 `docs/ETHERNET.md` today.
 
-The first plan (W-139 `STUDY.md`) sampled the line on both clock edges,
+The first plan (the study, W-139; summarised in D-037) sampled the line on both clock edges,
 a sample every 12.5 ns. Its margin was redone the same night and did not
 close for any decoder: two legal waveforms can give the same samples.
 Measured on a model with a phase-tracking loop, it held 8 ns of uniform
 and 6 ns of two-level jitter against the 13.5 ns needed. One extra copy
 of the line, delayed 6.25 ns on the board, held 13.5 ns uniform but only
-12.5 ns two-level (STUDY section 0).
+12.5 ns two-level (the study's section 0, cited in D-037).
 
 Thomas chose to build the receiver and improve it to meet 13.5 ns,
-rather than ship a narrower claim (Q13, 2026-11-30). A sweep (W-149)
+rather than ship a narrower claim (Q13, 2026-11-30, recorded in D-037). A sweep (W-149)
 found that the 6.25 ns grid itself was the limit. With eight samples a
 clock, 3.125 ns apart, uniform and duty-cycle jitter lost 0 of 400
 frames up to 14.5 ns at every corner of duty and +-200 ppm. That is the
@@ -76,6 +93,38 @@ so each crossing's jitter counts once.
 
 One new block, the Ethernet receiver (`src/loom_erx.v`), does the parts
 that must happen every sample. Firmware does the rest.
+
+The receive path, from SEMANTICS 6.13.1 to 6.13.6:
+
+```
+ board              chip: the receiver (src/loom_erx.v)                    a thread
+ -----              -----------------------------------                    --------
+ RXD  -> IN0 ui[0] -+
+ RXD1 -> IN2 ui[2] -+  sampler: each input on the     phase loop:
+ RXD2 -> IN3 ui[3] -+  rising and falling edge,  -->  hunt, lock (midrange),
+ RXD3 -> IN4 ui[7] -+  8 samples a clock              blocks, RDO, RFRQ
+                       (OCT = 0: 2, IN0 both edges)          |
+                                                             v
+                                                   Manchester decision
+                                                   (sample before and
+                                                    after the middle)
+                                                             |
+                                                             v
+                                                   SFD search, then
+                                                   16-bit words + CRC-32,
+                                                   end word (CAUSE)
+                                                             |
+                                                             v
+                                                   FIFO, 4 entries     --> CSRR ERX_DATA
+                                                             |               (pops the head)
+                                                             +--> pin_in(15) RRDY: data word at head
+                                                             +--> pin_in(22) REND: end word at head
+ RXC  -> IN1 ui[1] --> carrier filter CR (RXC high in the last 8 clocks):
+                       qualifies a start, ends a frame (CAUSE 1); off with NOCD
+```
+
+`ERX_CTRL` (enable, `OCT`, `NOCD`, `FOFF`, `FLUSH`) and `ERX_STAT` are
+the thread's other two CSRs (below).
 
 | Part of the job | Done by |
 |---|---|
@@ -161,6 +210,22 @@ sampled on both clock edges:
 | `q6` | RXD1, rising edge | `-d1` |
 | `q7` | RXD, rising edge | `0` |
 
+The same table as a picture of one clock (50 % duty, nominal taps),
+oldest sample on the left:
+
+```
+ line time   q0    q1    q2    q3    q4    q5    q6    q7
+             |     |     |     |     |     |     |     |
+ clock      ___________________                        _____
+                               |_______________________|
+                               ^ falling edge          ^ rising edge k - 1
+                                 (time -t_lo)            (time 0)
+ input      RXD3  RXD2  RXD1  RXD   RXD3  RXD2  RXD1  RXD
+            '--- flops clocked on ---' '-- flops clocked on --'
+                 the falling edge          the rising edge
+             |<--->|  each step 3.125 ns: 8 a clock, 32 a bit
+```
+
 `d1`, `d2`, `d3` are the delays of the copies and `t_lo` is the clock's
 low time. At 50 % duty and nominal taps the spacings are all 3.125 ns,
 so a bit is 32 samples. The order stays right for any taps with `0 <
@@ -175,6 +240,20 @@ passes a second flop against metastability, as the rising samples
 already do. Where clock tree synthesis puts that inverter moves the
 falling samples against the rising ones, exactly as a duty error does,
 which is why the duty corners matter and why the build checks it.
+
+What evidence exists for the falling-edge samples today:
+
+- **Co-simulation** drives the receive pads at quarter points of the
+  clock and gives the golden model the falling-edge value explicitly, so
+  the RTL's falling sample and the model's agree with no race (W-190).
+  The firmware test benches do the same (gate 5 row, below).
+- **Formal** models the four falling-edge flops as rising flops: the
+  tool takes one clock, so the `.sby` files set their clock polarity to
+  rising. This is 6.13.11's own single-clock reading ("`FAi` behaves as
+  one more rising stage"; `formal/README.md`, W-191). No proof covers the
+  half-cycle path.
+- **Gate level and timing**: [pending: gate 7, the gate-level runs on
+  the new netlist] and [pending: gate 6, STA of the half-cycle path].
 
 The design moved from STUDY's two samples a clock (both edges of one
 input) to eight for the reason above: two did not close for any
@@ -437,16 +516,30 @@ Gate numbers are D-037's.
 | 1 | Spec | SEMANTICS 6.13, drafts 0.1 to 0.12. Seven reviews by a different model (Fable 5.2) on drafts 0.4, 0.6, 0.8, 0.9, 0.10, 0.11 and 0.12 found 5, 5, 2, 1, 1, 1 and 4 must-fix problems, 19 in all; every one was applied. From draft 0.6 on, each draft's closed form was checked against its sample-by-sample rules by code written from the text alone (draft 0.11: 0 of 1,000,020 random states a mode differ). Committed on `erx` as 4581c35 and e62f32d (draft 0.11, ISA 0.6.0) and be7f449 (draft 0.12). Later text with no change of behaviour (W-196, 8206dfc): the `CAUSE` 0 case in 6.13.6, W-193's counts in 6.13.7, and ERX-10A in 6.13.11 |
 | 2 | Golden model and RTL | written by separate agents from 6.13, neither allowed to read the other (METH-1): model 77f4c27 and RTL 75dda03 on draft 0.11, then the draft 0.12 change by two fresh agents, model df4a9a4 and RTL b018844, merged as 27738d1. The RTL agent's own unit tests found and fixed 2 RTL bugs before the merge. Lints clean; tools suite 3,677 passed, 1 skipped, 1 expected failure (a rekey test that does not run in a local worktree) |
 | 3 | Random co-simulation | 200 seeds (192 of 40,000 clocks, 8 of 130,000), RTL against model every clock, with the receive line driven by a line source written from 802.3 (jitter, noise, link pulses, and in a quarter of the seeds unguarded `ERX_CTRL` writes): 0 divergences, on `erx` eedd71e. 137 of 154 reachable receiver bins hit; the 17 not hit are corners of internal state that ERX-12 covers formally |
-| 3 | Formal | receiver properties proved unbounded on draft 0.11's RTL (83 assertions in one group, 86 of 87 plus ERX-13 (a) in another) and again on draft 0.12's (`erx012`, and ERX-12 in all five cases). ERX-12 proves the RTL's clock equal to a literal reference written from 6.13.5's sample-by-sample text, from any state that meets the invariants ERX-10 and ERX-10A. The scheduler property SCHED-ERX and every older group (ISA, FIFO, timer, pins, ETX, SPI, scheduler, wait) pass with the receiver in. The four falling-edge sampler flops are modelled as rising flops in these runs, since the formal tool takes one clock. Merged as 6696264. The draft 0.12 groups now run from `scripts/formal.sh` (W-196, ac01c05): `erx012` prove, bmc and cover 5 of 5, and `erx12_d012` cases c0 to c4 and cover 2 of 2, all pass. ERX-13 (a), the one assertion `erx012:deep` left open, is proved alone on draft 0.12 with the other proved assertions assumed (task `a13`, f41d33c; a copy with an off-by-one fails). Every receiver assertion on draft 0.12 has an unbounded proof (merged as 9a16f50) |
+| 3 | Formal | receiver properties proved unbounded on draft 0.11's RTL (83 assertions in one group, 86 of 87 plus ERX-13 (a) in another) and again on draft 0.12's (`erx012`, and ERX-12 in all five cases). ERX-12 proves the RTL's clock equal to a literal reference written from 6.13.5's sample-by-sample text, from any state that meets the invariants ERX-10 and ERX-10A. The scheduler property SCHED-ERX and every older group (ISA, FIFO, timer, pins, ETX, SPI, scheduler, wait) pass with the receiver in. The four falling-edge sampler flops are modelled as rising flops in these runs, since the formal tool takes one clock. Merged as 6696264; the runs are listed in `formal/README.md` on `erx`. The draft 0.12 groups now run from `scripts/formal.sh` (W-196, ac01c05): `erx012` prove, bmc and cover 5 of 5, and `erx12_d012` cases c0 to c4 and cover 2 of 2, all pass. ERX-13 (a), the one assertion `erx012:deep` left open, is proved alone on draft 0.12 with the other proved assertions assumed (task `a13`, f41d33c; a copy with an off-by-one fails). Every receiver assertion on draft 0.12 has an unbounded proof (merged as 9a16f50) |
 | 4 | Mutation | 1,363 mutants of `loom_erx.v`, run on Hazel: 1,155 killed at first; the 208 survivors were each killed by one of six new unit tests (36) or justified as equivalent with a written reason (172). Final: 1,363 = 1,191 killed + 172 equivalent, no RTL bug found. Merged as 2da9943. Then the receiver's wiring (W-197): 71 mutants on the 94 changed lines of `loom_core` (31), the decoder (12), the pins (6) and the top level (22). 65 killed and 6 equivalent (reset values of write enables that are only read together with a valid bit), 0 open, no RTL bug. Two survivors that made two taps read the same pad were killed by a new chip-level test. Merged as 82ff407 |
 | 5 | Model grid (Hazel) | draft 0.12, Q15's rule: one sender at ten corners (250,000 frames a shape a line) and a change of rate at twenty corners (500,000 a shape a line), uniform, two-level and duty-cycle jitter, random and mixed payloads. At 13.5 ns every line lost 0. At 14.0 ns every line lost 0 except the two-level change-of-rate line with random payloads, 1 of 500,000: the second disclosed limit. Mirrored-sender, broadcast, zero-padded and cold-start lines, and the plain two-level lines, lost 0 (W-193). Ruling (director, 2026-12-07): gate 5 passes. At 13.5 ns, the standard's figure, no frame was lost. The 14.0 ns margin line is not met: it loses 1 of 500,000 on one shape and one corner (two-level, change of rate, corner 20), and that loss is disclosed. Thomas can overrule |
 | 5 | Firmware | `firmware/eth_rx.loom` (59 words) and a reference transmitter written from 802.3, not from the spec. On the model 14 receive tests pass (frames of 42 to 768 bytes, both jitter shapes, bad FCS, cut frames, carrier loss, overflow, 800 bytes truncated). On the RTL 10 of 10 pass with no divergence, including `eth_tx`'s frames through a 13.5 ns jitter line into `eth_rx` (W-195, merged as 78b33f9). Then on the RTL too (W-198): frames of 512 and 768 bytes under both jitter shapes, 800 bytes reported truncated, link pulses and noise between frames, `eth_tx` looped back into `eth_rx` at 64, 512 and 768 bytes (the `eth_tx` side on the model only), and 1 to 7 dribble bits with good and bad FCS. 21 of 21 pass on the RTL (about 1.32 million clocks) and 21 on the model, with no divergence. The shared test benches now take a separate pad value for the falling edge, written a quarter clock off each edge, so there is no race; every bench user was re-run (model 104 passed, RTL 40 of 40). Merged as 752b467 |
 | - | CI on `erx` 78b33f9 | test (47632704606), lint with the full tools suite (47632704630) and docs (47632704666): all pass |
 | - | Tools suite on `erx` 752b467 | 3,710 passed, 1 skipped, 1 failed (the expected rekey test that does not run in a local worktree) |
 
-Size before the build: generic synthesis of the draft 0.11 RTL adds
+### Size and build time: the risk
+
+The receiver is not small. Generic synthesis of the draft 0.11 RTL adds
 3,290 cells (+15.8 %) and 270 flops to Loom [E: Yosys generic cells,
-W-182]; the draft 0.12 receiver has 279 flops (W-189).
+W-182]. Mapped alone to the slow-corner cells, `loom_erx` was 4,065
+cells with 9.54 ns of logic, no wires (W-182); the draft 0.12 receiver
+has 279 flops and 9.62 ns (W-189). These are estimates before placement,
+not results.
+
+Build time is the larger risk. The GitHub gds job on `erx` (run
+47493913935, on 6012bcb) was cancelled at GitHub's 6 h job limit, still
+building, on 2026-12-05. So builds of the receiver moved to the Hazel
+cluster. Hazel is trusted for this because it rebuilt the submission
+19a5513 (job 2314884) and produced exactly the submission's netlist. The
+receiver's build is [pending: gate 6, the Hazel build of `erx`]. Whether a
+build with the receiver can finish inside GitHub's 6 h limit is not
+known [U].
 
 Not passed yet:
 
