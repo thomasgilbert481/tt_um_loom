@@ -15,57 +15,33 @@ and moves data through a four-pin SPI port.
 
 ## Loom in one minute
 
-- **What it is.** A chip that speaks wire protocols in software. You load a
-  short program over SPI and the chip speaks one of the 99 protocols it
-  has been shown on: it becomes a UART, an I2C device, a USB mouse, a DMX
-  lighting controller and so on.
-- **Why it is flexible.** Four threads take turns on one pipeline, one
-  slot every four clocks, so a program's timing can be read off its
-  listing. Each thread has a deadline timer that never drifts and a bit
-  engine for the common line codes. The assembler proves every deadline
-  before a program is loaded. A staged edge (`SETP ... D`) is exact when
-  its pair has 5 clocks of slack; `loomasm --staged-edges` checks that
-  (see [Limitations](#limitations)).
-- **The evidence.** The hardware was declared complete on 2026-09-27
-  (D-032); one bug fix to the RTL followed on 2026-10-06 (BUGS 11), and
-  fdd16ef has it. After that, 157 programs were written on the unchanged RTL of fdd16ef (the build
-  before Ethernet was added), for 84
-  protocols nobody designed Loom for, in 12 line-discipline families
-  ([docs/FAMILIES.md](docs/FAMILIES.md)). Ten more followed from
-  2026-11-24 to 27 on the submitted RTL: an MFM floppy writer and reader,
-  an EPC Gen2 UHF RFID tag and reader, an IEEE 802.15.4 868 MHz
-  transmitter and receiver, an RDS encoder and decoder, and an NFC-A
-  (ISO/IEC 14443 Type A) card and reader. That makes 167 programs for 89
-  protocols. Most took 15 to 70 minutes from
-  a blank file to green. One trial gave the author only the porting guide
-  and the ISA, as a newcomer would have; X10 transmit and receive took 19
-  and 18 minutes ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)). A fresh
-  agent playing a judge wrote a 74HC595 display driver from
-  [firmware/PORTING.md](firmware/PORTING.md) and
-  [docs/TRY_IT.md](docs/TRY_IT.md) alone, 303 s from opening the guide
-  to RTL green; it is in the tree as `firmware/hc595_seg7.loom`.
-- **Try it.** One command, `./scripts/quickstart.sh`, runs a program in
-  half a minute; [docs/TRY_IT.md](docs/TRY_IT.md) takes you from there to
-  a protocol of your own.
-- **The stretch goals.** USB low speed runs in firmware (a HID mouse that
-  enumerates). 10 Mbit Ethernet transmit is done in hardware: a small
-  serializer does the preamble, Manchester coding, CRC-32 and end-of-frame
-  idle, and firmware does the rest. Receive is out of reach: at 40 MHz the
-  chip gets two samples a half bit and has no analog squelch, too little
-  to recover the clock ([docs/ETHERNET.md](docs/ETHERNET.md)).
-- **How it is checked.** The RTL and an independent golden model are
-  compared clock by clock on random programs. Formal proofs cover the
-  scheduler, thread isolation and the Ethernet serializer. Mutation
-  testing scores the tests. Every protocol has a scenario run on the
-  gate-level netlist with cell delays. On fdd16ef's netlist all 122
-  passed. On the first Ethernet build's (060094f), 83 passed. On the
-  submitted netlist (19a5513), all 130 passed, none failing (48 of the
-  71 groups ran on NC State's Hazel cluster, job 2057496;
-  [docs/VERIFICATION.md](docs/VERIFICATION.md) has the list).
-- **The limits.** Nothing has run on hardware yet. Each bit costs a thread
-  at least one instruction, so firmware protocols top out at about
-  2 Mbit/s. The chip is signed off at every corner at 45 MHz (22 ns);
-  50 MHz holds at the typical corner only.
+- **It speaks wire protocols in software.** You load a short program over
+  SPI and the chip becomes a UART, an I2C device, a USB mouse, a DMX
+  lighting controller or a 10 Mbit Ethernet transmitter. It has been
+  shown on 99 protocols.
+- **It handles protocols nobody planned for.** After the hardware was
+  finished, programs for 89 protocols that Loom was not designed for were
+  written and tested. None of them needed a change to the hardware.
+- **Its timing can be read off the listing.** Four threads take turns on
+  one pipeline, and each gets a turn every four clocks. Each thread has a
+  deadline timer that does not drift and a bit engine for the common line
+  codes. The assembler checks the deadlines before a program is loaded
+  (the exceptions are under [Limitations](#limitations)).
+- **It is checked more than one way.** An independent model of the chip
+  is compared with the RTL on every clock of random programs. Formal
+  proofs cover the scheduler, thread isolation and the Ethernet
+  serializer, and mutation testing scores the tests. On the submitted
+  chip's gate-level netlist, with typical-corner cell delays, all 130
+  firmware scenarios passed.
+- **It has not met silicon yet.** Nothing has run on hardware. The chip
+  is signed off at every corner at 45 MHz.
+
+To try it, `./scripts/quickstart.sh` runs a program in half a minute, and
+[docs/TRY_IT.md](docs/TRY_IT.md) takes you from there to a protocol of
+your own. The detail behind each claim is further down:
+[flexibility](#the-flexibility-result-in-detail),
+[the stretch goals](#the-stretch-goals), [results](#results) and
+[limitations](#limitations).
 
 ![Loom block diagram: an SPI host port, host control and a 512x16 SRAM around a four-thread barrel pipeline; each thread has registers, a deadline timer, a bit engine and FIFOs; one pin space and the Ethernet serializer drive the pads](docs/demo/loom_block.svg)
 
@@ -161,10 +137,12 @@ bigger chip.
 
 ## The flexibility result in detail
 
-The claim: after the hardware was declared complete (2026-09-27,
-D-032), 157 programs for 84 protocols that nothing in Loom was built for
-were written and tested on the golden model and on the RTL, with no RTL
-change. Each protocol also has a scenario on the gate-level netlist with
+The hardware was declared complete on 2026-09-27 (D-032); one bug fix to
+the RTL followed on 2026-10-06 (BUGS 11), and fdd16ef has it.
+The claim: after that, 157 programs for 84 protocols that nothing in Loom
+was built for were written and tested on the golden model and on the
+unchanged RTL of fdd16ef (the build before Ethernet was added), with no
+RTL change. Each protocol also has a scenario on the gate-level netlist with
 cell delays. They cover avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between
 them, in 12 line-discipline families; five of the families contain no
@@ -186,6 +164,15 @@ and a collision seen by the receiver inside a bit, resolved by splitting
 the cards bit by bit. The MFM writer's scenario, the Gen2
 tag's Miller-4 reply, both 802.15.4 scenarios and the RDS decoder's
 mid-block sync also pass on the submitted netlist with cell delays.
+That makes 167 programs for 89 protocols.
+
+Two trials looked at a newcomer's speed. One gave the author only the
+porting guide and the ISA, as a newcomer would have; X10 transmit and
+receive took 19 and 18 minutes ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)).
+In the other, a fresh agent playing a judge wrote a 74HC595 display
+driver from [firmware/PORTING.md](firmware/PORTING.md) and
+[docs/TRY_IT.md](docs/TRY_IT.md) alone, 303 s from opening the guide to
+RTL green; it is in the tree as `firmware/hc595_seg7.loom`.
 
 [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md) has each program's time,
 words and commit, and the runs behind these sentences;
@@ -232,6 +219,7 @@ scaffold, step by step.
 | What | Result | Where |
 |---|---|---|
 | Hardened in CI on the shuttle's own flow, 8x4 tiles | `main` 19a5513 (060094f's RTL, a 22 ns clock): 40,414 cells and the SRAM macro, 48.3 % utilisation; route DRC, LVS, antenna and precheck clean; setup and hold met at all three corners; gate-level tests 128 of 128 run pass | `docs/AREA.md` (every figure), run 44475555796 |
+| Firmware scenarios with cell delays | every protocol has a scenario run on the gate-level netlist with typical-corner cell delays. On fdd16ef's netlist all 122 passed. On the first Ethernet build's (060094f), 83 passed. On the submitted netlist (19a5513), all 130 passed, none failing (48 of the 71 groups ran on NC State's Hazel cluster, job 2057496) | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
 | Earlier hardenings | 060094f with the Ethernet serializer on the earlier flow, and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): the ttihp27a flow checks setup at the slow (1.08 V, 125 C), typical and fast corners, and the slow corner has +1.08 ns, about 47.8 MHz. 50 MHz (`info.yaml`) holds at the typical corner with about 6.9 ns to spare. Ethernet's 40 MHz is inside the every-corner sign-off. The earlier flow signed off the typical corner only, where 060094f had +4.73 ns at 50 MHz and the slow corner about 41 MHz | `docs/AREA.md` |
 | Protocols | 184 programs: 15 written with the hardware, 167 after it for protocols Loom was not designed for (157 on fdd16ef's RTL; the two MFM floppy, two EPC Gen2 RFID, two IEEE 802.15.4, two RDS and two NFC-A programs on 19a5513's), `eth_tx` and `hc595_seg7`. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
@@ -301,6 +289,15 @@ python -m tools.loomhost --model firmware/uart_tx_fifo.loom --uart-rx OUT0:32 \
 ```
 
 `docs/info.md` (the Tiny Tapeout datasheet page) shows the same on the chip.
+
+### The stretch goals
+
+USB low speed runs in firmware (a HID mouse that enumerates). 10 Mbit
+Ethernet transmit is done in hardware: a small serializer does the
+preamble, Manchester coding, CRC-32 and end-of-frame idle, and firmware
+does the rest. Receive is out of reach: at 40 MHz the chip gets two
+samples a half bit and has no analog squelch, too little to recover the
+clock ([docs/ETHERNET.md](docs/ETHERNET.md)).
 
 ## Protocols written after the hardware was complete
 
@@ -517,8 +514,9 @@ questions and the decisions taken.
 - The I/O pads and Tiny Tapeout's multiplexer sit outside the hardened
   tile, so no simulation here includes their delays.
 - The bit engine has no autonomous mode (D-032): every bit costs its thread
-  at least one instruction slot. The fastest rate a shipped program is
-  tested at is 2.083 Mbit/s, the Manchester loopback's.
+  at least one instruction slot, so firmware protocols top out at about
+  2 Mbit/s. The fastest rate a shipped program is tested at is
+  2.083 Mbit/s, the Manchester loopback's.
 - Thread isolation is proved with the host's debug port quiet, and it takes
   as given that no other thread stores into the memory the thread reads.
   With the debug port in use it is false by design: the port is shared (F-4).
