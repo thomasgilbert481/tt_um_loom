@@ -154,17 +154,20 @@ infrared, RC, retro-computer and sensor buses, plus bridges between
 them, in 12 line-discipline families; five of the families contain no
 design target at all. All 157 then ran again, unchanged, on the RTL with
 the Ethernet serializer. Most took 15 to 70 minutes from a blank file to
-green on both backends. Ten more programs, for five more protocols,
-were written the same way on the submitted RTL (19a5513): MFM floppy
-write and read on 2026-11-24 (25 and 13 minutes to green), an EPC Gen2
-UHF RFID tag and reader at baseband on 2026-11-25 (about 17 and 9
-minutes), and on 2026-11-26 the IEEE 802.15.4 868 MHz BPSK PHY at chip
-level (24 and 22 minutes) and an RDS/RBDS encoder and decoder at
-baseband (about 26 minutes, and about 23 to the decoder's first
-version), and on 2026-11-26/27 an ISO/IEC 14443 Type A (NFC-A) card and
-reader at baseband, 106 kbit/s, cascade level 1 (39 and 21 minutes to
-the shipped versions, 33 and 15 to the first RTL pass). The last three
-pairs need idioms no earlier program had: direct-sequence spreading with
+green on both backends.
+
+Ten more programs, for five more protocols, were written the same way on
+the submitted RTL (19a5513):
+
+| Date | Protocol | Programs | Minutes to green |
+|---|---|---|---|
+| 2026-11-24 | MFM floppy | `mfm_write`, `mfm_read` | 25 and 13 |
+| 2026-11-25 | EPC Gen2 UHF RFID, at baseband | `gen2_tag`, `gen2_reader` | about 17 and 9 |
+| 2026-11-26 | IEEE 802.15.4 868 MHz BPSK PHY, at chip level | `zb868_tx`, `zb868_rx` | 24 and 22 |
+| 2026-11-26 | RDS/RBDS encoder and decoder, at baseband | `rds_enc`, `rds_dec` | about 26, and about 23 to the decoder's first version |
+| 2026-11-26/27 | ISO/IEC 14443 Type A (NFC-A) card and reader, at baseband, 106 kbit/s, cascade level 1 | `nfca_card`, `nfca_reader` | 39 and 21 to the shipped versions, 33 and 15 to the first RTL pass |
+
+The last three pairs need idioms no earlier program had: direct-sequence spreading with
 despreading by correlation, block sync by syndrome with no sync word,
 and a collision seen by the receiver inside a bit, resolved by splitting
 the cards bit by bit. The MFM writer's scenario, the Gen2
