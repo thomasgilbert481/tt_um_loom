@@ -186,7 +186,7 @@ words and commit, and the runs behind these sentences;
 the idiom it needed. The full list is in
 [Protocols written after the hardware was complete](#protocols-written-after-the-hardware-was-complete).
 
-**Status (2026-11-21):** the submission is `main` 19a5513, hardened on
+**The submitted build:** the submission is `main` 19a5513, hardened on
 the shuttle's own flow in run 44475555796, which passed every job
 (build, precheck, CI gl_test: 128 passed, 1 skipped, no delays,
 viewer). Its RTL is the frozen Ethernet design of 060094f; only the flow
