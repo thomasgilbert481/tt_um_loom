@@ -64,6 +64,12 @@ when that program runs alone ([docs/demo/WAVES.md](docs/demo/WAVES.md)).
   the program's header.
 - **PHY-GL-SDF**: a firmware scenario run on the hardened gate-level
   netlist with typical-corner cell delays (`docs/VERIFICATION.md` L5).
+  Counts are written "PHY-GL-SDF: N firmware scenarios with
+  typical-corner cell delays".
+- **CI gl_test**: the Tiny Tapeout `gl_test` job, the cocotb tests run
+  on the gate-level netlist with cell models and no delays
+  (`docs/VERIFICATION.md` L5, PHY-GL). Counts are written "CI gl_test:
+  N passed, M skipped, no delays".
 - **IDs**: D-nnn is a design decision (`docs/DECISIONS.md`), W-nnn a work
   item given to an agent, F-n a formal finding (`formal/README.md`), T-n a
   tools finding (`docs/VERIFICATION.md`), BUGS n a row of `docs/BUGS.md`.
@@ -182,7 +188,7 @@ the idiom it needed. The full list is in
 
 **Status (2026-11-21):** the submission is `main` 19a5513, hardened on
 the shuttle's own flow in run 44475555796, which passed every job
-(build, precheck, 129 gate-level tests with 128 passed and 1 skipped,
+(build, precheck, CI gl_test: 128 passed, 1 skipped, no delays,
 viewer). Its RTL is the frozen Ethernet design of 060094f; only the flow
 settings changed (a 22 ns clock and one extra repair step,
 `docs/AREA.md`). 060094f (run 43388136956) and fdd16ef (tag
@@ -218,8 +224,8 @@ scaffold, step by step.
 
 | What | Result | Where |
 |---|---|---|
-| Hardened in CI on the shuttle's own flow, 8x4 tiles | `main` 19a5513 (060094f's RTL, a 22 ns clock): 40,414 cells and the SRAM macro, 48.3 % utilisation; route DRC, LVS, antenna and precheck clean; setup and hold met at all three corners; gate-level tests 128 of 128 run pass | `docs/AREA.md` (every figure), run 44475555796 |
-| Firmware scenarios with cell delays | every protocol has a scenario run on the gate-level netlist with typical-corner cell delays. On fdd16ef's netlist all 122 passed. On the first Ethernet build's (060094f), 83 passed. On the submitted netlist (19a5513), all 130 passed, none failing (48 of the 71 groups ran on NC State's Hazel cluster, job 2057496) | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
+| Hardened in CI on the shuttle's own flow, 8x4 tiles | `main` 19a5513 (060094f's RTL, a 22 ns clock): 40,414 cells and the SRAM macro, 48.3 % utilisation; route DRC, LVS, antenna and precheck clean; setup and hold met at all three corners; CI gl_test: 128 passed, 1 skipped, no delays | `docs/AREA.md` (every figure), run 44475555796 |
+| Firmware scenarios with cell delays | every protocol has a scenario run on the gate-level netlist with typical-corner cell delays. Submitted netlist (19a5513): PHY-GL-SDF: 130 firmware scenarios with typical-corner cell delays, all passed, none failing. fdd16ef's netlist: PHY-GL-SDF: 122 firmware scenarios with typical-corner cell delays, all passed. First Ethernet build's netlist (060094f): PHY-GL-SDF: 83 firmware scenarios with typical-corner cell delays passed. (On 19a5513, 48 of the 71 groups ran on NC State's Hazel cluster, job 2057496) | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
 | Earlier hardenings | 060094f with the Ethernet serializer on the earlier flow, and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): the ttihp27a flow checks setup at the slow (1.08 V, 125 C), typical and fast corners, and the slow corner has +1.08 ns, about 47.8 MHz. 50 MHz (`info.yaml`) holds at the typical corner with about 6.9 ns to spare. Ethernet's 40 MHz is inside the every-corner sign-off. The earlier flow signed off the typical corner only, where 060094f had +4.73 ns at 50 MHz and the slow corner about 41 MHz | `docs/AREA.md` |
 | Protocols | 184 programs: 15 written with the hardware, 167 after it for protocols Loom was not designed for (157 on fdd16ef's RTL; the two MFM floppy, two EPC Gen2 RFID, two IEEE 802.15.4, two RDS and two NFC-A programs on 19a5513's), `eth_tx` and `hc595_seg7`. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
