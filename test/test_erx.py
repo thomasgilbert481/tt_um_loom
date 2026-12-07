@@ -1315,3 +1315,120 @@ async def test_erx_chip_ids_csrs_and_a_frame(dut):
     prog = [asm("IN", rd=1)]
     await run_snippet(host, prog, csrs={CSR_INGRP: (8 << 5) | 15})
     assert await host.read_reg(0, 1) == 0
+
+
+async def chip_line_taps(host, line, cycles):
+    """chip_line for OCT = 1: IN0 (ui_in[0]) carries RXD and IN2, IN3, IN4
+    (ui_in[2], ui_in[3], ui_in[7]) RXD delayed by d1, d2, d3 (6.13.1),
+    each set at the quarter point before the edge that samples it."""
+    dut = host.dut
+
+    def put(t):
+        host.set_in(8, line.rxd(t))
+        for pin, d in zip((10, 11, 12), D_TAPS):
+            host.set_in(pin, line.rxd(t - d))
+
+    for k in range(cycles):
+        await RisingEdge(dut.clk)
+        await Timer(CLK_NS * 250, unit="ps")
+        put(25.0 * k + 12.5)
+        await Timer(CLK_NS * 500, unit="ps")
+        put(25.0 * k + 25.0)
+
+
+@cocotb.test()
+async def test_erx_chip_stat_write_and_pins_w197(dut):
+    """The W-stage ERX_STAT write and pins 15, 22, 23 on the chip (6.13.4,
+    6.13.6, 6.13.9). A 10-octet frame (7 words) with no reader overflows
+    the FIFO: 3 data words and the end word stay, OVFL (bit 8) is set.
+    CSRW 0xFFFF to ERX_DATA (read-only) and to INGRP leave ERX_STAT alone;
+    IN over pins 15..23 reads RRDY only (22 REND 0, 23 reserved 0). After
+    3 pops REND is at the head: pin 22 reads 1, pin 15 0. CSRW ERX_STAT
+    0x0700 clears OVFL and keeps the rest; the last pop is the end word
+    with WLOST, after which pins 15..23 read 0."""
+    host = LoomHost(dut)
+    await host.start()
+    await run_snippet(host, [asm("CSRW", csr=ERX_CTRL, ra=1)],
+                      regs={1: 0x0005})                    # REN | NOCD
+    f = octet_frame(10, seed=197)
+    line = R.Line(wire_bits(f), 25.0 * 40, 100.0)
+    await chip_line(host, line, int(line.t_end / 25) + 60)
+    grp = (9 << 5) | 15
+    prog = [asm("CSRW", csr=ERX_DATA, ra=7), asm("CSRR", rd=1, csr=ERX_STAT),
+            asm("CSRW", csr=CSR_INGRP, ra=7), asm("CSRW", csr=CSR_INGRP, ra=6),
+            asm("IN", rd=2)] \
+        + [asm("CSRR", rd=n, csr=ERX_DATA) for n in (3, 4, 5)] \
+        + [asm("IN", rd=6), asm("CSRR", rd=7, csr=ERX_STAT)]
+    await run_snippet(host, prog, regs={6: grp, 7: 0xFFFF})
+    got = [await host.read_reg(0, n) for n in range(1, 8)]
+    want = [0x0100 | 0x0080 | 0x0008 | 4, 0x001] + R.words_of(f)[:3] \
+        + [0x080, 0x0100 | 0x0080 | 0x0010 | 1]
+    assert got == want, f"{[hex(g) for g in got]} want {[hex(w) for w in want]}"
+    prog = [asm("CSRW", csr=ERX_STAT, ra=1), asm("CSRR", rd=2, csr=ERX_STAT),
+            asm("CSRR", rd=3, csr=ERX_DATA), asm("IN", rd=4),
+            asm("CSRR", rd=5, csr=ERX_STAT)]
+    await run_snippet(host, prog, regs={1: 0x0700}, csrs={CSR_INGRP: grp})
+    got = [await host.read_reg(0, n) for n in range(2, 6)]
+    want = [0x0080 | 0x0010 | 1, R.end_word(8 * len(f), 1, wlost=1), 0, 0x0080]
+    assert got == want, f"{[hex(g) for g in got]} want {[hex(w) for w in want]}"
+
+
+@cocotb.test()
+async def test_erx_chip_oct1_pads_w197(dut):
+    """OCT = 1 on the chip (6.13.1, 6.13.2): loom_top feeds the receiver
+    ui_in[0], [2], [3], [7] (IN0, IN2..IN4) for its falling-edge samples
+    and PIN_IN[12:8] for the rising ones. A 6-octet frame with RXD on IN0
+    and its d1, d2, d3 delays on IN2, IN3, IN4, REN | NOCD | OCT: the
+    reader pops the 3 words and the end word, then ERX_STAT is RCR only."""
+    host = LoomHost(dut)
+    await host.start()
+    await run_snippet(host, [asm("CSRW", csr=ERX_CTRL, ra=1),
+                             asm("CSRR", rd=2, csr=ERX_CTRL)],
+                      regs={1: 0x0007})                    # REN|OCT|NOCD
+    assert await host.read_reg(0, 2) == 0x07
+    f = R.with_fcs([0x5A, 0xC3])
+    line = R.Line(wire_bits(f), 25.0 * 40, 100.0)
+    await chip_line_taps(host, line, int(line.t_end / 25) + 60)
+    prog = [asm("CSRR", rd=n, csr=ERX_DATA) for n in (1, 2, 3, 4)] \
+        + [asm("CSRR", rd=5, csr=ERX_STAT)]
+    await run_snippet(host, prog)
+    got = [await host.read_reg(0, n) for n in range(1, 6)]
+    want = R.words_of(f) + [R.end_word(48, 1), 0x0080]
+    assert got == want, f"{[hex(g) for g in got]} want {[hex(w) for w in want]}"
+
+
+@cocotb.test()
+async def test_erx_chip_falling_samples_w197(dut):
+    """The receiver's falling-edge pads on the chip (6.13.2): in cycle k
+    the samples q0..q3 are F7, F3, F2, F0 (k - 1), the falling-edge values
+    of ui_in[7], [3], [2], [0] (IN4, IN3, IN2, IN0). Each of the four pads
+    gets its own random bit every cycle, set a quarter cycle before the
+    falling edge; the sampler's FC register (q3..q0 = FC[0..3]) must show
+    each cycle's four bits in that order at one fixed latency. RTL only
+    (the register is read by name)."""
+    if gl(dut):
+        dut._log.info("reads u_erx.fc by name; RTL only")
+        return
+    host = LoomHost(dut)
+    await host.start()
+    fc = dut.user_project.u_loom.u_erx.fc
+    rnd = random.Random(1970)
+    pins = (8, 10, 11, 12)                         # IN0, IN2, IN3, IN4
+    sent, seen = [], []
+    for _ in range(200):
+        await RisingEdge(dut.clk)
+        await Timer(CLK_NS * 250, unit="ps")
+        bits = [rnd.randrange(2) for _ in pins]
+        for p, b in zip(pins, bits):
+            host.set_in(p, b)
+        # FC[0] = F0 (IN0), FC[1] = F2, FC[2] = F3, FC[3] = F7 (IN4)
+        sent.append(bits[0] | bits[1] << 1 | bits[2] << 2 | bits[3] << 3)
+        seen.append(int(fc.value))
+    # Let time advance past the last pad write: a test that ends in the
+    # time step of its last write makes vvp segfault at $finish
+    # (rtl_bench.run_body), which loses results.xml.
+    await RisingEdge(dut.clk)
+    await Timer(1, unit="ns")
+    lat = [d for d in range(1, 5)
+           if seen[d + 8:] == sent[8:len(sent) - d]]
+    assert lat, f"FC never follows the pads: sent {sent[8:24]} seen {seen[8:24]}"
