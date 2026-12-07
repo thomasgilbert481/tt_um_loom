@@ -12,8 +12,9 @@ The board of 6.13.1 maps the line onto the pads: IN0 = RXD (the data
 comparator), IN1 = RXC (squelch), IN2, IN3, IN4 (``ui[7]``) = RXD delayed by
 3.125, 6.25 and 9.375 ns (the tapped delay). Each pad is sampled at every
 rising edge and, for the data pads, at the falling edge too (6.13.2): the
-model gets the falling values as ``ui_fall`` (section 10), the RTL bench here
-writes the pads a quarter clock before each edge. The clock is the board's
+board gives both values (``Drive.set_fall``); the model takes the falling one as
+``ui_fall`` (section 10), ``RtlBench`` puts it on the pads before the falling
+edge and the rising one a quarter clock later. The clock is the board's
 40 MHz (25 ns, 50 % duty) in line time, whatever the RTL bench's own period.
 
 Expected values come from 802.3 and the program's header: LEN is the frame's
@@ -24,7 +25,6 @@ and the bytes in the buffer are the frame's, first octet low (6.13.5).
 from __future__ import annotations
 
 import re
-import sys
 import zlib
 
 import pytest
@@ -104,81 +104,21 @@ class Board(Model):
         return self.bits((cycle - self.at) * T_PS + HIGH_PS)
 
     def drive(self, drive, cycle):
-        v = self.rise(cycle)
-        for port, bit in self.pads:
-            drive.set((port, bit), (v >> bit) & 1)
-
-
-# ---------------------------------------------------- benches with falling samples
-def _model_bench(backend, board):
-    """The model's bench, with ``ui_fall`` from the board at every cycle."""
-    bench = backend.bench(features=("FIFO", "DMEM", "ERX"), imem_words=IMEM)
-    m = bench.machine
-    plain = m.set_pad_inputs
-
-    def set_pad_inputs(ui_in=None, uio_in=None, ui_fall=None):
-        if ui_in is not None and ui_fall is None:
-            ui_fall = (ui_in & ~board.mask) | board.fall(m.cycle)
-        plain(ui_in=ui_in, uio_in=uio_in, ui_fall=ui_fall)
-
-    m.set_pad_inputs = set_pad_inputs
-    return bench
-
-
-def _rtl_bench(backend, board):
-    """``RtlBench`` with every cycle split in quarters: the rising value is
-    written a quarter after the falling edge, the falling value a quarter
-    after the rising edge, so each edge samples its own value (6.13.2)."""
-    mod = sys.modules[type(backend).__module__]
-    from cocotb.triggers import Timer
-
-    class ErxRtlBench(mod.RtlBench):
-        async def _cycles(self, count):
-            dut = self.dut
-            clk, ui_in, uio_drv = dut.clk, dut.ui_in, dut.uio_drv
-            q = Timer(mod.HALF_NS // 2, unit="ns")
-            d, lines = self._drive, self.lines
-            for _ in range(count):
-                await q                         # a quarter after the falling edge
-                cycle = self._cycle
-                uo = mod._pads(dut.uo_out)
-                out = mod._int(dut.uio_out)
-                oe = mod._int(dut.uio_oe)
-                d.clear()
-                for model in self.models:
-                    model.drive(d, cycle)
-                ui, uio, conflict = mod.resolve_pads(d, out, oe, self.pullups, self.ui_idle)
-                if conflict:
-                    self.contentions.append((cycle, conflict))
-                ui_in.value = ui
-                if uio != self._uio:
-                    uio_drv.value = uio
-                    self._uio = uio
-                record = self._record(cycle) if self.observers else None
-                lines.cycle, lines.ui, lines.uio = cycle, ui, uio
-                lines.uo, lines.uio_out, lines.uio_oe = uo, out, oe
-                for model in self.models:
-                    model.observe(lines)
-                for fn in self.observers:
-                    fn(record)
-                self._cycle = cycle + 1
-                await q
-                clk.value = 1                   # edge cycle + 1 samples ``ui``
-                await q
-                fall = (ui & ~board.mask) | board.fall(cycle + 1)
-                ui_in.value = fall
-                self._ui = fall
-                await q
-                clk.value = 0                   # the falling edge inside cycle + 1
-
-    return ErxRtlBench(backend.dut)
+        """The rising-edge value, and the falling-edge value apart
+        (``Drive.set_fall``): the line moves within a clock."""
+        v, f = self.rise(cycle), self.fall(cycle)
+        for pad in self.pads:
+            bit = pad[1]
+            drive.set(pad, (v >> bit) & 1)
+            drive.set_fall(pad, (f >> bit) & 1)
 
 
 # ------------------------------------------------------------------ setup
 def boot(backend, prog=RX):
     """Load the program, run thread 0 and let it enable the receiver."""
     board = Board()
-    bench = (_model_bench if backend.name == "model" else _rtl_bench)(backend, board)
+    bench = backend.bench(features=("FIFO", "DMEM", "ERX"), imem_words=IMEM) \
+        if backend.name == "model" else backend.bench()
     bench.add(board)
     loom = backend.loom(bench, isa=ISA)
     loom.load(dict(prog.words))
@@ -271,9 +211,76 @@ def test_eth_rx_two_level_jitter_back_to_back(backend):
     assert buffer(loom, 66) == fs[2]
 
 
-@model_only("512 octets is 17 k clocks; the 64-octet cases prove the path on the RTL")
+def between(line):
+    """What a 10BASE-T pair carries between frames: the gap, noise below the
+    squelch level, a link pulse (14.2.1.1 [S]), more noise, then quiet."""
+    return line.gap().noise(3).idle(2_000_000).nlp().idle(2_000_000).noise(3).idle(3_000_000)
+
+
+def test_eth_rx_link_pulses_and_noise_between_frames(backend):
+    """The reference sender (b): three frames with noise and a link pulse in
+    every gap, the jitter shapes alternating at 13.5 ns: three good reports
+    (the pulse and the noise are no frame and no error) and the last
+    frame's bytes in the buffer."""
+    fs = [frame_of(64, 21), frame_of(97, 22), frame_of(70, 23)]
+    bench, board, loom = boot(backend)
+    line = noisy(41)
+    for i, f in enumerate(fs):
+        line.frame(f, jitter_ps=J135, shape=("uniform", "two")[i % 2])
+        between(line)
+    play(bench, board, line, loom)
+    check_good(loom, fs, results(loom, 3))
+    assert buffer(loom, 70) == fs[2]
+
+
+# ------------------------------------------------------------ dribble bits
+def dribble_of(k, seed):
+    return [(seed >> i) & 1 for i in range(k)]
+
+
+def test_eth_rx_dribble_bits_good_fcs(backend):
+    """Frames with 1 to 7 bits after the FCS (the reference sender's
+    ``dribble``). 802.3 4.2.4.2.1 / 4.2.9 [S]: the MAC cuts a frame to its
+    last whole octet and checks the FCS there, and a good one is received.
+    eth_rx's header: LEN the whole octets, STATUS FCSOK with DRIB = the
+    bits cut, ERR clear (6.13.6 delivers whole octets only)."""
+    fs = [frame_of(64 + (k % 2), 30 + k) for k in range(1, 8)]
+    bench, board, loom = boot(backend)
+    line = noisy(43)
+    for k, f in enumerate(fs, 1):
+        line.frame(f, jitter_ps=J135, shape=("uniform", "two")[k % 2],
+                   dribble=dribble_of(k, 0x5A + k)).gap()
+    line.idle(1_000_000)
+    play(bench, board, line, loom)
+    got = results(loom, 7)
+    assert got == [(len(f), good(len(f)) | k) for k, f in enumerate(fs, 1)]
+    assert buffer(loom, len(fs[-1])) == fs[-1]
+
+
+def test_eth_rx_dribble_bits_bad_fcs(backend):
+    """1 to 7 dribble bits on frames whose FCS is bad at the last whole octet:
+    802.3's alignmentError (4.2.4.2.1 [S]). eth_rx: FCSOK 0, ERR, CAUSE 0,
+    DRIB = the bits cut, LEN the whole octets; the host tells an alignment
+    error (DRIB != 0) from an FCS error (DRIB = 0)."""
+    fs = []
+    for k in range(1, 8):
+        f = bytearray(frame_of(64 + (k % 2), 50 + k))
+        f[30 + k] ^= 1 << k
+        fs.append(bytes(f))
+    bench, board, loom = boot(backend)
+    line = noisy(47)
+    for k, f in enumerate(fs, 1):
+        line.frame(f, jitter_ps=J135, dribble=dribble_of(k, 0xA5 ^ k)).gap()
+    line.idle(1_000_000)
+    play(bench, board, line, loom)
+    got = results(loom, 7)
+    assert got == [(len(f), ERR | (ONE if len(f) % 2 else 0) | k)
+                   for k, f in enumerate(fs, 1)]
+
+
 @pytest.mark.parametrize("shape", ["uniform", "two"])
 def test_eth_rx_512_bytes(backend, shape):
+    """512 octets at 13.5 ns, both jitter shapes (17 k clocks a frame)."""
     f = frame_of(512, 5)
     bench, board, loom = boot(backend)
     line = noisy(11)
@@ -283,14 +290,15 @@ def test_eth_rx_512_bytes(backend, shape):
     assert buffer(loom, 512) == f
 
 
-@model_only("768 octets is 25 k clocks")
-def test_eth_rx_largest_frame_and_sender_offset(backend):
+@pytest.mark.parametrize("shape", ["uniform", "two"])
+def test_eth_rx_largest_frame_and_sender_offset(backend, shape):
     """MAXB (768) octets from a sender 100 ppm fast (7.3.2 [S]) at 13.5 ns,
-    with the carrier comparator dropping 20 ns around each crossing."""
+    both jitter shapes, with the carrier comparator dropping 20 ns around
+    each crossing (25 k clocks a frame)."""
     f = frame_of(MAXB, 9)
     bench, board, loom = boot(backend)
     line = noisy(13, ppm=100.0)
-    line.frame(f, jitter_ps=J135, dropout_ps=20_000).idle(1_000_000)
+    line.frame(f, jitter_ps=J135, shape=shape, dropout_ps=20_000).idle(1_000_000)
     play(bench, board, line, loom)
     check_good(loom, [f], results(loom, 1))
     assert buffer(loom, MAXB) == f
@@ -363,7 +371,6 @@ def test_eth_rx_fifo_overflow_reported(backend):
     assert n < 64
 
 
-@model_only("800 octets: 27 k clocks; control flow beyond the buffer")
 def test_eth_rx_beyond_the_buffer_truncated(backend):
     """800 octets: LEN counts all of them, STATUS has TRUNC and ERR (FCSOK
     stays 1: the frame itself was good), the buffer holds the first 768."""
@@ -404,3 +411,60 @@ def test_eth_rx_loopback_from_eth_tx(backend, length):
     play(bench, board, line, loom)
     check_good(loom, [f], results(loom, 1))
     assert buffer(loom, len(f)) == f
+
+
+P_LINK = 10          # eth_tx's link pulse period, 40 us (its RTL scaling of 16 ms)
+
+
+def replay(line, trace, jitter_ps, noise=3):
+    """Every driven run of ``trace`` (link pulses and frames) on the pair with
+    ``jitter_ps`` on each data crossing, the quiet between them kept as long
+    as eth_tx left it, with ``noise`` pulses below the squelch level in the
+    middle third of every quiet stretch of 4 us or more."""
+    last = None
+    for a, b, kind in trace.segments():
+        if last is not None:
+            gap = (a - last) * T_PS
+            end = line.t + gap
+            if gap >= 4_000_000 and noise:
+                line.idle(gap // 3).noise(noise)
+            line.idle(max(0, end - line.t))
+        line.pair(trace.tdp[a:b + 8], trace.tdn[a:b + 8], T_PS, jitter_ps=jitter_ps)
+        last = b + 8
+
+
+@pytest.mark.parametrize("length", [64, 512, MAXB])
+def test_eth_rx_loopback_link_pulses_and_noise(backend, length):
+    """Sender (a): ``eth_tx.loom`` on the golden model with link pulses on
+    (P = 10) sends two frames of ``length`` octets with the FCS (the first
+    from its buffer, the second loaded through INQ), link pulses before,
+    between and after. Its pads are replayed on the pair with +-13.5 ns
+    uniform jitter on every crossing and noise in every quiet stretch, into
+    ``eth_rx.loom`` on this backend: two good reports and the second frame,
+    FCS included, in the buffer."""
+    from tools.tests import test_fw_eth_tx as etx
+    from tools.tests.fw_backend import MODEL
+
+    d1, d2 = etx.sample_frame(length - 4, 1), etx.sample_frame(length - 4, 2)
+    tb, trace, tl = etx.boot(MODEL, d1, period=P_LINK)
+    pulse = P_LINK * etx.UNIT
+    etx.wait_for(tb, trace, "nlp", 2, 3 * pulse + 4000)
+    tl.push(0, [0x8000 | len(d1)])
+    etx.wait_for(tb, trace, "frame", 1, etx.frame_clocks(length) + pulse + 4000)
+    etx.wait_for(tb, trace, "nlp", trace.done["nlp"] + 2, 3 * pulse)
+    w = etx.words_of(d2)
+    tl.push(0, [len(w)] + w + [0x8000 | len(d2)])
+    etx.wait_for(tb, trace, "frame", 2, etx.frame_clocks(length) + 40 * len(w) + 20000)
+    etx.wait_for(tb, trace, "nlp", trace.done["nlp"] + 1, 2 * pulse)
+    assert tl.pop(0, 2) == [etx.GOOD, etx.GOOD]
+    kinds = [k for _, _, k in trace.segments()]
+    i, j = kinds.index("frame"), len(kinds) - 1 - kinds[::-1].index("frame")
+    assert "nlp" in kinds[:i] and "nlp" in kinds[i:j] and "nlp" in kinds[j:]
+    fs = [d + ref.fcs(d) for d in (d1, d2)]
+    bench, board, loom = boot(backend)
+    line = noisy(53)
+    replay(line, trace, J135)
+    line.idle(1_000_000)
+    play(bench, board, line, loom)
+    check_good(loom, fs, results(loom, 2))
+    assert buffer(loom, length) == fs[1]
