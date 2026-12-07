@@ -3,6 +3,7 @@ prove
 bmc
 cover
 deep
+a13
 
 [options]
 # Draft 0.12 (merged at 78b33f9): erx.sby with ERX_012, the receiver group
@@ -19,6 +20,12 @@ prove: depth 8
 # ERX-13 (b)); abc pdr, long. As in erx.sby.
 deep:  mode prove
 deep:  depth 8
+# a13: ERX-13 (a) alone (W-196). Every other assertion of this compile is
+# exactly `prove`'s set (no ERX_DEEP), proved unbounded there, so it is
+# sound to assume them; ERX-13 (a) is then a one-step fact and k-induction
+# closes it (abc pdr on the one output did not converge in 14 minutes).
+a13:   mode prove
+a13:   depth 4
 bmc:   mode bmc
 bmc:   depth 40
 cover: mode cover
@@ -28,6 +35,7 @@ timeout 14400
 [engines]
 prove: abc pdr
 deep:  abc pdr
+a13:   smtbmc yices
 bmc:   smtbmc yices
 cover: smtbmc yices
 
@@ -37,6 +45,7 @@ plugin -i slang
 prove: read_slang -DERX_012 --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
 deep:  read_slang -DERX_012 -DERX_DEEP --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
 bmc:   read_slang -DERX_012 -DERX_DEEP --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
+a13:   read_slang -DERX_012 -DERX_13A --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
 cover: read_slang -DERX_012 --top loom_erx_fv loom_erx.v loom_pins.v loom_sync.v erx_top.v loom_erx_props.v
 prep -top loom_erx_fv
 # The CRC register decides only RCRCB (6.13.5); no property here reads its
@@ -51,6 +60,10 @@ cutpoint loom_erx_fv/w:u_erx.rcrc
 setparam -set CLK_POLARITY 1 t:$dff r:CLK_POLARITY=0 %i
 memory_map
 setundef -undriven -anyseq
+# a13: the checks written as statements carry a src attribute; the one
+# written through ERX_13A_ASSERT does not (a macro body), and is kept.
+a13:   chformal -assert2assume t:$check a:src %i
+a13:   select -assert-count 1 t:$check a:src %n %i
 
 [files]
 ../src/loom_erx.v

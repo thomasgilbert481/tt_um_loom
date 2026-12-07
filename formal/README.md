@@ -88,7 +88,7 @@ does). Run from `formal.sh` (full): `erx012:prove` 134 s, `bmc` 58 s,
 `cover` 13 s; `erx12_d012:c0` 20 s, `c1` 460 s, `c2` 89 s, `c3` 432 s,
 `c4` 17 s, `cover` 19 s, all PASS; `quick` skips `erx012:bmc`,
 `erx012:deep`, `erx12_d012:c1` and `c3` (`formal.sh quick erx12_d012`:
-PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minutes (see the ERX section).
+PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minutes; ERX-13 (a) is proved alone by `erx012:a13` (k-induction with the `prove` set assumed, 1 s, in `quick`; see the ERX section).
 
 | ID | Property | File / task | Mode | Engine | Depth | Result | Time |
 |---|---|---|---|---|---|---|---|
@@ -141,6 +141,7 @@ PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minut
 | ERX-12 (draft 0.12) | the same against the 0.12 reference (`-DERX_012`: the lock halving and the `Q_SFD` hit), run from `scripts/formal.sh` (W-196, 2026-12-06) | `erx12_d012.sby:c0`..`c4` | bmc from a free state | smtbmc yices | 2 (= proof) | **proved** | c0 20 s, c1 460 s, c2 89 s, c3 432 s, c4 17 s |
 | ERX-13 (c), rest | `RDO` to 0 by a write that changes `OCT`, else unchanged except at a lock with `OCT = 1` or a two-direction `Q_DATA` block end; the update at most 28 in size | `erx.sby:prove` | prove | abc pdr | unbounded | **proved** | 137 s |
 | ERX-13 (a), (b) | the update value `floor((8 (tU - tD) - RDO + 8) / 16)`; the lock's load `16 * clamp(minmod(dl, dh))` | `erx.sby:deep` | prove | abc pdr | unbounded | **(b) proved** in `deep` (55 min); **(a) proved** in the first all-in-one `prove` run (3 min, 2026-12-04 23:36), open when `deep` was stopped at 55 min (pdr is not deterministic across assertion sets) |  |
+| ERX-13 (a) (draft 0.12) | the `Q_DATA` update value, alone: every other assertion of the `prove` compile (each proved unbounded by `erx012.sby:prove`) assumed, ERX-13 (a) the one assertion left (`ERX_13A`, `chformal -assert2assume` of the rest; W-196, 2026-12-07) | `erx012.sby:a13` | prove | smtbmc yices (k-ind.) | 4 | **proved** (a copy with `+ 1` in the expected value fails induction: not vacuous); abc pdr on the same one output was open at 14 min | 1 to 2 s |
 | ERX-14 | at a lock with `OCT = 1`, `RDO` a multiple of 16, `\|RDO\| <= 16 min(\|dl\|, \|dh\|)`, 0 or of the sign of both | `erx.sby:prove` | prove | abc pdr | unbounded | **proved** | 137 s |
 | ERX-1..14 | bounded cross-check from reset, every assertion including `deep`'s | `erx.sby:bmc` | bmc | smtbmc yices | 40 | pass | 68 s |
 | — | 5 cover points (hold-off counting and released, a hunt run, a chain start, a chain of 4) | `erx.sby:cover` | cover | smtbmc yices | 40 | 5/5 | 21 s |
@@ -613,7 +614,7 @@ about it.
   `erx12_d012.sby` (`erx12.sby` with `-DERX_012`, which switches the
   reference to 0.12's halving and `Q_SFD` hit); `erx.sby` and
   `erx12.sby` are the 0.11 record. All passed from `formal.sh`, times
-  in the table and under Results. `erx012:deep` on 0.12 (W-196, from `formal.sh`, beside other agents' runs): 90 of 91 assertion outputs proved within 62 minutes; the last (aiger output 39, by position ERX-13 (a), the one 0.11's `deep` left open at 55 minutes) was still open at 117 minutes, when it was stopped (`formal.sh` reports `erx012:deep FAIL` for a stopped run). ERX-13 (a) has no unbounded proof on 0.12 yet; 0.11's came from an all-in-one `prove` run, and `pdr` is not deterministic across assertion sets.
+  in the table and under Results. `erx012:deep` on 0.12 (W-196, from `formal.sh`, beside other agents' runs): 90 of 91 assertion outputs proved within 62 minutes; the last (aiger output 39, by position ERX-13 (a), the one 0.11's `deep` left open at 55 minutes) was still open at 117 minutes, when it was stopped (`formal.sh` reports `erx012:deep FAIL` for a stopped run). ERX-13 (a) has no unbounded proof on 0.12 yet; 0.11's came from an all-in-one `prove` run, and `pdr` is not deterministic across assertion sets. ERX-13 (a) on 0.12 is proved alone instead (W-196, 2026-12-07, task `a13`): the assertions `prove` proves are assumed (sound, each has its own unbounded proof), ERX-13 (a) is the one assertion left, and k-induction at depth 4 closes it in seconds, since with those invariants it is a one-step fact; `abc pdr` on that single output was still open after 14 minutes. A copy with the expected value off by one fails induction, so the proof is not vacuous. So every ERX assertion on 0.12 has an unbounded proof.
 - **ISO-1 with the receiver** (6.13.8). Each copy of the miter has its own
   `loom_erx` on the shared pad bus; `loom_iso_props.v` adds "no other
   thread reads or writes `ERX_*`" (a `CSRR`/`CSRW` of 0x1B..0x1D in a
@@ -786,7 +787,7 @@ under that guard, and the unguarded version fails:
 | `etx.sby`, `etx_top.v`, `props/loom_etx_props.v` | ETX-1..5 and ETX-READ, the Ethernet serializer (SEMANTICS 6.12) beside `loom_pins` |
 | `erx.sby`, `erx_top.v`, `props/loom_erx_props.v` | ERX-1..10, 10A, 13, 14 and ERX-READ, the Ethernet receiver (SEMANTICS 6.13) beside `loom_pins`; task `deep` adds the four assertions that need a lock or `Q_DATA`. `erx.sby` itself is the draft 0.11 record (W-191) and no longer matches the RTL: `scripts/formal.sh` runs `erx012.sby` |
 | `erx12.sby`, `erx_cf.v`, `erx_ref.v`, `erx_ref_*.vh` | ERX-12: `loom_erx`'s cycle against the literal `step(v)` chain of 6.13.5 (`erx_ref.v`, written from the text; formal only, never built). `erx12.sby` itself is the draft 0.11 record: `scripts/formal.sh` runs `erx12_d012.sby` |
-| `erx012.sby` | the same as `erx.sby` with `ERX_012` (draft 0.12, the RTL since 78b33f9): ERX-7's halving, ERX-10's `RLEN`, ERX-15, ERX-16, `LONG`; tasks `prove`, `bmc`, `cover` and `deep` as in `erx.sby` (W-196). In `scripts/formal.sh` |
+| `erx012.sby` | the same as `erx.sby` with `ERX_012` (draft 0.12, the RTL since 78b33f9): ERX-7's halving, ERX-10's `RLEN`, ERX-15, ERX-16, `LONG`; tasks `prove`, `bmc`, `cover` and `deep` as in `erx.sby`, and `a13`, ERX-13 (a) alone with the `prove` set assumed (W-196). In `scripts/formal.sh` |
 | `erx12_d012.sby` | the same as `erx12.sby` with `ERX_012` (the reference's 0.12 lock halving and `Q_SFD` hit), cases `c0`..`c4` and `cover`. In `scripts/formal.sh` |
 
 The two ISA property files are generated. Everything else is hand-written from
