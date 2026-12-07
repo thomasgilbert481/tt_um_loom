@@ -88,7 +88,7 @@ does). Run from `formal.sh` (full): `erx012:prove` 134 s, `bmc` 58 s,
 `cover` 13 s; `erx12_d012:c0` 20 s, `c1` 460 s, `c2` 89 s, `c3` 432 s,
 `c4` 17 s, `cover` 19 s, all PASS; `quick` skips `erx012:bmc`,
 `erx012:deep`, `erx12_d012:c1` and `c3` (`formal.sh quick erx12_d012`:
-PASS, 2.5 minutes). `erx012:deep`: see the ERX section.
+PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minutes (see the ERX section).
 
 | ID | Property | File / task | Mode | Engine | Depth | Result | Time |
 |---|---|---|---|---|---|---|---|
@@ -613,7 +613,7 @@ about it.
   `erx12_d012.sby` (`erx12.sby` with `-DERX_012`, which switches the
   reference to 0.12's halving and `Q_SFD` hit); `erx.sby` and
   `erx12.sby` are the 0.11 record. All passed from `formal.sh`, times
-  in the table and under Results. `erx012:deep` on 0.12: started 2026-12-06 23:20 ET, not finished at this commit.
+  in the table and under Results. `erx012:deep` on 0.12 (W-196, from `formal.sh`, beside other agents' runs): 90 of 91 assertion outputs proved within 62 minutes; the last (aiger output 39, by position ERX-13 (a), the one 0.11's `deep` left open at 55 minutes) was still open at 117 minutes, when it was stopped (`formal.sh` reports `erx012:deep FAIL` for a stopped run). ERX-13 (a) has no unbounded proof on 0.12 yet; 0.11's came from an all-in-one `prove` run, and `pdr` is not deterministic across assertion sets.
 - **ISO-1 with the receiver** (6.13.8). Each copy of the miter has its own
   `loom_erx` on the shared pad bus; `loom_iso_props.v` adds "no other
   thread reads or writes `ERX_*`" (a `CSRR`/`CSRW` of 0x1B..0x1D in a
