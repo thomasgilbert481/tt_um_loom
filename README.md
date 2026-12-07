@@ -26,8 +26,9 @@ and moves data through a four-pin SPI port.
   before a program is loaded. A staged edge (`SETP ... D`) is exact when
   its pair has 5 clocks of slack; `loomasm --staged-edges` checks that
   (see [Limitations](#limitations)).
-- **The evidence.** The hardware was finished on 2026-09-27. After that,
-  157 programs were written on the unchanged RTL of fdd16ef (the build
+- **The evidence.** The hardware was declared complete on 2026-09-27
+  (D-032); one bug fix to the RTL followed on 2026-10-06 (BUGS 11), and
+  fdd16ef has it. After that, 157 programs were written on the unchanged RTL of fdd16ef (the build
   before Ethernet was added), for 84
   protocols nobody designed Loom for, in 12 line-discipline families
   ([docs/FAMILIES.md](docs/FAMILIES.md)). Ten more followed from
