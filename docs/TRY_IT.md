@@ -352,6 +352,25 @@ one tick. The scaffold has 2 slots (8 clocks) there, safe for any tick of
 anchor on the pins: the scaffold's test does, since it checks every edge
 from the first.
 
+The early edge with `SETD 2` and `WAITD 1`. `N` is the tick boundary
+just passed when the `SETD` runs; `^` marks where an instruction issues.
+
+```
+tick boundary:  N          N+1        N+2        N+3
+                |----------|----------|----------|
+SETD 2                   ^                          TD = N+2
+SETP pin, v, D            ^                         write staged
+WAITD 1, safe                ^                      before N+2: TD = N+3,
+                                                    the edge lands on N+3
+WAITD 1, too late                       ^           after N+2: the edge
+                                                    already landed on N+2,
+                                                    one tick early
+```
+
+N+1 can come right after the `SETD`. That is why the stretch from the
+`SETD` to the `WAITD` must be shorter than `m - 1` ticks: here, shorter
+than one tick.
+
 ### The late staged edge
 
 In one line: assemble with
@@ -378,6 +397,22 @@ default, because 19 shipped programs have pairs it flags as worst
 cases). Read the `slack` column for those pairs, and test every edge,
 not only the decoded bits. That driver is now in the tree as
 `firmware/hc595_seg7.loom`, with its model and tests, the late tail fixed.
+
+The late edge, in clocks. `D` is the clock on which the deadline after
+the staged `SETP` is reached; `*` is where the edge lands in the worst
+case.
+
+```
+clock:             D    D+1  D+2  D+3  D+4  D+5
+                   |----|----|----|----|----|
+slack 5 or more:   *                              exact, on D
+slack 0:           |<-- grace --->|<-- 2 -->*     up to 5 clocks late
+```
+
+`grace` is the 3 clocks after D in which the `WAITD` may issue and still
+count as on time; `2` is the clocks the `WAITD` takes to write its
+deadline. Each clock of slack takes one clock off the worst case,
+`5 - slack`.
 
 To look at edges outside pytest, capture a scenario and draw it
 (`tools.waves`, at the end of this page), or print `bench.cycle` from a
