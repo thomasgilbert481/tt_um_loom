@@ -1507,3 +1507,17 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   before only for GitHub's 6 h limit); rebuild is Hazel job 2371930.
   ISO-1 with the receiver timed out (pdr stalled at 34 proved), so it
   needs a new proof setup. 19a5513 stays the submission.
+- 2026-12-07/08 (night): gate 3 passed. ISO-1 with the receiver is now
+  two proofs: the miter with each receiver cut at its ports and three
+  assertions that the receivers' inputs agree (abc pdr, threads 0 to 3,
+  about 41 to 44 min each on the laptop), and a lemma that two real
+  receivers fed the same inputs one step earlier keep the 17 receiver
+  properties (k-induction, 14 s). A review by a different model found it
+  sound; its four suggestions were applied (erx 4e5da76, formal CI pass).
+  Gate 6 analysis (W-207): the first erx build failed on long detoured
+  wires the flow's estimates did not see; four config-only variants are
+  staged for Hazel. On main: `--strict` now runs the staged-edge check,
+  with a `.staged_late` declaration and reason in 19 programs (510858a),
+  and 14 firmware headers now give the tick from which every edge is
+  exact (1183f86, 0de5295; images unchanged). 19a5513 stays the
+  submission.
