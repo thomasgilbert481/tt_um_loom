@@ -522,6 +522,7 @@ Gate numbers are D-037's.
 | 5 | Firmware | `firmware/eth_rx.loom` (59 words) and a reference transmitter written from 802.3, not from the spec. On the model 14 receive tests pass (frames of 42 to 768 bytes, both jitter shapes, bad FCS, cut frames, carrier loss, overflow, 800 bytes truncated). On the RTL 10 of 10 pass with no divergence, including `eth_tx`'s frames through a 13.5 ns jitter line into `eth_rx` (W-195, merged as 78b33f9). Then on the RTL too (W-198): frames of 512 and 768 bytes under both jitter shapes, 800 bytes reported truncated, link pulses and noise between frames, `eth_tx` looped back into `eth_rx` at 64, 512 and 768 bytes (the `eth_tx` side on the model only), and 1 to 7 dribble bits with good and bad FCS. 21 of 21 pass on the RTL (about 1.32 million clocks) and 21 on the model, with no divergence. The shared test benches now take a separate pad value for the falling edge, written a quarter clock off each edge, so there is no race; every bench user was re-run (model 104 passed, RTL 40 of 40). Merged as 752b467 |
 | - | CI on `erx` 78b33f9 | test (47632704606), lint with the full tools suite (47632704630) and docs (47632704666): all pass |
 | - | Tools suite on `erx` 752b467 | 3,710 passed, 1 skipped, 1 failed (the expected rekey test that does not run in a local worktree) |
+| 3 | ISO-1 with the receiver (W-206) | The single proof stopped closing with a receiver in each copy (four threads ran 41,400 s on Hazel, job 2342041, stuck at 34 of 125 properties). It is now two proofs. (a) The two-copy miter with each receiver cut out at its ports: the receivers' outputs become one free value shared by both copies, and three new assertions (RX-IN) say the two receivers' inputs agree, so 109 + 3 = 112 assertions a thread, proved by `abc pdr` for threads 0 to 3 in 2,469 to 2,645 s each on the laptop. (b) A lemma with two real receivers on the same pads, their other inputs free and tied only by RX-IN at the previous step: the 17 receiver assertions hold, by k-induction at depth 5 in 14 s. Because RX-IN is assumed only one step back, a combinational path from a receiver input to its output would make (b) fail rather than pass. Induction over time on the first failing step gives all 125 original assertions. Five controls must fail, and `formal.sh` checks each fails on its intended assertion: without 6.13.8's precondition (step 5), without the shared outputs (step 8), and three lemma mutants (step 2). A review by a different model (W-209) found the split sound, with no must-fix; its four suggestions were applied. Merged as 4e5da76 |
 
 ### Size and build time: the risk
 
@@ -537,18 +538,17 @@ Build time is the larger risk. The GitHub gds job on `erx` (run
 building, on 2026-12-05. So builds of the receiver moved to the Hazel
 cluster. Hazel is trusted for this because it rebuilt the submission
 19a5513 (job 2314884) and produced exactly the submission's netlist. The
-receiver's build is [pending: gate 6, the Hazel build of `erx`]. Whether a
+receiver's first Hazel build (job 2342030, 9.2 h) missed setup timing at
+the slow corner by 5.9 ns: long, detoured wires on weak drivers in a
+more crowded layout (horizontal routing 93 % used, against 80 % for the
+submission), which the flow's wire estimates did not see. The logic did
+not change; build settings are being tried. The passing build is
+[pending: gate 6, the Hazel build of `erx`]. Whether a
 build with the receiver can finish inside GitHub's 6 h limit is not
 known [U].
 
 Not passed yet:
 
-- [pending: gate 3, ISO-1 (thread isolation) proved unbounded with the
-  receiver in. So far only bounded: four laptop threads stopped at 3 h,
-  about 34 of 125 properties proved in each, with no counterexample;
-  the Hazel run (2342041) is not collected. Every earlier version of
-  ISO-1 closed unbounded, the last one (D-036, 120 assertions) in 1.5
-  to 2.3 h a thread.]
 - [pending: gate 6, a build that passes gds, precheck and gl_test with
   setup and hold met at every corner at 40 MHz; final cell count and
   area for `docs/AREA.md`.]
