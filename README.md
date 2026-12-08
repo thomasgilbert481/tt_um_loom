@@ -98,9 +98,9 @@ comparison is [below](#how-it-compares)), and a third in how it is built:
    code took, and the assembler checks statically that every deadline can
    be met. Firmware-driven edges land within one slot (four clocks) of the
    deadline; deadline-latched pin writes make them clock-exact. A staged
-   edge is exact when its pair has 5 clocks of slack; `--strict` alone
-   does not check that, and `loomasm --staged-edges` does
-   ([Limitations](#limitations)). Every wait
+   edge is exact when its pair has 5 clocks of slack; `--strict` checks
+   that too, and a program whose staged edge can land late must say by
+   how much and why in a `.staged_late` line ([Limitations](#limitations)). Every wait
    can carry a timeout against the same deadline, so "wait for SCL to rise,
    or give up" is one instruction.
 2. **Bit engines.** Each thread owns a 16-bit shift register with a bit
@@ -131,7 +131,7 @@ their public documentation describes them:
 | Execution | 4 state machines per block, each its own program counter, sharing a 32-instruction memory | one 32-bit RISC core per PRU, single-cycle instructions | hardware threads in a round-robin pipeline | 4 hardware threads in a strict round-robin barrel, one slot every four clocks |
 | Instruction set | 9 instructions, delay and side-set fields; X and Y scratch registers with decrement and compare | general-purpose RISC with an ALU | general-purpose, programmed in C and XC | 64 instructions with an ALU, 16-bit registers, a CRC unit and a bit engine (shift register, NRZI and Manchester, USB and CAN stuffing) |
 | Timing model | count instructions and delay cycles | count instructions | timed ports and timestamps; a timing analyser for paths | per-thread deadline timebase: `WAITD` waits for a deadline that does not drift whichever branch ran, and `SETP pin, v, D` lands on the deadline's exact clock |
-| Timing proof | none in the toolchain | none in the toolchain | separate analysis tool | under `--strict` the assembler checks every deadline statically, or the program does not assemble. It proves each one except 100 `.bounded` declarations (in 66 programs) that it takes as stated, and a staged edge can land up to 5 clocks late when its pair has under 5 clocks of slack ([Limitations](#limitations)) |
+| Timing proof | none in the toolchain | none in the toolchain | separate analysis tool | under `--strict` the assembler checks every deadline statically, or the program does not assemble. It proves each one except 100 `.bounded` declarations (in 66 programs) that it takes as stated, and 19 programs whose staged edges can land 1 to 5 clocks late at their slowest tick, each declared with its bound and reason (`.staged_late`, [Limitations](#limitations)) |
 | Memory | 32 instructions per block | kilobytes of instruction RAM | hundreds of kilobytes per tile | 512 words of 16 bits, program and data shared |
 
 What this means honestly: PIO is smaller and drives faster edges per pin;
@@ -543,8 +543,10 @@ questions and the decisions taken.
 - `--strict` proves every deadline, but a staged edge (`SETP ... D`)
   can still land up to `5 - slack` clocks late when the pair ending at
   the `WAITD` after it has under 5 clocks of slack.
-  `loomasm --staged-edges` reports such pairs. It is off by default,
-  because it flags 19 shipped programs as worst cases. Measured on the
+  `--strict` runs this check: such a pair is an error unless its thread
+  declares `.staged_late N, "reason"` with N equal to the worst lateness
+  (a stale or wrong N is also an error). 19 shipped programs carry one;
+  the assembler takes the reason on trust. Measured on the
   golden model (W-125): of the nine flagged up to 5 clocks, five put
   every edge on its tick; `i2s_tx` and `pdm_rx` are late by a constant
   3 or 4 clocks, as their headers say and within their tolerances;
