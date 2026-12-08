@@ -1,0 +1,68 @@
+[tasks]
+lemma
+lbreak
+prove_t0 prove
+prove_t1 prove
+prove_t2 prove
+prove_t3 prove
+nopre
+
+[options]
+# ISO-1 with the receiver (D-037), split in two (W-206; formal/README.md,
+# "ISO-1 with the receiver"). prove_t<n>: iso_miter.v with ISO_ERX_SHARED,
+# the receivers cut out and their outputs free (shared after step 0), and
+# RX-IN asserted. lemma: the sixteen receiver assertions on two receivers
+# under RX-IN (iso_erx_lemma.v). Together they prove iso.sby:prove's 125.
+lemma:  mode prove
+lemma:  depth 4
+lbreak: mode bmc
+lbreak: depth 8
+lbreak: expect fail
+prove:  mode prove
+prove:  depth 12
+prove:  timeout 21600
+# nopre: thread 0 without 6.13.8's precondition; RX-IN must fail.
+nopre:  mode bmc
+nopre:  depth 16
+nopre:  expect fail
+
+[engines]
+lemma:  smtbmc yices
+lbreak: smtbmc yices
+prove:  abc pdr
+nopre:  smtbmc yices
+
+[script]
+plugin -i slang
+lemma:    read_slang --top loom_iso_erx_lemma loom_erx.v iso_erx_lemma.v
+lbreak:   read_slang --top loom_iso_erx_lemma -DISO_ERX_LEMMA_BREAK loom_erx.v iso_erx_lemma.v
+prove_t0: read_slang --top loom_iso_miter -DISO_T=0 -DISO_ERX_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+prove_t1: read_slang --top loom_iso_miter -DISO_T=1 -DISO_ERX_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+prove_t2: read_slang --top loom_iso_miter -DISO_T=2 -DISO_ERX_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+prove_t3: read_slang --top loom_iso_miter -DISO_T=3 -DISO_ERX_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+nopre:    read_slang --top loom_iso_miter -DISO_T=0 -DISO_ERX_SHARED -DISO_ERX_NOPRE loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+lemma:    prep -top loom_iso_erx_lemma
+lbreak:   prep -top loom_iso_erx_lemma
+prove:    prep -top loom_iso_miter
+nopre:    prep -top loom_iso_miter
+# FA as one more rising stage, as in iso.sby and erx.sby (6.13.11).
+setparam -set CLK_POLARITY 1 t:$dff r:CLK_POLARITY=0 %i
+memory_map
+setundef -undriven -anyseq
+
+[files]
+../src/loom_core.v
+../src/loom_decode.v
+../src/loom_isa.vh
+../src/loom_regfile.v
+../src/loom_alu.v
+../src/loom_be.v
+../src/loom_timer.v
+../src/loom_fifo.v
+../src/loom_pins.v
+../src/loom_sync.v
+../src/loom_etx.v
+../src/loom_erx.v
+iso_miter.v
+iso_erx_lemma.v
+props/loom_iso_props.v
