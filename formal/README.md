@@ -166,10 +166,12 @@ PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minut
 | **ISO-1** | two traces that agree on thread 0's inputs keep thread 0's whole architectural state identical, whatever the other three threads run (two-copy miter, no host debug traffic); since F-7 the state includes `MEM` and the held access, and thread 0's stores are compared | `iso.sby:prove` | prove | abc pdr | unbounded | **proved** | 1 953 s; 5 496 s on 2026-11-08 with the serializer (120 assertions, D-036) |
 | ISO-1 | the same for threads 1, 2 and 3 (`-DISO_T=<n>` on the `read_slang` lines) | `iso.sby:prove` | prove | abc pdr | unbounded | **proved** | 2 125 / 2 117 / 3 456 s; with the serializer 8 086 / 6 544 / 7 001 s |
 | ISO-1 (D-037) | the same with each copy's `loom_erx` (wired as in `loom_top`), 6.13.8's precondition (no other thread reads or writes `ERX_*`) and the receiver's views and state compared: 125 assertions | `iso.sby:prove`, threads 0..3 | prove | abc pdr (+ smtbmc boolector k-ind. 12) | unbounded | **does not close as one run** (W-191, 2026-12-05: 3 h limit, 33-34/125 outputs; Hazel 2342041: 41,400 s, 34/125 within ~5 h and no more). k-induction fails induction on the core's state. Superseded by the split proof below; `formal.sh` no longer runs it | 10 803 s each (limit) |
-| **ISO-1 (D-037)** | the 125 assertions above, proved in two parts (W-206, 2026-12-08; argument under "ISO-1 with the receiver: the split proof"): the 109 that are not about the receiver plus RX-IN (3, the receivers' inputs agree) on the miter with the receivers cut at their ports (`-DISO_ERX_SHARED`), 112 assertions | `iso_erx.sby:prove_t0` .. `prove_t3` | prove | abc pdr | unbounded | **proved**, all four threads, 112/112 outputs each, in two runs | 3 346 / 3 542 / 3 386 / 3 167 s; re-run from commit 47bd8c6: 2 530 / 2 657 / 2 340 / 3 559 s (four at once each time, timeout 6 h) |
-| **ISO-1 (D-037)** | and the 16 receiver assertions, word for word, plus RLEN, on two `loom_erx` under RX-IN | `iso_erx.sby:lemma` | prove | smtbmc yices | k-induction 4 | **proved** | 14-39 s |
-| ISO-1 (D-037) | negative control: `prove_t0`'s miter without 6.13.8's precondition (`-DISO_ERX_NOPRE`) | `iso_erx.sby:nopre` | bmc | smtbmc yices | 16 | **FAILS, step 5**, RX-IN strobe assertion (`iso_miter.v` line 658), as required | 9 s |
-| ISO-1 (D-037) | negative control: the lemma with `w_ctrl_we` left out of RX-IN (`-DISO_ERX_LEMMA_BREAK`) | `iso_erx.sby:lbreak` | bmc | smtbmc yices | 8 | **FAILS, step 2**, the `rph`/`rhld`/`rqt`/`rpv` assertion (`iso_erx_lemma.v` line 99), as required | 1-4 s |
+| **ISO-1 (D-037)** | the receiver-in assertions above (125; 126 since `iso.sby` also compares RLEN), proved in two parts (W-206, 2026-12-08; argument under "ISO-1 with the receiver: the split proof"): the 109 that are not about the receiver plus RX-IN (3, the receivers' inputs agree) on the miter with the receivers cut at their ports (`-DISO_ERX_SHARED`), 112 assertions | `iso_erx.sby:prove_t0` .. `prove_t3` | prove | abc pdr | unbounded | **proved**, all four threads, 112/112 outputs each, in three runs | 3 346 / 3 542 / 3 386 / 3 167 s; re-run from commit 47bd8c6: 2 530 / 2 657 / 2 340 / 3 559 s; with the shared `iso_erx_checks.vh` (W-209 fixes): running (four at once each time, timeout 6 h) |
+| **ISO-1 (D-037)** | and the 17 receiver assertions (`ISO_ERX_STATE`: the 16 of D-037 and RLEN) on two `loom_erx` under RX-IN, assumed in its previous-step form | `iso_erx.sby:lemma` | prove | smtbmc yices | k-induction 5 | **proved** | 14 s (depth 4 with RX-IN on the same step: 14-39 s) |
+| — | 14 cover points of `iso.sby:cover` on the cut miter, thread 0 | `iso_erx.sby:cover` | cover | smtbmc yices | 20 | 14/14 (last at step 13) | 49 s |
+| ISO-1 (D-037) | negative control: `prove_t0`'s miter without 6.13.8's precondition (`-DISO_ERX_NOPRE`) | `iso_erx.sby:nopre` | bmc | smtbmc yices | 16 | **FAILS, step 5**, `rxin_we`, as required | 8 s |
+| ISO-1 (D-037) | negative control: `prove_t0`'s miter, copy B's receiver outputs never tied to A's (`-DISO_ERX_NEVER_SHARED`) | `iso_erx.sby:never` | bmc | smtbmc yices | 14 | **FAILS, step 8**, `rxin_we`, as required | 17 s |
+| ISO-1 (D-037) | negative controls: the lemma with receiver B's `w_ctrl_we` / `sync_in` / `w_val` outside RX-IN | `iso_erx.sby:lbreak` / `lsync` / `lwval` | bmc | smtbmc yices | 8 | **FAIL, step 2**, `erx_s_ph` / `erx_s_ph` / `erx_v_cs`, as required | 2 s each |
 | ISO-1 (D-037) | diagnostic: `prove_t0`'s miter by k-induction | (scratch, not kept) | prove | smtbmc boolector | 12 | basecase pass, induction fails at `iso_miter.v` lines 523 (`s_pp`) and 526 (`s_steps`), the core's state, as before D-037 | 1 588 s |
 | ISO-1 (D-037) | bounded cross-check with the receiver | `iso.sby:bmc` | bmc | btor btormc | 24 (thread 0); 19 (thread 1) and 20 (thread 2) when their 1 h limit stopped them, 14 (thread 3, stopped at the session's end) | pass | 2 198 s; 3 604 s, 3 602 s (limit) |
 | ISO-1 | same, bounded cross-check | `iso.sby:bmc` | bmc | btor btormc | 24 | pass | 2 201 s; 2 188 s with the serializer |
@@ -641,61 +643,74 @@ about it.
 tie the two cores together and those that tie the two receivers together.
 The receiver needs no help from the cores beyond its inputs: it is a
 deterministic machine whose inputs are the pads, `sync_in` (PIN_IN[12:8])
-and the core's write port (`w_ctrl_we`, `w_stat_we`, `w_pop`, `w_val`),
-and whose outputs are functions of its registers only (`loom_erx.v`'s
-header; no path from the write port). So the proof is cut at those
-ports, in two tasks.
+and the core's write port (`w_ctrl_we`, `w_stat_we`, `w_pop`, `w_val`).
+So the proof is cut at those ports, in two tasks. RX-IN and the receiver
+assertions are written once, as the macros `ISO_ERX_RXIN` and
+`ISO_ERX_STATE` of `iso_erx_checks.vh`, and both files include them
+(review W-209), so the miter and the lemma cannot drift apart.
 
 - **`prove_t<n>`** (`iso_miter.v` with `-DISO_ERX_SHARED`): the two
   `loom_erx` are removed and their outputs (`ctrl_rd`, `stat_rd`,
   `data_rd`, `nempty`, `rrdy`, `rend`) become free inputs, independent per
   copy in the first time step and one value for both copies from the
   second on. The 109 assertions of `iso.sby` that are not about the
-  receiver are asserted unchanged, and three new ones, **RX-IN**, state
-  that the receivers' inputs agree: PIN_IN[12:8] agrees (from the second
-  step), and while `rst_n` is high the three strobes agree and `w_val`
-  agrees whenever `w_ctrl_we` or `w_stat_we` is up (the only times
-  `loom_erx.v` reads it). 112 assertions, `abc pdr`.
+  receiver are asserted unchanged, and three new ones, **RX-IN**
+  (`rxin_sync`, `rxin_we`, `rxin_wd`), state that the receivers' inputs
+  agree: PIN_IN[12:8] agrees (from the second step), and while `rst_n` is
+  high the three strobes agree and `w_val` agrees whenever `w_ctrl_we` or
+  `w_stat_we` is up (the only times `loom_erx.v` reads it). 112
+  assertions, `abc pdr`.
 - **`lemma`** (`iso_erx_lemma.v`): two `loom_erx` with the pads as one bus
-  and every other input free per copy, under RX-IN as an assumption, with
-  `rst_n` low in step 0 and free after, as in the miter. It asserts the
-  16 receiver assertions of `iso.sby`, copied word for word, and RLEN
-  (which `iso.sby` does not list) as a proved strengthening. k-induction
-  closes it at depth 4.
+  and every other input free per copy, with `rst_n` low in step 0 and free
+  after, as in the miter. RX-IN is assumed in its *previous-step* form:
+  the assumption of step k constrains the inputs of step k-1 (for k-1 >=
+  1), never those of step k. It asserts `ISO_ERX_STATE`, the receiver
+  assertions of `iso.sby` (the 16 of D-037 and, since 2026-12-08, RLEN,
+  which only the lemma compared before). k-induction closes it at depth 5.
 
-**Why the two together prove `iso.sby:prove`'s 125 assertions.** Take any
-trace of the `iso.sby` miter and suppose some assertion fails; let n be
-the first step where one does. By induction over steps 1..n: if RX-IN held
-at every step before k, the two receivers' input sequences from step 1 to
-k-1 satisfy the lemma's assumption (and step 0 is free there), so by the
-lemma their outputs agree at step k; hence the trace with the receivers
-removed and their outputs fed from copy A (each copy's own at step 0) is a
-trace of the `prove_t<n>` miter up to step k, and `prove_t<n>` gives RX-IN
-at step k. So RX-IN and the receiver outputs' agreement hold through step
-n, the 109 core assertions hold at n by `prove_t<n>` (their values depend
-on the receivers only through those outputs), and the 16 receiver
-assertions hold at n by the lemma. That contradicts the choice of n. The
-lemma's assertions at step k do not read the inputs at step k (registers
-and register-only outputs), which is what makes the induction
-well-founded. Free outputs are an over-approximation of any receiver, so
-nothing about the receiver's own behaviour is assumed in `prove_t<n>`;
-the only facts used are the lemma and the absence of a combinational path,
-both checked (the second by reading `loom_erx.v`'s `assign`s: every output
-is built from flops only, `rqn`, `rqh` and the FIFO words, `rph`, `rlow`,
-`ovfl`, `elost`, `falsc` and the `ERX_CTRL` bits).
+**Why the two together prove `iso.sby`'s receiver-in assertions** (125, 126
+with RLEN). Take any trace of the `iso.sby` miter and suppose some
+assertion fails; let n be the first step where one does. By induction over
+steps 1..n: if RX-IN held at every step from 1 to k-1, the two receivers'
+input sequences satisfy the lemma's assumptions up to step k (each of
+which reads only inputs of steps 1..k-1; step 0 is free), so by the lemma
+their outputs agree at step k; hence the trace with the receivers removed
+and their outputs fed from copy A (each copy's own at step 0) is a trace
+of the `prove_t<n>` miter up to step k, and `prove_t<n>` gives RX-IN at
+step k. So RX-IN and the receiver outputs' agreement hold through step n,
+the 109 core assertions hold at n by `prove_t<n>` (their values depend on
+the receivers only through those outputs), and the receiver assertions
+hold at n by the lemma. That contradicts the choice of n. The induction is
+well-founded because the lemma's assertions at step k rest only on inputs
+of earlier steps, and the previous-step form makes the lemma's proof
+itself establish that: if `loom_erx.v` ever gained a combinational path
+from an input to an output (today every output is built from flops only,
+`rqn`, `rqh` and the FIFO words, `rph`, `rlow`, `ovfl`, `elost`, `falsc`
+and the `ERX_CTRL` bits), the lemma would fail rather than the argument
+quietly breaking. Free outputs are an over-approximation of any receiver,
+so nothing about the receiver's own behaviour is assumed in `prove_t<n>`.
 
-**Negative controls.** `nopre` is `prove_t0`'s miter without 6.13.8's
-precondition (`-DISO_ERX_NOPRE` removes that one `assume` from
-`loom_iso_props.v`): another thread may then read or write `ERX_*` in one
-copy only, and the RX-IN strobe assertion must fail. `lbreak` is the lemma
-with the `w_ctrl_we` agreement left out of RX-IN, and a receiver
-assertion must fail. Both are `expect fail` tasks. Results (2026-12-08,
-laptop, four `prove_t<n>` at once): every `prove_t<n>` PASS by `abc pdr`,
-112/112 outputs, in 3 346, 3 542, 3 386 and 3 167 s (threads 0..3), and
-again from the committed files in 2 530, 2 657, 2 340 and 3 559 s;
-`lemma` PASS by k-induction at depth 4 in 14 to 39 s; `nopre` fails at
-step 5 and `lbreak` at step 2, as they must. Details are in the
-table (ISO-1 (D-037) rows).
+**Controls.** Every one is an `expect fail` task, and `scripts/formal.sh`
+(`EXPECT_AT`) checks that each fails on its intended assertion and step,
+not merely that it fails:
+
+- `nopre`: `prove_t0`'s miter without 6.13.8's precondition
+  (`-DISO_ERX_NOPRE` removes that one `assume` from `loom_iso_props.v`):
+  another thread may read or write `ERX_*` in one copy only. Fails at step
+  5 on `rxin_we`.
+- `never`: `prove_t0`'s miter with copy B's receiver outputs never tied to
+  copy A's (`-DISO_ERX_NEVER_SHARED`). Fails at step 8 on `rxin_we`: the
+  tie, which the lemma pays for, is needed.
+- `lbreak`, `lsync`, `lwval`: the lemma with receiver B's `w_ctrl_we`,
+  `sync_in` or `w_val` replaced by a free input outside RX-IN. Each fails
+  at step 2, on `erx_s_ph`, `erx_s_ph` and `erx_v_cs` respectively.
+
+`cover` runs `iso.sby`'s 14 cover points on the cut miter (thread 0): all
+14 are reached by step 13, so the model `prove_t<n>` runs on is not
+vacuous.
+
+**Results** (2026-12-08, laptop, four `prove_t<n>` at once): see the table; the `prove_t<n>` re-run on the shared-macro miter was running when this was written.
+Details are in the table (ISO-1 (D-037) rows).
 
 ## ISO-1: what the miter assumes
 
@@ -850,7 +865,7 @@ under that guard, and the unguarded version fails:
 | `timer.sby`, `props/loom_timer_props.v` | TIMER-1 (fails), TIMER-1B, TIMER-1C on `loom_timer` |
 | `spi.sby`, `props/loom_spi_props.v` | SPI-1 on `loom_spi_host` |
 | `iso.sby`, `iso_miter.v`, `props/loom_iso_props.v` | ISO-1, the two-copy thread-isolation miter: two `loom_core` and two `loom_pins` |
-| `iso_erx.sby`, `iso_erx_lemma.v` | ISO-1 with the receiver (D-037) as a split proof (W-206): `prove_t0..3` on `iso_miter.v` with `-DISO_ERX_SHARED` (receivers cut at their ports, RX-IN asserted), `lemma` on two `loom_erx` under RX-IN, two `expect fail` negative controls |
+| `iso_erx.sby`, `iso_erx_lemma.v`, `iso_erx_checks.vh` | ISO-1 with the receiver (D-037) as a split proof (W-206): `prove_t0..3` on `iso_miter.v` with `-DISO_ERX_SHARED` (receivers cut at their ports, RX-IN asserted), `lemma` on two `loom_erx` under RX-IN, `cover` on the cut miter, five `expect fail` controls (`nopre`, `never`, `lbreak`, `lsync`, `lwval`); RX-IN and the receiver assertions are the macros of `iso_erx_checks.vh`, shared by `iso_miter.v` and the lemma |
 | `wait.sby`, `props/loom_wait_props.v` | WAIT-1 (bounded liveness of a timed wait) and WAIT-1A (the completion rule of SEMANTICS 6.4) on `loom_core` |
 | `etx.sby`, `etx_top.v`, `props/loom_etx_props.v` | ETX-1..5 and ETX-READ, the Ethernet serializer (SEMANTICS 6.12) beside `loom_pins` |
 | `erx.sby`, `erx_top.v`, `props/loom_erx_props.v` | ERX-1..10, 10A, 13, 14 and ERX-READ, the Ethernet receiver (SEMANTICS 6.13) beside `loom_pins`; task `deep` adds the four assertions that need a lock or `Q_DATA`. `erx.sby` itself is the draft 0.11 record (W-191) and no longer matches the RTL: `scripts/formal.sh` runs `erx012.sby` |

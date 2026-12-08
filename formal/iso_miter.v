@@ -82,6 +82,8 @@
 `define ISO_DBG_FREE 0
 `endif
 
+`include "iso_erx_checks.vh"
+
 `default_nettype none
 
 module loom_iso_miter #(
@@ -395,12 +397,20 @@ module loom_iso_miter #(
   wire        erx_ne_b, erx_rdy_b, erx_end_b;
 
 `ifdef ISO_ERX_SHARED
-  assign erx_ctrl_b = f_past_valid ? erx_ctrl_fa : erx_ctrl_fb;
-  assign erx_stat_b = f_past_valid ? erx_stat_fa : erx_stat_fb;
-  assign erx_data_b = f_past_valid ? erx_data_fa : erx_data_fb;
-  assign erx_ne_b   = f_past_valid ? erx_ne_f[0]  : erx_ne_f[1];
-  assign erx_rdy_b  = f_past_valid ? erx_rdy_f[0] : erx_rdy_f[1];
-  assign erx_end_b  = f_past_valid ? erx_end_f[0] : erx_end_f[1];
+  // ISO_ERX_NEVER_SHARED (iso_erx.sby:never, a negative control): B's
+  // receiver outputs are never tied to A's, so ISO-1 must fail; the tie
+  // is what the lemma pays for.
+`ifdef ISO_ERX_NEVER_SHARED
+  wire f_tie = 1'b0;
+`else
+  wire f_tie = f_past_valid;
+`endif
+  assign erx_ctrl_b = f_tie ? erx_ctrl_fa : erx_ctrl_fb;
+  assign erx_stat_b = f_tie ? erx_stat_fa : erx_stat_fb;
+  assign erx_data_b = f_tie ? erx_data_fa : erx_data_fb;
+  assign erx_ne_b   = f_tie ? erx_ne_f[0]  : erx_ne_f[1];
+  assign erx_rdy_b  = f_tie ? erx_rdy_f[0] : erx_rdy_f[1];
+  assign erx_end_b  = f_tie ? erx_end_f[0] : erx_end_f[1];
 `else
   loom_erx u_erxb (
       .clk(clk), .rst_n(rst_n),
@@ -645,49 +655,19 @@ module loom_iso_miter #(
     // state when t is the owner". The views first (ERX_CTRL, ERX_STAT,
     // ERX_DATA, pin_in(15/22)), then 6.13.3's state in the RTL's encoding;
     // FIFO entries only where live (they are not reset, 6.13.6).
+    // The assertions are written once, in iso_erx_checks.vh, and shared
+    // with formal/iso_erx_lemma.v (W-209's review).
 `ifdef ISO_ERX_SHARED
-    // With the receivers cut out, these sixteen assertions are proved in
-    // formal/iso_erx_lemma.v (iso_erx.sby:lemma), word for word, under the
-    // hypothesis that the two receivers' inputs agree. That hypothesis is
-    // proved here, RX-IN: the pads are one bus; PIN_IN[12:8], the receiver's
-    // `sync_in`, agrees; and outside reset the core's write port into the
-    // receiver agrees, its value whenever a CSRW strobe is up (`w_val` is
-    // read only under w_ctrl_we or w_stat_we, loom_erx.v).
-    assert (pin_in_reg_a[12:8] == pin_in_reg_b[12:8]);
-    if (rst_n) begin
-      assert (erx_we_a == erx_we_b);
-      if (erx_we_a[1:0] != 2'b00) assert (erx_wd_a == erx_wd_b);
-    end
+    // With the receivers cut out, the receiver assertions are proved in
+    // formal/iso_erx_lemma.v (iso_erx.sby:lemma) under RX-IN, the hypothesis
+    // that the two receivers' inputs agree, which is proved here: the pads
+    // are one bus; PIN_IN[12:8], the receiver's `sync_in`, agrees; and
+    // outside reset the core's write port into the receiver agrees, its
+    // value whenever a CSRW strobe is up.
+    `ISO_ERX_RXIN(assert, rst_n, pin_in_reg_a[12:8], pin_in_reg_b[12:8],
+                  erx_we_a, erx_we_b, erx_wd_a, erx_wd_b)
 `else
-    assert (erx_ctrl_a == erx_ctrl_b && erx_stat_a == erx_stat_b);
-    assert (erx_data_a == erx_data_b && erx_ne_a == erx_ne_b);
-    assert (erx_rdy_a  == erx_rdy_b  && erx_end_a == erx_end_b);
-    assert (u_erxa.fa == u_erxb.fa && u_erxa.fb == u_erxb.fb
-            && u_erxa.fc == u_erxb.fc);
-    assert (u_erxa.rph == u_erxb.rph && u_erxa.rhld == u_erxb.rhld
-            && u_erxa.rqt == u_erxb.rqt && u_erxa.rpv == u_erxb.rpv);
-    assert (u_erxa.rpos == u_erxb.rpos && u_erxa.rng == u_erxb.rng
-            && u_erxa.rmc == u_erxb.rmc && u_erxa.rva == u_erxb.rva);
-    assert (u_erxa.radj == u_erxb.radj && u_erxa.rvote == u_erxb.rvote
-            && u_erxa.rfrq == u_erxb.rfrq && u_erxa.rwlk == u_erxb.rwlk);
-    assert (u_erxa.rmn == u_erxb.rmn && u_erxa.rmx == u_erxb.rmx
-            && u_erxa.rbk == u_erxb.rbk && u_erxa.rdo == u_erxb.rdo);
-    assert (u_erxa.ru0 == u_erxb.ru0 && u_erxa.ru1 == u_erxb.ru1
-            && u_erxa.rd0 == u_erxb.rd0 && u_erxa.rd1 == u_erxb.rd1
-            && u_erxa.rup == u_erxb.rup && u_erxa.rdn == u_erxb.rdn);
-    assert (u_erxa.rlow == u_erxb.rlow && u_erxa.rev == u_erxb.rev
-            && u_erxa.rbit == u_erxb.rbit && u_erxa.rsfr == u_erxb.rsfr);
-    assert (u_erxa.rsw == u_erxb.rsw && u_erxa.rwb == u_erxb.rwb
-            && u_erxa.roct == u_erxb.roct && u_erxa.rcrc == u_erxb.rcrc
-            && u_erxa.rcrcb == u_erxb.rcrcb && u_erxa.rovf == u_erxb.rovf
-            && u_erxa.rcause == u_erxb.rcause);
-    assert (u_erxa.rqh == u_erxb.rqh && u_erxa.rqn == u_erxb.rqn
-            && u_erxa.ovfl == u_erxb.ovfl && u_erxa.elost == u_erxb.elost
-            && u_erxa.falsc == u_erxb.falsc);
-    if (u_erxa.rqn > 3'd0) assert (f_eqa[0] == f_eqb[0]);
-    if (u_erxa.rqn > 3'd1) assert (f_eqa[1] == f_eqb[1]);
-    if (u_erxa.rqn > 3'd2) assert (f_eqa[2] == f_eqb[2]);
-    if (u_erxa.rqn > 3'd3) assert (f_eqa[3] == f_eqb[3]);
+    `ISO_ERX_STATE
 `endif
 
     // ---- thread T's retire record (SEMANTICS 8)

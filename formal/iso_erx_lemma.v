@@ -6,21 +6,30 @@
  * pads as one bus (as in iso_miter.v). Their other inputs (`sync_in` and the
  * core's write port) are free per copy, tied together only by RX-IN, the
  * hypothesis that iso_erx.sby:prove_t<n> proves in iso_miter.v under
- * ISO_ERX_SHARED:
- *   from the second time step on, sync_in agrees; and while rst_n is high
- *   the write strobes agree, and w_val agrees whenever w_ctrl_we or
- *   w_stat_we is up.
- * Under RX-IN this file asserts the sixteen receiver assertions of
- * iso_miter.v, copied word for word (the instance and wire names are the
- * same), plus RLEN, which iso_miter.v does not list, as a proved
- * strengthening. Nothing else is assumed: no thread, no program, no
- * precondition. The step-0 state of both receivers is free and independent,
- * as in iso.sby (FA and the FIFO entry words are not reset).
+ * ISO_ERX_SHARED. Both RX-IN and the receiver assertions are the macros of
+ * iso_erx_checks.vh, the same text iso_miter.v uses.
  *
- * ISO_ERX_LEMMA_BREAK (iso_erx.sby:lbreak, a negative control) drops the
- * ERX_CTRL strobe from RX-IN: B may take a CSRW ERX_CTRL that A does not.
- * It must fail.
+ * RX-IN is assumed in its previous-step (Moore) form: the assumption in step
+ * k constrains the inputs of step k-1 only (k >= 2, so inputs of steps >= 1,
+ * the steps the miter asserts RX-IN in). The assertions of step k therefore
+ * rest on RX-IN of the steps before k and never on the inputs of step k, so
+ * the circular argument of formal/README.md is time-separated by the proof
+ * itself: if loom_erx ever gained a combinational path from an input to an
+ * output, this proof would fail instead of the argument silently breaking
+ * (review W-209, 2026-12-08).
+ *
+ * Nothing else is assumed: no thread, no program, no precondition. The
+ * step-0 state of both receivers is free and independent, as in iso.sby
+ * (FA and the FIFO entry words are not reset).
+ *
+ * Mutants (negative controls; each must fail, scripts/formal.sh checks on
+ * which assertion): receiver B's input is replaced by a free input outside
+ * RX-IN -- ISO_ERX_LEMMA_BREAK its w_ctrl_we (iso_erx.sby:lbreak),
+ * ISO_ERX_LEMMA_SYNC its sync_in (lsync), ISO_ERX_LEMMA_WVAL its w_val
+ * (lwval).
  */
+
+`include "iso_erx_checks.vh"
 
 `default_nettype none
 
@@ -30,25 +39,49 @@ module loom_iso_erx_lemma (
     input wire [12:0] pad_in,
     input wire [4:0]  sync_a, sync_b,
     input wire [2:0]  erx_we_a, erx_we_b,
-    input wire [15:0] erx_wd_a, erx_wd_b
+    input wire [15:0] erx_wd_a, erx_wd_b,
+    input wire [4:0]  mut_sync,
+    input wire        mut_ctrl,
+    input wire [15:0] mut_wd
 );
 
   reg f_past_valid = 1'b0;
   always @(posedge clk) f_past_valid <= 1'b1;
   always @(*) if (!f_past_valid) assume (!rst_n);
 
-  // RX-IN, exactly as iso_miter.v asserts it under ISO_ERX_SHARED.
-  always @(*) if (f_past_valid) begin
-    assume (sync_a == sync_b);
-    if (rst_n) begin
-`ifdef ISO_ERX_LEMMA_BREAK
-      assume (erx_we_a[2:1] == erx_we_b[2:1]);
-`else
-      assume (erx_we_a == erx_we_b);
-`endif
-      if (erx_we_a[1:0] != 2'b00) assume (erx_wd_a == erx_wd_b);
-    end
+  // RX-IN about the previous step (Moore form).
+  reg        f_pp = 1'b0;
+  reg        p_rst;
+  reg [4:0]  p_sa, p_sb;
+  reg [2:0]  p_wa, p_wb;
+  reg [15:0] p_da, p_db;
+  always @(posedge clk) begin
+    f_pp  <= f_past_valid;
+    p_rst <= rst_n;
+    p_sa  <= sync_a;   p_sb <= sync_b;
+    p_wa  <= erx_we_a; p_wb <= erx_we_b;
+    p_da  <= erx_wd_a; p_db <= erx_wd_b;
   end
+  always @(*) if (f_pp) begin
+    `ISO_ERX_RXIN(assume, p_rst, p_sa, p_sb, p_wa, p_wb, p_da, p_db)
+  end
+
+  // Receiver B's inputs, with the mutants' replacements.
+`ifdef ISO_ERX_LEMMA_SYNC
+  wire [4:0]  sync_bx = mut_sync;
+`else
+  wire [4:0]  sync_bx = sync_b;
+`endif
+`ifdef ISO_ERX_LEMMA_BREAK
+  wire        ctrl_bx = mut_ctrl;
+`else
+  wire        ctrl_bx = erx_we_b[0];
+`endif
+`ifdef ISO_ERX_LEMMA_WVAL
+  wire [15:0] wd_bx = mut_wd;
+`else
+  wire [15:0] wd_bx = erx_wd_b;
+`endif
 
   wire [15:0] erx_data_a, erx_data_b;
   wire [4:0]  erx_ctrl_a, erx_ctrl_b;
@@ -68,9 +101,9 @@ module loom_iso_erx_lemma (
   loom_erx u_erxb (
       .clk(clk), .rst_n(rst_n),
       .pad_rxd({pad_in[12], pad_in[11], pad_in[10], pad_in[8]}),
-      .sync_in(sync_b),
-      .w_ctrl_we(erx_we_b[0]), .w_stat_we(erx_we_b[1]), .w_pop(erx_we_b[2]),
-      .w_val(erx_wd_b),
+      .sync_in(sync_bx),
+      .w_ctrl_we(ctrl_bx), .w_stat_we(erx_we_b[1]), .w_pop(erx_we_b[2]),
+      .w_val(wd_bx),
       .ctrl_rd(erx_ctrl_b), .stat_rd(erx_stat_b), .data_rd(erx_data_b),
       .nempty(erx_ne_b), .rrdy(erx_rdy_b), .rend(erx_end_b));
 
@@ -87,40 +120,12 @@ module loom_iso_erx_lemma (
                      : (ib == 2'd2) ? u_erxb.rq2 : u_erxb.rq3;
   end endgenerate
 
+  // iso_miter.v's receiver assertions, the same macro, the same guard.
   always @(*) if (f_past_valid) begin
-    // strengthening, proved here (not part of ISO-1's list)
-    assert (u_erxa.rlen == u_erxb.rlen);
-    // ---- iso_miter.v's sixteen receiver assertions, verbatim
-    assert (erx_ctrl_a == erx_ctrl_b && erx_stat_a == erx_stat_b);
-    assert (erx_data_a == erx_data_b && erx_ne_a == erx_ne_b);
-    assert (erx_rdy_a  == erx_rdy_b  && erx_end_a == erx_end_b);
-    assert (u_erxa.fa == u_erxb.fa && u_erxa.fb == u_erxb.fb
-            && u_erxa.fc == u_erxb.fc);
-    assert (u_erxa.rph == u_erxb.rph && u_erxa.rhld == u_erxb.rhld
-            && u_erxa.rqt == u_erxb.rqt && u_erxa.rpv == u_erxb.rpv);
-    assert (u_erxa.rpos == u_erxb.rpos && u_erxa.rng == u_erxb.rng
-            && u_erxa.rmc == u_erxb.rmc && u_erxa.rva == u_erxb.rva);
-    assert (u_erxa.radj == u_erxb.radj && u_erxa.rvote == u_erxb.rvote
-            && u_erxa.rfrq == u_erxb.rfrq && u_erxa.rwlk == u_erxb.rwlk);
-    assert (u_erxa.rmn == u_erxb.rmn && u_erxa.rmx == u_erxb.rmx
-            && u_erxa.rbk == u_erxb.rbk && u_erxa.rdo == u_erxb.rdo);
-    assert (u_erxa.ru0 == u_erxb.ru0 && u_erxa.ru1 == u_erxb.ru1
-            && u_erxa.rd0 == u_erxb.rd0 && u_erxa.rd1 == u_erxb.rd1
-            && u_erxa.rup == u_erxb.rup && u_erxa.rdn == u_erxb.rdn);
-    assert (u_erxa.rlow == u_erxb.rlow && u_erxa.rev == u_erxb.rev
-            && u_erxa.rbit == u_erxb.rbit && u_erxa.rsfr == u_erxb.rsfr);
-    assert (u_erxa.rsw == u_erxb.rsw && u_erxa.rwb == u_erxb.rwb
-            && u_erxa.roct == u_erxb.roct && u_erxa.rcrc == u_erxb.rcrc
-            && u_erxa.rcrcb == u_erxb.rcrcb && u_erxa.rovf == u_erxb.rovf
-            && u_erxa.rcause == u_erxb.rcause);
-    assert (u_erxa.rqh == u_erxb.rqh && u_erxa.rqn == u_erxb.rqn
-            && u_erxa.ovfl == u_erxb.ovfl && u_erxa.elost == u_erxb.elost
-            && u_erxa.falsc == u_erxb.falsc);
-    if (u_erxa.rqn > 3'd0) assert (f_eqa[0] == f_eqb[0]);
-    if (u_erxa.rqn > 3'd1) assert (f_eqa[1] == f_eqb[1]);
-    if (u_erxa.rqn > 3'd2) assert (f_eqa[2] == f_eqb[2]);
-    if (u_erxa.rqn > 3'd3) assert (f_eqa[3] == f_eqb[3]);
+    `ISO_ERX_STATE
   end
+
+  wire _unused = &{1'b0, pad_in[9:0], mut_sync, mut_ctrl, mut_wd};
 
 endmodule
 

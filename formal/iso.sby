@@ -87,4 +87,5 @@ setundef -undriven -anyseq
 ../src/loom_etx.v
 ../src/loom_erx.v
 iso_miter.v
+iso_erx_checks.vh
 props/loom_iso_props.v
