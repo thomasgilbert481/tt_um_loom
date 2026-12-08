@@ -166,7 +166,7 @@ PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minut
 | **ISO-1** | two traces that agree on thread 0's inputs keep thread 0's whole architectural state identical, whatever the other three threads run (two-copy miter, no host debug traffic); since F-7 the state includes `MEM` and the held access, and thread 0's stores are compared | `iso.sby:prove` | prove | abc pdr | unbounded | **proved** | 1 953 s; 5 496 s on 2026-11-08 with the serializer (120 assertions, D-036) |
 | ISO-1 | the same for threads 1, 2 and 3 (`-DISO_T=<n>` on the `read_slang` lines) | `iso.sby:prove` | prove | abc pdr | unbounded | **proved** | 2 125 / 2 117 / 3 456 s; with the serializer 8 086 / 6 544 / 7 001 s |
 | ISO-1 (D-037) | the same with each copy's `loom_erx` (wired as in `loom_top`), 6.13.8's precondition (no other thread reads or writes `ERX_*`) and the receiver's views and state compared: 125 assertions | `iso.sby:prove`, threads 0..3 | prove | abc pdr (+ smtbmc boolector k-ind. 12) | unbounded | **does not close as one run** (W-191, 2026-12-05: 3 h limit, 33-34/125 outputs; Hazel 2342041: 41,400 s, 34/125 within ~5 h and no more). k-induction fails induction on the core's state. Superseded by the split proof below; `formal.sh` no longer runs it | 10 803 s each (limit) |
-| **ISO-1 (D-037)** | the receiver-in assertions above (125; 126 since `iso.sby` also compares RLEN), proved in two parts (W-206, 2026-12-08; argument under "ISO-1 with the receiver: the split proof"): the 109 that are not about the receiver plus RX-IN (3, the receivers' inputs agree) on the miter with the receivers cut at their ports (`-DISO_ERX_SHARED`), 112 assertions | `iso_erx.sby:prove_t0` .. `prove_t3` | prove | abc pdr | unbounded | **proved**, all four threads, 112/112 outputs each, in three runs | 3 346 / 3 542 / 3 386 / 3 167 s; re-run from commit 47bd8c6: 2 530 / 2 657 / 2 340 / 3 559 s; with the shared `iso_erx_checks.vh` (W-209 fixes): running (four at once each time, timeout 6 h) |
+| **ISO-1 (D-037)** | the receiver-in assertions above (125; 126 since `iso.sby` also compares RLEN), proved in two parts (W-206, 2026-12-08; argument under "ISO-1 with the receiver: the split proof"): the 109 that are not about the receiver plus RX-IN (3, the receivers' inputs agree) on the miter with the receivers cut at their ports (`-DISO_ERX_SHARED`), 112 assertions | `iso_erx.sby:prove_t0` .. `prove_t3` | prove | abc pdr | unbounded | **proved**, all four threads, 112/112 outputs each, in three runs | 3 346 / 3 542 / 3 386 / 3 167 s; re-run from commit 47bd8c6: 2 530 / 2 657 / 2 340 / 3 559 s; with the shared `iso_erx_checks.vh` (W-209 fixes, commit 5b9b0f1): 2 524 / 2 469 / 2 645 / 2 475 s (four at once each time, timeout 6 h) |
 | **ISO-1 (D-037)** | and the 17 receiver assertions (`ISO_ERX_STATE`: the 16 of D-037 and RLEN) on two `loom_erx` under RX-IN, assumed in its previous-step form | `iso_erx.sby:lemma` | prove | smtbmc yices | k-induction 5 | **proved** | 14 s (depth 4 with RX-IN on the same step: 14-39 s) |
 | — | 14 cover points of `iso.sby:cover` on the cut miter, thread 0 | `iso_erx.sby:cover` | cover | smtbmc yices | 20 | 14/14 (last at step 13) | 49 s |
 | ISO-1 (D-037) | negative control: `prove_t0`'s miter without 6.13.8's precondition (`-DISO_ERX_NOPRE`) | `iso_erx.sby:nopre` | bmc | smtbmc yices | 16 | **FAILS, step 5**, `rxin_we`, as required | 8 s |
@@ -709,7 +709,14 @@ not merely that it fails:
 14 are reached by step 13, so the model `prove_t<n>` runs on is not
 vacuous.
 
-**Results** (2026-12-08, laptop, four `prove_t<n>` at once): see the table; the `prove_t<n>` re-run on the shared-macro miter was running when this was written.
+**Results** (2026-12-08, laptop, four `prove_t<n>` at once): every
+`prove_t<n>` PASS by `abc pdr`, 112/112 outputs, in three runs: 3 346,
+3 542, 3 386, 3 167 s; 2 530, 2 657, 2 340, 3 559 s (commit 47bd8c6); and
+on the shared-macro miter of commit 5b9b0f1 2 524, 2 469, 2 645, 2 475 s
+(threads 0..3). `lemma` PASS by k-induction at depth 5 in 14 to 45 s;
+`cover` 14/14 in 49 to 76 s; every control fails where it must.
+`iso.sby:bmc` (thread 0, 126 assertions with RLEN) passes to depth 24 in
+1 501 s.
 Details are in the table (ISO-1 (D-037) rows).
 
 ## ISO-1: what the miter assumes
