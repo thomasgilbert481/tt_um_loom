@@ -90,8 +90,9 @@
 ; clocks or more after thread 0's: every bit's tone change falls on the
 ; same tick of the bit, with no race and no jitter.
 ; The schedule is proved for a tick of 44 clocks or more (thread 1's
-; longest tick is 11 slots). The tones' edges are exact from 46 clocks on:
-; a staged SETP lands on its deadline's own edge only if the WAITD after
+; longest tick is 11 slots). The tones' edges are exact from 49 clocks on
+; (the staged-edge check; a hand count once said 46): a staged SETP lands
+; on its deadline's own edge only if the WAITD after
 ; it has committed before that tick (SEMANTICS 6.10, rule 1); at 44 the
 ; WAITD may commit up to 1 clock after it (3 late, 40 more, 2 to commit)
 ; and the edge falls on the slot grid instead, up to 4 clocks late (seen
@@ -248,7 +249,7 @@ cl:     WAITD   BIT_T
 
         .thread 1
         .tick   44                      ; the fastest tick the schedule is proved for
-        .staged_late 5, "the tone edges are exact from 49-clock ticks (the header says 46), i.e. any board clock over 7.8 MHz; at 50 MHz the tick is 315 and every edge is exact"
+        .staged_late 5, "the tone edges are exact from 49-clock ticks, i.e. any board clock over 7.8 MHz; at 50 MHz the tick is 315 and every edge is exact"
         SETP    TX, 1                   ; a half-cycle starts high
         OEP     TX, 1                   ; drive it (a no-op unless TX is a BIDIR pin)
         MOV16   r5, HALF
