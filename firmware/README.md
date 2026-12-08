@@ -815,7 +815,8 @@ constants that depend on their pins, so check before moving them.
 - **Rate**: fixed by the datasheet. The program writes `TICK_INT = 1` and
   `TICK_FRAC = 0` itself, so one tick is one clock and every `WAITD` counts
   clocks at 50 MHz: T0H 20, T1H 40, T0L 44, T1L 24, period 64 (1.28 us).
-  The high times are exactly nominal; the low times and the period are
+  The deadlines put the high times at nominal (an edge after a byte fetch
+  can land one clock, 20 ns, late; see below); the low times and the period are
   0.03 us long, which buys the four extra slots the byte fetch needs and
   stays well inside the +-0.15 us (pulse) and +-0.6 us (period) windows.
 - **Frames**: a frame ends when `INQ` is empty at a byte boundary. The line
@@ -826,10 +827,14 @@ constants that depend on their pins, so check before moving them.
   must keep up - a stall longer than one byte time (512 clocks) splits the
   frame and the strip latches the first half.
 - **Every edge is a deadline-latched write** (`SETP DOUT, v, D` then the
-  `WAITD` that lands it, `SEMANTICS.md` 6.10), so each pulse is exact to the
+  `WAITD` that lands it, `SEMANTICS.md` 6.10), so each pulse is placed to the
   clock rather than to the thread's 4-clock slot grid. The byte fetch runs
   in the 44-clock low phase of a 0 bit and in the 40-clock high phase of a
-  1 bit, whose 24-clock low phase is two slots too short for it.
+  1 bit, whose 24-clock low phase is two slots too short for it. On those
+  two paths only 4 clocks of slack are left, one short of the 5 an exact
+  staged edge needs, so that edge can land 1 clock (20 ns) late; the
+  program declares it (`.staged_late 1`) and the deadlines after it do not
+  move. 20 ns is well inside the strip's +-150 ns pulse window.
 
 ## ps2_host.loom: PS/2 host receiver
 
