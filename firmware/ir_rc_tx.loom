@@ -94,6 +94,7 @@
         .thread 0
         .pins   LED = OUT0
         .tick   16                      ; the shortest tick the schedule is proved for
+        .staged_late 1, "a carrier edge can land 1 clock late only at the 16-clock floor (the RTL tests' 1.728 MHz), 1 of a 48-clock carrier period; at 50 MHz (462.96 a tick) every edge is exact"
         .equ    LEAD  = 20              ; ticks between the INQ test and a start
         .equ    G5    = 256 - 56        ; RC-5: units from a frame's end to the next start
         .equ    G6    = 240 - 52        ; RC-6: the same

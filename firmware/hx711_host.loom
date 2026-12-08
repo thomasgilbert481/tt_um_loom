@@ -106,6 +106,7 @@
         .thread 0
         .pins   SCK = OUT0, DOUT = IN0
         .tick   24                      ; the shortest tick proved (header)
+        .staged_late 1, "PD_SCK edges can land 1 clock late only at the 24-clock floor (exact from 25), far above the 10-clock (0.2 us) minimum high and low; the 1 us tick (50 at 50 MHz) is exact"
         .equ    UNIT = 128              ; ticks per timeout unit
 
 start:  SETP    SCK, 0

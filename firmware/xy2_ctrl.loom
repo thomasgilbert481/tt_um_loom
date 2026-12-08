@@ -111,6 +111,7 @@
 
         .thread 0
         .tick   12                      ; half a bit, at the fastest
+        .staged_late 5, "a known limit (header): at 2 MHz (12.5-clock ticks) edges land 1 to 5 clocks late on the slot grid, a 70 ns band, mean rate exact; exact from 17 (1.47 MHz)"
 start:  .csr    OUTGRP, pin(SYNC) | (2 << 5)  ; OUT writes SYNC (bit 0) and X (bit 1)
         .csr    BE_PINS, pin(X)         ; SHO drives X
         .csr    BE_CFG, 2               ; DIR = 1: MSB first, NRZ, no CRC

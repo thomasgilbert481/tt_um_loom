@@ -85,6 +85,7 @@
         .thread 0
         .pins   TXA = OUT0, TXB = OUT1
         .tick   32                      ; the shortest tick the schedule is proved for
+        .staged_late 5, "edges are exact only from 37-clock ticks, not 32 as the header says, and up to 5 clocks late below that; at 100 kbit/s on 50 MHz (tick 250) every edge is exact"
         .equ    GMIN = 4                ; bit times of gap, at least (Holt TX, 40 clocks)
 
 start:  SETP    TXA, 0                  ; NULL

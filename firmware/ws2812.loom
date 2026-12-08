@@ -80,6 +80,7 @@
 ; bits left in the byte, r2 the reset-gap counter, r7 the `.csr` scratch.
 
         .thread 0
+        .staged_late 1, "an edge can land 1 clock (20 ns) late where a path has 4 clocks of slack; every WS2812B time has a 150 ns window either side"
         .pins   DOUT = OUT0
         .equ    T0H  = 20               ; 0.40 us
         .equ    T1H  = 40               ; 0.80 us
