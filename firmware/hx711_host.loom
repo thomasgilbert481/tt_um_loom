@@ -13,7 +13,8 @@
 ;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10, D-016),
 ;     built for the clock-exact bit edges of the serial transmitters: every
 ;     PD_SCK edge lands on the exact clock of its tick, so the high and low
-;     times are exactly one tick each, whatever the tick;
+;     times are exactly one tick each, for any tick of 25 clocks or more
+;     (Timing, below);
 ;   - the bit engine's shift register in manual mode (SHI, SEMANTICS 6.9),
 ;     built for the synchronous serial programs (SPI, JTAG, SWD): one SHI a
 ;     bit, and its CNT counts the 24 bits, so the bit loop needs no
@@ -80,7 +81,9 @@
 ; host before RUN (the M2 convention): TICK_INT 50, 1 us, the datasheet's
 ; typical, at 50 MHz; T3 allows 10 to 2500 clocks there, and the schedule
 ; is proved for 24 or more (.tick). Each edge is a staged write landing on
-; its tick (6.10 rule 1), so high and low are exact to the clock. DOUT is
+; its tick (6.10 rule 1), so high and low are exact to the clock from 25
+; clocks a tick (the staged-edge check); at 24 an edge can land 1 clock
+; late (.staged_late), 23 clocks still above T3 and T4's 10 at 50 MHz. DOUT is
 ; sampled by the SHI one slot after the WAITD of the falling edge, so the
 ; host reads each bit at the end of its high time, PD_SCK high plus about
 ; two clocks, which leaves a device the whole high time for T2. The first

@@ -32,6 +32,8 @@
 ; Tick: one half period of the carrier. 120 kHz at 50 MHz is 208.33
 ; clocks, TICK_INT 208, TICK_FRAC 85 (written by the host before RUN).
 ; The fastest proved tick is 20 clocks (five slots between deadlines).
+; Every carrier edge is exact from 25 (the staged-edge check); from 20 to
+; 24 a staged edge can land up to 5 clocks late (.staged_late).
 ;
 ; Host interface (INQ, one word each):
 ;   1. C, carrier cycles per burst (120 for 1 ms at 120 kHz), 1 or more
@@ -48,7 +50,7 @@
 ; slot that saw the ZC edge (3 to 4 ticks later), and that slot is at most
 ; 8 clocks after the edge (synchroniser and slot grid): at most 16.8 us at
 ; 120 kHz, inside the 200 us window. The burst is 2C ticks of carrier
-; (exact, staged edges), so 1 ms at C = 120.
+; (staged edges, exact from 25 clocks a tick), so 1 ms at C = 120.
 ; SETD 3, not 2: with SETD 2 the first staged rise was measured landing on
 ; the SETD's own deadline, one tick early (the hazard of PORTING section 5:
 ; the SETP ... D commits five slots after the SETD and the tick can reach

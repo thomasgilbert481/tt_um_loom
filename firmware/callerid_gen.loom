@@ -83,7 +83,10 @@
 ; the blocking POPs are free.
 ;
 ; Rate: the host sets TICK_INT 315, TICK_FRAC 168 before RUN (50 MHz). The
-; schedule is proved for TICK_INT >= the .tick below.
+; schedule is proved for TICK_INT >= the .tick below. Every edge is exact
+; from 117 clocks a tick (the staged-edge check); below that a staged edge
+; can land up to 5 clocks late (.staged_late below), which includes the
+; RTL tests' 112.
 ;
 ; Memory: code 122 words, 0x000 to 0x079 of thread 0's quarter (.imem 512).
 ; The data spills: two variables at 0x17E and 0x17F and the message buffer

@@ -15,7 +15,8 @@
 ;   - the deadline schedule (WAITD 1 every tick, proved by the checker);
 ;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10, built for
 ;     clock-exact UART and WS2812 edges): every edge lands on the exact
-;     clock of a tick, whatever path the code took to decide it.
+;     clock of a tick, whatever path the code took to decide it (for
+;     ticks of 105 clocks or more; see Rate).
 ; What the firmware does that no hardware does: the tone synthesis itself (a
 ; numerically controlled oscillator in software, one phase step per tick),
 ; the switch between the tones at bit boundaries without a phase jump, the
@@ -64,9 +65,9 @@
 ; of space), so every crossing of the ideal continuous-phase wave, the ones
 ; in a half-cycle that straddles a tone change included, falls exactly on a
 ; tick. The toggle is staged with SETP ... D and lands on the next tick,
-; one tick after the tick that decided it, for every edge alike; the only
-; error left is the fractional tick's one-clock dither (the tests check
-; every edge against the ideal wave to two clocks).
+; one tick after the tick that decided it, for every edge alike; from 105
+; clocks a tick the only error left is the fractional tick's one-clock
+; dither (the tests check every edge against the ideal wave to two clocks).
 ;
 ; Pins: TX = OUT0 (any output or BIDIR pin with --pin TX=<pin>; JP reads a
 ; BIDIR pin back through the pad, SEMANTICS 3, which works the same).
@@ -83,7 +84,9 @@
 ; schedule is proved for TICK_INT >= the .tick below, so a slower board
 ; clock works with the tick it gives (tools/tests/test_fw_bell202.py runs
 ; the RTL at a 16.47 MHz board clock, tick 104 clocks: the same waveform in
-; microseconds, three times fewer clocks).
+; microseconds, three times fewer clocks). Every edge is exact from 105
+; clocks a tick (the staged-edge check); below that a staged edge can land
+; up to 5 clocks late, 1 at the RTL run's 104 (.staged_late below).
 ;
 ; Memory: 41 words, 0x000 to 0x028 of thread 0's quarter (.imem 512). With
 ; bell202_demod.loom moved to thread 1 (0x080) the two fit together.

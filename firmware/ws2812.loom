@@ -27,17 +27,23 @@
 ;     period 64 clocks = 1.28 us for both bit values
 ; Datasheet (WS2812B): T0H 0.4 +-0.15 us, T1H 0.8 +-0.15 us, T0L 0.85 +-0.15,
 ; T1L 0.45 +-0.15, period 1.25 +-0.6 us, reset > 50 us. The high times are
-; exactly nominal; the two low times and the period are 0.03 us long, which
+; nominal (to 1 clock after a byte fetch, below); the two low times and the
+; period are 0.03 us long, which
 ; buys the four extra slots the byte fetch needs and stays well inside every
 ; window.
 ;
 ; Which edges are latched. Every edge of the waveform is a deadline-latched
 ; write: `SETP DOUT, v, D` stages it and the next `WAITD k` lands it on the
 ; exact clock edge at which NOW reaches TD (SEMANTICS 6.10 rule 1), not on
-; the thread's 4-clock slot grid. So each high pulse is exactly 20 or 40
-; clocks and each period exactly 64, whatever the code between the deadlines
-; does. The only pin write that is not latched is the `SETP DOUT, 0` at
-; start, which only makes the reset value of the pad explicit.
+; the thread's 4-clock slot grid. So the deadlines are exactly 20 or 40
+; clocks apart for a high pulse and 64 for a period, whatever the code
+; between them does, and every edge lands on its deadline except where a
+; byte fetch leaves 4 clocks of slack (the two paths below), one short of
+; the 5 an exact staged edge needs: there it can land 1 clock (20 ns) late
+; (the staged-edge check, .staged_late), a high or low time 1 clock long or
+; short, the deadlines after it unmoved. The only pin write that is not
+; latched is the `SETP DOUT, 0` at start, which only makes the reset value
+; of the pad explicit.
 ;
 ; Which slots are used. Thread 0 owns one slot in four, so a deadline
 ; interval of k clocks holds k/4 instructions. The tightest are:
