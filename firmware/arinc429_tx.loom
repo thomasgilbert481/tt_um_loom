@@ -43,8 +43,9 @@
 ; kbit/s 1724 + 35/256. Every edge is `SETP x, v, D` and the WAITD that lands
 ; it, so it changes the pad on the exact clock edge of its tick (6.10 rule
 ; 1): HI and NULL are each exactly one tick, the ratio 50 %, on every bit.
-; The schedule is proved for ticks of 32 clocks or more (.tick 32), so 100
-; kbit/s needs a clock of 6.4 MHz or more.
+; The schedule is proved for ticks of 32 clocks or more (.tick 32); every
+; edge is exact from 37 (the staged-edge check, .staged_late below), so
+; exact edges at 100 kbit/s need a clock of 7.4 MHz or more.
 ;
 ; Host words (FIFO space, thread 0). Nothing is pushed to OUTQ.
 ;   An ARINC word is two INQ words, low first. As a 32-bit value V, bit k
@@ -85,7 +86,7 @@
         .thread 0
         .pins   TXA = OUT0, TXB = OUT1
         .tick   32                      ; the shortest tick the schedule is proved for
-        .staged_late 5, "edges are exact only from 37-clock ticks, not 32 as the header says, and up to 5 clocks late below that; at 100 kbit/s on 50 MHz (tick 250) every edge is exact"
+        .staged_late 5, "edges are exact only from 37-clock ticks (the schedule is proved from 32), and up to 5 clocks late below that; at 100 kbit/s on 50 MHz (tick 250) every edge is exact"
         .equ    GMIN = 4                ; bit times of gap, at least (Holt TX, 40 clocks)
 
 start:  SETP    TXA, 0                  ; NULL
