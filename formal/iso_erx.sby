@@ -1,0 +1,88 @@
+[tasks]
+lemma lem
+lbreak lem lmut
+lsync lem lmut
+lwval lem lmut
+prove_t0 prove miter
+prove_t1 prove miter
+prove_t2 prove miter
+prove_t3 prove miter
+cover miter
+nopre miter
+never miter
+
+[options]
+# ISO-1 with the receiver (D-037), split in two (W-206; formal/README.md,
+# "ISO-1 with the receiver: the split proof"). prove_t<n>: iso_miter.v with
+# ISO_ERX_SHARED, the receivers cut out and their outputs free (shared after
+# step 0), RX-IN asserted. lemma: the receiver assertions on two receivers
+# under RX-IN (iso_erx_lemma.v), RX-IN in its previous-step form. Both share
+# iso_erx_checks.vh. Together they prove iso.sby's receiver-in assertions.
+lemma:  mode prove
+lemma:  depth 5
+# Lemma mutants: receiver B's w_ctrl_we (lbreak), sync_in (lsync) or w_val
+# (lwval) replaced by a free input outside RX-IN. Each must fail.
+lmut:   mode bmc
+lmut:   depth 8
+lmut:   expect fail
+prove:  mode prove
+prove:  depth 12
+prove:  timeout 21600
+# cover: iso.sby's 14 cover points on the cut miter, thread 0 (non-vacuity
+# of the model prove_t<n> runs on).
+cover:  mode cover
+cover:  depth 20
+# nopre: thread 0 without 6.13.8's precondition; RX-IN must fail.
+nopre:  mode bmc
+nopre:  depth 16
+nopre:  expect fail
+# never: thread 0 with B's receiver outputs never tied to A's; ISO-1 must
+# fail (the tie is needed, so the lemma is load-bearing).
+never:  mode bmc
+never:  depth 14
+never:  expect fail
+
+[engines]
+lem:    smtbmc yices
+prove:  abc pdr
+cover:  smtbmc yices
+nopre:  smtbmc yices
+never:  smtbmc yices
+
+[script]
+plugin -i slang
+lemma:    read_slang --top loom_iso_erx_lemma loom_erx.v iso_erx_lemma.v
+lbreak:   read_slang --top loom_iso_erx_lemma -DISO_ERX_LEMMA_BREAK loom_erx.v iso_erx_lemma.v
+lsync:    read_slang --top loom_iso_erx_lemma -DISO_ERX_LEMMA_SYNC loom_erx.v iso_erx_lemma.v
+lwval:    read_slang --top loom_iso_erx_lemma -DISO_ERX_LEMMA_WVAL loom_erx.v iso_erx_lemma.v
+prove_t0: read_slang --top loom_iso_miter -DISO_T=0 -DISO_ERX_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+prove_t1: read_slang --top loom_iso_miter -DISO_T=1 -DISO_ERX_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+prove_t2: read_slang --top loom_iso_miter -DISO_T=2 -DISO_ERX_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+prove_t3: read_slang --top loom_iso_miter -DISO_T=3 -DISO_ERX_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+cover:    read_slang --top loom_iso_miter -DISO_T=0 -DISO_ERX_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+nopre:    read_slang --top loom_iso_miter -DISO_T=0 -DISO_ERX_SHARED -DISO_ERX_NOPRE loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+never:    read_slang --top loom_iso_miter -DISO_T=0 -DISO_ERX_SHARED -DISO_ERX_NEVER_SHARED loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_be.v loom_timer.v loom_fifo.v loom_pins.v loom_sync.v loom_etx.v iso_miter.v loom_iso_props.v
+lem:      prep -top loom_iso_erx_lemma
+miter:    prep -top loom_iso_miter
+# FA as one more rising stage, as in iso.sby and erx.sby (6.13.11).
+setparam -set CLK_POLARITY 1 t:$dff r:CLK_POLARITY=0 %i
+memory_map
+setundef -undriven -anyseq
+
+[files]
+miter: ../src/loom_core.v
+miter: ../src/loom_decode.v
+miter: ../src/loom_isa.vh
+miter: ../src/loom_regfile.v
+miter: ../src/loom_alu.v
+miter: ../src/loom_be.v
+miter: ../src/loom_timer.v
+miter: ../src/loom_fifo.v
+miter: ../src/loom_pins.v
+miter: ../src/loom_sync.v
+miter: ../src/loom_etx.v
+miter: iso_miter.v
+miter: props/loom_iso_props.v
+lem:   ../src/loom_erx.v
+lem:   iso_erx_lemma.v
+iso_erx_checks.vh

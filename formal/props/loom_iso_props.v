@@ -381,8 +381,13 @@ module loom_iso_view #(
 
   always @(*) if (f_past_valid && rst_n) begin
     if (vx && (tx_th != TT)) assume (!x_writes_shared);
+`ifndef ISO_ERX_NOPRE
     if (vx && (tx_th != TT)) assume (!x_erx_access);
+`endif
   end
+  // ISO_ERX_NOPRE (iso_erx.sby:nopre, a negative control, W-206): without
+  // 6.13.8's precondition another thread may pop or write the receiver in
+  // one copy only, and the RX-IN assertions of iso_miter.v must fail.
 
   // The same precondition on the host's side of the deadline latch. Debug
   // register 0x25 is {LAT_VALID, LAT_VAL, LAT_PIN} (6.10), so a host write

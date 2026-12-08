@@ -82,6 +82,8 @@
 `define ISO_DBG_FREE 0
 `endif
 
+`include "iso_erx_checks.vh"
+
 `default_nettype none
 
 module loom_iso_miter #(
@@ -151,6 +153,18 @@ module loom_iso_miter #(
     input wire [1:0]  h_dbg_thread_bf,
     input wire [7:0]  h_dbg_reg_bf,
     input wire [15:0] h_dbg_wdata_bf
+`ifdef ISO_ERX_SHARED
+    ,
+    // ISO_ERX_SHARED (iso_erx.sby, W-206): the two receivers are cut out and
+    // their outputs are free inputs, one value per copy in the first time
+    // step (where the two receivers' unreset state is independent) and one
+    // value for both copies after it. Sound with formal/iso_erx_lemma.v; the
+    // argument is in formal/README.md, "ISO-1 with the receiver".
+    input wire [4:0]  erx_ctrl_fa, erx_ctrl_fb,
+    input wire [10:0] erx_stat_fa, erx_stat_fb,
+    input wire [15:0] erx_data_fa, erx_data_fb,
+    input wire [1:0]  erx_ne_f, erx_rdy_f, erx_end_f   // {B, A}
+`endif
 );
 
   localparam [1:0]  TT  = T[1:0];
@@ -262,6 +276,14 @@ module loom_iso_miter #(
   wire [10:0] erx_stat_a;
   wire        erx_ne_a, erx_rdy_a, erx_end_a;
 
+`ifdef ISO_ERX_SHARED
+  assign erx_ctrl_a = erx_ctrl_fa;
+  assign erx_stat_a = erx_stat_fa;
+  assign erx_data_a = erx_data_fa;
+  assign erx_ne_a   = erx_ne_f[0];
+  assign erx_rdy_a  = erx_rdy_f[0];
+  assign erx_end_a  = erx_end_f[0];
+`else
   loom_erx u_erxa (
       .clk(clk), .rst_n(rst_n),
       .pad_rxd({pad_in[12], pad_in[11], pad_in[10], pad_in[8]}),
@@ -270,6 +292,7 @@ module loom_iso_miter #(
       .w_val(erx_wd_a),
       .ctrl_rd(erx_ctrl_a), .stat_rd(erx_stat_a), .data_rd(erx_data_a),
       .nempty(erx_ne_a), .rrdy(erx_rdy_a), .rend(erx_end_a));
+`endif
 
   loom_core #(.IMEM_AW(IMEM_AW), .IMEM_WORDS(IMEM_WORDS),
               .FIFO_DEPTH(FIFO_DEPTH)) u_a (
@@ -373,6 +396,22 @@ module loom_iso_miter #(
   wire [10:0] erx_stat_b;
   wire        erx_ne_b, erx_rdy_b, erx_end_b;
 
+`ifdef ISO_ERX_SHARED
+  // ISO_ERX_NEVER_SHARED (iso_erx.sby:never, a negative control): B's
+  // receiver outputs are never tied to A's, so ISO-1 must fail; the tie
+  // is what the lemma pays for.
+`ifdef ISO_ERX_NEVER_SHARED
+  wire f_tie = 1'b0;
+`else
+  wire f_tie = f_past_valid;
+`endif
+  assign erx_ctrl_b = f_tie ? erx_ctrl_fa : erx_ctrl_fb;
+  assign erx_stat_b = f_tie ? erx_stat_fa : erx_stat_fb;
+  assign erx_data_b = f_tie ? erx_data_fa : erx_data_fb;
+  assign erx_ne_b   = f_tie ? erx_ne_f[0]  : erx_ne_f[1];
+  assign erx_rdy_b  = f_tie ? erx_rdy_f[0] : erx_rdy_f[1];
+  assign erx_end_b  = f_tie ? erx_end_f[0] : erx_end_f[1];
+`else
   loom_erx u_erxb (
       .clk(clk), .rst_n(rst_n),
       .pad_rxd({pad_in[12], pad_in[11], pad_in[10], pad_in[8]}),
@@ -381,6 +420,7 @@ module loom_iso_miter #(
       .w_val(erx_wd_b),
       .ctrl_rd(erx_ctrl_b), .stat_rd(erx_stat_b), .data_rd(erx_data_b),
       .nempty(erx_ne_b), .rrdy(erx_rdy_b), .rend(erx_end_b));
+`endif
 
   loom_core #(.IMEM_AW(IMEM_AW), .IMEM_WORDS(IMEM_WORDS),
               .FIFO_DEPTH(FIFO_DEPTH)) u_b (
@@ -459,6 +499,7 @@ module loom_iso_miter #(
   // The receiver's FIFO entries in queue order (head first), per copy, for
   // the ERX comparison below; the RTL's encoding is four entries and a
   // 2-bit head pointer (loom_erx.v).
+`ifndef ISO_ERX_SHARED
   wire [16:0] f_eqa [0:3];
   wire [16:0] f_eqb [0:3];
   genvar gq;
@@ -470,6 +511,7 @@ module loom_iso_miter #(
     assign f_eqb[gq] = (ib == 2'd0) ? u_erxb.rq0 : (ib == 2'd1) ? u_erxb.rq1
                      : (ib == 2'd2) ? u_erxb.rq2 : u_erxb.rq3;
   end endgenerate
+`endif
 
   // ==================================================================
   // ISO-1. Every cycle, thread T's architectural state is the same in the
@@ -613,35 +655,20 @@ module loom_iso_miter #(
     // state when t is the owner". The views first (ERX_CTRL, ERX_STAT,
     // ERX_DATA, pin_in(15/22)), then 6.13.3's state in the RTL's encoding;
     // FIFO entries only where live (they are not reset, 6.13.6).
-    assert (erx_ctrl_a == erx_ctrl_b && erx_stat_a == erx_stat_b);
-    assert (erx_data_a == erx_data_b && erx_ne_a == erx_ne_b);
-    assert (erx_rdy_a  == erx_rdy_b  && erx_end_a == erx_end_b);
-    assert (u_erxa.fa == u_erxb.fa && u_erxa.fb == u_erxb.fb
-            && u_erxa.fc == u_erxb.fc);
-    assert (u_erxa.rph == u_erxb.rph && u_erxa.rhld == u_erxb.rhld
-            && u_erxa.rqt == u_erxb.rqt && u_erxa.rpv == u_erxb.rpv);
-    assert (u_erxa.rpos == u_erxb.rpos && u_erxa.rng == u_erxb.rng
-            && u_erxa.rmc == u_erxb.rmc && u_erxa.rva == u_erxb.rva);
-    assert (u_erxa.radj == u_erxb.radj && u_erxa.rvote == u_erxb.rvote
-            && u_erxa.rfrq == u_erxb.rfrq && u_erxa.rwlk == u_erxb.rwlk);
-    assert (u_erxa.rmn == u_erxb.rmn && u_erxa.rmx == u_erxb.rmx
-            && u_erxa.rbk == u_erxb.rbk && u_erxa.rdo == u_erxb.rdo);
-    assert (u_erxa.ru0 == u_erxb.ru0 && u_erxa.ru1 == u_erxb.ru1
-            && u_erxa.rd0 == u_erxb.rd0 && u_erxa.rd1 == u_erxb.rd1
-            && u_erxa.rup == u_erxb.rup && u_erxa.rdn == u_erxb.rdn);
-    assert (u_erxa.rlow == u_erxb.rlow && u_erxa.rev == u_erxb.rev
-            && u_erxa.rbit == u_erxb.rbit && u_erxa.rsfr == u_erxb.rsfr);
-    assert (u_erxa.rsw == u_erxb.rsw && u_erxa.rwb == u_erxb.rwb
-            && u_erxa.roct == u_erxb.roct && u_erxa.rcrc == u_erxb.rcrc
-            && u_erxa.rcrcb == u_erxb.rcrcb && u_erxa.rovf == u_erxb.rovf
-            && u_erxa.rcause == u_erxb.rcause);
-    assert (u_erxa.rqh == u_erxb.rqh && u_erxa.rqn == u_erxb.rqn
-            && u_erxa.ovfl == u_erxb.ovfl && u_erxa.elost == u_erxb.elost
-            && u_erxa.falsc == u_erxb.falsc);
-    if (u_erxa.rqn > 3'd0) assert (f_eqa[0] == f_eqb[0]);
-    if (u_erxa.rqn > 3'd1) assert (f_eqa[1] == f_eqb[1]);
-    if (u_erxa.rqn > 3'd2) assert (f_eqa[2] == f_eqb[2]);
-    if (u_erxa.rqn > 3'd3) assert (f_eqa[3] == f_eqb[3]);
+    // The assertions are written once, in iso_erx_checks.vh, and shared
+    // with formal/iso_erx_lemma.v (W-209's review).
+`ifdef ISO_ERX_SHARED
+    // With the receivers cut out, the receiver assertions are proved in
+    // formal/iso_erx_lemma.v (iso_erx.sby:lemma) under RX-IN, the hypothesis
+    // that the two receivers' inputs agree, which is proved here: the pads
+    // are one bus; PIN_IN[12:8], the receiver's `sync_in`, agrees; and
+    // outside reset the core's write port into the receiver agrees, its
+    // value whenever a CSRW strobe is up.
+    `ISO_ERX_RXIN(assert, rst_n, pin_in_reg_a[12:8], pin_in_reg_b[12:8],
+                  erx_we_a, erx_we_b, erx_wd_a, erx_wd_b)
+`else
+    `ISO_ERX_STATE
+`endif
 
     // ---- thread T's retire record (SEMANTICS 8)
     assert (u_a.u_view.s_tr_v == u_b.u_view.s_tr_v);

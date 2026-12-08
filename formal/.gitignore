@@ -26,3 +26,11 @@ erx012/
 erx12_d012/
 erx12_d012_c[0-9]/
 *_a13/
+iso_erx/
+iso_erx_lemma/
+iso_erx_lbreak/
+iso_erx_nopre/
+iso_erx_prove_t[0-9]/
+iso_erx_lsync/
+iso_erx_lwval/
+iso_erx_never/
