@@ -35,14 +35,16 @@
 ;     the RTL tests:        TICK_INT 16, 512 clocks a unit
 ; TICK_INT is 16 bits (SEMANTICS 5), so a whole unit (1.1 M clocks at
 ; 45.45 bauds) cannot be one tick; 32 ticks a unit is the smallest power of
-; two that fits all three rates. The schedule is proved, and every edge
-; exact, for ticks of 12 clocks or more (.tick).
+; two that fits all three rates. The schedule is proved for ticks of 12
+; clocks or more (.tick); every edge is exact from 13 (the staged-edge
+; check): at 12 a staged edge can land up to 1 clock late (.staged_late).
 ;
 ; Every edge is `SETP TX, v, D` and the WAITD that lands it, on the exact
 ; clock of its tick (6.10 rule 1): every element is exactly 32 ticks and
 ; the stop element exactly 48 when characters follow back to back. The
 ; next code is taken from INQ LEAD ticks before the end of the stop
-; element; one queued by then starts on the exact clock the stop ends.
+; element; one queued by then starts on the exact clock the stop ends
+; (from 13 clocks a tick; this is the edge that can be 1 late at 12).
 ; Otherwise the line idles at stop polarity, and a code that arrives later
 ; starts on the second tick after it is taken (SETD 2 re-anchors the
 ; schedule after the unbounded POP; the start is staged and the WAITD 0

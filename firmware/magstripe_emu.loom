@@ -8,7 +8,8 @@
 ; magnetic stripes or for F2F. The program uses hardware built for other
 ; jobs: the deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10,
 ; D-016), built so that WS2812 pulses land on the exact clock, puts every
-; flux transition on the exact clock edge of its half-cell tick; `PAR`
+; flux transition on the exact clock edge of its half-cell tick (for half
+; cells of 85 clocks or more, Timing below); `PAR`
 ; (built for the UART's parity bit) gives each character its odd parity;
 ; the data memory (`LD`/`ST`, SEMANTICS 6.11, D-027, built for device
 ; emulation) holds the track while it plays. What the firmware does that no
@@ -34,7 +35,8 @@
 ;
 ; Host words (FIFO space, thread 0), after RUN:
 ;   1. TICK_INT of the half cell, in clocks: 1 / (2 x 75 x speed in in/s),
-;      at 50 MHz 16,667 for 20 in/s; 80 or more (.tick). 2. TICK_FRAC.
+;      at 50 MHz 16,667 for 20 in/s; 80 or more (.tick), 85 or more for
+;      exact transitions. 2. TICK_FRAC.
 ; then for each swipe:
 ;   3. Clocking zeros before the start sentinel and after the LRC, 1..255
 ;      (MagTek: about 22 on track 2).
@@ -53,7 +55,9 @@
 ; is the one that starts the next character (its LD, or the LRC step, then
 ; parity): the checker's longest path is 20 slots, 80 clocks. The schedule
 ; is proved (27 pairs, no `.bounded`) for a tick of 80 clocks or more
-; (.tick), slack 0 there; the tests run 256 clocks a half cell and more.
+; (.tick), slack 0 there. Every transition is exact from 85 clocks (the
+; staged-edge check); from 80 to 84 one can land up to 5 clocks late
+; (.staged_late). The tests run 256 clocks a half cell and more.
 ;
 ; Size: 107 words, 65 of code and 42 of data (the track buffer: the start
 ; sentinel, up to 40 characters, the end sentinel), inside a quarter of the

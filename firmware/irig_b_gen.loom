@@ -6,7 +6,8 @@
 ; IRIG time codes. The program uses two pieces of hardware built for other
 ; jobs: the deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10,
 ; D-016), built so that WS2812 pulses land on the exact clock, puts every
-; leading and trailing edge on the exact clock edge of its tick, so the
+; leading and trailing edge on the exact clock edge of its tick (for ticks
+; of 41 clocks or more, Timing below), so the
 ; on-time edge of Pr is the tick itself, not the tick plus code; and the
 ; data memory (`LD`/`ST`, SEMANTICS 6.11, D-027), built for device emulation
 ; (a 24C02), holds the time of year and the counting table. What the
@@ -26,7 +27,7 @@
 ; 4-1, Table 4-3), the counting rules (3.6).
 ;
 ; Host words (FIFO space, thread 0), in this order after RUN:
-;   1. TICK_INT of 1 ms, in clocks (50,000 at 50 MHz; 22 or more, .tick).
+;   1. TICK_INT of 1 ms, in clocks (50,000 at 50 MHz; 40 or more, .tick).
 ;   2. Bits 2:0 z, the signal B00z (0..7); bit 5 bit 16 of the SBS of the
 ;      start time; bits 15:8 TICK_FRAC of the 1 ms tick.
 ;   3. The SBS of the start time, bits 15:0 (the host computes it with the
@@ -65,14 +66,18 @@
 ; (200-16 3.6). Leap seconds are not counted (QUESTIONS.md).
 ;
 ; Timing. Each edge is `SETP TX, v, D` and the WAITD that lands it, on the
-; exact clock edge of its tick (SEMANTICS 6.10 rule 1). An element is 10
+; exact clock edge of its tick (SEMANTICS 6.10 rule 1) for ticks of 41
+; clocks or more (the staged-edge check); at the 40-clock floor a marker's
+; trailing edge, landed after `group`, can be 1 clock late (.staged_late,
+; and the longest path below). An element is 10
 ; ticks: high 2, 5 or 8, then low. The tightest interval is the 2 ticks of
 ; a 0's high time (5 slots, 60 clocks of slack at the proved tick); the
 ; longest is the call of `group` in a marker's 8 ticks (79 slots, the day's
 ; leap-year test on the path, 4 clocks of slack), so the schedule is proved
 ; for a tick of 40 clocks or more (.tick, 22 pairs, no `.bounded`): any
 ; 1 ms tick at any board clock of 40 kHz or more, 50,000 clocks at 50 MHz.
-; With a whole number of clocks a tick, every edge is on its exact clock:
+; With a whole number of clocks a tick (41 or more), every edge is on its
+; exact clock:
 ; Pr to Pr is 1000 TICK_INT clocks with no jitter (Table C-1 allows 200 ns
 ; pulse to pulse). With TICK_FRAC the tick edges themselves dither by one
 ; clock (SEMANTICS 4), 20 ns at 50 MHz.

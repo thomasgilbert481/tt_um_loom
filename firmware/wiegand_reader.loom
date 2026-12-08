@@ -13,7 +13,8 @@
 ;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10), built for
 ;     clock-exact edges (ws2812): every fall and every release lands on the
 ;     exact clock of its deadline, so each pulse width and each interval is
-;     exact to the clock, whatever the code between them does;
+;     exact to the clock, whatever the code between them does, for ticks
+;     of TICKMIN + 1 clocks or more (Timing, below);
 ;   - the deadline schedule (WAITD), so the pulse width and the interval,
 ;     which the host chooses at run time, are counted in ticks by a WAITD 1
 ;     loop that the deadline checker proves at the declared tick.
@@ -67,7 +68,10 @@
 ;     next fall    F + IV: IV - PW - 1 ticks of loop after the release,
 ;                  then the fall staged and one more WAITD 1
 ; Nothing is staged while the loop runs, so the latch always fires on the
-; deadline right after the stage (SEMANTICS 6.10 rule 1). A frame starts
+; deadline right after the stage (SEMANTICS 6.10 rule 1), on its exact
+; clock for ticks of TICKMIN + 1 or more (the staged-edge check); at
+; TICKMIN, the RTL tests' tick, an edge can land 1 clock late
+; (.staged_late). A frame starts
 ; with an anchor (SETD 1, WAITD 1) and then a full interval before its first
 ; fall, so its first pulse is timed like every other one. Between commands
 ; the program blocks in POP; the next frame or gap re-anchors.

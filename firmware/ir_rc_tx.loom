@@ -74,13 +74,15 @@
 ; 1/4 for RC-5 and 25 to 50 % for RC-6).
 ;
 ; Timing. Every carrier edge is `SETP LED, v, D` and the WAITD that lands it,
-; on the exact clock edge of its tick. A unit is 48 ticks; a lit unit is 16
-; rises, a dark unit 16 WAITD 3. Throughout, TD is held two ticks before the
+; on the exact clock edge of its tick for ticks of 17 clocks or more (the
+; staged-edge check); at 16, the RTL tests' tick, a carrier rise can land
+; 1 clock late (.staged_late). A unit is 48 ticks; a lit unit is 16 rises,
+; a dark unit 16 WAITD 3. Throughout, TD is held two ticks before the
 ; start of the next half-bit, so a lit half's first WAITD 2 lands its rise
 ; there. The carrier loops test their count between the two edges of a
 ; period, so the last fall leads straight on: the tightest path, from a half's
 ; last fall to the next half's first rise, is 7 slots in 2 ticks (4 clocks of
-; slack at 16 clocks a tick).
+; slack at 16 clocks a tick, one short of the 5 an exact staged edge needs).
 ;
 ; Registers: r0 bit 0 the toggle, bit 1 RC-6 (kept for repeats); r1 the
 ; payload (RC-5: S1 S2 0 A C in bits 13:0 with T added per frame; RC-6:

@@ -64,7 +64,9 @@
 ;
 ; Timing. Every key edge is `SETP KEY, v, D` staged in the last tick of
 ; a pixel and landed by the WAITD of the next pixel's first tick, on the
-; exact clock of that tick (SEMANTICS 6.10 rule 1). The carrier's edges
+; exact clock of that tick (SEMANTICS 6.10 rule 1) for ticks of 65 clocks
+; or more (the staged-edge check); at the 64-clock floor, the RTL tests'
+; tick, a key edge can land 1 clock late (.staged_late). The carrier's edges
 ; are ordinary pin writes one slot (4 clocks) after their ticks (the one
 ; latch is the key's): OUT (OUTGRP = TONE alone) writes the pixel at the
 ; even ticks, SETP TONE, 0 at the odd ones, so the carrier starts with a
