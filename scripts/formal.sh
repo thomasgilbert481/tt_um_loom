@@ -53,7 +53,7 @@ GROUPS_ALL="isa fifo timer pins etx erx012 erx12_d012 spi isacore sched wait iso
 # group already subsumes, the two long ERX-12 cases, plus the long ISO-1 and
 # WAIT-1 runs, which belong to the `formal-full` nightly of
 # docs/VERIFICATION.md and not to `formal-quick` (iso_erx:prove_t<n> is about
-# 53 to 59 minutes four at once, iso:bmc 14 to 37, wait:bmc 3).
+# 39 to 59 minutes four at once, iso:bmc 14 to 37, wait:bmc 3).
 QUICK_SKIP="sched:bmc isacore:bmc spi:bmc erx012:bmc erx012:deep erx12_d012:c1 erx12_d012:c3 iso:bmc iso:prove iso_erx:prove_t0 iso_erx:prove_t1 iso_erx:prove_t2 iso_erx:prove_t3 wait:bmc wait:cover"
 ALWAYS_SKIP="iso:prove"
 

@@ -166,7 +166,7 @@ PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minut
 | **ISO-1** | two traces that agree on thread 0's inputs keep thread 0's whole architectural state identical, whatever the other three threads run (two-copy miter, no host debug traffic); since F-7 the state includes `MEM` and the held access, and thread 0's stores are compared | `iso.sby:prove` | prove | abc pdr | unbounded | **proved** | 1 953 s; 5 496 s on 2026-11-08 with the serializer (120 assertions, D-036) |
 | ISO-1 | the same for threads 1, 2 and 3 (`-DISO_T=<n>` on the `read_slang` lines) | `iso.sby:prove` | prove | abc pdr | unbounded | **proved** | 2 125 / 2 117 / 3 456 s; with the serializer 8 086 / 6 544 / 7 001 s |
 | ISO-1 (D-037) | the same with each copy's `loom_erx` (wired as in `loom_top`), 6.13.8's precondition (no other thread reads or writes `ERX_*`) and the receiver's views and state compared: 125 assertions | `iso.sby:prove`, threads 0..3 | prove | abc pdr (+ smtbmc boolector k-ind. 12) | unbounded | **does not close as one run** (W-191, 2026-12-05: 3 h limit, 33-34/125 outputs; Hazel 2342041: 41,400 s, 34/125 within ~5 h and no more). k-induction fails induction on the core's state. Superseded by the split proof below; `formal.sh` no longer runs it | 10 803 s each (limit) |
-| **ISO-1 (D-037)** | the 125 assertions above, proved in two parts (W-206, 2026-12-08; argument under "ISO-1 with the receiver: the split proof"): the 109 that are not about the receiver plus RX-IN (3, the receivers' inputs agree) on the miter with the receivers cut at their ports (`-DISO_ERX_SHARED`), 112 assertions | `iso_erx.sby:prove_t0` .. `prove_t3` | prove | abc pdr | unbounded | **proved**, all four threads, 112/112 outputs each | 3 346 / 3 542 / 3 386 / 3 167 s (four at once, timeout 6 h) |
+| **ISO-1 (D-037)** | the 125 assertions above, proved in two parts (W-206, 2026-12-08; argument under "ISO-1 with the receiver: the split proof"): the 109 that are not about the receiver plus RX-IN (3, the receivers' inputs agree) on the miter with the receivers cut at their ports (`-DISO_ERX_SHARED`), 112 assertions | `iso_erx.sby:prove_t0` .. `prove_t3` | prove | abc pdr | unbounded | **proved**, all four threads, 112/112 outputs each, in two runs | 3 346 / 3 542 / 3 386 / 3 167 s; re-run from commit 47bd8c6: 2 530 / 2 657 / 2 340 / 3 559 s (four at once each time, timeout 6 h) |
 | **ISO-1 (D-037)** | and the 16 receiver assertions, word for word, plus RLEN, on two `loom_erx` under RX-IN | `iso_erx.sby:lemma` | prove | smtbmc yices | k-induction 4 | **proved** | 14-39 s |
 | ISO-1 (D-037) | negative control: `prove_t0`'s miter without 6.13.8's precondition (`-DISO_ERX_NOPRE`) | `iso_erx.sby:nopre` | bmc | smtbmc yices | 16 | **FAILS, step 5**, RX-IN strobe assertion (`iso_miter.v` line 658), as required | 9 s |
 | ISO-1 (D-037) | negative control: the lemma with `w_ctrl_we` left out of RX-IN (`-DISO_ERX_LEMMA_BREAK`) | `iso_erx.sby:lbreak` | bmc | smtbmc yices | 8 | **FAILS, step 2**, the `rph`/`rhld`/`rqt`/`rpv` assertion (`iso_erx_lemma.v` line 99), as required | 1-4 s |
@@ -185,7 +185,7 @@ PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minut
 it (the byte counter needs a deeper invariant than 20 cycles), which is why the
 group lists two engines and takes the first conclusive answer.
 
-**ISO-1 is proved, unbounded**, by `abc pdr`, for each of the four threads (with the receiver of D-037 since W-206, 2026-12-08, as a split proof, `iso_erx.sby`, 53 to 59 minutes a thread with four at once; see "ISO-1 with the receiver: the split proof"). Up to D-036:
+**ISO-1 is proved, unbounded**, by `abc pdr`, for each of the four threads (with the receiver of D-037 since W-206, 2026-12-08, as a split proof, `iso_erx.sby`, 39 to 59 minutes a thread with four at once; see "ISO-1 with the receiver: the split proof"). Up to D-036:
 since D-036 (2026-11-08) 120 assertions, the 21 new ones the serializer's views and state, with each copy carrying its own `loom_etx`; 1.5 to 2.3 h per thread, run four at once beside the rest of the set on a loaded laptop (upper bounds). Before that:
 99 assertions since F-7 (89 before, 35 minutes for thread 0) over a design
 of two `loom_core`s and two `loom_pins`, thread 0 in 33 min. The two
@@ -691,7 +691,8 @@ copy only, and the RX-IN strobe assertion must fail. `lbreak` is the lemma
 with the `w_ctrl_we` agreement left out of RX-IN, and a receiver
 assertion must fail. Both are `expect fail` tasks. Results (2026-12-08,
 laptop, four `prove_t<n>` at once): every `prove_t<n>` PASS by `abc pdr`,
-112/112 outputs, in 3 346, 3 542, 3 386 and 3 167 s (threads 0..3);
+112/112 outputs, in 3 346, 3 542, 3 386 and 3 167 s (threads 0..3), and
+again from the committed files in 2 530, 2 657, 2 340 and 3 559 s;
 `lemma` PASS by k-induction at depth 4 in 14 to 39 s; `nopre` fails at
 step 5 and `lbreak` at step 2, as they must. Details are in the
 table (ISO-1 (D-037) rows).
