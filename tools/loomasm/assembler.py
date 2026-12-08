@@ -30,7 +30,7 @@ from .parser import Stmt, parse_source
 
 DIRECTIVES = frozenset({
     ".thread", ".org", ".equ", ".pins", ".word", ".csr", ".tick",
-    ".deadline_check", ".imem", ".bounded",
+    ".deadline_check", ".imem", ".bounded", ".staged_late",
 })
 PSEUDO_OPS = frozenset({"MOV16", "BRA", "INC", "DEC"})
 
@@ -203,6 +203,8 @@ class _Assembler:
         self.bounded: Dict[int, str] = {}
         #: a ``.bounded`` seen but not yet attached to an instruction
         self.pending_bounded: "Optional[Tuple[str, Stmt]]" = None
+        #: thread -> its ``.staged_late`` declaration (W-208)
+        self.staged_allow: Dict[int, "dl.StagedAllowance"] = {}
 
         self.thread = 0
         self.pcs: Dict[int, int] = {t: self.thread_origin(t)
@@ -365,6 +367,8 @@ class _Assembler:
                     self.do_deadline_check(stmt)
                 elif lower == ".bounded":
                     self.do_bounded(stmt)
+                elif lower == ".staged_late":
+                    self.do_staged_late(stmt)
                 elif stmt.is_directive and lower not in DIRECTIVES:
                     raise _Bad("unknown directive '%s'" % stmt.name, stmt.head)
                 if lower == ".csr":
@@ -517,6 +521,38 @@ class _Assembler:
                        "declaration covers one instruction"
                        % self.pending_bounded[1].line, stmt.head)
         self.pending_bounded = (reason, stmt)
+
+    def do_staged_late(self, stmt: Stmt) -> None:
+        """``.staged_late N, "<reason>"``: this thread's staged edges may land
+        up to N clocks after their tick (W-208).
+
+        The deadline check proves every staged ``SETP ... D`` edge lands
+        within 5 - slack clocks of its tick; ``--strict`` fails a thread with
+        a late one unless it carries this declaration. N must be the
+        thread's worst lateness exactly (checked in :func:`dl.diagnostics_for`),
+        and the reason, which the checker cannot verify, says why the
+        protocol tolerates it."""
+        if len(stmt.args) != 2 or not stmt.args[0] or len(stmt.args[1]) != 1 \
+                or stmt.args[1][0].kind != STRING:
+            raise _Bad('.staged_late takes a clock count and a quoted reason, '
+                       'as .staged_late 5, "why the edge may be late"',
+                       stmt.head)
+        most = dl.staged_exact_slack(self.slot_clocks)
+        clocks = self.eval_tokens(stmt.args[0], "the clock count")
+        if not 1 <= clocks <= most:
+            raise _Bad(".staged_late clock count must be 1..%d, got %d"
+                       % (most, clocks), stmt.args[0][0], RANGE)
+        reason = stmt.args[1][0].text.strip()
+        if not reason:
+            raise _Bad(".staged_late needs a reason: why the protocol "
+                       "tolerates the late edge", stmt.args[1][0])
+        if self.thread in self.staged_allow:
+            raise _Bad("thread %d already has a .staged_late (line %d): one "
+                       "per thread" % (self.thread,
+                                       self.staged_allow[self.thread].line),
+                       stmt.head)
+        self.staged_allow[self.thread] = dl.StagedAllowance(
+            clocks=clocks, line=stmt.line, reason=reason)
 
     def attach_bounded(self, stmt: Stmt) -> None:
         """Give a pending ``.bounded`` to the next statement that emits words."""
@@ -811,7 +847,8 @@ class _Assembler:
     def finish(self, stmts: List[Stmt], source: str,
                run_deadline_check: bool,
                sound_setd: bool = dl.SOUND_SETD_DEFAULT,
-               staged_check: bool = False) -> Program:
+               staged_check: bool = False,
+               staged_errors: bool = False) -> Program:
         program = Program(isa_version=self.isa.version, source=source,
                           imem_words=self.imem_words)
         program.words = dict(self.words)
@@ -843,9 +880,17 @@ class _Assembler:
                     entry=self.thread_origin(thread),
                     tick_csrs=self.tick_csrs, sound_setd=sound_setd)
                 report.staged_check = staged_check
+                report.staged_allowance = self.staged_allow.get(thread)
                 program.deadlines[thread] = report
                 self.diagnostics.extend(dl.diagnostics_for(
-                    report, self.filename, staged_check=staged_check))
+                    report, self.filename, staged_check=staged_check,
+                    staged_errors=staged_errors))
+            for thread, allowance in sorted(self.staged_allow.items()):
+                if thread not in program.deadlines:
+                    self.diagnostics.append(Diagnostic(
+                        ERROR, DEADLINE, self.filename, allowance.line,
+                        ".staged_late in thread %d, which has no code: "
+                        "remove it" % thread))
         program.diagnostics = sorted(
             self.diagnostics, key=lambda d: (d.line, d.column, d.message))
         return program
@@ -857,7 +902,8 @@ def assemble_text(text: str, filename: str = "<text>", *, isa: "Optional[Isa]" =
                   imem_words: "Optional[int]" = None,
                   sound_setd: bool = dl.SOUND_SETD_DEFAULT,
                   pins: "Optional[Dict[str, object]]" = None,
-                  staged_check: bool = False) -> Program:
+                  staged_check: bool = False,
+                  staged_errors: bool = False) -> Program:
     """Assemble source text. See :func:`assemble` for the argument meanings."""
     from .listing import build_listing
 
@@ -870,8 +916,11 @@ def assemble_text(text: str, filename: str = "<text>", *, isa: "Optional[Isa]" =
     # Pass 2 always runs: statements that failed to size emit nothing, so every
     # operand error in the file is reported alongside the layout errors.
     asm.pass2(stmts)
+    # --strict runs the late-staged-edge check, and an edge no .staged_late
+    # allows is then an error (W-208).
     program = asm.finish(stmts, filename, deadline_check, sound_setd,
-                         staged_check)
+                         staged_check or strict or staged_errors,
+                         staged_errors or strict)
     program.listing = build_listing(program, stmts, isa)
     fatal = [d for d in program.diagnostics if d.fatal]
     if fatal or (strict and program.errors):
@@ -884,13 +933,14 @@ def assemble_file(path, *, isa: "Optional[Isa]" = None, strict: bool = False,
                   imem_words: "Optional[int]" = None,
                   sound_setd: bool = dl.SOUND_SETD_DEFAULT,
                   pins: "Optional[Dict[str, object]]" = None,
-                  staged_check: bool = False) -> Program:
+                  staged_check: bool = False,
+                  staged_errors: bool = False) -> Program:
     path = pathlib.Path(path)
     text = path.read_text(encoding="utf-8")
     return assemble_text(text, str(path).replace(os.sep, "/"), isa=isa,
                          strict=strict, deadline_check=deadline_check,
                          imem_words=imem_words, sound_setd=sound_setd, pins=pins,
-                         staged_check=staged_check)
+                         staged_check=staged_check, staged_errors=staged_errors)
 
 
 def assemble(text_or_path, *, filename: "Optional[str]" = None,
@@ -916,8 +966,12 @@ def assemble(text_or_path, *, filename: "Optional[str]" = None,
     its pins is written with ``pin(NAME)``.
 
     ``staged_check`` also warns about a staged ``SETP ... D`` edge that can
-    land after its tick (slack under 5 clocks, W-124); off by default, and a
-    warning even with ``strict``.
+    land after its tick (slack under 5 clocks, W-124); off by default.
+    ``strict`` runs that check too and makes such an edge an error unless the
+    thread's ``.staged_late N, "<reason>"`` allows it (W-208).
+    ``assemble_text``/``assemble_file`` also take ``staged_errors``, which
+    makes the edge an error without raising (the command line's
+    ``--strict``, which still writes the listing).
     """
     kwargs = dict(isa=isa, strict=strict, deadline_check=deadline_check,
                   imem_words=imem_words, pins=pins, staged_check=staged_check)

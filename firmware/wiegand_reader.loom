@@ -85,6 +85,7 @@
         .equ    ODBITS = (1 << D0PIN) | (1 << D1PIN)
         .equ    TICKMIN = 100           ; the shortest tick the schedule is proved at
         .tick   TICKMIN
+        .staged_late 1, "1 clock late only at the 100-clock test floor (exact from 101); at the suggested 250-clock (5 us) tick every edge is exact, and SIA AC-01's intervals allow 2 us of jitter"
         .equ    K_FRAME = 0             ; command kinds, bits 15:13
         .equ    K_CARD26 = 1
         .equ    K_WIDTH = 2

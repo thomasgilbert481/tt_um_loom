@@ -66,6 +66,7 @@
         .thread 0
         .pins   TX = OUT0
         .tick   80                      ; the shortest half cell proved
+        .staged_late 5, "exact from 85-clock half cells; the tests run 256 or more, and 20 in per s at 50 MHz is 16,667 clocks, where every flux transition is exact"
         .equ    SS = 0x0B               ; ';'
         .equ    ES = 0x0F               ; '?'
 

@@ -158,6 +158,7 @@ demo.loom:31: error: BZ cannot reach 0x180 from 0x004: offset 379, rel8 holds -1
 | `.tick CLOCKS` | Declare the current thread's tick period, for the deadline checker only. Emits nothing. |
 | `.deadline_check on\|off` | Enable or disable the deadline analysis for the current thread. Default `on`. |
 | `.bounded "REASON"` | Declare that the next `PUSH` or `POP` cannot stall, so the deadline checker counts it as one slot. Emits nothing. |
+| `.staged_late N, "REASON"` | Allow the current thread's staged `SETP ... D` edges to land up to `N` clocks after their tick (`N` in 1..5, and exactly the thread's worst), so `--strict` accepts them. Emits nothing. |
 
 **`.bounded`** is the one place where the source tells the checker something
 it cannot work out for itself. `PUSH` and `POP` have no static bound (see
@@ -183,6 +184,37 @@ starts a comment.
 
 **A declaration is an assumption, not a proof.** Nothing checks it. See
 section 7.
+
+**`.staged_late`** is the allowance for the late-staged-edge check (section
+7, "Late staged edge"), which `--strict` runs. The checker proves how late
+each staged edge can land, at most `5 - slack` clocks; the declaration says
+why this program's protocol tolerates that, which the checker cannot know:
+
+```
+        .thread 0
+        .tick   32
+        .staged_late 5, "exact from 37-clock ticks; at 50 MHz (tick 250) every edge is exact"
+```
+
+It covers the **whole thread** it is written in (after `.thread`, anywhere
+in the section), not one instruction, because one late interval usually
+repeats through an unrolled loop (`i2s_tx.loom` has 28 sites). Three rules
+keep it honest:
+
+- `N` must be the thread's worst lateness **exactly**. A smaller `N` leaves
+  the later edges reported (under `--strict`, errors) and is itself an error
+  that names the worst; a larger `N`, or an allowance in a thread where no
+  edge is late any more, is an error (`lower it to W`, `remove it`). So
+  an allowance cannot go stale or cover a later edge than the one argued
+  for. These two errors are reported whenever the deadline check runs, with
+  or without `--strict` or `--staged-edges`.
+- The reason is mandatory and must not be empty.
+- One per thread; one in a thread with no code is an error.
+
+Like `.bounded`, the reason is taken on trust; the listing prints it in the
+thread's summary (`late staged edges allowed by declaration: up to 5 clocks
+(line 88): <reason>`) and marks each pair it covers `(staged edge up to N
+late, allowed)`.
 
 **Thread sections and the memory size.** Each thread's location counter starts
 at that thread's reset vector, which the hardware sets to
@@ -291,7 +323,8 @@ advisory and never suppress the image.
 
 **Exit status** is 0 when the image was produced, 1 when assembly failed. A
 deadline that cannot be met is an *error-level diagnostic* but does not by
-itself suppress the image; `--strict` makes it fail the run.
+itself suppress the image; `--strict` makes it fail the run, and so does a
+late staged edge no `.staged_late` allows (section 7).
 
 ---
 
@@ -396,8 +429,8 @@ demo.loom:24: error: deadline cannot be met (thread 0: 0x004 WAITD -> 0x00C WAIT
 The listing shows the slack of every pair, so the margin is visible before it
 runs out.
 
-**Late staged edge** (`--staged-edges`, `staged_check=True`; off by
-default). "Met" includes the slot grid's 3-clock grace, but a staged
+**Late staged edge** (`--strict`, or `--staged-edges` / `staged_check=True`
+alone as warnings). "Met" includes the slot grid's 3-clock grace, but a staged
 `SETP ... D` write is exact only if the `WAITD` that sets its deadline has
 committed, two clocks after its X cycle, by the tick (`SEMANTICS.md` 2 and
 6.10 rule 2). So a pair that passes a `SETP ... D` on its way to the `WAITD`
@@ -407,9 +440,14 @@ phase of 1 clock, not 3; `tools/tests/test_loomasm_staged.py` shows all four
 on the model). Only paths through the `SETP ... D` count. The warning reads
 `staged edge may land up to N clocks late (...): slack S clocks, an exact
 staged edge needs 5 ...; add slack or write the pin unstaged`, and the
-listing marks the pair. It stays a warning under `--strict`, because 19
-shipped programs trip it (W-124); the bound is worst case over the thread's
-phase, so a program with a fixed phase may in fact be exact.
+listing marks the pair. With `--staged-edges` alone it is a warning. Since
+W-208 `--strict` (and `strict=True`) runs the check too and makes it an
+error, unless the thread's `.staged_late N, "<reason>"` (section 4) allows
+it; before that it was a warning even under `--strict`, which let the 19
+shipped programs that trip it (W-124) pass unremarked. Each of the 19 now
+carries an allowance with its argument, mostly "late only at the `.tick`
+floor; exact at the rate the program runs". The bound is worst case over
+the thread's phase, so a program with a fixed phase may in fact be exact.
 
 ### What it is sound about
 
@@ -431,6 +469,11 @@ phase, so a program with a fixed phase may in fact be exact.
    the whole interval's verdict wrong in the optimistic direction. It is the
    only input to the analysis that is not derived from the emitted words, and
    the only reason the listing names its source line and prints its text.
+1b. **A `.staged_late` reason is believed, never checked.** Its clock count
+   is checked (it must equal the thread's worst lateness), but whether the
+   protocol tolerates that many clocks is the author's argument. Unlike
+   `.bounded` it changes no number in the analysis: it only lets `--strict`
+   accept an edge the analysis has already bounded.
 2. **A run-time `TD` is not tracked.** A `CSRW TD, rN` only withdraws the
    `SETD` credit (above); the checker does not try to work out what value the
    register held. That is conservative, never optimistic.

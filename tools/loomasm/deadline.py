@@ -229,6 +229,24 @@ class Declaration:
             self.addr, self.name, self.line, self.reason)
 
 
+@dataclasses.dataclass(frozen=True)
+class StagedAllowance:
+    """A thread's ``.staged_late N, "<reason>"`` declaration (W-208).
+
+    It allows the thread's staged ``SETP ... D`` edges to land up to ``clocks``
+    clocks after their tick. ``clocks`` must be the thread's worst lateness
+    exactly, so the declaration cannot hide a later edge or outlive the code
+    that needed it."""
+
+    clocks: int
+    line: int
+    reason: str
+
+    def __str__(self) -> str:
+        return "up to %d clock%s (line %d): %s" % (
+            self.clocks, "" if self.clocks == 1 else "s", self.line, self.reason)
+
+
 @dataclasses.dataclass
 class ThreadDeadlines:
     thread: int
@@ -241,11 +259,24 @@ class ThreadDeadlines:
     #: Set by the assembler when the late-staged-edge check is on (W-124);
     #: the summary then marks those pairs.
     staged_check: bool = False
+    #: The thread's ``.staged_late`` declaration, if any (W-208).
+    staged_allowance: Optional[StagedAllowance] = None
 
     @property
     def late_staged(self) -> List[DeadlinePair]:
         """Pairs whose staged ``SETP ... D`` edge can land after its tick."""
         return [p for p in self.pairs if p.staged_late]
+
+    @property
+    def worst_staged_late(self) -> int:
+        """The most clocks any staged edge of the thread can land late."""
+        return max([p.staged_late for p in self.late_staged], default=0)
+
+    def staged_allowed(self, pair: DeadlinePair) -> bool:
+        """True when the thread's ``.staged_late`` covers this pair's late
+        staged edge."""
+        return bool(self.staged_allowance is not None and pair.staged_late
+                    and pair.staged_late <= self.staged_allowance.clocks)
 
     @property
     def infeasible(self) -> List[DeadlinePair]:
@@ -639,19 +670,27 @@ def staged_message(pair: DeadlinePair) -> Optional[str]:
 
 
 def diagnostics_for(report: ThreadDeadlines, filename: str,
-                    staged_check: bool = False) -> List[Diagnostic]:
+                    staged_check: bool = False,
+                    staged_errors: bool = False) -> List[Diagnostic]:
     """Turn a thread report into warnings (unbounded) and errors (infeasible).
 
     With ``staged_check`` a pair whose staged ``SETP ... D`` edge can land late
-    (:func:`staged_message`) is a warning too. It stays a warning under
-    ``--strict``: shipped firmware trips it (W-124, ``README.md``)."""
+    (:func:`staged_message`) is reported too, unless the thread's
+    ``.staged_late`` allows it: as a warning, or with ``staged_errors`` (what
+    ``--strict`` sets, W-208) as an error. A ``.staged_late`` whose clock
+    count is not the thread's worst lateness is an error whether or not the
+    check is on, so that an allowance cannot go stale."""
     out: List[Diagnostic] = []
+    allowance = report.staged_allowance
     for pair in report.pairs:
-        if staged_check:
+        if staged_check and not report.staged_allowed(pair):
             text = staged_message(pair)
             if text is not None:
-                out.append(Diagnostic(WARNING, DEADLINE, filename,
-                                      pair.dst_line, text))
+                if allowance is not None:
+                    text += "; the .staged_late on line %d allows %d" % (
+                        allowance.line, allowance.clocks)
+                out.append(Diagnostic(ERROR if staged_errors else WARNING,
+                                      DEADLINE, filename, pair.dst_line, text))
         where = "thread %d: 0x%03X %s -> 0x%03X WAITD %d" % (
             pair.thread, pair.src_addr, pair.src_name, pair.dst_addr, pair.ticks)
         if pair.unbounded:
@@ -667,6 +706,25 @@ def diagnostics_for(report: ThreadDeadlines, filename: str,
                 "%s = %d clocks, short by %d" % (
                     where, int(pair.slots), pair.clocks, _budget_text(pair),
                     pair.limit, -pair.slack)))
+    if allowance is not None:
+        worst = report.worst_staged_late
+        if worst < allowance.clocks:
+            out.append(Diagnostic(
+                ERROR, DEADLINE, filename, allowance.line,
+                ".staged_late allows staged edges up to %d clock%s late, but "
+                "the worst in thread %d is %d: %s" % (
+                    allowance.clocks, "" if allowance.clocks == 1 else "s",
+                    report.thread, worst,
+                    "remove it" if worst == 0 else "lower it to %d" % worst)))
+        elif worst > allowance.clocks:
+            out.append(Diagnostic(
+                ERROR, DEADLINE, filename, allowance.line,
+                ".staged_late allows staged edges up to %d clock%s late, but "
+                "one in thread %d can land %d late (loomasm --staged-edges "
+                "names it): fix that edge, or raise the allowance to %d if "
+                "its reason still holds" % (
+                    allowance.clocks, "" if allowance.clocks == 1 else "s",
+                    report.thread, worst, worst)))
     return out
 
 
@@ -678,6 +736,9 @@ def summary_lines(report: ThreadDeadlines) -> List[str]:
         lines.append("  note: %s" % note)
     for declared in report.declarations:
         lines.append("  bounded by declaration: %s" % declared)
+    if report.staged_allowance is not None:
+        lines.append("  late staged edges allowed by declaration: %s"
+                     % report.staged_allowance)
     if not report.pairs:
         if report.enabled and not report.notes:
             lines.append("  no deadline pairs found")
@@ -700,8 +761,11 @@ def summary_lines(report: ThreadDeadlines) -> List[str]:
             mark += "  (SETD phase <= %d)" % pair.src_phase
         if not pair.anchor_credit_known:
             mark += "  (TD rewritten: SETD ticks not credited)"
-        if report.staged_check and pair.staged_late:
-            mark += "  (staged edge up to %d late)" % pair.staged_late
+        shown = report.staged_check or report.staged_allowance is not None
+        if shown and pair.staged_late:
+            mark += "  (staged edge up to %d late%s)" % (
+                pair.staged_late,
+                ", allowed" if report.staged_allowed(pair) else "")
         lines.append("  %-22s %-22s %6d %8d %6d %9s %9s%s" % (
             src, dst, int(pair.slots), pair.clocks, pair.budget_ticks,
             budget, slack, mark))
@@ -715,8 +779,11 @@ def summary_lines(report: ThreadDeadlines) -> List[str]:
         tail += ", longest path %d slots" % report.worst_slots
     if report.declarations:
         tail += ", %d bounded by declaration" % len(report.declarations)
-    if report.staged_check:
+    if report.staged_check or report.staged_allowance is not None:
         tail += ", %d with a late staged edge" % len(report.late_staged)
+    if report.staged_allowance is not None:
+        tail += " (%d allowed by declaration)" % len(
+            [p for p in report.late_staged if report.staged_allowed(p)])
     lines.append(tail)
     return lines
 

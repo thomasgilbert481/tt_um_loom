@@ -75,6 +75,7 @@
         .imem   512
         .pins   ZC = IN0, TX = OUT0
         .tick   20
+        .staged_late 5, "exact from 25-clock ticks; at 120 kHz on 50 MHz the tick is 208.33 clocks, where every carrier edge is exact"
 
         .thread 0
 start:  POP     r0                      ; C, carrier cycles per burst

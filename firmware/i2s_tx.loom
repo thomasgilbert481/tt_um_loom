@@ -113,6 +113,7 @@
         .thread 0
         .pins   SCK = OUT0, SD = OUT1, WS = OUT2
         .tick   12                      ; half an SCK period, at the fastest
+        .staged_late 5, "as the header says: at 48 kHz (16.28 clocks) an SCK edge is within 2 clocks of ideal and at 12 the edges are exactly periodic on the slot grid; exact from 17 (44.1 kHz)"
         .equ    NLOOP = 4               ; bits 1..4 run in the loop
         .equ    OUTB = min(pin(SD), pin(WS))
         .equ    OUTN = max(pin(SD), pin(WS)) - OUTB + 1

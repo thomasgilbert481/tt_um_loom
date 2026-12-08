@@ -96,6 +96,7 @@
         .thread 0
         .pins   A = OUT0, B = OUT1, Z = OUT2
         .tick   40                      ; the shortest step period (header)
+        .staged_late 1, "an A or B edge can land 1 clock late only at the 40-clock shortest step period (exact from 41); 1 clock of 40 cannot reorder edges, which is all a quadrature decoder reads"
         .equ    PMIN = 40
 
 start:  LDI     r0, 0

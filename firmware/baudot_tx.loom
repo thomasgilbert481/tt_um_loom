@@ -59,6 +59,7 @@
         .thread 0
         .pins   TX = OUT0
         .tick   12                      ; the shortest tick the pairs are proved for
+        .staged_late 1, "1 clock late only at the 12-clock floor, 0.3 % of a 384-clock unit; exact from 13, so the RTL tests (16) and every listed rate are exact"
         .equ    TPB  = 32               ; ticks a unit
         .equ    STOP = TPB + TPB / 2    ; the 1.5-unit stop element
         .equ    LEAD = 2                ; the next code is taken this early

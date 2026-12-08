@@ -16,7 +16,7 @@ import sys
 import pytest
 
 from tools import loomnew
-from tools.loomasm import assemble_file
+from tools.loomasm import AsmError, assemble_file
 from tools.loomnew import __main__ as cli
 from tools.tests.fw_backend import MODEL
 
@@ -105,9 +105,14 @@ def test_loomnew_wave_at_tick_16_trips_the_staged_check(generated):
     assert "        .tick   17 " in text
     src.write_text(text.replace("        .tick   17 ", "        .tick   16 "),
                    encoding="utf-8")
-    prog = assemble_file(src, strict=True, staged_check=True)
+    prog = assemble_file(src, staged_check=True)
     assert [d for d in prog.warnings if "staged edge may land up to 1 clock late"
             in d.message]
+    # and --strict, which runs the same check, refuses it (W-208)
+    with pytest.raises(AsmError) as exc:
+        assemble_file(src, strict=True)
+    assert [d for d in exc.value.diagnostics if d.severity == "error"
+            and "staged edge may land up to 1 clock late" in d.message]
 
 
 def test_loomnew_rx_firmware_assembles_strict(generated_rx):

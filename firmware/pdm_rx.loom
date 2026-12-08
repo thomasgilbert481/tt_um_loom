@@ -81,6 +81,7 @@
 
         .imem   512
         .thread 0
+        .staged_late 5, "the program fixes the tick at 16 clocks, 4 slots, and every half period is 4 slots, so every CLK edge is late by the same constant: CLK is exactly 1.5625 MHz at 50 % duty and the DAT sample point was measured from the real edges"
         .pins   CLK = OUT3, DAT = IN0
         .equ    NLOOP = 54              ; bits 1..54 of a block in the loop
 

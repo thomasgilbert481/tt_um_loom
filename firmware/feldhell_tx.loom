@@ -98,6 +98,7 @@
         .thread 0
         .pins   KEY = OUT0, TONE = OUT1
         .tick   64                      ; the shortest tick the schedule is proved for
+        .staged_late 1, "the key edge can land 1 clock late only at the 64-clock test floor, 1 of 1024 clocks a pixel; exact from 65 and at 50 MHz (25510 clocks a tick)"
         .equ    CPP  = 8                ; carrier cycles a pixel (16 ticks)
         .equ    GAP  = 224              ; ticks in the two blank columns
         .equ    COL  = 112              ; ticks in a column

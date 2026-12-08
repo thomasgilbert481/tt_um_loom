@@ -101,6 +101,7 @@
         .equ    MARK   = 6                      ; units a tick at 1200 Hz (396 / 66)
         .equ    SPACE  = 11                     ; units a tick at 2200 Hz (396 / 36)
         .tick   100                             ; the fastest tick the schedule is proved for
+        .staged_late 5, "exact from 105-clock ticks; at 50 MHz (315.66) every edge is exact; the 16.47 MHz RTL run at tick 104 can be 1 clock late, inside the tests' two-clock bound"
 
 ; r0 phase to go - 1   r1 phase step (MARK or SPACE)   r2 ticks left in the bit
 ; r3 the bits still to send, LSB next   r4 how many   r5 HALF   r6 the word

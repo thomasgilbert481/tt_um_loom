@@ -11,13 +11,16 @@ The brief's figure of 3 came from one 74HC595 run whose thread phase put
 the anchor 1 clock after its tick, not 3; the model sweep below shows all
 four phases.
 
-The check is off by default and a warning even under ``--strict``, because
-nineteen shipped programs trip it (REPORT of W-124, tools/loomasm/README.md).
+The check is off by default (``--staged-edges`` gives warnings). Since W-208
+``--strict`` runs it too and fails a late edge, unless the thread's
+``.staged_late N, "<reason>"`` allows it; N must equal the thread's worst
+lateness, so the allowance cannot go stale. The nineteen shipped programs
+that trip it (W-124) carry one each.
 """
 
 import pytest
 
-from tools.loomasm import assemble_text
+from tools.loomasm import AsmError, assemble_text
 from tools.loomasm.__main__ import main
 from tools.loomasm.deadline import staged_exact_slack
 from tools.loomisa import load
@@ -159,16 +162,155 @@ def test_the_listing_marks_the_pair_when_the_check_is_on():
     assert "staged" not in off
 
 
+# ------------------------------------- --strict and .staged_late (W-208)
+REASON = "the receiver samples mid-bit, 5 clocks is far inside its window"
+
+
+def allowed(text, clocks, reason=REASON, thread=None):
+    """``text`` with a ``.staged_late`` after its (first) ``.thread``."""
+    lines = text.split("\n")
+    at = next(i for i, line in enumerate(lines)
+              if line.strip().startswith(".thread")
+              and (thread is None or line.split()[-1] == str(thread)))
+    lines.insert(at + 1, '        .staged_late %d, "%s"' % (clocks, reason))
+    return "\n".join(lines)
+
+
+def test_strict_fails_a_late_staged_edge_without_an_allowance():
+    with pytest.raises(AsmError) as exc:
+        asm(toggle(16, 1), strict=True)
+    errors = [d for d in exc.value.diagnostics if d.severity == "error"]
+    assert len(errors) == 2          # rising pair 5 late, falling pair 1
+    assert all("staged edge may land up to" in d.message for d in errors)
+
+
+def test_strict_passes_an_exact_program_with_no_allowance():
+    program = asm(toggle(21, 1), strict=True)
+    assert program.diagnostics == []
+
+
+def test_strict_passes_with_an_allowance_of_the_worst_lateness():
+    program = asm(allowed(toggle(16, 1), 5), strict=True)
+    assert program.diagnostics == []
+    report = program.deadlines[0]
+    assert report.staged_allowance.clocks == 5
+    assert report.staged_allowance.reason == REASON
+    assert len(report.late_staged) == 2
+    assert all(report.staged_allowed(p) for p in report.late_staged)
+    text = program.listing_text()
+    assert ("late staged edges allowed by declaration: up to 5 clocks "
+            "(line 3): " + REASON) in text
+    assert "(staged edge up to 5 late, allowed)" in text
+    assert "2 with a late staged edge (2 allowed by declaration)" in text
+
+
+def test_the_allowance_also_silences_the_warning():
+    program = asm(allowed(toggle(16, 1), 5), staged_check=True)
+    assert program.diagnostics == []
+
+
+def test_an_allowance_below_the_worst_lateness_fails():
+    """Slack 0 on the rising pair (5 late), 4 on the falling one (1 late):
+    allowing 1 covers the falling pair only."""
+    text = allowed(toggle(16, 1), 1)
+    with pytest.raises(AsmError) as exc:
+        asm(text, strict=True)
+    errors = [d.message for d in exc.value.diagnostics if d.severity == "error"]
+    assert len(errors) == 2
+    assert any("up to 5 clocks late" in m and "the .staged_late on line 3 "
+               "allows 1" in m for m in errors)
+    assert any("raise the allowance to 5" in m for m in errors)
+    # without the check the mismatch is still an error
+    program = asm(text)
+    assert [d.line for d in program.errors] == [3]
+
+
+@pytest.mark.parametrize("period,worst", [(18, 3), (21, 0)])
+def test_a_stale_allowance_fails(period, worst):
+    """The code got faster: the allowance of 5 no longer matches."""
+    text = allowed(toggle(period, 1), 5)
+    with pytest.raises(AsmError) as exc:
+        asm(text, strict=True)
+    errors = [d for d in exc.value.diagnostics if d.severity == "error"]
+    assert len(errors) == 1 and errors[0].line == 3
+    want = "remove it" if worst == 0 else "lower it to %d" % worst
+    assert ("but the worst in thread 0 is %d: %s" % (worst, want)
+            in errors[0].message)
+    # an error even when the program is assembled without --strict
+    assert [d.line for d in asm(text).errors] == [3]
+
+
+def test_an_allowance_in_a_thread_with_no_code_fails():
+    text = toggle(16, 1).replace(
+        "        .imem 512",
+        '        .imem 512\n        .thread 2\n        .staged_late 5, "x"')
+    program = asm(text)
+    assert [d.message for d in program.errors] == [
+        ".staged_late in thread 2, which has no code: remove it"]
+
+
+def test_the_allowance_is_per_thread():
+    two = toggle(16, 1, 0) + toggle(16, 1, 1).replace(
+        "loop", "loop1").replace("        .imem 512\n", "")
+    with pytest.raises(AsmError) as exc:
+        asm(allowed(two, 5, thread=0), strict=True)
+    assert {d.message.split("thread ")[1][0]
+            for d in exc.value.diagnostics if d.severity == "error"} == {"1"}
+    program = asm(allowed(allowed(two, 5, thread=0), 5, thread=1), strict=True)
+    assert program.diagnostics == []
+
+
+@pytest.mark.parametrize("line,why", [
+    (".staged_late 5", "a clock count and a quoted reason"),
+    ('.staged_late "why"', "a clock count and a quoted reason"),
+    ('.staged_late 5, ""', "needs a reason"),
+    ('.staged_late 0, "why"', "must be 1..5"),
+    ('.staged_late 6, "why"', "must be 1..5"),
+])
+def test_a_malformed_allowance_is_refused(line, why):
+    text = toggle(16, 1).replace(".thread 0", ".thread 0\n        " + line)
+    with pytest.raises(AsmError) as exc:
+        asm(text)
+    assert any(why in d.message for d in exc.value.diagnostics)
+
+
+def test_two_allowances_in_one_thread_are_refused():
+    text = allowed(allowed(toggle(16, 1), 5), 5)
+    with pytest.raises(AsmError) as exc:
+        asm(text)
+    assert any("already has a .staged_late (line 3)" in d.message
+               for d in exc.value.diagnostics)
+
+
+def test_the_allowance_changes_no_word():
+    assert asm(allowed(toggle(16, 1), 5)).words == asm(toggle(16, 1)).words
+
+
 # --------------------------------------------------------------- command line
-def test_the_command_line_flag_warns_and_strict_still_passes(tmp_path, capsys):
+def test_the_command_line_flag_warns_and_strict_fails(tmp_path, capsys):
     source = tmp_path / "p.loom"
     source.write_text(toggle(16, 1), encoding="utf-8")
     out = tmp_path / "p.json"
-    assert main([str(source), "-o", str(out), "--strict"]) == 0
+    assert main([str(source), "-o", str(out)]) == 0
     assert "staged edge" not in capsys.readouterr().err
-    assert main([str(source), "-o", str(out), "--strict", "--staged-edges"]) == 0
+    assert main([str(source), "-o", str(out), "--staged-edges"]) == 0
     err = capsys.readouterr().err
     assert "warning: staged edge may land up to 5 clocks late" in err
+    assert out.exists()
+    out.unlink()
+    for flags in (["--strict"], ["--strict", "--staged-edges"]):
+        assert main([str(source), "-o", str(out)] + flags) == 1
+        err = capsys.readouterr().err
+        assert "error: staged edge may land up to 5 clocks late" in err
+        assert "no image written" in err and not out.exists()
+
+
+def test_the_command_line_strict_passes_with_the_allowance(tmp_path, capsys):
+    source = tmp_path / "p.loom"
+    source.write_text(allowed(toggle(16, 1), 5), encoding="utf-8")
+    out = tmp_path / "p.json"
+    assert main([str(source), "-o", str(out), "--strict"]) == 0
+    assert "staged" not in capsys.readouterr().err
     assert out.exists()
 
 

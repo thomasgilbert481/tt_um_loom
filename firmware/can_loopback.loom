@@ -168,6 +168,7 @@ txbits: WAITD   1
 ; ----------------------------------------------------------------- receive
         .thread 1
         .tick   12                      ; 500 kbit/s: 8 ticks of 12.5 clocks a bit
+        .staged_late 1, "only the ACK: at 500 kbit/s (12.5-clock ticks, checked at 12) it can land 1 clock late, 1 % of a 100-clock bit and long before the sample point; exact at 125 kbit/s (tick 50)"
         .csr    BE_PINS, 8 << 5         ; in = IN0
         .csr    CRC_POLY, POLY
 

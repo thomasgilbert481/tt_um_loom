@@ -101,6 +101,7 @@
         .thread 0
         .pins   TX = OUT0
         .tick   40                      ; the shortest 1 ms tick the schedule is proved for
+        .staged_late 1, "1 clock late only at the 40-clock floor (exact from 41); a real 1 ms tick is 50,000 clocks at 50 MHz, where every edge is exact, and Table C-1 allows 200 ns"
         .equ    SBSP   = 0x08           ; r3: the signal carries the SBS
         .equ    CARRY  = 0x10           ;     a second to add to the next field
         .equ    SBS16  = 0x20           ;     bit 16 of the SBS

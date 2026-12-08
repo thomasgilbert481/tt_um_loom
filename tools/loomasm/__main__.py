@@ -5,8 +5,10 @@
 
 Exit status: 0 when the image was produced, 1 when assembly failed (or, with
 ``--strict``, when the deadline check found an infeasible schedule).
-``--staged-edges`` adds warnings for staged ``SETP ... D`` edges that can land
-late; they never fail ``--strict`` (W-124).
+``--strict`` also runs the late-staged-edge check (W-208): a staged
+``SETP ... D`` edge that can land after its tick fails it unless the thread's
+``.staged_late N, "<reason>"`` allows it. ``--staged-edges`` alone runs the
+same check as warnings (W-124).
 
 ``--pin SCL=BIDIR2`` moves a pin the source's ``.pins`` names, for example
 to put a program on a Tiny Tapeout Pmod's pins without editing it
@@ -44,7 +46,9 @@ def main(argv=None) -> int:
                              "starts at t * (W / 4). Overrides a .imem in the "
                              "source. Default 1024")
     parser.add_argument("--strict", action="store_true",
-                        help="treat deadline errors as a failure")
+                        help="treat deadline errors as a failure; also runs "
+                             "the --staged-edges check, whose late edges are "
+                             "then errors unless .staged_late allows them")
     parser.add_argument("--no-deadline-check", action="store_true",
                         help="skip the deadline analysis entirely")
     parser.add_argument("--optimistic-setd", action="store_true",
@@ -55,8 +59,8 @@ def main(argv=None) -> int:
                         help="also warn when a staged SETP ... D edge can land "
                              "after its tick: a pair into the WAITD after it "
                              "with slack under 5 clocks (SEMANTICS 6.10 rule "
-                             "2). A warning even with --strict, because "
-                             "shipped firmware trips it (W-124)")
+                             "2). Warnings; under --strict, errors unless "
+                             "the thread's .staged_late allows them (W-208)")
     parser.add_argument("-q", "--quiet", action="store_true",
                         help="print errors only, not warnings")
     parser.add_argument("--pin", action="append", default=[], metavar="NAME=PIN",
@@ -77,7 +81,9 @@ def main(argv=None) -> int:
                                 deadline_check=not args.no_deadline_check,
                                 imem_words=args.imem_words,
                                 sound_setd=not args.optimistic_setd,
-                                pins=pins, staged_check=args.staged_edges)
+                                pins=pins,
+                                staged_check=args.staged_edges or args.strict,
+                                staged_errors=args.strict)
     except AsmError as exc:
         _report(exc.diagnostics, sys.stderr)
         return 1

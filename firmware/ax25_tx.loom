@@ -248,6 +248,7 @@ cl:     WAITD   BIT_T
 
         .thread 1
         .tick   44                      ; the fastest tick the schedule is proved for
+        .staged_late 5, "the tone edges are exact from 49-clock ticks (the header says 46), i.e. any board clock over 7.8 MHz; at 50 MHz the tick is 315 and every edge is exact"
         SETP    TX, 1                   ; a half-cycle starts high
         OEP     TX, 1                   ; drive it (a no-op unless TX is a BIDIR pin)
         MOV16   r5, HALF

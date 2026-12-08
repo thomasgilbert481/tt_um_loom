@@ -90,6 +90,7 @@
 ; ------------------------------------------------------- the sync pulses
         .thread 0
         .tick   16                      ; 1 us on the 16 MHz board
+        .staged_late 1, "a sync edge can land 1 clock late at 16-clock ticks (1 us on the 16 MHz board: 62.5 ns); exact from 17 and at 50 MHz (50 a tick); the sync pulse figures are host-set and unchecked (header)"
         SETP    SYNC, 0
         POP     r0                      ; period
         POP     r1                      ; width
