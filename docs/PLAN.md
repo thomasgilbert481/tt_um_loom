@@ -1521,3 +1521,13 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   and 14 firmware headers now give the tick from which every edge is
   exact (1183f86, 0de5295; images unchanged). 19a5513 stays the
   submission.
+- 2026-12-08/09 night: the Hazel link was cold, so gate 6 could not be
+  collected or rebuilt, and a local build was ruled out (no OpenROAD or
+  LibreLane image on the laptop, 15 GB of memory against the 96 GB the
+  Hazel job used). The fix variants were staged instead: W-207's four
+  (flow version, RC calibration, wire length, margins) and W-211's macro
+  move, which puts the instruction SRAM at (686.40, 40) FS, mid-die, and
+  checks it against the PDN stripe rule (v4, and v5 = v4 plus the RC
+  calibration). One script now collects 2371930 when the link is warm and,
+  if it misses timing, submits v0, v1, v2 and v5. Gates 1 to 5 stand;
+  19a5513 stays the submission.
