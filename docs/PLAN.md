@@ -1531,3 +1531,11 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   calibration). One script now collects 2371930 when the link is warm and,
   if it misses timing, submits v0, v1, v2 and v5. Gates 1 to 5 stand;
   19a5513 stays the submission.
+- 2026-12-09/10 night: the Hazel link was cold, so the four fix builds
+  (v0, v1, v2, v5) could not be collected. Gate 7 was staged instead: one
+  set of scripts takes a passing build's netlist and typical-corner SDF and
+  runs all 74 gate-level groups as one Hazel job (about 10 hours). It was
+  proved on the laptop with an earlier erx netlist (2342030, which missed
+  setup at the slow corner): k10 and the three receiver groups e3, e4 (5
+  tests) and e5 all passed with SDF delays. That is a risk check, not gate
+  7. Gates 1 to 5 stand; 19a5513 stays the submission.
