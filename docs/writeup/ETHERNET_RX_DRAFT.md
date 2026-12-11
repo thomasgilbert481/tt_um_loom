@@ -254,6 +254,12 @@ What evidence exists for the falling-edge samples today:
   half-cycle path.
 - **Gate level and timing**: [pending: gate 7, the gate-level runs on
   the new netlist] and [pending: gate 6, STA of the half-cycle path].
+  As an early risk check only, the three receiver gate-level groups
+  were run on the netlist of build 2342030 (the receiver's first build,
+  which met timing at the typical corner and missed it at the slow
+  corner) with its typical-corner delays: e3 1 of 1, e4 5 of 5 and e5
+  1 of 1 passed (W-212, 2026-12-09/10). That netlist is not the one
+  that will be built, so this is not gate 7's evidence.
 
 The design moved from STUDY's two samples a clock (both edges of one
 input) to eight for the reason above: two did not close for any
@@ -542,7 +548,15 @@ receiver's first Hazel build (job 2342030, 9.2 h) missed setup timing at
 the slow corner by 5.9 ns: long, detoured wires on weak drivers in a
 more crowded layout (horizontal routing 93 % used, against 80 % for the
 submission), which the flow's wire estimates did not see. The logic did
-not change; build settings are being tried. The passing build is
+not change; build settings are being tried. A second build with the
+flow's timing repair after global routing turned on (job 2371930, erx
+1fba210) ran out of its 16 h limit in detailed routing, at the antenna
+repair pass with 394 violations left, so it gave no timing answer. Four
+settings were then built side by side on 2026-12-09, each with a 30 h
+limit: the older flow version the submission used (2501338), wire
+capacitance raised to match sign-off (2501342), a shorter limit on wire
+length before a repeater (2501345), and the instruction memory macro
+moved with the raised capacitance (2501352). The passing build is
 [pending: gate 6, the Hazel build of `erx`]. Whether a
 build with the receiver can finish inside GitHub's 6 h limit is not
 known [U].
