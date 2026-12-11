@@ -1539,3 +1539,13 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   setup at the slow corner): k10 and the three receiver groups e3, e4 (5
   tests) and e5 all passed with SDF delays. That is a risk check, not gate
   7. Gates 1 to 5 stand; 19a5513 stays the submission.
+- 2026-12-10/11 night: the Hazel link was cold again, so the four fix
+  builds could not be collected. Gate 8 was rehearsed instead: erx merged
+  into main on a local branch with no conflicts and no fixes, and every
+  check passed on the merge (186 programs under `--strict`, the tools
+  suite 3,726 passed with the one known worktree failure, the RTL test
+  job 808 of 808, lint). The weak buffer tree on one thread-id flop
+  (tx_th[1], 296 loads through mostly buf_1 cells) explains 16 of the 34
+  slow-corner misses, so a sixth build that caps signal transition time
+  is staged, and a register-copy RTL fix is written as a diff. Gates 1 to
+  5 stand; 19a5513 stays the submission.
