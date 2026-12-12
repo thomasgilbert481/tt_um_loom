@@ -1549,3 +1549,15 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   slow-corner misses, so a sixth build that caps signal transition time
   is staged, and a register-copy RTL fix is written as a diff. Gates 1 to
   5 stand; 19a5513 stays the submission.
+- 2026-12-11/12 night: the Hazel link was cold for a third night, so the
+  fix builds are still unread. Two checks that need no cluster: the
+  register-copy RTL fix was proven sequentially equivalent to the receiver
+  design (Yosys induction over every matched register, 9,197 of 9,197
+  cells; a planted bug fails) and passed the RTL test list (808 of 808),
+  the ISO-1 split proof and a mutation run on the changed lines (118
+  killed, 6 justified), all off-branch and uncommitted. A runtime study
+  of the GitHub gds job found the receiver design needs about 16 hours on
+  GitHub's runner (estimate from matched per-iteration CPU times), and the
+  shuttle's action moved to LibreLane 3.1.0rc1 on 2026-12-08, so adoption
+  depends on the organisers accepting a locally hardened GDS. Gates 1 to 5
+  stand; 19a5513 stays the submission.
