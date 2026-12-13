@@ -1561,3 +1561,17 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   shuttle's action moved to LibreLane 3.1.0rc1 on 2026-12-08, so adoption
   depends on the organisers accepting a locally hardened GDS. Gates 1 to 5
   stand; 19a5513 stays the submission.
+- 2026-12-12/13 night: three receiver builds are routing on Hazel (two
+  with more pessimistic wire models, one with the stale-guide fix). Two
+  fixes for the four remaining slow-corner misses were made ready. The
+  misses are all on the host debug read register, on a path that cannot
+  carry data (the register file is addressed by the debug request, not
+  the instruction, whenever that register loads). Fix D declares that
+  path false in a project SDC, which the Tiny Tapeout flow supports:
+  replaying the best build's own timing with it gives +0.363 ns at the
+  slow corner, and a build with it was submitted. Fix C changes the RTL
+  so the debug read completes a cycle later from a register; off-branch
+  it passed a new formal property (proved unbounded, with a planted bug
+  caught), 200 co-simulation seeds, the scheduler and ISO-1 proofs, and
+  a mutation run on the changed lines. Gates 1 to 5 stand; 19a5513
+  stays the submission.
