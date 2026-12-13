@@ -1,16 +1,21 @@
 name: gds
 
-# D-018: hardening takes hours at 6x4, so it runs only when something that
-# reaches the GDS changes, and a newer push to the same branch cancels an older
-# run that is still going. After a test-only change, dispatch this workflow by
-# hand to re-run gl_test. Everything below `jobs:` is
-# the Tiny Tapeout template, unchanged.
+# The GDS is hardened off GitHub (hardening/README.md): GitHub's gds job cannot
+# harden this design inside its six-hour limit, and Tiny Tapeout accepts a
+# locally hardened GDS, LEF and netlist committed to the repo and packaged with
+# the custom GDS action. This workflow packages the committed files and runs
+# the hosted precheck on them; it never runs LibreLane. The jobs below are
+# TinyTapeout/ttihp-analog-template's gds.yaml (main, 6b03e2a), with the
+# netlist path and PDK set for this project. The trigger block is ours (D-018):
+# it runs when a packaged input changes, and a newer push to the same branch
+# cancels an older run that is still going.
 on:
   push:
     paths:
-      - 'src/**'
+      - 'gds/**'
+      - 'lef/**'
+      - 'verilog/**'
       - 'info.yaml'
-      - 'macro/**'
       - '.github/workflows/gds.yaml'
   workflow_dispatch:
 
@@ -20,42 +25,39 @@ concurrency:
 
 jobs:
   gds:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: checkout repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@ttihp27a
+      - name: Read top module name
+        id: top_module
+        run: |
+          echo TOP_MODULE=`yq '.project.top_module' info.yaml` | tee $GITHUB_OUTPUT
+
+      - name: Create and publish the GDS artifact
+        uses: TinyTapeout/tt-gds-action/custom_gds@ttihp27a
         with:
+          top_module: ${{ steps.top_module.outputs.TOP_MODULE }}
+          gds_path: gds/${{ steps.top_module.outputs.TOP_MODULE }}.gds
+          lef_path: lef/${{ steps.top_module.outputs.TOP_MODULE }}.lef
+          verilog_path: verilog/${{ steps.top_module.outputs.TOP_MODULE }}.nl.v
           pdk: ihp-sg13cmos5l
 
   precheck:
     needs: gds
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Run Tiny Tapeout Precheck
         uses: TinyTapeout/tt-gds-action/precheck@ttihp27a
 
-  gl_test:
-    needs: gds
-    runs-on: ubuntu-24.04
-    steps:
-      - name: checkout repo
-        uses: actions/checkout@v6
-        with:
-          submodules: recursive
-
-      - name: GL test
-        uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
-
   viewer:
     needs: gds
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
-      pages: write # to deploy to Pages
-      id-token: write # to verify the deployment originates from an appropriate source
+      pages: write      # to deploy to Pages
+      id-token: write   # to verify the deployment originates from an appropriate source
     steps:
       - uses: TinyTapeout/tt-gds-action/viewer@ttihp27a
