@@ -1,0 +1,9 @@
+
+  "//": "W-207 variant v3 (margin). Job 2342030's post-GRT STA under-estimated the worst path by",
+  "//": "4.43 ns at nom_typ (13.16 vs 17.65 ns arrival, 44-openroad-stamidpnr-3 vs 56-...), which",
+  "//": "is about 7 ns at nom_slow; the post-CTS repair at all three corners found no setup",
+  "//": "violation at all (37-openroad-resizertimingpostcts log line 145). The margins make the",
+  "//": "repairs work on paths the estimate calls safe: 2 ns after CTS, 5 ns after GRT. Brute",
+  "//": "force: more upsizing and buffering, more area and runtime than v1 or v2.",
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 2.0,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 5.0,

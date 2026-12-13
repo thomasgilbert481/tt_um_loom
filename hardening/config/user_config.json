@@ -1,0 +1,27 @@
+{
+  "DESIGN_NAME": "tt_um_loom",
+  "VERILOG_FILES": [
+    "dir::tt_um_loom.v",
+    "dir::loom_top.v",
+    "dir::loom_sync.v",
+    "dir::loom_spi_host.v",
+    "dir::loom_host_ctl.v",
+    "dir::loom_imem.v",
+    "dir::loom_imem_macro.v",
+    "dir::loom_core.v",
+    "dir::loom_decode.v",
+    "dir::loom_regfile.v",
+    "dir::loom_alu.v",
+    "dir::loom_timer.v",
+    "dir::loom_pins.v",
+    "dir::loom_fifo.v",
+    "dir::loom_be.v",
+    "dir::loom_etx.v",
+    "dir::loom_erx.v"
+  ],
+  "DIE_AREA": "0 0 1724.16 710.64",
+  "FP_DEF_TEMPLATE": "dir::../tt/tech/ihp-sg13cmos5l/def/tt_block_8x4_pgvdd.def",
+  "VDD_PIN": "VPWR",
+  "GND_PIN": "VGND",
+  "RT_MAX_LAYER": "Metal4"
+}

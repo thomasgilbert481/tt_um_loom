@@ -1,0 +1,11 @@
+
+  "//": "W-207 variant v2 (wirelen). In job 2342030 the failing paths spend 65-67 % of their delay",
+  "//": "in weak cells (buf_1 fanout buffers, a221oi_1, nor4_1) driving single long nets of",
+  "//": "0.08-0.51 pF: the eight such stages on the worst path are 13.9 of its 20.7 ns after the",
+  "//": "macro's clock-to-Q (56-openroad-stapostpnr/nom_slow_1p08V_125C/max.rpt lines 74-128).",
+  "//": "Those nets were routed 1.4-2.6 times their HPWL around Metal3 congestion (GRT usage",
+  "//": "93.2 %), 520-1330 um each. Repair inserts repeaters on any wire longer than the limit:",
+  "//": "600 um after placement (2342030's final placement has 1,094 nets over 500 um HPWL, 398 over 800), 400 um on the global",
+  "//": "routes after GRT, which sees the detours (all eight nets of the worst path).",
+  "DESIGN_REPAIR_MAX_WIRE_LENGTH": 600,
+  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 400,

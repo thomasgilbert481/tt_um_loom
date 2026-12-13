@@ -1,0 +1,11 @@
+# Committed artifacts (equal to Hazel job 2501345 results/final/)
+c7aca57f8745e01d0f712473a1376e1b336bec73154a039e886248fef9e70cbc  gds/tt_um_loom.gds
+2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79  lef/tt_um_loom.lef
+9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143  verilog/tt_um_loom.nl.v
+# Original files of job 2501345 before paths were replaced
+0191c40fa5b8b9b780b32813141ce9bf0b8c7576b5124df5d2b474119ff3297f  results/resolved.json -> hardening/config/resolved.json
+53b62425d6138e74839eaebfce980f76e2f62d3e5bf9c134b6f69acc1083e2e7  runs/wokwi/58-openroad-irdropreport/irdrop.rpt -> hardening/reports/misc/irdrop.rpt
+4e4832f7e32a44cdb688d1209495582093e32cdde76812e0cc4433eb69c10c40  runs/wokwi/60-klayout-streamout/klayout-streamout.log -> hardening/reports/misc/klayout-streamout.log
+3d60e188b73d57231531c30847795143695e6efc769573e218d0f3f592f785c2  results/librelane.log (53,987 lines) -> hardening/reports/librelane_tail.log (from line 53,850)
+# Other netlist of the build, not committed
+559fc7c19e4dfddf762224183326b396453579db65b22ee2c501a9bbe18e7788  results/final/pnl/tt_um_loom.pnl.v
