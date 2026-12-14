@@ -9,7 +9,10 @@ process, 8x4 tiles (D-034). Open source, Apache-2.0.
 Loom is a small programmable I/O processor for bit-level protocols. Four
 hardware threads share one pipeline in strict round robin, each with its own
 deadline timebase and bit engine, so firmware can bit-bang a protocol with
-timing that is exact and checked before the program is loaded. A host (the
+timing that the assembler proves before the program is loaded, except
+where a program declares a bound the assembler takes on trust: mostly a
+FIFO access just after a wait (`.bounded`), or a staged edge that may
+land a few clocks late (`.staged_late`; [Limitations](#limitations)). A host (the
 Tiny Tapeout demo board's microcontroller, or any SPI master) loads programs
 and moves data through a four-pin SPI port.
 
@@ -25,8 +28,9 @@ and moves data through a four-pin SPI port.
 - **Its timing can be read off the listing.** Four threads take turns on
   one pipeline, and each gets a turn every four clocks. Each thread has a
   deadline timer that does not drift and a bit engine for the common line
-  codes. The assembler checks the deadlines before a program is loaded
-  (the exceptions are under [Limitations](#limitations)).
+  codes. The assembler proves the timing before a program is loaded,
+  except the bounds a program declares (`.bounded`, `.staged_late`; see
+  [Limitations](#limitations)).
 - **It is checked more than one way.** An independent model of the chip
   is compared with the RTL on every clock of random programs. Formal
   proofs cover the scheduler, thread isolation and the Ethernet
@@ -153,8 +157,13 @@ cell delays. They cover avionics, automotive, building, industrial,
 infrared, RC, retro-computer and sensor buses, plus bridges between
 them, in 12 line-discipline families; five of the families contain no
 design target at all. All 157 then ran again, unchanged, on the RTL with
-the Ethernet serializer. Most took 15 to 70 minutes from a blank file to
-green on both backends.
+the Ethernet serializer. Most took 15 to 70 minutes from the program's
+first line to green on both backends. That clock leaves out reading the
+specification before the first line, and stops at the first green run;
+an agent's whole session, summaries and waiting included, is longer
+(median 78 minutes an item in [AI_USE](docs/writeup/AI_USE.md)).
+[FLEXIBILITY](docs/FLEXIBILITY.md#three-time-measures) sets the three
+measures side by side.
 
 Ten more programs, for five more protocols, were written the same way on
 the submitted RTL (19a5513):
