@@ -2,10 +2,10 @@
 
 > **Status: draft, not adopted.** This page describes the receiver of
 > D-037, which lives on branch `erx`. It becomes part of the submission
-> only if gates 6 (build), 7 (gate level) and 8 pass and the switch is
-> made by 2026-12-20. Until then the submission is 19a5513 and
-> `docs/ETHERNET.md` is right to say "No receive". On adoption this text
-> moves into `docs/ETHERNET.md` as its receive section. Lines marked
+> only if gates 6 (build), 7 (gate level) and 8 (packaging and merge)
+> pass and the switch is made by 2026-12-20. Until then the submission
+> is 19a5513 and `docs/ETHERNET.md` is right to say "No receive". On
+> adoption this text moves into `docs/ETHERNET.md` as its receive section. Lines marked
 > **[pending: ...]** are gates that have not passed; they are not results.
 > Figures carry the marks the study used: **[E: ...]** is an estimate,
 > with where it comes from; **[U]** is a figure that is not known or not
@@ -15,12 +15,15 @@
 > **Records cited.** Repository paths on this page (`src/loom_erx.v`,
 > `firmware/eth_rx.loom`, `firmware/eth_echo.loom`, `docs/SEMANTICS.md`
 > 6.13, D-037 in `docs/DECISIONS.md`, `formal/README.md`) exist on branch
-> `erx`, not yet on the submission branch. W-numbers (W-139 to W-198) are
+> `erx`, not yet on the submission branch. W-numbers (W-139 to W-223) are
 > items in the project's internal work item log, and Q13 and Q15 are
 > questions answered by Thomas; neither is in the repository, but D-037
 > and SEMANTICS 6.13 record what they decided. "The study" is W-139's
 > `STUDY.md`, also internal; D-037 summarises it. Hazel job numbers are
-> runs on the NC State cluster, kept in the same log.
+> runs on the NC State cluster, kept in the same log. The organisers'
+> answer on a locally built GDS (2026-12-13) is an email to Thomas,
+> also recorded there; GitHub run numbers are on the repository's
+> Actions page.
 
 The receive path has eight samples a clock, from a delay line on the
 board, so the board does part of the clock recovery (taps within +-0.5
@@ -403,7 +406,9 @@ for draft 0.10 gave 7.30 to 9.02 ns flop to flop at the slow corner,
 without wires [E: ABC, W-170, W-172]; the draft 0.12 RTL's receiver,
 mapped to the slow-corner cells, has 9.62 ns of logic without wires
 [E: W-189]. Whether it meets
-40 MHz after placement and routing is gate 6.
+40 MHz after placement and routing is gate 6. In the best build so far
+(v2, below) no failing path was in the receiver: all four ended in the
+host debug port (W-218).
 
 ### CRC, end of frame and the end word
 
@@ -541,35 +546,172 @@ not results.
 
 Build time is the larger risk. The GitHub gds job on `erx` (run
 47493913935, on 6012bcb) was cancelled at GitHub's 6 h job limit, still
-building, on 2026-12-05. So builds of the receiver moved to the Hazel
-cluster. Hazel is trusted for this because it rebuilt the submission
-19a5513 (job 2314884) and produced exactly the submission's netlist. The
-receiver's first Hazel build (job 2342030, 9.2 h) missed setup timing at
-the slow corner by 5.9 ns: long, detoured wires on weak drivers in a
-more crowded layout (horizontal routing 93 % used, against 80 % for the
-submission), which the flow's wire estimates did not see. The logic did
-not change; build settings are being tried. A second build with the
-flow's timing repair after global routing turned on (job 2371930, erx
-1fba210) ran out of its 16 h limit in detailed routing, at the antenna
-repair pass with 394 violations left, so it gave no timing answer. Four
-settings were then built side by side on 2026-12-09, each with a 30 h
-limit: the older flow version the submission used (2501338), wire
-capacitance raised to match sign-off (2501342), a shorter limit on wire
-length before a repeater (2501345), and the instruction memory macro
-moved with the raised capacitance (2501352). The passing build is
-[pending: gate 6, the Hazel build of `erx`]. Whether a
-build with the receiver can finish inside GitHub's 6 h limit is not
-known [U].
+building, on 2026-12-05, and a second run on 1fba210 (47867519482) was
+cancelled the same way. Both stopped at detailed routing iteration 43.
+Timing those iterations against Hazel's logs (the processor speed per
+core matched within 1 %) gives about 16.4 h for the whole build on
+GitHub's 4-core runner, not under 6 h [E: W-216; the same method gives
+5.46 h for 19a5513, measured 5.15 h]. No setting closes a 10 h gap
+without DRC errors.
+
+So the receiver is built on the Hazel cluster. Hazel is trusted for this
+because it rebuilt the submission 19a5513 (job 2314884) and produced
+exactly the submission's netlist. The organisers were asked whether a
+design built that way can be submitted, and answered on 2026-12-13: yes,
+if the GDS, LEF and netlist are committed to the repository and packaged
+with Tiny Tapeout's custom GDS action, the repository also holds the
+build scripts, tool and PDK versions and the timing and LVS reports, and
+the hosted precheck passes on the packaged files. The hosted gate-level
+test is optional; gate 7 is the gate-level evidence.
+
+The builds so far (from 2371930 on, all of erx 1fba210; no build
+changed the logic):
+
+| Build | Job | What changed | Result |
+|---|---|---|---|
+| first | 2342030 | the receiver's first build | 9.2 h; slow-corner setup -5.9 ns: long, detoured wires on weak drivers, horizontal routing 93 % used against 80 % for the submission |
+| timing repair after global routing | 2371930 | that repair turned on | out of its 16 h limit in detailed routing (antenna pass, 394 violations left): no timing answer |
+| v0 | 2501338 | the older flow version the submission used | routed in 5.8 h; slow-corner setup -6.371 ns on 22 paths |
+| v1 | 2501342 | wire capacitance raised x1.9 | stopped after 1.2 h at the start of detailed routing (DRT-0218, below) |
+| v2 | 2501345 | shorter wire length before a repeater (600/400 um) | routed in 21.6 h; slow-corner setup -1.629 ns on 4 paths, typical +6.679 ns, fast +6.574 ns; hold met (smallest +0.067 ns); LVS 0 errors |
+| v5 | 2501352 | instruction memory macro moved, with v1's capacitance | out of its 30 h limit in detailed routing |
+| v7, v8 | 2745353, 2745358 | v2 plus a transition limit (and margins) | DRT-0218 after about 1.2 h |
+| v9, v10 | 2753596, 2753599 | v2 plus capacitance x1.9 and a repair margin | DRT-0218 after about 1.5 h |
+
+The best result is v2's. Its four failing paths all end in the host
+debug port's read register (`h_dbg_rdata`), not in the receiver or the
+instruction path, and the slow-corner group that failed earlier builds
+(the X-stage thread id `tx_th` driving 296 loads through weak buffers)
+is gone in it (W-214, W-218). Two causes explain the misses, and a
+third finding removes v2's four paths; the next three subsections say
+what was done about each. The builds that carry those changes:
+
+| Build | Job | What it is | Result |
+|---|---|---|---|
+| v11 | 2753603 | v2 plus capacitance x2.2 and a 1.5 ns repair margin | [U: not collected; on 2026-12-13 13:37 detailed routing was flat at 134 violations from iteration 46 to 64] |
+| v12 | 2754994 | v9 plus the routing-guide fix | [U: not collected; past the guide check, 409 violations at iteration 58] |
+| v14 | 2756518 | v12 plus the false-path constraint | [U: not collected; 218 violations at iteration 58] |
+| v15 | 2771073 | v2's settings plus the routing-guide fix and the false-path constraint | [U: submitted 2026-12-13 13:41, result not known] |
+
+v2, at the same stage, had 93 violations at iteration 46 and 0 at 59.
+The raised capacitance seems to make the repair add enough buffers that
+routing stops converging [E: the director's reading of the routing logs,
+2026-12-13; to be confirmed when the builds are collected], which is why
+v15 goes back to v2's settings.
+
+#### Why routing stopped: broken routing guides
+
+Global routing plans each net as a chain of boxes, the **guides**, and
+detailed routing must lay the real wires inside them. Five builds (v1,
+v7, v8, v9, v10) stopped about 1.2 to 1.5 h in, as detailed routing
+started, with "Guide is not connected to design" (DRT-0218) on one net.
+The first reading was bad luck: v0, v2 and v5 routed and v1, v7 and v8
+did not, with no setting common to the failures, and the failing net
+in v7 had a connected guide. A replay on Hazel (job 2754815) settled
+it. The step that wrote the guides routes, repairs timing, places the
+new buffers and routes again, all in one process, and the guides it
+leaves are wrong for a few nets. A fresh global route in a new process, on the same
+placement, passed the guide check for v7 and for v9. The fix is one
+extra global routing step before detailed routing (a `substituting_steps`
+entry in the build config). v12, the first build with it, went past the
+point where v9 had stopped (W-219). Whether a build with the fix also
+routes clean is [pending: v15].
+
+#### Why timing repair missed: the wire estimate
+
+Before routing, the flow estimates each wire's load and repairs the
+paths that look slow. The estimate was too low. Replaying the timing of
+v2 on Hazel (job 2753551) at the step after that repair, the worst
+endpoint shows +3.558 ns of slack. After routing, with the real wires,
+the same endpoint shows -1.629 ns: the estimate was 5.2 ns optimistic.
+On every net of that path the real load was 1.6 to 2.4 times the
+estimate (for example 0.038 pF estimated, 0.090 pF routed). The margins
+tried before (1 to 2 ns) were smaller than that error, so no repair
+step ever saw the violation. v1 raised the estimate x1.9 and was the
+only build whose repair found real setup violations, and it then hit
+DRT-0218 (W-219). The raised estimate also seems to add buffers that
+crowd the routing (v11, v12 and v14, above).
+
+#### A path that cannot happen: the debug-read false path
+
+This is a technique, and it is **not yet in a passing build** (v14 and
+v15 carry it, results not known).
+
+A timing tool checks every chain of gates from one flop to the next, but
+it does not know which chains the logic ever uses in one clock. v2's four
+failing paths start at the instruction memory's output and end in the
+register that holds a host debug read of a thread register (r0 to r7).
+The chain exists in the gates: the instruction word is decoded, its
+register field picks the register-file read address, and the read value
+can be loaded into the debug register. It cannot happen in one clock:
+
+- The read address takes the decoded field only while a thread has an
+  instruction in its decode stage. In every other cycle it takes the
+  register number the host asked for.
+- A debug read of a register is loaded from the register file only when
+  the thread is halted and no instruction is in decode, so the address
+  is the host's number, not the instruction's. If an instruction is
+  there, the read waits, or (for a running thread) the debug register
+  takes another source with no instruction-memory input.
+
+So a change at the memory's output never reaches the debug register in
+the same clock (`loom_core.v` lines 303, 489, 1345 and 1356 on erx; W-218,
+W-221). The constraint file `loom.sdc` is the flow's default constraints
+plus one exception: setup is not checked from the memory's 16 output
+pins to the 16 debug-register flops. Hold stays checked on that path:
+the argument is about which value is selected, so a change that arrives
+too early is still caught. Every other path from the memory output, and
+every path into the debug register from the host's own register number,
+stays checked. If the build does not find exactly 16 pins and 16 flops,
+the file prints a warning and applies no exception. Tiny Tapeout's flow
+documents a project constraint file, and the precheck has no timing
+check (W-221).
+
+Replayed on v2's own routed netlist and wires (Hazel jobs 2756461,
+2756487, 2756503), the exception turns the slow corner from -1.629 ns to
++0.363 ns, with no change at the typical (+6.679 ns) and fast (+6.574 ns)
+corners, and hold +0.514, +0.229 and +0.067 ns. Without it the same
+replay gives -1.629 ns, as v2's own report did. The new worst path,
++0.363 ns, ends in `op_a[2]`, a real path from the instruction memory,
+so the margin is thin [E: on v2's placement; a new placement moves it].
+Four slew warnings and one fanout warning at the slow corner are
+unchanged; the flow reports them as warnings only.
+
+An RTL alternative is ready but not applied: complete the debug read
+one clock later, from the operand register, so the path no longer
+exists (one more flop; a debug read of r0 to r7 answers within 5
+cycles instead of 4; nothing a program can see changes). It was
+checked off the branch: 808 of 808 RTL tests, a new formal property that a debug read returns the
+halted thread's register, 200 co-simulation seeds with no divergence,
+and mutation of the changed lines (9 killed, 1 equivalent) (W-218,
+W-220). It would reopen gates 2 to 5 on erx.
+
+#### Packaging: the dry run
+
+The packaging route was tried before any build passed, with v2's files
+(which miss timing, so this is not the submission). On erx f0162cb the
+workflow copied from the organisers' template packaged v2's GDS, LEF and
+netlist with the custom GDS action, and the hosted precheck passed all
+10 checks (run 49160951205, 2026-12-13). The packaged netlist and GDS
+have the same SHA-256 as Hazel job 2501345's (W-223). The build record
+(configs, Hazel scripts, versions, timing per corner, LVS 0 errors)
+went in as 63652d1. The run's page viewer step failed only because the
+GitHub Pages deploy is allowed from main only.
 
 Not passed yet:
 
-- [pending: gate 6, a build that passes gds, precheck and gl_test with
-  setup and hold met at every corner at 40 MHz; final cell count and
-  area for `docs/AREA.md`.]
-- [pending: gate 7, every PHY-GL-SDF group re-run on the new netlist,
-  plus receiver groups.]
-- [pending: gate 8, the whole tools suite and CI on the final RTL.]
-- [pending: adoption, the switch from 19a5513 by 2026-12-20 (D-037).]
+- [pending: gate 6, a Hazel build of `erx` that meets setup and hold at
+  every corner, with LVS 0 errors, no DRC or antenna violations and the
+  tt-support-tools precheck passing on its GDS; its config committed on
+  erx; final cell count and area for `docs/AREA.md`.]
+- [pending: gate 7, every PHY-GL-SDF group re-run on Hazel on that
+  build's netlist with its typical-corner delays, plus receiver groups.]
+- [pending: gate 8 (b), that build's GDS, LEF, netlist and build record
+  committed on erx, the hosted precheck passing on the packaged files,
+  and the packaged netlist's SHA-256 equal to the Hazel build's.]
+- [pending: gate 8 (c) and adoption, erx merged into main, the full
+  checks, main's hosted precheck passing on the same files, by
+  2026-12-20 (D-037).]
 
 ### What the checks found
 
@@ -599,6 +741,17 @@ not from the first plan:
   line source (a frame's first crossing could fall before the last
   noise toggle). It was fixed in eedd71e; the seeds that had run showed
   no divergence.
+- **The build.** Builds found three things no simulation could. The
+  flow's wire estimate was 1.6 to 2.4 times too low, so its timing
+  repair never saw the slow paths (W-219). A routing failure that looked
+  random was a fault in how one step writes its routing guides, shown by
+  replaying that step on the same placement (W-219). And the last four
+  failing paths of the best build turned out to be a path the logic can
+  never use in one clock (W-218, W-221). All three are explained above,
+  under "Size and build time: the risk".
+- **GitHub's time limit.** The build does not fit GitHub's 6 h job on
+  the receiver design (an estimated 16.4 h, W-216). That led to the
+  question to the organisers and to the packaging dry run.
 
 ## How AI was used for the receiver
 
@@ -619,6 +772,27 @@ way by two fresh agents. A different model, Fable 5.2, reviewed the
 spec seven times, and at least three of those reviews found real
 failures that the sweeps had missed (above). Simulation ran on the
 laptop and on Hazel.
+
+The build phase (2026-12-05 on) ran the same way. Thomas's calls were
+these: he approved building on Hazel and logs in to open the link for
+each session (no job is submitted or collected while it is closed); he
+chose to run four build settings at once with a 30 h limit (2026-12-09);
+he said go ahead on diagnosing the routing failure and launching the
+next builds (2026-12-12); he sent the question to the organisers, from a
+draft an agent wrote (W-216), on 2026-12-12; he agreed to rewrite gates
+6 and 8 for the organisers' route after their answer, and said to start
+the packaging dry run (2026-12-13). The director submitted and collected
+the builds, replayed the routing and timing steps on Hazel to find the
+guide fault and the wire-estimate error (W-219), chose the next build
+settings, and reviewed and pushed the packaging commits on erx. Agents,
+each with its own brief, estimated GitHub's build time (W-216), traced
+the failing paths (W-214, W-218), found the debug-read false path and
+wrote the RTL alternative (W-218), verified that alternative off the
+branch (W-220), wrote and replayed the constraint (W-221), dry-ran the
+merge (W-213) and the packaging (W-223), and wrote this section's
+update (W-225). The packaging commits reached erx only after the
+director's review, and no build setting or RTL change from this phase
+is on erx yet.
 
 <!-- Editor's note, delete on the move into docs/ETHERNET.md:
      - remove ETHERNET.md's "No receive" bullet in the same commit
