@@ -6,7 +6,8 @@
 > pass and the switch is made by 2026-12-20. Until then the submission
 > is 19a5513 and `docs/ETHERNET.md` is right to say "No receive". On
 > adoption this text moves into `docs/ETHERNET.md` as its receive section. Lines marked
-> **[pending: ...]** are gates that have not passed; they are not results.
+> **[pending: ...]** are gates that have not passed or builds whose result
+> is not in; they are not results.
 > Figures carry the marks the study used: **[E: ...]** is an estimate,
 > with where it comes from; **[U]** is a figure that is not known or not
 > checked, with why after the colon when given; **[S]** (not used on this
@@ -15,8 +16,8 @@
 > **Records cited.** Repository paths on this page (`src/loom_erx.v`,
 > `firmware/eth_rx.loom`, `firmware/eth_echo.loom`, `docs/SEMANTICS.md`
 > 6.13, D-037 in `docs/DECISIONS.md`, `formal/README.md`) exist on branch
-> `erx`, not yet on the submission branch. W-numbers (W-139 to W-223) are
-> items in the project's internal work item log, and Q13 and Q15 are
+> `erx`, not yet on the submission branch. W-numbers (W-114, and W-139 to
+> W-225) are items in the project's internal work item log, and Q13 and Q15 are
 > questions answered by Thomas; neither is in the repository, but D-037
 > and SEMANTICS 6.13 record what they decided. "The study" is W-139's
 > `STUDY.md`, also internal; D-037 summarises it. Hazel job numbers are
@@ -24,6 +25,26 @@
 > answer on a locally built GDS (2026-12-13) is an email to Thomas,
 > also recorded there; GitHub run numbers are on the repository's
 > Actions page.
+>
+> **Words used in the build sections.** A chip is checked at three
+> **corners**: slow (low supply voltage, hot), typical and fast; a design
+> must work at all three. **Setup**: a signal must arrive at a flop a
+> little before the clock edge; a setup miss (negative **slack**) means
+> the chip is too slow at that clock. **Hold**: it must also stay put a
+> little after the edge; a hold miss means a path is too fast. **DRC**
+> (design rule check): the layout obeys the foundry's spacing and width
+> rules. **LVS** (layout versus schematic): the drawn layout is the same
+> circuit as the netlist. **Antenna**: a long wire can collect charge
+> during manufacture and damage a gate; the flow adds diodes to stop it.
+> **Routing guide**: the box a net's wire must stay in, planned by global
+> routing and then followed by detailed routing (DRT-0218 is the error
+> detailed routing gives when a guide is broken). **Slew** and
+> **fanout**: how fast a signal's edge rises, and how many inputs one
+> output drives; both are limits the flow warns about. **False path**: a
+> chain of gates that exists but that the logic never uses in one clock,
+> so the timing tool is told not to check it. **SDF**: a file of every
+> cell's delay from a build, used to run gate-level simulation with real
+> timing (PHY-GL-SDF).
 
 The receive path has eight samples a clock, from a delay line on the
 board, so the board does part of the clock recovery (taps within +-0.5
@@ -548,21 +569,37 @@ Build time is the larger risk. The GitHub gds job on `erx` (run
 47493913935, on 6012bcb) was cancelled at GitHub's 6 h job limit, still
 building, on 2026-12-05, and a second run on 1fba210 (47867519482) was
 cancelled the same way. Both stopped at detailed routing iteration 43.
-Timing those iterations against Hazel's logs (the processor speed per
-core matched within 1 %) gives about 16.4 h for the whole build on
-GitHub's 4-core runner, not under 6 h [E: W-216; the same method gives
-5.46 h for 19a5513, measured 5.15 h]. No setting closes a 10 h gap
-without DRC errors.
+Timing those iterations against Hazel's logs gives about 16.4 h for the
+whole build on GitHub's 4-core runner, not under 6 h [E: W-216; the same
+method gives 5.46 h for 19a5513, measured 5.15 h]. The estimate is for
+the first build's settings (Hazel job 2342030, 9.2 h on Hazel). Per
+core the two machines are equally fast: over 42 matched routing
+iterations W-216 measured "CPU 55,619 s on Hazel and 55,032 s on
+GitHub". Hazel ran the build on 20 cores and GitHub's runner has 4, so
+GitHub takes about twice Hazel's elapsed time (1.96 times in routing).
+v2 (below) took 21.6 h on Hazel because its settings add work, and would
+take longer still on GitHub. Hazel is not used because it is faster per
+core; it is used because it has more cores and lets a job run up to
+30 h, where GitHub stops one at 6 h. W-216 also went through the
+build settings that could shorten the job: the two safe ones (skip the
+Magic DRC step, which the precheck does not need, and repair antennas
+before routing, not tried) save about 2.2 h, leaving an estimated 14 h;
+fewer detailed-routing iterations would save up to 8.5 h but leaves
+routing errors that fail the flow; and less congestion, the only lever
+on the main cost, would have to cut routing work about four times and
+is unmeasured [E: W-216, from the build logs and the flow's source].
 
 So the receiver is built on the Hazel cluster. Hazel is trusted for this
 because it rebuilt the submission 19a5513 (job 2314884) and produced
-exactly the submission's netlist. The organisers were asked whether a
+exactly the submission's netlist: its `tt_um_loom.v` is byte-identical
+to the submitted one (SHA-256 86f0d222...d80c, as in `docs/AREA.md`;
+W-216). The organisers were asked whether a
 design built that way can be submitted, and answered on 2026-12-13: yes,
 if the GDS, LEF and netlist are committed to the repository and packaged
 with Tiny Tapeout's custom GDS action, the repository also holds the
 build scripts, tool and PDK versions and the timing and LVS reports, and
 the hosted precheck passes on the packaged files. The hosted gate-level
-test is optional; gate 7 is the gate-level evidence.
+test is optional; gate 7 will be the gate-level evidence.
 
 The builds so far (from 2371930 on, all of erx 1fba210; no build
 changed the logic):
@@ -583,15 +620,16 @@ debug port's read register (`h_dbg_rdata`), not in the receiver or the
 instruction path, and the slow-corner group that failed earlier builds
 (the X-stage thread id `tx_th` driving 296 loads through weak buffers)
 is gone in it (W-214, W-218). Two causes explain the misses, and a
-third finding removes v2's four paths; the next three subsections say
+third finding, in a replay on v2's routed netlist, removes v2's four
+paths; the next three subsections say
 what was done about each. The builds that carry those changes:
 
 | Build | Job | What it is | Result |
 |---|---|---|---|
-| v11 | 2753603 | v2 plus capacitance x2.2 and a 1.5 ns repair margin | [U: not collected; on 2026-12-13 13:37 detailed routing was flat at 134 violations from iteration 46 to 64] |
-| v12 | 2754994 | v9 plus the routing-guide fix | [U: not collected; past the guide check, 409 violations at iteration 58] |
-| v14 | 2756518 | v12 plus the false-path constraint | [U: not collected; 218 violations at iteration 58] |
-| v15 | 2771073 | v2's settings plus the routing-guide fix and the false-path constraint | [U: submitted 2026-12-13 13:41, result not known] |
+| v11 | 2753603 | v2 plus capacitance x2.2 and a 1.5 ns repair margin | [pending: v11, not collected; on 2026-12-13 13:37 detailed routing was flat at 134 violations from iteration 46 to 64] |
+| v12 | 2754994 | v9 plus the routing-guide fix | [pending: v12, not collected; past the guide check, 409 violations at iteration 58] |
+| v14 | 2756518 | v12 plus the false-path constraint | [pending: v14, not collected; 218 violations at iteration 58] |
+| v15 | 2771073 | v2's settings plus the routing-guide fix and the false-path constraint | [pending: v15, submitted 2026-12-13 13:41] |
 
 v2, at the same stage, had 93 violations at iteration 46 and 0 at 59.
 The raised capacitance seems to make the repair add enough buffers that
@@ -614,7 +652,7 @@ leaves are wrong for a few nets. A fresh global route in a new process, on the s
 placement, passed the guide check for v7 and for v9. The fix is one
 extra global routing step before detailed routing (a `substituting_steps`
 entry in the build config). v12, the first build with it, went past the
-point where v9 had stopped (W-219). Whether a build with the fix also
+point where v9 had stopped (W-219), though it has not finished. Whether a build with the fix also
 routes clean is [pending: v15].
 
 #### Why timing repair missed: the wire estimate
@@ -791,8 +829,10 @@ wrote the RTL alternative (W-218), verified that alternative off the
 branch (W-220), wrote and replayed the constraint (W-221), dry-ran the
 merge (W-213) and the packaging (W-223), and wrote this section's
 update (W-225). The packaging commits reached erx only after the
-director's review, and no build setting or RTL change from this phase
-is on erx yet.
+director's review. Of this phase's build settings, erx holds only v2's,
+as the record of the packaging dry run (`hardening/config/`, 63652d1);
+`src/` on erx is still 1fba210's, and the routing-guide fix, the
+false-path constraint and the RTL alternative are not on erx yet.
 
 <!-- Editor's note, delete on the move into docs/ETHERNET.md:
      - remove ETHERNET.md's "No receive" bullet in the same commit
