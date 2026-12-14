@@ -454,5 +454,13 @@ checker, 4 (BUGS 7, T-1, and the three faults it exposed, 8 to 10); review,
 the review of the organisers' common settings); gate-level simulation, 2
 (BUGS 2 and 4); lint, 1 (BUGS 1); formal, 1 (BUGS 5, PIN-1); mutation, 1
 (BUGS 11); a protocol test, 1 (BUGS 12); an audit, 1 (BUGS 14, W-037).
-Recount at the freeze. Section 8 of `docs/VERIFICATION_REPORT.md` is the
+Recounted on 2026-12-13 (branch `win`): still 14 rows, the last added
+2026-11-03 (BUGS 14), so the counts above stand after the freeze
+(19a5513, 2026-11-19). The late staged edge (W-124) was a gap in the
+deadline checker, not a design bug; it is under "What went wrong in the
+method", not in the ledger. The receiver's own findings on `erx` (two
+RTL bugs found by its unit tests before the merge, and the formal
+finding F-8) are in `docs/writeup/ETHERNET_RX_DRAFT.md`, "What the
+checks found", not in this ledger.
+Section 8 of `docs/VERIFICATION_REPORT.md` is the
 short form of this page.
