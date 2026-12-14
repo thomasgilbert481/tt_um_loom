@@ -7,7 +7,9 @@ Every date and commit below is from `docs/PLAN.md`'s session log, `git log`
 or `docs/BUGS.md`, unless a line names another source. Written 2026-11-02
 and completed 2026-11-07. The sections on Thomas's share, scale, prompts
 and the AI judge were added 2026-11-08. Later events were added as they
-happened; the last update is 2026-11-24.
+happened; the last update is 2026-12-13 (the receiver pointer below and
+the `--strict` staged-edge change; the commit count was last brought up
+to date on 2026-12-07).
 
 In one paragraph: Claude models wrote almost all of Loom (architecture,
 RTL, golden model, assembler, tests, formal properties, firmware and
@@ -263,6 +265,21 @@ What went wrong, said plainly:
   before writing a time was already in the brief.
 - **The CI test job is near GitHub's limit.** With the serializer's tests
   the job took 4 h 45 min of six hours on branch `eth`.
+
+## The receiver (D-037, from 2026-11-29): not in the submitted design
+
+A 10BASE-T receiver was designed and checked from 2026-11-29 on branch
+`erx`. It is not in the submitted design (19a5513) and becomes part of
+the entry only if its build, gate-level and packaging gates pass by
+2026-12-20 (D-037). The same method was used as for the serializer:
+Thomas set the goal and made the calls that shaped it (build the
+receiver to meet the standard's 13.5 ns jitter, Q13; a stricter pass
+rule with zero frames lost, Q15; building on the Hazel cluster, and the
+question to the organisers about a locally built GDS); a director
+session ran the gates; separate agents wrote the model and the RTL
+(METH-1); and a different model reviewed the spec seven times. Who did
+what, phase by phase, is in `docs/writeup/ETHERNET_RX_DRAFT.md`, "How AI
+was used for the receiver", which moves here if the receiver is adopted.
 
 ## Reprogramming for protocols it was not designed for
 
