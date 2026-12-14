@@ -101,11 +101,15 @@ discharged by hand, with the reason.
   on the pins.
 - **A late staged edge.** A staged edge is exact only when the pair
   ending at the `WAITD` after it has at least 5 clocks of slack; with
-  less, it can land up to `5 - slack` clocks late while `--strict` still
-  passes (`docs/TRY_IT.md`, "The late staged edge"; `i2s_tx` met it
-  with short fractional ticks, and its header gives the numbers). Assemble with
-  `python -m tools.loomasm --strict --staged-edges`, which reports such
-  pairs, and test every edge, not only the decoded bits.
+  less, it can land up to `5 - slack` clocks late, although the deadline
+  itself is met (`docs/TRY_IT.md`, "The late staged edge"; `i2s_tx` met
+  it with short fractional ticks, and its header gives the numbers).
+  `python -m tools.loomasm --strict` checks for this: such a pair is an
+  error unless the thread declares `.staged_late N, "<reason>"` with `N`
+  the worst lateness (`tools/loomasm/README.md`, section 4). Add slack
+  or write the pin unstaged first; declare the allowance only when the
+  lateness is inside the protocol's tolerance. Test every edge, not only
+  the decoded bits.
 
 ## 6. Tests: the same bodies on two backends
 
@@ -140,8 +144,10 @@ what each costs in words.
 
 - [ ] Fits on paper: slots, words, pins (section 1).
 - [ ] Model written from the standard; every timing cited (section 2).
-- [ ] Header as in section 3; `.imem 512`; `--strict` clean, and no
-      warning from `--staged-edges` (section 5).
+- [ ] Header as in section 3; `.imem 512`; `--strict` clean, which
+      includes the late staged-edge check, with a `.staged_late` and
+      its reason only where the protocol tolerates the lateness
+      (section 5).
 - [ ] Open-drain rules if a bus is shared (section 4).
 - [ ] First edge after each reconfiguration measured (section 5).
 - [ ] Test module green on the model and the RTL; budget kept; a

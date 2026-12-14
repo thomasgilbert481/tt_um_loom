@@ -373,30 +373,36 @@ than one tick.
 
 ### The late staged edge
 
-In one line: assemble with
-`python -m tools.loomasm --strict --staged-edges <file>`; a
-staged-edge warning means an edge may land late. New programs should
-run it. The explanation follows.
+In one line: `python -m tools.loomasm --strict <file>` also checks
+that every staged `SETP ... D` edge lands on its tick. One that may land
+late is an error unless the thread declares how late with
+`.staged_late N, "<reason>"`. Fix the timing instead where you can. The
+explanation follows.
 
-`--strict` proves that every deadline is met, and "met" includes a grace
+The deadline proof counts a deadline as met with a grace
 of 3 clocks: a `WAITD` that issues up to 3 clocks after its tick is on
 time, and the grid does not slip. A staged write does slip, though. If
 the deadline has already been reached when the `WAITD` after your
 `SETP ... D` issues, the write lands at that `WAITD`'s own commit (rule 2
-of SEMANTICS 6.10), and the report still says the pair is clean. Add
+of SEMANTICS 6.10), and the deadline report still says the pair is clean. Add
 the 2 clocks a `WAITD` takes to write its deadline (SEMANTICS 2) and the
 worst case, over the thread's slot phase, is `5 - slack` clocks late. So
 for an exact staged edge, the pair that ends at the `WAITD` after the
 `SETP ... D` needs a slack of at least 5 clocks, not 0. A 74HC595 driver
-written this way passed `--strict` with "worst slack 0 clocks" at a
+written this way passed `--strict` (before W-208) with "worst slack 0 clocks" at a
 24-clock tick and put SER 1 to 3 clocks late at ticks of 24 to 26 in the
 thread it ran on. Moving the decision about the next bit into the stretch
 while SRCLK is high raised the slack and made every edge exact.
-`loomasm --staged-edges` lists every such pair with its bound (off by
-default, because 19 shipped programs have pairs it flags as worst
-cases). Read the `slack` column for those pairs, and test every edge,
-not only the decoded bits. That driver is now in the tree as
-`firmware/hc595_seg7.loom`, with its model and tests, the late tail fixed.
+Since W-208, `--strict` runs the late staged-edge check: such a pair is
+an error unless the thread's `.staged_late N, "<reason>"` allows it,
+with `N` equal to the worst lateness (19 shipped programs carry one,
+each with its reason; `tools/loomasm/README.md`, section 4).
+`--staged-edges` without `--strict` runs the same check as warnings.
+If `--strict` stops on a late staged edge, read the `slack` column of
+the marked pair in the listing and add slack, or write the pin
+unstaged; declare `.staged_late` only when the lateness is within the
+protocol's tolerance. Test every edge, not only the decoded bits.
+That driver is now in the tree as `firmware/hc595_seg7.loom`, with its model and tests, the late tail fixed.
 
 The late edge, in clocks. `D` is the clock on which the deadline after
 the staged `SETP` is reached; `*` is where the edge lands in the worst

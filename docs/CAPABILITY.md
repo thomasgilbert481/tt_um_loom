@@ -18,9 +18,11 @@ whether a protocol not listed here is in reach.
   40-clock highs and the 38 kHz NEC carrier rely on this. The one-clock
   precision holds when the pair ending at the `WAITD` after the staged
   write has at least 5 clocks of slack. With less, the edge can land up
-  to `5 - slack` clocks late while `--strict` still passes.
-  `loomasm --staged-edges` reports such pairs; it is off by default
-  because it flags 19 shipped programs as worst cases. Measured on the
+  to `5 - slack` clocks late although its deadline is met.
+  `loomasm --strict` checks such pairs (since W-208): each is an error
+  unless the thread declares `.staged_late N, "<reason>"`, and the 19
+  shipped programs it flags as worst cases each carry one
+  (`--staged-edges` alone gives the same check as warnings). Measured on the
   golden model (W-125), five of the nine flagged up to 5 clocks are
   exact, `i2s_tx` and `pdm_rx` are late by a constant 3 or 4 clocks (as
   their headers say, within their tolerances), `xy2_ctrl` at 2 MHz is 1

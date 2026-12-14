@@ -198,7 +198,10 @@ The method had real failures, and they are part of the result:
   the `WAITD` that sets its deadline has committed by the tick. No test
   had found this. The answer is a new check, `loomasm --staged-edges`
   (W-124, main b4167f8): an edge can land up to `5 - slack` clocks late.
-  It flags 19 shipped programs, so it is a warning and off by default.
+  It flagged 19 shipped programs, so at first it was a warning and off
+  by default. Since W-208 `--strict` runs it and makes it an error
+  unless the thread declares `.staged_late N, "<reason>"`; the 19
+  programs each carry one.
   Measured on the golden model (W-125), of the nine flagged up to
   5 clocks, five put every edge on its tick; `i2s_tx` and `pdm_rx` are a
   constant 3 or 4 clocks late, as their headers said and within their
