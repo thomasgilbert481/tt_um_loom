@@ -525,16 +525,61 @@ questions and the decisions taken.
 
 ## Limitations
 
+The limits that matter most come first: nothing has run on hardware,
+50 MHz holds at the typical corner only (and USB needs it), Ethernet is
+transmit only, some protocols run at baseband only, and firmware tops out
+near 2 Mbit/s. Smaller limits follow.
+
 - Nothing has run on hardware. The FPGA prototype was dropped when the design
   did not fit the board on hand (D-024), so the silicon is the first
   hardware; `docs/VERIFICATION_REPORT.md` section 2 says what stands in for
   a bench.
-- The I/O pads and Tiny Tapeout's multiplexer sit outside the hardened
-  tile, so no simulation here includes their delays.
+- 50 MHz is met at the typical corner only. Signed off at every corner,
+  slow (1.08 V, 125 C) included, the chip runs at 45 MHz (22 ns).
+- USB low speed needs a 50 MHz clock, so it holds at the typical corner
+  only. Its tick is fixed in the program and the device samples on its
+  own tick for a whole packet. The golden model passes all 12 USB tests
+  from 49.95 to 50.10 MHz. At 45 MHz the program runs at 1.350 Mbit/s,
+  10 per cent slow, and fails every test. No 45 MHz build passes the
+  deadline checker: the step from the last data bit to the CRC needs 32
+  clocks, and a 1.5 Mbit/s bit at 45 MHz has 30. A 48 MHz build
+  (`TICK_INT 32`) passes the checker and all 12 tests from 47.90 to
+  48.20 MHz. It is a study only, not in `firmware/`.
+- 10 Mbit Ethernet is transmit only, needs a 40 MHz board clock and
+  off-chip magnetics, and cannot receive (`docs/ETHERNET.md`). 10 Mbit
+  Manchester from firmware alone was not attempted (D-029).
+- The EPC Gen2 tag and reader are 355 words each, so each runs alone and
+  the two cannot share one chip (710 of 512 words). They handle one tag,
+  Query and ACK only, at baseband (the RF front end is off chip), and
+  the reader misses T2's 20 Tpri maximum in Miller-4 because it decodes
+  after the reply ([firmware/README.md](firmware/README.md)).
+- The IEEE 802.15.4 and RDS pairs work at baseband only. The 802.15.4
+  pins carry chips for an external modulator (no carrier, no BPSK, no
+  pulse shaping), and RDS has no 57 kHz subcarrier. The 802.15.4
+  receiver is proved with 0 clocks of slack at its tick, and the 915 MHz
+  band (600 kchip/s) does not fit, by arithmetic
+  ([docs/CAPABILITY.md](docs/CAPABILITY.md)). The RDS decoder is 256
+  words and fills thread 2's quarter, so thread 2 cannot run beside it.
+  Two RDS figures are images in the standard's PDF and are from memory,
+  unchecked: the biphase polarity and the 0A block 2 bit layout.
+- The NFC-A card and reader work at baseband only (no 13.56 MHz
+  carrier), at 106 kbit/s only (212 to 848 kbit/s answers are BPSK, which
+  a count per half bit cannot see) and at cascade level 1 only (4-byte
+  UIDs: the reader has 1 word free for levels 2 and 3). No ISO/IEC
+  14443-4. The ISO text was not read, so five figures are from memory,
+  unchecked, and marked so in the model: t1, the FDT's reference edge
+  and its +0.4 us tolerance, the card's states, the split byte's parity
+  and ATQA's byte order ([docs/CAPABILITY.md](docs/CAPABILITY.md),
+  [firmware/README.md](firmware/README.md)).
 - The bit engine has no autonomous mode (D-032): every bit costs its thread
   at least one instruction slot, so firmware protocols top out at about
   2 Mbit/s. The fastest rate a shipped program is tested at is
   2.083 Mbit/s, the Manchester loopback's.
+
+### Smaller limits
+
+- The I/O pads and Tiny Tapeout's multiplexer sit outside the hardened
+  tile, so no simulation here includes their delays.
 - Thread isolation is proved with the host's debug port quiet, and it takes
   as given that no other thread stores into the memory the thread reads.
   With the debug port in use it is false by design: the port is shared (F-4).
@@ -563,41 +608,9 @@ questions and the decisions taken.
   3.5-clock band. The ten flagged by one clock are exact. The scaffold's
   test runs the check, so new programs start with it on
   ([docs/TRY_IT.md](docs/TRY_IT.md)).
-- The EPC Gen2 tag and reader are 355 words each, so each runs alone and
-  the two cannot share one chip (710 of 512 words). They handle one tag,
-  Query and ACK only, at baseband (the RF front end is off chip), and
-  the reader misses T2's 20 Tpri maximum in Miller-4 because it decodes
-  after the reply ([firmware/README.md](firmware/README.md)).
-- The IEEE 802.15.4 and RDS pairs work at baseband only. The 802.15.4
-  pins carry chips for an external modulator (no carrier, no BPSK, no
-  pulse shaping), and RDS has no 57 kHz subcarrier. The 802.15.4
-  receiver is proved with 0 clocks of slack at its tick, and the 915 MHz
-  band (600 kchip/s) does not fit, by arithmetic
-  ([docs/CAPABILITY.md](docs/CAPABILITY.md)). The RDS decoder is 256
-  words and fills thread 2's quarter, so thread 2 cannot run beside it.
-  Two RDS figures are images in the standard's PDF and are from memory,
-  unchecked: the biphase polarity and the 0A block 2 bit layout.
-- The NFC-A card and reader work at baseband only (no 13.56 MHz
-  carrier), at 106 kbit/s only (212 to 848 kbit/s answers are BPSK, which
-  a count per half bit cannot see) and at cascade level 1 only (4-byte
-  UIDs: the reader has 1 word free for levels 2 and 3). No ISO/IEC
-  14443-4. The ISO text was not read, so five figures are from memory,
-  unchecked, and marked so in the model: t1, the FDT's reference edge
-  and its +0.4 us tolerance, the card's states, the split byte's parity
-  and ATQA's byte order ([docs/CAPABILITY.md](docs/CAPABILITY.md),
-  [firmware/README.md](firmware/README.md)).
 - The deadline checker treats a subroutine called twice on one path as
   a loop with no anchor (its `RET` is context-insensitive), so such
   programs avoid `CALL`; the RDS decoder has none for that reason.
-- USB low speed needs a 50 MHz clock, so it holds at the typical corner
-  only. Its tick is fixed in the program and the device samples on its
-  own tick for a whole packet. The golden model passes all 12 USB tests
-  from 49.95 to 50.10 MHz. At 45 MHz the program runs at 1.350 Mbit/s,
-  10 per cent slow, and fails every test. No 45 MHz build passes the
-  deadline checker: the step from the last data bit to the CRC needs 32
-  clocks, and a 1.5 Mbit/s bit at 45 MHz has 30. A 48 MHz build
-  (`TICK_INT 32`) passes the checker and all 12 tests from 47.90 to
-  48.20 MHz. It is a study only, not in `firmware/`.
 - The USB device fills the whole 512-word memory, so it runs alone. The CAN
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
@@ -617,11 +630,6 @@ questions and the decisions taken.
   is paid or was not readable (HDMI-CEC, ADB, joybus among them); every
   such figure is marked in the model and listed in
   [docs/SOURCES.md](docs/SOURCES.md).
-- 10 Mbit Ethernet is transmit only, needs a 40 MHz board clock and
-  off-chip magnetics, and cannot receive (`docs/ETHERNET.md`). 10 Mbit
-  Manchester from firmware alone was not attempted (D-029).
-- 50 MHz is met at the typical corner only. Signed off at every corner,
-  slow (1.08 V, 125 C) included, the chip runs at 45 MHz (22 ns).
 - The host transfers have run only in simulation: the demo-board helper's
   own code against the RTL, the Pico bridge against a fake serial port.
 
