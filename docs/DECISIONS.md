@@ -1135,3 +1135,91 @@ its own commit (6.13.9 item 7), and quotes the receive tolerances only in
 the words of 6.13.7 "What may be claimed", with its caveats. `loom_pins.v`'s
 comment and `pin_in_vec` (6.13.9 item 6), `CAPS` and `VERSION` change in
 the RTL commit.
+
+Amended 2026-12-14 (director, delegated by Thomas): the hardening route
+of gates 6 to 8, and how gate 6 closes timing.
+
+Hardening route. GitHub's `gds` job cannot harden the design with the
+receiver inside its six-hour limit: both erx `gds` runs on GitHub were
+cancelled at six hours, and the estimate for a whole run on GitHub's
+runner is about 16 h (W-216). D-033's amendment of 2026-10-11 already made
+local hardening the step for a design over the limit. The builds run on
+NC State's Hazel cluster (Slurm), with the Tiny Tapeout flow
+(`tt_tool.py`, tt-support-tools 53ac72e) driving LibreLane 3.1.0.dev8 in
+its container, PDK ihp-sg13cmos5l at IHP-Open-PDK e73adb40, the commit the
+hosted precheck pins. The organisers' answer of 2026-12-13 (to Thomas's
+question of 2026-12-12) set the rest:
+
+- a locally hardened GDS with its matching LEF and Verilog netlist,
+  committed to the repo and packaged by Tiny Tapeout's custom GDS action
+  (`TinyTapeout/tt-gds-action/custom_gds@ttihp27a`, as in
+  `TinyTapeout/ttihp-analog-template`), is accepted, with the local build
+  scripts and configuration, the tool and PDK versions, and the timing
+  and LVS reports committed beside it (`hardening/`);
+- the hosted ttihp27a precheck on the packaged artifact must pass on
+  GitHub; hosted `gl_test` is not required, and a gate-level simulation
+  (on GitHub or local) is strongly recommended and documented;
+- no flow commit is locked: the current ttihp27a flow and PDK, and a
+  passing hosted precheck. They recommend LibreLane 3.1.0.dev4 with the
+  IHP SRAM macros because of a false-positive IR-drop short check in
+  dev6 and later; `src/pdn_cfg.tcl` (6012bcb) already answers that check,
+  and the dev4 build (v0, Hazel 2501338) missed setup by 6.37 ns.
+
+So `.github/workflows/gds.yaml` (f0162cb) packages `gds/`, `lef/` and
+`verilog/` with the custom GDS action and runs the hosted precheck and the
+viewer on the result; it never runs LibreLane and has no `gl_test` (the
+custom action's `pdk.json` has no `PDK_VERSION`, which `gl_test` needs).
+The packaging dry run on the v2 build's files passed: run 49160951205,
+packaging and all ten precheck rows, with the packaged netlist and GDS
+SHA-256 equal to Hazel 2501345's. The gates read accordingly. Gate 6: a
+Hazel build of the adopted configuration, routing DRC-clean, LVS and
+antenna clean, setup and hold met at every corner at sign-off, and the
+hosted precheck passing on its packaged GDS. Gate 7: every PHY-GL-SDF
+group plus the receiver groups, run on Hazel against that build's
+netlist and SDF; it stands in for hosted `gl_test`. Gate 8: the build's
+GDS, LEF and netlist and its `hardening/` record committed, the packaged
+netlist's SHA-256 equal to the build's, hosted precheck passing, and the
+tools suite and CI green, then the merge to main.
+
+Timing closure. Of the gate 6 variants (W-207, W-211, W-219, W-221,
+W-222), only v2 (repair of wires over 600 um after placement and 400 um
+after global routing; Hazel 2501345) routed clean: DRC-clean routing, LVS
+0 errors, antenna 0. It missed setup at `nom_slow_1p08V_125C` by 1.629 ns
+on four endpoints, all host debug read data flops `h_dbg_rdata[8,7,2,1]`,
+through the imem macro's read data `A_DOUT` (W-218). Every later variant
+(v11, v12 and v14 timed out at 30 h in detailed routing; v15 was cancelled
+at about iteration 61 of 64 with 722 violations) failed to route, so the
+adopted build keeps v2's placement and routing exactly. The miss is on a
+false path: `A_DOUT` reaches `h_dbg_rdata` only through the register-A
+address of the D stage (`rf_ra_addr = vd ? d_f_ra : h_dbg_reg[2:0]`), and
+when `vd = 1` the debug read register either holds or loads
+`dbg_rd_other`, never `rf_rd_a` (W-218). `src/loom.sdc` (W-221) is
+LibreLane's base SDC plus a setup-only false path from the 16 `A_DOUT`
+pins to the 16 `h_dbg_rdata` flops; hold stays timed, and the exception
+is skipped with a warning unless both counts are 16. It is the sign-off
+SDC only (`SIGNOFF_SDC_FILE`); placement and routing keep the default SDC,
+as v2 did. Evidence:
+
+- STA replay of v2's final netlist and SPEF with `loom.sdc` (W-221, Hazel
+  2756461 and 2756503; the control without it reproduces -1.629 ns):
+  setup +0.363 ns at nom_slow (next path to `op_a[2]`), +6.679 at typ,
+  +6.574 at fast; hold +0.514, +0.229, +0.067.
+- Formal proof on the RTL (W-228, `formal/dbgfp.sby`, formal/README.md
+  DBG-FP): a two-evaluation miter of the whole chip's next-state function
+  shows the next value of `h_dbg_rdata` never depends on the current
+  cycle's `A_DOUT`, in every state (k-induction depth 1) and from reset
+  (abc pdr), with a cover that a debug read of r0..r7 completes while the
+  two `A_DOUT` values differ, and two mutants of the read logic as
+  negative controls that fail. The SDC's object lists in v2's netlist are
+  exactly the 16 `A_DOUT` pins and the 16 `h_dbg_rdata` flops.
+
+Build v16 (Hazel 2790134) is v2's configuration plus `SIGNOFF_SDC_FILE`
+and nothing else, so the flow's own sign-off uses `loom.sdc`; if routing
+is deterministic it reproduces v2's netlist [pending]. Gate 7 runs on
+v2's netlist (Hazel 2790176) [pending].
+Rejected: the SDC for placement and routing as well (v14, v15: it moved
+the routing into non-convergence); the RTL change W-218 calls option C
+(the debug read of r0..r7 completes from `op_a` a cycle later, pre-verified
+off-branch by W-220), kept as the fallback because it needs a new build
+and its full verification before 2026-12-20; a multicycle path (the path
+is false, not slow).
