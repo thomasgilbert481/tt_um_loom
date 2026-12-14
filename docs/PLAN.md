@@ -1575,3 +1575,15 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   caught), 200 co-simulation seeds, the scheduler and ISO-1 proofs, and
   a mutation run on the changed lines. Gates 1 to 5 stand; 19a5513
   stays the submission.
+- 2026-12-13/14 night: the Hazel link was cold, so the four receiver
+  builds still running there (the last one, v15, is the best routing
+  config plus the debug-path SDC and the router guide fix) stay unread.
+  The adoption steps are now scripts: one commit for the build's config,
+  one for its layout files and build record (proven by rebuilding the
+  packaging dry run's files byte for byte from the same build), then the
+  push, the hosted precheck, the netlist SHA-256 check and the Hazel
+  gate-level runs. The receiver draft now covers the December builds,
+  and a judge pass (35 of 40) led to fixes in the try-it guide (the
+  strict check does run the late staged-edge check), the Ethernet
+  gate-level row, the README timing claim and the AI-use page. Gates 1
+  to 5 stand; 19a5513 stays the submission.
