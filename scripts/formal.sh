@@ -47,14 +47,19 @@ source scripts/dev_env.sh
 # `expect fail` negative controls. It replaces `iso:prove`, which does
 # not close with the receiver in (Hazel 2342041, 41,400 s) and is kept
 # in iso.sby only as the record: ALWAYS_SKIP leaves it out.
-GROUPS_ALL="isa fifo timer pins etx erx012 erx12_d012 spi isacore sched wait iso iso_erx"
+# `dbgfp` (W-228) proves the setup false path of src/loom.sdc false on the
+# whole chip; its models are generated from src/ by formal/dbgfp_gen.sh,
+# which this script runs first (a group with a formal/<group>_gen.sh gets
+# that step, and the group fails if it does). Its two `_pdr` negative
+# controls take minutes, so `quick` skips them.
+GROUPS_ALL="isa fifo timer pins etx erx012 erx12_d012 spi isacore sched wait dbgfp iso iso_erx"
 
 # What `quick` leaves out: bounded runs that an unbounded proof in the same
 # group already subsumes, the two long ERX-12 cases, plus the long ISO-1 and
 # WAIT-1 runs, which belong to the `formal-full` nightly of
 # docs/VERIFICATION.md and not to `formal-quick` (iso_erx:prove_t<n> is about
 # 39 to 59 minutes four at once, iso:bmc 14 to 37, wait:bmc 3).
-QUICK_SKIP="sched:bmc isacore:bmc spi:bmc erx012:bmc erx012:deep erx12_d012:c1 erx12_d012:c3 iso:bmc iso:prove iso_erx:prove_t0 iso_erx:prove_t1 iso_erx:prove_t2 iso_erx:prove_t3 wait:bmc wait:cover"
+QUICK_SKIP="sched:bmc isacore:bmc spi:bmc erx012:bmc erx012:deep erx12_d012:c1 erx12_d012:c3 iso:bmc iso:prove iso_erx:prove_t0 iso_erx:prove_t1 iso_erx:prove_t2 iso_erx:prove_t3 wait:bmc wait:cover dbgfp:novd_pdr dbgfp:noreg_pdr"
 ALWAYS_SKIP="iso:prove"
 
 # An `expect fail` task passes when sby finds a counterexample, any
@@ -75,6 +80,10 @@ iso_erx:never  failed assertion loom_iso_miter\.rxin_we at .* step 8
 iso_erx:lbreak failed assertion loom_iso_erx_lemma\.erx_s_ph at .* step 2
 iso_erx:lsync  failed assertion loom_iso_erx_lemma\.erx_s_ph at .* step 2
 iso_erx:lwval  failed assertion loom_iso_erx_lemma\.erx_v_cs at .* step 2
+dbgfp:novd     failed assertion dbgfp_top\.dbgfp_same at
+dbgfp:noreg    failed assertion dbgfp_top\.dbgfp_same at
+dbgfp:novd_pdr failed assertion dbgfp_top\.dbgfp_same at .* step [0-9]+
+dbgfp:noreg_pdr failed assertion dbgfp_top\.dbgfp_same at .* step [0-9]+
 '
 
 mode="full"
@@ -116,6 +125,20 @@ for g in $groups; do
   fi
   echo
   echo "=== $g ==="
+  # A group whose models are generated from src/ (dbgfp) generates them
+  # first; if that fails, its tasks are not run and the group fails.
+  if [ -f "${g}_gen.sh" ]; then
+    if bash "${g}_gen.sh"; then
+      results="$results
+  $g:generated PASS"
+    else
+      echo "  $g:generated FAIL"
+      results="$results
+  $g:generated FAIL (formal/${g}_gen.sh)"
+      fail=1
+      continue
+    fi
+  fi
   # The task names are the first words of the lines of the file's [tasks]
   # section (a second word is an sby task group, as in etx.sby's `t0 term`).
   tasks=$(sed -n '/^\[tasks\]/,/^\[options\]/p' "$g.sby" \

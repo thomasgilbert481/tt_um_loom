@@ -90,6 +90,13 @@ does). Run from `formal.sh` (full): `erx012:prove` 134 s, `bmc` 58 s,
 `erx012:deep`, `erx12_d012:c1` and `c3` (`formal.sh quick erx12_d012`:
 PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minutes; ERX-13 (a) is proved alone by `erx012:a13` (k-induction with the `prove` set assumed, 1 s, in `quick`; see the ERX section).
 
+Added on 2026-12-14 (W-228, moved into the repo by W-229, erx b406b54's
+RTL, which is f0162cb's): the `dbgfp` group, DBG-FP, the proof behind the
+sign-off SDC's false path (section "DBG-FP" below). `formal.sh full
+dbgfp` 457 s, every task as recorded; `quick` runs the generator and five
+tasks in about a minute and skips the two `_pdr` controls (about 200 s
+each).
+
 | ID | Property | File / task | Mode | Engine | Depth | Result | Time |
 |---|---|---|---|---|---|---|---|
 | ISA-1A | every 16-bit pattern matches at most one instruction of `isa.yaml` | `isa.sby:prove` | prove | smtbmc yices | comb. | **proved** | 1 s |
@@ -182,6 +189,11 @@ PASS, 2.5 minutes). `erx012:deep`: 90 of 91 proved, ERX-13 (a) open at 117 minut
 | **WAIT-1** | a timed wait retires within `TD - NOW + 2` of the thread's slots, all four threads, at the reset tick period (`TICK_INT = 1`, `TICK_FRAC = 0`), for deadlines up to 8 ticks away | `wait.sby:bmc` | bmc | btor btormc | 40 | pass | 163 s |
 | WAIT-1 | the same bound with the tick period free | `wait.sby:xfail` | bmc | btor btormc | 40 | **FAILS, step 17, thread 1** — finding F-5 | 23 s |
 | — | 15 cover points (per thread: a wait pending, a wait that re-issues, a wait that retires; plus a `WAITD` that stalls, one that fires, a stall with `WAIT_ACTIVE` already set) | `wait.sby:cover` | cover | smtbmc yices | 32 | 15/15 | 32 s |
+| DBG-FP | the next value of the 16 `h_dbg_rdata` flops does not depend on this cycle's imem `A_DOUT`, in every state of the whole chip (the false path of `src/loom.sdc`) | `dbgfp.sby:comb` | prove | smtbmc yices (k-ind.) | 1 | **proved** | 9 s |
+| DBG-FP | the same in every state reachable from reset | `dbgfp.sby:prove` | prove | abc pdr | unbounded | **proved** | 12 s |
+| — | a debug read of r0..r7 completes while the two `A_DOUT` values differ | `dbgfp.sby:cover` | cover | smtbmc yices | 1 | 1/1 | 8 s |
+| DBG-FP | negative controls: `dbg_rd_done`'s `~vd` term made 1 (`novd`); `rf_ra_addr = d_f_ra` always (`noreg`) | `dbgfp.sby:novd` / `noreg` | prove | smtbmc yices (k-ind.) | 1 | **FAIL, basecase**, `dbgfp_same`, as required | 7 s / 6 s |
+| DBG-FP | the same controls from reset | `dbgfp.sby:novd_pdr` / `noreg_pdr` | prove | abc pdr | unbounded | **FAIL**, steps 305 / 142, `dbgfp_same`, as required (the step can move between runs; EXPECT_AT matches only the assertion) | 196 s / 202 s |
 
 `spi.sby:prove` is proved by `abc pdr`; k-induction at depth 20 does not close
 it (the byte counter needs a deeper invariant than 20 cycles), which is why the
@@ -859,6 +871,57 @@ under that guard, and the unguarded version fails:
   input vector in both copies rather than a BIDIR loopback of what each copy
   drives.
 
+## DBG-FP: the sign-off SDC's false path (`dbgfp.sby`, W-228)
+
+The adopted build (D-037, amended 2026-12-14) signs off with `src/loom.sdc`,
+LibreLane's base SDC plus one setup-only false path from the imem macro's
+read data `A_DOUT` (16 pins) to the 16 `h_dbg_rdata` flops. DBG-FP is the
+proof that this path is false: no value `A_DOUT` takes in a cycle can
+change what `h_dbg_rdata` captures at the end of that cycle. The argument
+(`loom.sdc`'s header, W-218): `A_DOUT` reaches `h_dbg_rdata` only through
+the D stage's register-A address, `rf_ra_addr = vd ? d_f_ra :
+h_dbg_reg[2:0]`; when `vd = 1` the flops either hold or load
+`dbg_rd_other`, never `rf_rd_a`. The proof does not rely on that
+argument: it covers the whole chip.
+
+`dbgfp_gen.sh` builds the model from `src/` each run (about 15 s, before
+the tasks; `scripts/formal.sh` runs it). `dbgfp_prep.ys` reads
+`tt_um_loom` with the macro replaced by `dbgfp_sram_stub.v`, whose
+`A_DOUT` is undriven, flattens it, makes the receiver's falling-edge flop
+one more rising stage (as `iso.sby` does), and everts every flop
+(`expose -evert-dff`): the result, `dbgfp_step`, is the chip's next-state
+function, with the state, the pads, `A_DOUT` and the 34 bits of former x
+constants as inputs. `dbgfp_gen_top.py` checks that the `A_DOUT` inputs
+are exactly the stub's 16 bits and writes `dbgfp_top.v`: one register per
+flop group (666 groups, 6,460 bits at erx f0162cb), and two copies of
+`dbgfp_step` on the same state, pads and x bits, with two independent
+`A_DOUT` values. `dbgfp_same` asserts that the two next values of
+`h_dbg_rdata` are equal. `dbgfp_check.ys` checks that no undriven net
+reaches logic (`check -assert`), so no hidden free value can make the
+copies differ or agree.
+
+- `comb`: every state, reachable or not, by k-induction at depth 1 (with
+  no initial state, the base case alone is every state).
+- `prove`: every state reachable after a reset, by `abc pdr`.
+- `cover`: a state in which a debug read of r0..r7 completes while the two
+  `A_DOUT` values differ, so the assertion is not vacuous where it matters.
+- Negative controls, `expect fail`, generated from `src/loom_core.v` by
+  `dbgfp_gen.sh` (which stops if the mutated line is not found exactly
+  once): `novd` makes `dbg_rd_done`'s `~vd` term 1, so a read of r0..r7
+  can complete while `rf_ra_addr` comes from `A_DOUT`; `noreg` makes
+  `rf_ra_addr = d_f_ra` always. Both fail in `comb` (tasks `novd`,
+  `noreg`) and from reset (`novd_pdr`, `noreg_pdr`, minutes, skipped by
+  `quick`). EXPECT_AT in `scripts/formal.sh` requires the failure to be
+  `dbgfp_same`.
+
+Limits. The property is about the value the flops capture, not glitches:
+the masking conditions come from flops and pins, and hold stays timed. It
+is proved on the RTL; the netlist is the RTL's by synthesis, LVS and the
+gate-level simulations. The SDC's object lists were checked against v2's
+netlist by hand (W-228): `-through` matches the 16 `A_DOUT` pins and `-to`
+the 16 flops `_68435_` to `_68450_` that drive `h_dbg_rdata[0..15]`, and
+`loom.sdc` skips the exception with a warning unless both counts are 16.
+
 ## Files
 
 | File | What |
@@ -878,6 +941,7 @@ under that guard, and the unguarded version fails:
 | `erx.sby`, `erx_top.v`, `props/loom_erx_props.v` | ERX-1..10, 10A, 13, 14 and ERX-READ, the Ethernet receiver (SEMANTICS 6.13) beside `loom_pins`; task `deep` adds the four assertions that need a lock or `Q_DATA`. `erx.sby` itself is the draft 0.11 record (W-191) and no longer matches the RTL: `scripts/formal.sh` runs `erx012.sby` |
 | `erx12.sby`, `erx_cf.v`, `erx_ref.v`, `erx_ref_*.vh` | ERX-12: `loom_erx`'s cycle against the literal `step(v)` chain of 6.13.5 (`erx_ref.v`, written from the text; formal only, never built). `erx12.sby` itself is the draft 0.11 record: `scripts/formal.sh` runs `erx12_d012.sby` |
 | `erx012.sby` | the same as `erx.sby` with `ERX_012` (draft 0.12, the RTL since 78b33f9): ERX-7's halving, ERX-10's `RLEN`, ERX-15, ERX-16, `LONG`; tasks `prove`, `bmc`, `cover` and `deep` as in `erx.sby`, and `a13`, ERX-13 (a) alone with the `prove` set assumed (W-196). In `scripts/formal.sh` |
+| `dbgfp.sby`, `dbgfp_gen.sh`, `dbgfp_prep.ys`, `dbgfp_gen_top.py`, `dbgfp_check.ys`, `dbgfp_sram_stub.v` | DBG-FP (W-228), the sign-off SDC's false path, on the whole chip: the generator writes `dbgfp_gen/{rtl,novd,noreg}/` (not committed) from `src/`, two of them mutants for the `expect fail` controls. In `scripts/formal.sh` |
 | `erx12_d012.sby` | the same as `erx12.sby` with `ERX_012` (the reference's 0.12 lock halving and `Q_SFD` hit), cases `c0`..`c4` and `cover`. In `scripts/formal.sh` |
 
 The two ISA property files are generated. Everything else is hand-written from
@@ -900,6 +964,7 @@ above it, and the RTL was read only for signal names.
 | `erx12_d012` (`erx12`, the 0.11 record) | `loom_erx_cf` (`loom_erx` and `loom_erx_ref`) | the whole state at step 0 within ERX-10 and ERX-10A (both proved in `erx012`), the pads; `rst_n` held 1, no ERX write or pop |
 | `iso` | `loom_iso_miter` (two `loom_core` + two `loom_pins`, `IMEM_WORDS = 512`, `FIFO_DEPTH = 4`) | `imem_rdata` and the whole host port, per copy and independently, minus what the ISO-1 hypothesis ties together and the assumptions listed below |
 | `iso_erx` | `loom_iso_miter` with `ISO_ERX_SHARED` (as `iso`, no `loom_erx`); `loom_iso_erx_lemma` (two `loom_erx`) | as `iso`, plus the receivers' outputs (per copy in step 0, shared after); the lemma: `sync_in` and the write port per copy, tied only by the RX-IN assumption |
+| `dbgfp` | `dbgfp_top`: two evaluations of the whole chip's next-state function (`tt_um_loom`, flattened, every flop everted) on one state | the state (`comb`, `cover`: any; `prove`: from reset), the pads, the former x constants (one value for both evaluations), and `A_DOUT`, free and independent in the two evaluations |
 
 `loom_fifo` is proved at `DEPTH = 4`, the build parameter of `loom_top`; the
 `bind` has to name the entry words one by one, so a different depth needs the

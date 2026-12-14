@@ -34,3 +34,5 @@ iso_erx_prove_t[0-9]/
 iso_erx_lsync/
 iso_erx_lwval/
 iso_erx_never/
+# dbgfp (W-228): the generated models and every work directory of the group.
+dbgfp*/

@@ -1,0 +1,10 @@
+# dbgfp (W-228): after flattening the wrapper and dropping unused outputs, no
+# net that reaches logic may be left without a driver (each would be a hidden
+# free value). dbgfp_gen.sh fills in @OUT@ and runs this on the RTL model.
+read_rtlil @OUT@/dbgfp_step.il
+read_verilog -formal -sv -DDBGFP_FROM_RESET @OUT@/dbgfp_top.v
+prep -top dbgfp_top
+flatten
+opt_clean -purge
+check -assert
+stat

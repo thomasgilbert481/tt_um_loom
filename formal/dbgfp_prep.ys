@@ -1,0 +1,32 @@
+# dbgfp (W-228): build the next-state function of the whole chip (tt_um_loom)
+# as a combinational module dbgfp_step. Every flip-flop becomes a pair of
+# ports (<q>.q input = current state, <q>.d output = next state); A_DOUT, and
+# every x constant, become inputs. dbgfp_gen.sh fills in @CORE@ (src or a
+# mutant loom_core.v) and @OUT@ (the output directory); paths are from formal/.
+plugin -i slang
+read_slang --top tt_um_loom ../src/tt_um_loom.v ../src/loom_top.v @CORE@ ../src/loom_decode.v ../src/loom_regfile.v ../src/loom_alu.v ../src/loom_be.v ../src/loom_timer.v ../src/loom_fifo.v ../src/loom_pins.v ../src/loom_sync.v ../src/loom_etx.v ../src/loom_erx.v ../src/loom_host_ctl.v ../src/loom_spi_host.v ../src/loom_imem.v ../src/loom_imem_macro.v dbgfp_sram_stub.v
+prep -top tt_um_loom
+flatten
+# loom_erx's one falling-edge flop as one more rising stage (iso.sby, erx.sby).
+setparam -set CLK_POLARITY 1 t:$dff r:CLK_POLARITY=0 %i
+memory_map
+opt_clean
+dffunmap
+opt_clean
+stat
+# x constants: first free drivers, then the drivers removed, so that the next
+# step exposes them as inputs with A_DOUT. dbgfp_top.v feeds both evaluations
+# the same value for each of them; only A_DOUT differs between the two.
+setundef -anyseq
+rename -enumerate -pattern dbgfp_x% t:$anyseq %co w:* %i
+delete t:$anyseq
+setundef -undriven -expose
+select -assert-none i:$*
+# (expose also makes every other public wire an output; dbgfp_top.v leaves them open.)
+expose -evert-dff
+opt_clean
+select -assert-none t:$dff t:$sdff t:$dffe t:$sdffe t:$sdffce t:$adff t:$adffe t:$dlatch t:$mem* t:$ff t:$anyseq t:$anyconst t:$aldff t:$dffsr
+stat
+rename tt_um_loom dbgfp_step
+write_rtlil @OUT@/dbgfp_step.il
+write_json @OUT@/dbgfp_step.json
