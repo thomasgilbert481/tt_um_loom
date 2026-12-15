@@ -1,0 +1,5 @@
+  "//": "W-207 variant v2 (wirelen): repair inserts repeaters on wires over 600 um after placement and 400 um after GRT (W-207 analysis of job 2342030).",
+  "DESIGN_REPAIR_MAX_WIRE_LENGTH": 600,
+  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 400,
+  "//": "W-227 v16 = v2 (2501345, the only routing-clean build) + sign-off SDC only. Placement and routing use the default SDC exactly as v2 did; sign-off STA uses loom.sdc = the default SDC + a setup-only false path imem A_DOUT -> h_dbg_rdata (W-218: the debug read register loads only when the read is not from the register file in that cycle; W-221).",
+  "SIGNOFF_SDC_FILE": "dir::loom.sdc",

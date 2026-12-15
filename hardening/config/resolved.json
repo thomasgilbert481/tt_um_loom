@@ -310,7 +310,7 @@
     "ERROR_ON_SYNTH_CHECKS": true,
     "ERROR_ON_NL_ASSIGN_STATEMENTS": true,
     "PNR_SDC_FILE": null,
-    "SIGNOFF_SDC_FILE": null,
+    "SIGNOFF_SDC_FILE": "<RUN_DIR>/src/loom.sdc",
     "PNR_CORNERS": null,
     "SET_RC_VERBOSE": false,
     "LAYERS_RC": {},

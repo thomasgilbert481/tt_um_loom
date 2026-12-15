@@ -2,7 +2,3 @@
 ===========================================================================
 Violator List
 ============================================================================
-[setup reg-reg] u_loom.u_imem.g_macro.u_macro.sram/A_DOUT[12] -> _68443_/D : -1.628715
-[setup reg-reg] u_loom.u_imem.g_macro.u_macro.sram/A_DOUT[12] -> _68442_/D : -0.863517
-[setup reg-reg] u_loom.u_imem.g_macro.u_macro.sram/A_DOUT[12] -> _68437_/D : -0.209649
-[setup reg-reg] u_loom.u_imem.g_macro.u_macro.sram/A_DOUT[12] -> _68436_/D : -0.065951
