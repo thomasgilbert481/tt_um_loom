@@ -1587,3 +1587,19 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   strict check does run the late staged-edge check), the Ethernet
   gate-level row, the README timing claim and the AI-use page. Gates 1
   to 5 stand; 19a5513 stays the submission.
+- 2026-12-14 day: finals over, the Hazel link was warmed. The three
+  receiver builds with heavier wire models (v11, v12, v14) ran out of
+  their 30 hours in detailed routing, and v15 was cancelled at about
+  routing iteration 61 of 64 with 722 violations. The receiver keeps
+  v2's clean layout and closes timing with a sign-off constraint that
+  marks the debug-read path false; that path is proved false formally
+  and the proof runs in erx's formal suite (CI passed on 61d2da8). v16
+  (v2 plus the sign-off constraint, Hazel 2790134) and gate 7 on v2's
+  netlist (Hazel 2790176, 74 groups) were submitted.
+- 2026-12-14/15 night: the Hazel link was cold again, so v16 and gate 7
+  stay uncollected. The choice between the three outcomes (v16 equals
+  v2's netlist, v16 differs, v16 fails) is now one script with the next
+  commands for each, including a sign-off timing rerun of v2's build
+  with the constraint if v16 fails. The receiver draft now covers the
+  12-14 builds and the false-path proof. Gates 1 to 5 stand; 19a5513
+  stays the submission.
