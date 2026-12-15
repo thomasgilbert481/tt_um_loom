@@ -26,7 +26,12 @@ short pulses every 16 ms between frames that tell the other end the
 cable is connected. **Jitter**: how far each crossing may be moved from
 its ideal time. A **thread** is one of Loom's four hardware threads; a
 **slot** is one of its turns, one clock in four. A **CSR** is a register
-a thread reads or writes with `CSRR` or `CSRW`.
+a thread reads or writes with `CSRR` or `CSRW`. The **RTL** is the
+chip's Verilog source (`src/`); the **golden model** is a separate Python
+model of the chip (`tools/loomsim`), written from the spec
+(`docs/SEMANTICS.md`) and used to check the RTL. The receiver's spec went
+through **drafts** 0.1 to 0.12; draft 0.12 is the one that was
+built, and earlier drafts are named only where a result came from them.
 
 ## At a glance: who does what
 
@@ -222,7 +227,9 @@ crossings** (the midrange), not each crossing and not their mean.
 
 - **Hunt and lock.** In the preamble the receiver counts a chain of bit
   cells with one crossing each near the expected middle. Crossings 2 to 9
-  pull the phase in with a simple vote. For crossings 10 to 33 it only
+  pull the phase in with a simple **vote**: each error is added to a
+  running total, and when the total passes a threshold the loop moves the
+  cell one sample and keeps the remainder. For crossings 10 to 33 it only
   records the smallest and largest error, and also, separately, those of
   the rising and of the falling crossings (12 of each, since the
   preamble alternates). It then moves the phase to the midpoint of the
@@ -236,7 +243,7 @@ crossings** (the midrange), not each crossing and not their mean.
   (`RFRQ`) that follows a steady drift between block ends. While
   searching for the SFD, a block whose smallest and largest error add up
   to more than 6 samples either way has seen only one limit of the jitter
-  and does not vote.
+  and does not vote. That limit of 6 is the **vote clip**.
 - **Duty-cycle offset.** A line with pulse-width distortion puts every
   rising crossing early and every falling one late, or the other way.
   The receiver keeps this offset in `RDO`. At every lock it loads `RDO`
@@ -332,16 +339,18 @@ ERX-12 shows the RTL's clock equals a literal sample-by-sample reference.
   smallest signal 802.3 allows). The skew between the input pads is not
   known.
 - **Nothing has run on silicon.**
-- **Jitter, judged at 13.5 ns.** On the golden model's grid (ten corners
-  of clock duty, tap error and clock rate; uniform, two-level and
+- **Jitter, judged at 13.5 ns.** On the golden model's grid (ten
+  **corners**, each one setting of the board's clock duty, delay-tap error
+  and clock rate; uniform, two-level and
   duty-cycle jitter; random and mixed payloads) no frame was lost at
   +-13.5 ns: none of 250,000 a shape from one sender and none of 500,000
   a shape after a change of sender. At +-14.0 ns, the margin Thomas asked
   for, 1 frame of 500,000 was lost on one line (two-level jitter, change
   of sender, one corner). That loss is disclosed and not fixed: a run of
   about 18 preamble crossings at the same limit looks like a phase step,
-  and the SFD is missed. A smaller vote clip removes it but loses a frame
-  the current one keeps.
+  and the SFD is missed. A smaller vote clip (4 samples instead of 6)
+  removes it but loses a frame that 6 keeps, so no setting of the clip
+  fixes both.
 - **A second disclosed limit.** With a real duty-cycle offset and
   two-level jitter together, about 1 preamble in 2,048 loads too small
   an offset; that should cost about 2 in 100,000 frames of equal octets
@@ -364,8 +373,24 @@ ERX-12 shows the RTL's clock equals a literal sample-by-sample reference.
   auto-negotiation in hardware (the link-pulse programs stay).
 - Frames up to 768 bytes in both directions, limited by data memory.
 
-The jitter figures in the only words D-037 allows for them, SEMANTICS
-6.13.7 "What may be claimed" (its source tags left out):
+In short, for the design that was built (draft 0.12), all in simulation
+on the golden model:
+
+- With the delay line (`OCT = 1`), at +-13.5 ns of uniform or two-level
+  jitter, or of pulse-width jitter on random payloads, no frame was lost:
+  none of 250,000 a shape from one sender, none of 500,000 after a change
+  of sender.
+- At +-14.0 ns, 1 frame of 500,000 was lost (two-level jitter, a long run
+  of crossings of one sign in the preamble). It is disclosed, not fixed.
+- Two other line shapes hold only +-9.5 and +-8.5 ns. Without the delay
+  line (`OCT = 0`): +-6.5 ns uniform, +-4 ns for every other shape.
+- 802.3's own decoder test (18 ns of random jitter) is not met: earlier
+  drafts lost 9 to 12 frames of 4,000 there.
+
+The same figures in the only words D-037 allows for them, SEMANTICS
+6.13.7 "What may be claimed" (its source tags left out). It also gives
+the results of earlier drafts; "a change of rate" there means a change of
+sender, and `[...]` marks text left out:
 
 > `OCT = 1`: +-13.5 ns uniform and two-level jitter, pulse-width jitter
 > with random payloads, none lost of 250,000 a shape from one sender

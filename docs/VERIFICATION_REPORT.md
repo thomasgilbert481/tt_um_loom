@@ -464,8 +464,8 @@ re-measured since the receiver's programs were added.
 | L3 scenarios on the model | 1,522 | 0462a35 |
 | of them on the RTL in every CI run | 623 | 0462a35 |
 | on the model only (`model_only`, each with its reason) | 899 | 0462a35 |
-| `.bounded` declarations | 106 | measured, 2026-12-15 |
-| programs using `.bounded` | 68 | measured, 2026-12-15 |
+| `.bounded` declarations | 111 | measured, 2026-12-15 |
+| programs using `.bounded` | 70 | measured, 2026-12-15 |
 | `.staged_late` declarations (one a program) | 19 | measured, 2026-12-15 |
 | rows in `docs/BUGS.md` | 14 | measured, 2026-12-15 |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); on main 033939f [pending: CI test run 49629084090] | given |

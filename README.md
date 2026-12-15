@@ -54,7 +54,7 @@ your own. The detail behind each claim is further down:
 [the stretch goals](#the-stretch-goals), [results](#results) and
 [limitations](#limitations).
 
-![Loom block diagram: an SPI host port, host control and a 512x16 SRAM around a four-thread barrel pipeline; each thread has registers, a deadline timer, a bit engine and FIFOs; one pin space and the Ethernet serializer drive the pads](docs/demo/loom_block.svg)
+![Loom block diagram: an SPI host port, host control and a 512x16 SRAM around a four-thread barrel pipeline; each thread has registers, a deadline timer, a bit engine and FIFOs; one pin space and the Ethernet serializer drive the pads; the Ethernet receiver samples RXD, RXC and three delayed copies of RXD and hands words to the threads through a FIFO read by CSR](docs/demo/loom_block.svg)
 
 Four programs written after the hardware was finished, one per thread, in
 simulation: DShot600 and NEC IR (with its 38 kHz carrier) are sent while
@@ -663,9 +663,9 @@ follow.
   receiver resynchronises only at the start of a frame, so a sender must be
   within about 0.2 per cent of the bit rate.
 - "Every deadline proved" has an exception the checker is told about:
-  106 `.bounded` declarations in 68 programs (counted at 033939f with
-  `grep -E '^\s*\.bounded' firmware/*.loom`, the pattern
-  `tools/counts.py` uses; `eth_rx` has 2 and `eth_echo` 4), most of
+  111 `.bounded` declarations in 70 programs (counted at 033939f with
+  a grep that also catches a declaration after a label, as in `cmd: .bounded`; the pattern
+  `tools/counts.py` uses misses those 5; `eth_rx` has 2 and `eth_echo` 5), most of
   them a `POP` just after a wait that found the FIFO not empty, where the
   deadline checker believes the declaration rather than proving it. Each
   is justified in its program's header; three of them are in the

@@ -1,7 +1,10 @@
 # What Loom can and cannot reach
 
 Loom has no autonomous bit engine (D-032): every bit, and every pin edge,
-is a firmware instruction in the thread's slot. This page states the
+is a firmware instruction in the thread's slot. The one exception is
+10BASE-T Ethernet, which has two hardware blocks of its own, a serializer
+that sends frames (D-036) and a receiver that receives them (D-037); see
+`docs/ETHERNET.md` and the 10BASE-T rows below. This page states the
 envelope that follows, from the rates the shipped programs were tested
 at (`firmware/README.md`, the "Rates tested" column) and from arithmetic
 on `docs/SEMANTICS.md` section 2. It is the table a reader needs to judge
@@ -19,11 +22,11 @@ whether a protocol not listed here is in reach.
   precision holds when the pair ending at the `WAITD` after the staged
   write has at least 5 clocks of slack. With less, the edge can land up
   to `5 - slack` clocks late although its deadline is met.
-  `loomasm --strict` checks such pairs (since W-208): each is an error
+  `loomasm --strict` checks such pairs: each is an error
   unless the thread declares `.staged_late N, "<reason>"`, and the 19
   shipped programs it flags as worst cases each carry one
   (`--staged-edges` alone gives the same check as warnings). Measured on the
-  golden model (W-125), five of the nine flagged up to 5 clocks are
+  golden model, five of the nine flagged up to 5 clocks are
   exact, `i2s_tx` and `pdm_rx` are late by a constant 3 or 4 clocks (as
   their headers say, within their tolerances), `xy2_ctrl` at 2 MHz is 1
   to 5 clocks late inside its 3.5-clock band, and the ten flagged by one
@@ -59,13 +62,14 @@ column does not change with the clock, so at 45 MHz every rate scales by
 | EPC Gen2 RFID backscatter (FM0, Miller) | `gen2_tag`, `gen2_reader` | tag: BLF 171 kHz on the model, 160 kHz on the RTL and at 45 MHz; reader: Tari 12.5 and 25 us | 156.25 a half subcarrier cycle at 160 kHz; the tag's floor is 128 (BLF up to about 195 kHz at 50 MHz, 175 kHz at 45 MHz) |
 | IEEE 802.15.4 BPSK PHY, 868 MHz band, chips at baseband | `zb868_tx`, `zb868_rx` | 300 kchip/s (20 kb/s) at 45 and 50 MHz on the model, 45 MHz on the RTL; the receiver up to 4 wrong chips a bit (3 in the preamble) and a chip rate off by +-1 % | 150 a chip at 45 MHz (166.67 at 50 MHz). The receiver's tick is 10 clocks (1/15 chip) and its worst pair has 0 clocks of slack (proved, no margin) |
 | RDS/RBDS biphase, at baseband | `rds_enc`, `rds_dec` | 1187.5 bit/s at 50 and 45 MHz on the model; on the RTL at a stated faster rate (512 clocks a bit for the encoder, 1024 for the decoder) | about 21,053 a half-symbol at 50 MHz. The decoder's limit is words, not time: it is 256 words, two quarters (its own and thread 2's), with no `CALL` |
+| 10BASE-T Ethernet, with its two hardware blocks | `eth_tx`, `eth_rx`, `eth_echo` | 10 Mbit/s, on a 40 MHz board clock (not 50 MHz): frames sent of 60 to 301 bytes on the RTL and 768 on the model, frames received of 64 to 800 bytes on the RTL (above 768 kept truncated and reported); receive with up to +-13.5 ns of jitter on each line crossing | the blocks spend 2 clocks a half bit. Firmware moves one 16-bit word every 64 clocks (16 slots): `eth_tx` needs 6 slots of them, `eth_rx` 7 (11 at worst) |
 | ISO/IEC 14443 Type A (NFC-A), 106 kbit/s, at baseband | `nfca_card`, `nfca_reader` | card and reader at 50 and 45 MHz on the model, with 1, 2 and 3 cards ORed on the reader's input; on the RTL the card at 50 MHz, the reader with one card at 45 MHz and with two colliding cards at 50 MHz | a bit is 472 clocks at 50 MHz (425 at 45 MHz). The card's subcarrier half period h is 29.50 clocks (26.55 at 45 MHz), a staged edge on every tick of a fractional tick; its least slack is 10 clocks (the E-to-D step at 45 MHz). The reader sends on a quarter-bit tick (30 clocks of slack) and receives on a 1-clock tick |
 
 ## Out of reach, and why
 
 | Protocol | Needs | Why not |
 |---|---|---|
-| 10BASE-T Ethernet from firmware alone | 20 M half bits a second | 2.5 clocks a half bit, under one slot round (D-029: cut as a target). Transmit is now done by the hardware serializer, `loom_etx` (D-036, `docs/ETHERNET.md`); receive stays out of reach |
+| 10BASE-T Ethernet from firmware alone | 20 M half bits a second | 2.5 clocks a half bit, under one slot round (D-029: cut as a firmware target). Both directions are now done with hardware help instead: the serializer `loom_etx` sends (D-036) and the receiver `loom_erx` receives (D-037), and firmware feeds and empties them (the 10BASE-T row above, `docs/ETHERNET.md`) |
 | USB full speed | 12 Mbit/s with NRZI and stuffing | about 4.2 clocks a bit: one slot per bit at best, no time to stuff or check |
 | SPI flash at 10 MHz and up | a half clock of 2.5 clocks | as 10BASE-T |
 | MII, RMII | a nibble or two bits on every 25 or 50 MHz clock | more than one bit per clock, against one slot in four |

@@ -1,7 +1,9 @@
 # Porting a protocol to Loom
 
-Loom has no protocol peripherals (D-032): every bit is a firmware
-instruction in one thread's slot. Most of the programs in this
+Loom has no protocol peripherals (D-032), with one exception: two blocks
+built for 10BASE-T Ethernet, a serializer that sends frames and a receiver
+that receives them (D-036, D-037, `docs/ETHERNET.md`). Everywhere else,
+every bit is a firmware instruction in one thread's slot. Most of the programs in this
 directory were written after the hardware was complete, for protocols it
 was never designed for (D-035, `docs/FLEXIBILITY.md`). They all came out of
 the same short list of decisions and the same handful of idioms. This page

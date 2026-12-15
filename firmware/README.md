@@ -142,6 +142,7 @@
 - [spdif_tx: S/PDIF (IEC 60958 consumer) transmitter, at the envelope's edge](#spdif_tx-spdif-iec-60958-consumer-transmitter-at-the-envelopes-edge)
 - [i3c_controller.loom and i3c_target.loom: MIPI I3C Basic, SDR](#i3c_controllerloom-and-i3c_targetloom-mipi-i3c-basic-sdr)
 - [10BASE-T link pulses](#10base-t-link-pulses)
+- [10BASE-T frames: eth_tx.loom, eth_rx.loom and eth_echo.loom](#10base-t-frames-eth_txloom-eth_rxloom-and-eth_echoloom)
 - [STEP/DIR stepper input: stepper_step_dir.loom](#stepdir-stepper-input-stepper_step_dirloom)
 - [MFM floppy: mfm_write.loom and mfm_read.loom](#mfm-floppy-mfm_writeloom-and-mfm_readloom)
 - [EPC Gen2 UHF RFID: gen2_tag.loom and gen2_reader.loom](#epc-gen2-uhf-rfid-gen2_tagloom-and-gen2_readerloom)
@@ -377,6 +378,9 @@ own from the bit rate it measures on every sync byte.
 | `rds_dec.loom` | IN0 (the biphase baseband from a demodulator's data slicer) | 256 (0x080-0x17F: 218 code, 38 data; fills thread 2's quarter too, so thread 2 must not be started; no `CALL`) | 64 clocks per tick (1/16 bit) | 128 clocks (2 pairs, 2 `.bounded` PUSHes) | 1187.5 bit/s at 45 MHz (model); 1024 clocks a bit (model and RTL); +-105 ppm and +-1 % rate offset (model); sync from any bit offset, bursts of span 1, 3 and 5 corrected |
 | `nfca_card.loom` | ENV = IN0 (the reader's field as a level, low = a pause), LM = OUT0 (the load switch, the 847.5 kHz subcarrier keyed onto it) | 402 (thread 0 alone, over three quarters; data 0x1C0-0x1FF; 46 words free) | h, half a subcarrier period, while it sends (TICK_INT/TICK_FRAC 29 + 128/256 at 50 MHz, 26 + 140/256 at 45 MHz); 1 clock while it receives | 10 clocks (23 pairs; the E-to-D step at the 26-clock tick); `--staged-edges` clean | REQA -> ATQA, ANTICOLLISION, SELECT -> SAK at 50 MHz (RTL); the same at 45 MHz, prefix splits and silence on a prefix not its own (model); every subcarrier edge within 2 clocks of the fc/16 grid; FDT 8.5 to 10.5 clocks into the 20-clock window at 50 MHz, 5.6 to 7.6 of 18 at 45 MHz |
 | `nfca_reader.loom` | TX = OUT0 (the field, high = carrier, low = a pause), RX = IN0 (the cards' load modulation, ORed) | 431 (thread 0 alone; data 0x1B0-0x1FF; 1 word free) | T/4 while it sends (117 + 253/256 at 50 MHz, 106 + 49/256 at 45 MHz); 1 clock while it receives | 30 clocks (18 pairs); `--staged-edges` clean | no card, one card at 45 MHz, two colliding cards at 50 MHz (RTL); one card at 50 MHz, a split at bit 31, three cards at 50 and 45 MHz, bad BCC, bad CRC_A, cards at both ends of the FDT window (model); every pause 32/fc and on the half-bit grid within 2 clocks |
+| `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
+| `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
+| `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the twelve intervals declared `.bounded`
@@ -581,7 +585,7 @@ shim, so `Machine.host_irq` stays 0. The test takes the model's level from
 `loom.transport.irq()`, which gives the level the pad takes at the coming
 edge, and logs it one cycle later. Neither tool was changed.
 
-**Timeline (W-013):** started 2026-11-02 23:23; the four assembled clean
+**Timeline:** started 2026-11-02 23:23; the four assembled clean
 together 23:29; green on the model 23:36; green on the RTL 23:54; the
 tools suite and the quick checks done 2026-11-03 00:41.
 
@@ -2131,8 +2135,8 @@ every edge on its clock.
   = R; R = LD LATEST; ST READING = R` and sends the whole packet from R.
 - **Why nothing tears**: thread 0 stores only into W and W is never thread
   1's R, for all 420 interleavings of the two access sequences from every
-  reachable state (checked exhaustively, `check_triple.py` in the W-009
-  notes; the one assumption, at most one publish during thread 1's ten
+  reachable state (checked exhaustively by a script outside the repository;
+  the one assumption, at most one publish during thread 1's ten
   slots, holds because frames are at least six bytes apart). One `LD` or
   `ST` is one access at one edge, so no word is half written, and R changes
   only between packets, so every packet is one frame whole. Frames that
@@ -3587,7 +3591,7 @@ takes two of its own slots whatever the others do, and the barrel gives it
 every fourth clock, so its edges do not depend on the IR traffic; the RTL
 test compares them clock for clock. No shared pin register is
 read-modify-written (thread 0 only reads IN0, thread 1 only `SETP`s OUT0,
-and pin commits are bit-masked), so the start-up race of W-037's hazard 2
+and pin commits are bit-masked), so the start-up race
 (two threads each setting a bit of `OD_MASK`) cannot happen.
 
 **Memory.** 339 of 512 words. Neither thread fits its quarter (the
@@ -6850,7 +6854,7 @@ detects a host configuration whose bursts overrun the half-cycle.
 **Words**: 54 (x10_tx) and 65 (x10_rx), in threads 0 and 1: they fit
 together, with 74 and 63 words to spare.
 
-**Time from blank file to green**: see PROGRESS.md (W-067); x10_tx
+**Time from blank file to green**: x10_tx
 10:46 to 10:47 assembled clean, x10_rx 10:47 to 10:48, both green on the
 model by 10:58 (11:00 with all scenarios), green on the RTL at 11:05
 (4 scenarios, 480 k clocks, 151 s). About 26 minutes from the first file
@@ -8324,7 +8328,7 @@ clocks), 543 s of Icarus with other agents on the laptop. Model: 18 tests,
 
 ## IRIG-B time code
 
-### IRIG-B time code: `irig_b_gen.loom` and `irig_b_rx.loom` (W-075)
+### IRIG-B time code: `irig_b_gen.loom` and `irig_b_rx.loom`
 
 Written on 2026-11-07, after the hardware was complete (D-032), as a
 protocol Loom was not designed for (D-035). IRIG time codes appear in no
@@ -8684,7 +8688,7 @@ Weaker than a dedicated part, said plainly:
 Sources: the SAE documents are not free; the timings come from Kvaser's
 J1708 introduction, Copperhill's J1708/J1587 introduction and Wikipedia,
 all secondary, and are marked so in `tools/protomodels/j1708.py`; open
-points are in W-082's QUESTIONS.md.
+points were recorded outside the repository.
 
 Tests (`tools/tests/test_fw_j1708.py`): chip to model node and model node
 to chip at 256 clocks a bit and at 9600 bit/s (the latter from a sender 2 %
@@ -9150,8 +9154,8 @@ biphase mark coded: a transition at every bit boundary and another in the
 middle of a 1, 2400 bit/s at 30 fps. ST 12-1 is not free and was not read:
 the bit assignment, the sync word, the polarity bit and the drop-frame rule
 come from Wikipedia's "Linear timecode" and "SMPTE timecode" (read
-2026-11-07, secondary; each figure cited in `tools/protomodels/ltc.py`,
-open readings in the W-086 QUESTIONS.md).
+2026-11-07, secondary; each figure cited in `tools/protomodels/ltc.py`;
+open readings were recorded outside the repository).
 
 Nothing in Loom was built for timecode or for biphase mark code, and **the
 bit engine does not help**. Its Manchester encoder is IEEE 802.3
@@ -9295,7 +9299,7 @@ Source: HEIDENHAIN Technical Information EnDat 2.2, ID 383942-25, 9/2011,
 pp. 4 to 6 (`tools/protomodels/endat.py` quotes the figures used). The CRC-5
 polynomial (0x0B) and start value (11111) are not in that document and come
 from a forum thread; they, the CRC's inversion and bit order, and which clock
-edge each side uses are **unchecked** (W-090 `QUESTIONS.md`).
+edge each side uses are **unchecked**.
 
 **The frame.** CLOCK idles high. The first falling edge latches the position;
 after two clock periods the master sends the mode command "Encoder send
@@ -10014,7 +10018,7 @@ pass; re-run with trimmed margins green at 19:03). Brief started 17:57.
 
 ### unio_master.loom and unio_device.loom: Microchip UNI/O
 
-(Written 2026-11-07, W-092, after the hardware was complete (D-032), as a
+(Written 2026-11-07, after the hardware was complete (D-032), as a
 protocol Loom was not designed for (D-035). UNI/O appears in no design
 document.)
 
@@ -10894,13 +10898,17 @@ open-drain/push-pull switch the controller makes, in about 150 SCL bits.
 ### 10BASE-T link pulses: tenbaset_link.loom and tenbaset_link_rx.loom
 
 Written on 2026-11-08, after the hardware was complete (D-032), as a
-protocol Loom was not designed for (D-035). Nothing in Loom was built for
-Ethernet.
+protocol Loom was not designed for (D-035). At the time nothing in Loom
+was built for Ethernet; the two Ethernet blocks came later (D-036, D-037)
+and these programs do not use them.
 
 **This is the link layer only, not data.** 10BASE-T sends data as
 Manchester at 10 Mbit/s: a half bit is 50 ns, 2.5 clocks at 50 MHz, less
-than one slot of a thread (4 clocks), so no Loom firmware can send or
-receive a 10BASE-T frame (`docs/CAPABILITY.md`). What is slow is the layer
+than one slot of a thread (4 clocks), so firmware alone cannot send or
+receive a 10BASE-T frame (`docs/CAPABILITY.md`). Frames go through the
+Ethernet serializer and receiver instead: see
+[10BASE-T frames](#10base-t-frames-eth_txloom-eth_rxloom-and-eth_echoloom)
+below and `docs/ETHERNET.md`. What is slow is the layer
 under the data: while idle, a 10BASE-T port sends one 100 ns normal link
 pulse (NLP) every 16 ms +- 8 ms (clause 14), and an auto-negotiating port
 sends a fast link pulse (FLP) burst every 16 ms instead: 17 clock pulses
@@ -11001,12 +11009,148 @@ NLPs, 50 k clocks; it checks the 5-clock width, which is the edge pair a
 timing-annotated run should confirm: an ordinary write and a latched one
 5 clocks apart).
 
+## 10BASE-T frames: eth_tx.loom, eth_rx.loom and eth_echo.loom
+
+These three programs send and receive 10BASE-T Ethernet frames. Unlike
+every other program here, they drive hardware built for the protocol: the
+Ethernet serializer (`src/loom_etx.v`, D-036, SEMANTICS 6.12) and the
+Ethernet receiver (`src/loom_erx.v`, D-037, SEMANTICS 6.13). The blocks
+do the work that must happen every half bit: Manchester coding, preamble
+and SFD, and CRC-32 in both directions, and clock recovery on receive.
+The firmware moves 16-bit words between the blocks and data memory and
+does the rest. `docs/ETHERNET.md` splits the jobs between chip, firmware
+and board and gives the receiver's jitter limits; this section gives each
+program's pins, host words, size and tests.
+
+**Board and clock, all three.** A 40 MHz board clock, within 100 ppm:
+the serializer then spends 2 clocks a half bit (`ETX_CFG` HALFN = 1),
+exactly 10 Mbit/s. TD+ = OUT0 and TD- = OUT1 are 3.3 V logic, for a line
+driver, the 10BASE-T filter, 1:1 magnetics and the 100 ohm termination.
+On receive, RXD = IN0 (a data comparator, 1 while RD+ is above RD-), RXC
+= IN1 (the carrier or squelch comparator), and RXD delayed by about
+3.125, 6.25 and 9.375 ns from a board delay line on IN2, IN3 and IN4
+(`ui[7]`), so the receiver can take eight samples a clock (`OCT = 1`).
+None of that board was designed or built.
+
+**Frames and memory.** A frame lives in data memory (`LD`/`ST`, slice B,
+SEMANTICS 6.11), two bytes a word, the first byte low. The 512-word
+memory limits frames to 768 bytes in `eth_tx` and `eth_rx` and to 512 in
+`eth_echo`; 802.3 allows 1518. Half duplex: no collision detection, no
+jabber function, no address filter.
+
+### eth_tx.loom: send (thread 0)
+
+- **Host words** (INQ[0]):
+  - `0x8000 | L`: send the L bytes in the buffer (DA, SA, EtherType or
+    length, payload: everything before the FCS), 1 <= L <= 768. A frame
+    under 60 bytes is padded with zero bytes. The serializer adds the
+    preamble, SFD and FCS.
+  - `0x4000 | P`: link pulses every P x 4 us (4000, 16 ms, is the reset
+    value; 0 turns them off). Restarts the pulse schedule.
+  - `0x0000 | W`: the next W words go into the buffer.
+  - The host may also write the buffer through IMEM while the thread is
+    halted.
+- **Results** (OUTQ[0]): `0x8004` a good frame; `0x800C` an underrun (the
+  feed fell behind, the frame was cut with no FCS, and a receiver rejects
+  it); bit 4 (`0x8010`) set if the serializer refused a word write;
+  `0x8020` for a refused length, L = 0 or over 768, with no frame (from
+  the code and the test; the header's `0xC000 | L` is out of date).
+  Results are pushed only if OUTQ has room: a host that
+  never reads loses results, never frames.
+- **Timing.** A 16-bit word lasts 64 clocks (16 slots) on the wire; the
+  feed loop needs 6 slots of them. After a frame the program waits at
+  least 96 bit times (9.6 us) before the next one, and sends normal link
+  pulses (4 clocks, TD+ high and TD- low) every P x 160 clocks exactly,
+  the first P x 160 clocks after the frame's end. Tick 1 clock: 10 deadline
+  pairs, worst slack 112 clocks, 3 `.bounded` (a `POP` and two `PUSH`es,
+  each after a wait that found the FIFO ready).
+- **Words**: 125 of code at 0x000; the buffer is 0x080 to 0x1FF (384
+  words). It runs alone.
+- **Not done**: receive (that is `eth_rx`), collision detection, the
+  link integrity test, frames over 768 bytes.
+
+### eth_rx.loom: receive (thread 0)
+
+- **Setup**: none from the host. The program writes `ERX_CTRL` = 0x03
+  (`REN` and `OCT`: receiver on, eight samples a clock, carrier input
+  used, rate term learned).
+- **Results**, two words a frame in OUTQ[0], and the same pair at RES and
+  RES + 1 (0x07E, 0x07F):
+  - LEN, the bytes delivered with the FCS. A good frame is 64 to 768.
+  - STATUS: bits 8:0 the receiver's end word (`DRIB` bits after the last
+    whole octet, `ONE`, `FCSOK`, `WLOST`, `CAUSE` how the frame ended,
+    `LONG`), bits 11:9 the sticky `OVFL`, `ELOST` and false-start bits of
+    `ERX_STAT`, bit 12 `TRUNC` (over 768 bytes: the rest were counted and
+    dropped), bit 15 `ERR`. A good frame reads 0x0010 (0x0018 for an odd
+    LEN). Dribble bits follow 802.3's rule: the frame is cut to its last
+    whole octet and judged by the FCS there, so the host tells an
+    alignment error from an FCS error by `DRIB`.
+  - If OUTQ is full, the pair is dropped, never the frame.
+- **Timing**: the word loop takes 7 slots a word, 11 at worst, of the 16
+  a word takes to arrive (from the listing, not measured); the receiver's
+  FIFO holds 3 data words, so the loop may fall behind once and catch up.
+  The end of a frame takes 46 slots, well inside the gap and preamble
+  before the next frame's first word. No deadline pairs (it waits on the
+  receiver, not on time); 2 `.bounded` `PUSH`es.
+- **Words**: 59 of thread 0's quarter; the buffer is 0x080 to 0x1FF (384
+  words), overwritten by the next frame. It runs alone.
+- **Not done**: address filtering (every frame is kept), the link
+  integrity test (`tenbaset_link_rx` does that), frames over 768 bytes.
+
+### eth_echo.loom: receive and send back (threads 0 and 1)
+
+Every good frame of 64 bytes or more is sent back with its destination
+and source addresses swapped and a fresh FCS, with no host in the loop.
+Thread 0 is `eth_rx`'s loop; thread 1 is `eth_tx`'s feed, gap and link
+pulses. They share one buffer and hand it over with the shared flags
+(`SIG`/`WAITS`, SFLAGS[0] and [1]).
+
+- **Host words**: thread 1 takes `eth_tx`'s `0x8000 | L` and `0x4000 | P`
+  in INQ[1], not the load command. The echo needs link pulses on (P not
+  0, the default 16 ms): thread 1 looks for an echo once per 4 us unit of
+  the pulse schedule.
+- **Results**: thread 0 reports LEN and STATUS of every frame in OUTQ[0]
+  as `eth_rx` does; thread 1 reports 0x8004 in OUTQ[1] for each frame
+  sent.
+- **Timing**: thread 0's loop is `eth_rx`'s, thread 1's feed is
+  `eth_tx`'s. The echo starts at most 4 us after thread 0 raises its flag;
+  the link pulses stay exactly P x 160 clocks apart. Thread 1: tick 1
+  clock, 10 deadline pairs, worst slack 104 clocks. 5 `.bounded` in all (2
+  in thread 0, 3 in thread 1).
+- **Words**: 233: 105 for thread 0 at 0x000, 128 for thread 1 at 0x080;
+  the buffer is 0x100 to 0x1FF, so frames up to 512 bytes with the FCS.
+- **Not done**: address filtering (broadcasts are echoed too, which a real
+  station would not do), a second buffer (a frame that arrives while the
+  echo is on the wire is dropped whole, unreported).
+
+### Tests
+
+Each test runs the same body on the golden model and on the RTL, through
+the SPI pads, except where marked. The far end is never the model: sent
+frames are decoded by a reference receiver
+(`tools/protomodels/ethernet.py`) and received frames come from a
+reference transmitter written from IEEE 802.3
+(`tools/protomodels/ethernet_tx_ref.py`), with the FCS from `zlib.crc32`.
+
+| Program | Test module | Cases | What they check |
+|---|---|---|---|
+| `eth_tx` | `tools/tests/test_fw_eth_tx.py` | 8 on the model, 6 on the RTL | an ARP request padded to 60 bytes; 128- and 301-byte frames loaded through INQ; two frames and the gap; link pulses between frames; an underrun reported and the cut frame rejected. Model only: the 16 ms pulse period after a frame, and the 768-byte frame with refused lengths |
+| `eth_rx` | `tools/tests/test_fw_eth_rx.py` | 21, on both | frames of 64 to 768 bytes with every line crossing moved by up to +-13.5 ns (uniform and two-level), a sender 100 ppm fast, link pulses and noise between frames, 1 to 7 dribble bits with good and bad FCS, a bad FCS, a frame cut short, carrier lost, FIFO overflow, an 800-byte frame truncated, and `eth_tx`'s own frames looped back through the jittered line |
+| `eth_echo` | `tools/tests/test_fw_eth_echo.py` | 5, on both | one frame echoed; a 512-byte frame then a short one; a frame arriving during an echo dropped whole; bad and short frames not echoed; the link pulse period kept |
+
+The RTL runs are in CI (`test/test_fw.py`; the test job on erx 61d2da8,
+run 49362924625, passed). At gate level, on the submitted netlist with
+typical-corner delays, the `eth_tx` ARP frame, the link pulse width and
+period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
+`eth_echo` are among the 74 of 74 groups that passed (Hazel job 2790176;
+`docs/ETHERNET.md`).
+
 ## Tests
 
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks

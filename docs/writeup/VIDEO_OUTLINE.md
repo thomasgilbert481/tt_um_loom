@@ -20,12 +20,14 @@ Not published until Thomas makes the write-up public (submission window).
    instruction stream -> pin edges, thread interleaving.
 3. Proof it is flexible (3 to 4 min). Protocols it was not designed for; four at once
    (docs/demo/waves/four_*.svg); swap a protocol while the others run (swap_*.svg); bridges with no
-   host; Ethernet with line coding and CRC on chip (TX from D-036; RX only if D-037 is adopted).
+   host; 10BASE-T Ethernet both ways, with line coding and CRC on chip for send (D-036) and line
+   coding, CRC and clock recovery on chip for receive (D-037), and `eth_echo` sending every good
+   frame back with no host.
 4. Why you can trust it (about 2 min). Spec first (SEMANTICS); model and RTL written separately;
    formal proofs (ISO-1, scheduler); mutation testing; gate-level simulation with SDF on the Hazel
    cluster; why the laptop and GitHub could not run the builds.
 5. How it was built (about 1 min). Thomas as architect, with real decisions he made: RTL freeze
-   held 2026-11-08, Ethernet receive chosen 2026-11-29, the 13.5 ns jitter bar (Q13), which Hazel
+   held 2026-11-08, Ethernet receive chosen 2026-11-29, the 13.5 ns jitter bar, which Hazel
    builds to run. AI as tools with guardrails: separate agents for model and RTL (neither saw the
    other), a different model reviewing the spec, nothing counted until a test or proof passed.
 6. Try it yourself (about 30 s). TRY_IT.md, quickstart.
@@ -34,7 +36,7 @@ Not published until Thomas makes the write-up public (submission window).
 - Narration in his own words (record from these notes, not a word-for-word script).
 - One protocol program written by hand and walked through on screen (also the judge pass's ask).
 - One design trade-off explained: why the receiver samples 8 times a clock (dual-edge alone at
-  40 MHz did not meet the jitter margin; delayed copies on IN2 to IN4 fixed it, W-149).
+  40 MHz did not meet the jitter margin; delayed copies on IN2 to IN4 fixed it; docs/ETHERNET.md, "Eight samples a clock").
 
 ## Reuse
 docs/demo/WAVES.md and waves/*.svg, docs/demo/loom_block.svg, the GDS render (docs/AREA.md),
