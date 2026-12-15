@@ -17,7 +17,7 @@
 > `firmware/eth_rx.loom`, `firmware/eth_echo.loom`, `docs/SEMANTICS.md`
 > 6.13, D-037 in `docs/DECISIONS.md`, `formal/README.md`) exist on branch
 > `erx`, not yet on the submission branch. W-numbers (W-114, and W-139 to
-> W-225) are items in the project's internal work item log, and Q13 and Q15 are
+> W-229) are items in the project's internal work item log, and Q13 and Q15 are
 > questions answered by Thomas; neither is in the repository, but D-037
 > and SEMANTICS 6.13 record what they decided. "The study" is W-139's
 > `STUDY.md`, also internal; D-037 summarises it. Hazel job numbers are
@@ -277,7 +277,8 @@ What evidence exists for the falling-edge samples today:
   one more rising stage"; `formal/README.md`, W-191). No proof covers the
   half-cycle path.
 - **Gate level and timing**: [pending: gate 7, the gate-level runs on
-  the new netlist] and [pending: gate 6, STA of the half-cycle path].
+  v2's netlist, Hazel job 2790176, submitted 2026-12-14] and [pending:
+  gate 6, STA of the half-cycle path].
   As an early risk check only, the three receiver gate-level groups
   were run on the netlist of build 2342030 (the receiver's first build,
   which met timing at the typical corner and missed it at the slow
@@ -626,16 +627,40 @@ what was done about each. The builds that carry those changes:
 
 | Build | Job | What it is | Result |
 |---|---|---|---|
-| v11 | 2753603 | v2 plus capacitance x2.2 and a 1.5 ns repair margin | [pending: v11, not collected; on 2026-12-13 13:37 detailed routing was flat at 134 violations from iteration 46 to 64] |
-| v12 | 2754994 | v9 plus the routing-guide fix | [pending: v12, not collected; past the guide check, 409 violations at iteration 58] |
-| v14 | 2756518 | v12 plus the false-path constraint | [pending: v14, not collected; 218 violations at iteration 58] |
-| v15 | 2771073 | v2's settings plus the routing-guide fix and the false-path constraint | [pending: v15, submitted 2026-12-13 13:41] |
+| v11 | 2753603 | v2 plus capacitance x2.2 and a 1.5 ns repair margin | out of its 30 h limit in detailed routing: no result (on 2026-12-13 it was flat at 134 violations from iteration 46 to 64) |
+| v12 | 2754994 | v9 plus the routing-guide fix | out of its 30 h limit in detailed routing: no result (past the guide check; 409 violations at iteration 58) |
+| v14 | 2756518 | v12 plus the false-path constraint | out of its 30 h limit in detailed routing: no result (218 violations at iteration 58) |
+| v15 | 2771073 | v2's settings plus the routing-guide fix and the false-path constraint | cancelled by the director at 22:47 h, at detailed routing iteration about 61 of 64 with 722 violations: it could not finish clean |
+| v16 | 2790134 | v2's configuration plus the false-path constraint at sign-off only; placement and routing settings identical to v2's | [pending: v16, submitted and running on 2026-12-14] |
 
 v2, at the same stage, had 93 violations at iteration 46 and 0 at 59.
-The raised capacitance seems to make the repair add enough buffers that
-routing stops converging [E: the director's reading of the routing logs,
-2026-12-13; to be confirmed when the builds are collected], which is why
-v15 goes back to v2's settings.
+None of the four builds after v2 routed. The director's reading is that
+the changes (the raised capacitance in v11, v12 and v14; the guide fix
+and a constraint used during placement and routing in v14 and v15) only
+perturbed routing into not converging [E: the director's reading of the
+routing logs, 2026-12-13 and 2026-12-14; no build isolates one change,
+so it is not proved]. v15 had v2's capacitance and still did not
+converge, so the raised capacitance is not the whole story.
+
+**Why v2's routing was kept.** v2 is the only build of the receiver
+whose routing came out clean: no routing DRC errors, LVS 0 errors,
+antenna 0, and the hosted precheck passed all 10 checks on its GDS (run
+49160951205, below). Its one fault is the slow-corner setup miss, and
+that miss is on the false path below, which the replay removes. The
+last four attempts to fix the miss by changing the build settings (v11,
+v12, v14, v15) each ran 22 to 30 h on Hazel and ended without a routed
+chip. So the director stopped
+changing the layout and adopted v2's routing as it is, with the
+false-path constraint applied only at the final timing check (sign-off),
+not during placement and routing. v16 is that build: the merged
+configuration differs from v2's in that one setting. If the flow
+routes the same way twice, v16 reproduces v2's netlist with the flow's
+own sign-off passing. Gate 7 was started at the same time on v2's
+netlist (Hazel job 2790176) so as not to wait for v16.
+
+| Run | Job | What it is | Result |
+|---|---|---|---|
+| gate 7 | 2790176 | every PHY-GL-SDF group plus receiver groups e3, e4 and e5 (74 groups), on v2's netlist with its typical-corner delays | [pending: gate 7, submitted and running on 2026-12-14] |
 
 #### Why routing stopped: broken routing guides
 
@@ -652,8 +677,10 @@ leaves are wrong for a few nets. A fresh global route in a new process, on the s
 placement, passed the guide check for v7 and for v9. The fix is one
 extra global routing step before detailed routing (a `substituting_steps`
 entry in the build config). v12, the first build with it, went past the
-point where v9 had stopped (W-219), though it has not finished. Whether a build with the fix also
-routes clean is [pending: v15].
+point where v9 had stopped (W-219). The fix removes the DRT-0218 stop,
+but no build with it routed clean: v12, v14 and v15 all carried it and
+none converged (table above). v16 does not carry it, as v2, which
+routed without it, did not.
 
 #### Why timing repair missed: the wire estimate
 
@@ -672,8 +699,10 @@ crowd the routing (v11, v12 and v14, above).
 
 #### A path that cannot happen: the debug-read false path
 
-This is a technique, and it is **not yet in a passing build** (v14 and
-v15 carry it, results not known).
+This constraint is now part of the adopted configuration on erx
+(b406b54, `src/loom.sdc`, at sign-off only) and is **proved formally**
+(below), but it is **not yet in a passing build**: v14 and v15 carried
+it and did not route, and v16 carries it [pending: v16].
 
 A timing tool checks every chain of gates from one flop to the next, but
 it does not know which chains the logic ever uses in one clock. v2's four
@@ -715,6 +744,34 @@ so the margin is thin [E: on v2's placement; a new placement moves it].
 Four slew warnings and one fanout warning at the slow corner are
 unchanged; the flow reports them as warnings only.
 
+**Proved, not only argued.** The argument above is a reading of the RTL,
+so it was then proved on the whole chip (W-228, on erx f0162cb's RTL).
+The method: flatten all of `tt_um_loom` with the instruction memory
+replaced by a stub whose output `A_DOUT` is free, turn every flop into
+an input and an output so the design becomes one function from this
+cycle's state to the next, and evaluate that function twice on the same
+state, the same pads and two different `A_DOUT` values. The assertion is
+that both evaluations give the same next value of `h_dbg_rdata`. It
+holds in every state, reachable or not (k-induction at depth 1, 8 s),
+and in every state reachable from reset (`abc pdr`, unbounded, 12 s). A
+cover shows a debug read of r0 to r7 completing while the two `A_DOUT`
+values differ, so the assertion is not true for an empty reason. Two
+negative controls, each a one-line change to the read logic, must fail
+and do: `novd` (a debug read may complete while the address comes from
+the instruction) and `noreg` (the address always comes from the
+instruction) fail at step 0 in every state and from reset (W-228:
+steps 223 and 142). W-228 also checked the constraint's object lists
+against v2's netlist: exactly the 16 `A_DOUT` pins and the 16 flops
+that drive `h_dbg_rdata`. The limits: the proof is about the value the
+flops capture, not glitches (hold stays timed for that), and it is on
+the RTL; the netlist matches the RTL by synthesis, LVS and the
+gate-level simulations. The proof is in erx's formal suite as group
+`dbgfp` (`formal/dbgfp.sby`, section DBG-FP of `formal/README.md`;
+commit 5b538e9), and `scripts/formal.sh` requires both controls to fail
+on the intended assertion. CI on erx 61d2da8 passed with it: formal
+49362924785 (with DBG-FP), test 49362924625, lint 49362924474 and docs
+49362924515.
+
 An RTL alternative is ready but not applied: complete the debug read
 one clock later, from the operand register, so the path no longer
 exists (one more flop; a debug read of r0 to r7 answers within 5
@@ -741,9 +798,12 @@ Not passed yet:
 - [pending: gate 6, a Hazel build of `erx` that meets setup and hold at
   every corner, with LVS 0 errors, no DRC or antenna violations and the
   tt-support-tools precheck passing on its GDS; its config committed on
-  erx; final cell count and area for `docs/AREA.md`.]
+  erx; final cell count and area for `docs/AREA.md`. Candidate: v16,
+  Hazel 2790134; its config is on erx as b406b54.]
 - [pending: gate 7, every PHY-GL-SDF group re-run on Hazel on that
-  build's netlist with its typical-corner delays, plus receiver groups.]
+  build's netlist with its typical-corner delays, plus receiver groups.
+  Running on v2's netlist as Hazel 2790176; if v16's netlist differs
+  from v2's and v16 is the build adopted, gate 7 is run again on it.]
 - [pending: gate 8 (b), that build's GDS, LEF, netlist and build record
   committed on erx, the hosted precheck passing on the packaged files,
   and the packaged netlist's SHA-256 equal to the Hazel build's.]
@@ -785,7 +845,8 @@ not from the first plan:
   random was a fault in how one step writes its routing guides, shown by
   replaying that step on the same placement (W-219). And the last four
   failing paths of the best build turned out to be a path the logic can
-  never use in one clock (W-218, W-221). All three are explained above,
+  never use in one clock (W-218, W-221), since proved formally on the
+  whole chip (W-228). All three are explained above,
   under "Size and build time: the risk".
 - **GitHub's time limit.** The build does not fit GitHub's 6 h job on
   the receiver design (an estimated 16.4 h, W-216). That led to the
@@ -829,10 +890,19 @@ wrote the RTL alternative (W-218), verified that alternative off the
 branch (W-220), wrote and replayed the constraint (W-221), dry-ran the
 merge (W-213) and the packaging (W-223), and wrote this section's
 update (W-225). The packaging commits reached erx only after the
-director's review. Of this phase's build settings, erx holds only v2's,
-as the record of the packaging dry run (`hardening/config/`, 63652d1);
-`src/` on erx is still 1fba210's, and the routing-guide fix, the
-false-path constraint and the RTL alternative are not on erx yet.
+director's review.
+
+On 2026-12-14 Thomas's call was to open the Hazel link again after his
+finals. The director collected v11, v12 and v14, cancelled v15, decided
+to keep v2's routing with the constraint at sign-off only (D-037's
+amendment of 2026-12-14 records it as the director's, delegated by
+Thomas), staged and submitted v16 (W-227) and gate 7, and pushed erx.
+Agents wrote the judge-pass fixes to the write-up (W-226), the formal
+proof of the false path (W-228) and the erx commits that put v16's
+config, the proof and the D-037 amendment on the branch (W-229); the
+director pushed them. erx now holds v16's config and `src/loom.sdc`
+(b406b54); the logic in `src/` is unchanged, and the routing-guide fix
+and the RTL alternative are not on erx.
 
 <!-- Editor's note, delete on the move into docs/ETHERNET.md:
      - remove ETHERNET.md's "No receive" bullet in the same commit
