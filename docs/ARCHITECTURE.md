@@ -2,10 +2,14 @@
 
 Status: the architecture as built. The hardware was declared complete on
 2026-09-27 (D-032). One RTL fix followed on 2026-10-06 (e52759a, BUGS 11),
-and D-036 added the Ethernet serializer (060094f, 2026-11-13). D-030
-planned the RTL freeze for 2026-11-08; it was declared on 060094f's
-design on 2026-11-17. The submission, 19a5513, changes only
-`src/config.json` from it. The first
+D-036 added the Ethernet serializer (060094f, 2026-11-13), and D-037
+added the Ethernet receiver (merged 2026-12-15). D-030 planned the RTL
+freeze for 2026-11-08; it was declared on 060094f's design on
+2026-11-17, and 19a5513 (a `src/config.json` change from it) was the
+submission until 2026-12-15. The submission is now main 033939f: the
+receiver merged into that design, hardened on NC State's Hazel cluster
+and packaged by gds run 49629084110 (`hardening/README.md`). 19a5513 is
+kept as the tag `fallback-19a5513`. The first
 version of this file (2026-09-14) set the direction; architecture by
 Fable 5.1, implementation by Opus 5 and Opus 5.5, Thomas Gilbert owner.
 Every change since went through `docs/DECISIONS.md`, and this file names
@@ -45,6 +49,18 @@ with RP2040 PIO, TI PRU and XMOS xCORE is in the README
   budget in ticks; under `--strict` a program whose schedule can miss does
   not assemble (section 6). The exception is said plainly there: a `PUSH`
   or `POP` marked `.bounded` is taken on the author's word.
+- **10 Mbit Ethernet both ways, with the bit-rate work in hardware.** A
+  thread acts once every 4 clocks, and 10BASE-T has a half bit every
+  50 ns, so firmware alone can neither send nor receive it (D-029). Two
+  shared blocks do the line work: the serializer (SEMANTICS 6.12, D-036)
+  adds the preamble, Manchester coding and the CRC-32 frame check, and
+  the receiver (SEMANTICS 6.13, D-037) recovers the bit timing from the
+  line, finds the start of the frame, decodes the bits, checks the
+  CRC-32 and finds the end of the frame. One thread feeds or reads each
+  block through CSRs (control and status registers), a 16-bit word at a
+  time. The receiver takes up to 8 samples a clock: the data input and
+  three copies of it delayed on the board, each read on both clock edges.
+  The analog front end is on the board (section 3).
 - **Data memory is the instruction memory.** `LD` and `ST` reach the one
   512-word SRAM macro through the thread's own fetch cycle, two slots each
   and no cycle of any other thread's (D-027). So a thread can receive a new
@@ -126,8 +142,14 @@ Every box is a module in `src/` (section 14), named in brackets.
  uio[7:0]  <-------->| OD_MASK, pad gating |     |  |  [loom_alu]               |
    BIDIR0..7         +---------------------+     |  |  [loom_timer] NOW, TD     |
                                                  |  |  [loom_be] x4 (per thread)|
-                                                 |  |  [loom_fifo] x8 INQ, OUTQ |
-                                                 +--|-----------+---------------+
+                     +---------------------+     |  |  [loom_fifo] x8 INQ, OUTQ |
+ TD+, TD- through <--| [loom_etx] Ethernet |<----|  |                           |
+ the pins' OUT0, 1   | serializer (6.12)   | CSR |  |                           |
+                     +---------------------+     |  |                           |
+ RXD, RXC, RXD1..3 ->| [loom_erx] Ethernet |---->|  |                           |
+ on IN0, IN1, IN2..4 | receiver (6.13)     | CSR,|  |                           |
+                     | 4 x 16 FIFO         | pins|  |                           |
+                     +---------------------+     +--|-----------+---------------+
                                                     |           | fetch, LD/ST
                                                  +--v-----------v---------------+
                                                  | [loom_imem] one port ->      |
@@ -140,9 +162,41 @@ the host may use it only while no thread runs or steps (SEMANTICS 7). The
 FIFOs and the debug registers live in the core and the host reaches them
 through `loom_host_ctl`.
 
-Single clock domain (`clk`, 50 MHz nominal). Host SCK is sampled, not used as a
-clock; that keeps the whole chip one clock domain, which is what makes formal and
-timing closure simple. `rst_n` is synchronous, active low, as in the TT template.
+The two Ethernet blocks are shared by the four threads, and one thread
+at a time owns each (section 7, SEMANTICS 6.12.7, 6.13.8). Neither reads memory or
+has a host register; the one SRAM port carries a fetch every clock, so
+both are fed or read through CSRs from the thread's own slots.
+
+- `loom_etx`, the serializer (D-036): the thread writes 16-bit words to
+  `ETX_DATA`; the block adds the preamble and start-of-frame delimiter,
+  Manchester-codes the bits at 10 Mbit/s from a 40 MHz clock, appends
+  the CRC-32 frame check sequence and ends the frame with TP_IDL. It
+  drives TD+ and TD- on `uo_out[1:0]` while a frame is on the line;
+  between frames those pads are `PIN_OUT` again, where firmware sends the
+  link pulses. Status pins `pin_in(13)` ready and `pin_in(14)` busy.
+- `loom_erx`, the receiver (D-037): it samples the receive line, locks a
+  digital phase-tracking loop to the preamble, finds the start-of-frame
+  delimiter, decodes the Manchester bits, checks the CRC-32, finds the
+  end of the frame (TP_IDL or loss of carrier) and delivers the frame as
+  16-bit words through a 4-entry FIFO, then one end word with the
+  frame's status (bad CRC, overflow, odd bit count, too long). A
+  `CSRR ERX_DATA` pops the FIFO. Status pins `pin_in(15)` (a data word
+  at the FIFO head) and `pin_in(22)` (the end word). With `OCT = 1` it
+  takes 8 samples a clock: RXD on IN0 and three copies delayed on the
+  board by about 3.125, 6.25 and 9.375 ns on IN2 to IN4, each sampled on
+  both clock edges, so a 3.125 ns sampling grid at 40 MHz. With
+  `OCT = 0` it takes 2 a clock, RXD on both edges, for a board without
+  the delay line. The carrier (squelch) comparator's output is on IN1.
+  The analog front end (magnetics, termination, the data and carrier
+  comparators, the delay line) is on the board and is not part of the
+  chip.
+
+Single clock domain (`clk`, 50 MHz nominal; 40 MHz for Ethernet). Host
+SCK is sampled, not used as a clock; that keeps the whole chip one clock
+domain, which is what makes formal and timing closure simple. The one use
+of the falling clock edge is the receiver's: four flops sample the raw
+receive pads on it (SEMANTICS 6.13.2). `rst_n` is synchronous, active
+low, as in the TT template.
 
 ### 3.1 Pin map (default build)
 
@@ -292,7 +346,8 @@ Reserved CSR numbers read 0 and ignore writes.
   let 50 MHz produce a 1.5 Mbit USB bit clock (33.33 clocks) with one clock of
   jitter, which USB tolerates. 10 Mbit Manchester is out of reach of the tick
   and the slots (D-029); 10BASE-T transmit is done by the serializer of
-  `docs/SEMANTICS.md` 6.12 instead (D-036, `docs/ETHERNET.md`).
+  `docs/SEMANTICS.md` 6.12 (D-036) and receive by the receiver of 6.13
+  (D-037) instead (section 3, `docs/ETHERNET.md`).
 - `NOW` increments on every tick and wraps at 2^16.
 - `WAITD k`: `TD <= TD + k`, then stall until `NOW` has reached `TD`. "Reached" is
   the wrap-safe test `(NOW - TD) mod 2^16 < 2^15`. Because the deadline advances
@@ -398,8 +453,9 @@ firmware places the tick with `SETD`. At CNT zero, TX reloads SR from INQ if
 thread's own FIFO port. The thread supervises with `WAITB` and handles
 framing. One engine action per slot, so a tick period of at least 4 clocks:
 12.5 Mbit/s NRZ, about 6 Mbit/s Manchester at 50 MHz. 10 Mbit Manchester is
-out of the bit engine's reach (D-029); the Ethernet serializer does it
-(D-036, `docs/SEMANTICS.md` 6.12). Slice C was to be built only if the routing budget of
+out of the bit engine's reach (D-029); the Ethernet serializer sends it
+and the Ethernet receiver receives it (D-036, D-037, `docs/SEMANTICS.md`
+6.12, 6.13). Slice C was to be built only if the routing budget of
 D-025 allowed it after slices A and B. After D-031 the baseline routed over
 that budget's bar, and no program needs auto mode, so `MODE` reads 0 for
 good (D-032).
@@ -603,20 +659,31 @@ next, and the host loads a data image the way it loads a program.
 
 Clock: 50 MHz nominal (`clock_hz` in `info.yaml`). The shuttle's flow
 (tt-gds-action @ttihp27a) signs off setup at every corner, so the hardening
-uses `CLOCK_PERIOD` 22 ns in `src/config.json`: 45 MHz met at the slow
-(1.08 V, 125 C, +1.08 ns), typical (+8.91 ns) and fast corners, and 50 MHz
-met at the typical corner (run 44431260638, `main` 19a5513, `docs/AREA.md`).
-At 20 ns the slow corner missed by 1.24 ns even with repair after routing
-(run 44431260603). The earlier flow signed off the typical corner only, where
+uses `CLOCK_PERIOD` 22 ns in `src/config.json`. The submitted build (Hazel
+2790134, main 033939f, `hardening/README.md`) meets setup and hold at
+every corner at 22 ns (45 MHz): setup +0.363 ns at the slow corner
+(1.08 V, 125 C), +6.679 ns typical, +6.574 ns fast; hold +0.514, +0.229
+and +0.067 ns. That sign-off uses `src/loom.sdc`, which declares one
+setup-only false path, from the instruction memory's read data to the
+host debug read flops; formal property DBG-FP proves the path cannot
+carry a value in one clock (`docs/VERIFICATION.md`, L5 PHY-STA). Ethernet
+runs at 40 MHz, inside the sign-off. Before the receiver, 19a5513 met
+45 MHz at every corner with no exception (slow +1.08 ns, typical
++8.91 ns; run 44431260638), and at 20 ns its slow corner missed by
+1.24 ns even with repair after routing (run 44431260603). The earlier flow signed off the typical corner only, where
 060094f closed at about 41 MHz at the slow corner (the fallback fdd16ef about
 43 MHz). The first plan, closing at 16.7 ns
 (60 MHz) for 10 Mbit Manchester, went with that target (D-029). USB low speed
 prefers 48 MHz (32 clocks per bit); the fractional tick divider makes 50 MHz
 acceptable.
 
-As built: 32,231 standard cells after placement plus the macro, 42.1 per
-cent utilisation on the 8x4 block with the Ethernet serializer (main
-060094f, run 43388136956, 2026-11-13; D-036). The fallback fdd16ef had
+As built: 50,136 standard cells plus the macro (114,989 instances with
+fill and tap cells), 57.7 per cent utilisation on the 8x4 block with the
+Ethernet serializer and receiver (the submission, Hazel 2790134,
+`hardening/reports/misc/metrics.csv`). The receiver was about 3,290
+generic cells and 270 flops before hardening. With the serializer alone
+the design had 32,231 standard cells and 42.1 per cent (main 060094f,
+run 43388136956, 2026-11-13; D-036). The fallback fdd16ef had
 31,268 cells and 41.1 per cent (run 37547764383, 2026-10-07; D-034), against 54.8 per cent for the same design at 6x4 (run
 37475045879). At 6x4, routing time rather than area bounded the design
 (D-025). The FIFOs stayed 4 deep, data memory is the instruction memory
@@ -662,7 +729,8 @@ as the first paragraph of this section says.
 ## 14. Module hierarchy
 
 As built in `src/` (checked against the instantiations on 2026-11-07;
-`loom_etx` added with D-036, checked on 2026-11-15):
+`loom_etx` added with D-036, checked on 2026-11-15; `loom_erx` added
+with D-037, checked against `src/loom_top.v` on 2026-12-15):
 
 ```
 tt_um_loom.v            TT wrapper: pad mapping, host pin split, unused-signal hygiene
@@ -672,6 +740,7 @@ tt_um_loom.v            TT wrapper: pad mapping, host pin split, unused-signal h
     loom_pins.v         pin index space, OD mode, OE, the global pin registers
       loom_sync.v       2-FF synchroniser for the 13 input pins
     loom_etx.v          Ethernet serializer (D-036): words from the ETX CSRs -> preamble, Manchester, FCS, TP_IDL on uo_out[1:0]
+    loom_erx.v          Ethernet receiver (D-037): RXD samples on both edges -> phase lock, SFD, Manchester decode, CRC-32 check -> 4 x 16 FIFO read by CSR
     loom_imem.v         memory wrapper, IMPL = MACRO (built) | FLOPS (test build)
       loom_imem_macro.v the 512x16 SRAM macro behind one port (D-020)
         RM_IHPSG13_1P_512x16_c2_bm_bist  IHP macro (behavioural model for simulation)

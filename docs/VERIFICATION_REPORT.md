@@ -7,6 +7,13 @@ number here has a source in the repository (`docs/VERIFICATION.md`,
 `docs/AREA.md`, `docs/BUGS.md`, `formal/README.md`, `docs/DECISIONS.md`), and
 the commands in section 9 reproduce them.
 
+The submission is main 033939f (2026-12-15, D-037): the chip with the
+10BASE-T serializer (transmit) and receiver, hardened on NC State's
+Hazel cluster as job 2790134 and packaged by gds run 49629084110. The
+earlier submission, 19a5513 (run 44475555796), is kept as the tag
+`fallback-19a5513`. Sections 4, 6 and 7 say which netlist each result is
+on.
+
 ## 1. What this chip is, and what "verified" means here
 
 Loom is a protocol emulator: a four-thread barrel-pipelined I/O processor
@@ -39,9 +46,9 @@ covers by construction.
 |---|---|---|
 | L2 co-simulation | the RTL and an independently written golden model, in lockstep on every cycle, on constrained-random programs with the host port driven during the run | `test/test_cosim.py`, `tools/loomgen` |
 | L3 protocol tests | the firmware programs (UART TX/RX, SPI master and slave, I2C master and a 24C02-style I2C EEPROM slave, WS2812, PS/2 host, JTAG and SWD masters, a CAN 2.0A node, a USB low-speed HID device, a Manchester loopback) against Python protocol models, the same test bodies on the model and on the RTL through the real SPI pads | `tools/tests/test_fw_*.py`, `test/test_fw.py` |
-| L5 gate level | the whole cocotb suite on the hardened netlist with the foundry's cell models, in CI on every hardening | `gl_test` job; `scripts/gl/` locally |
-| L4 formal | 29 properties on the scheduler, FIFOs, timer, pins, SPI port, decoder, thread isolation and the Ethernet serializer, unbounded where the engine closes them (section 4) | `formal/`, `scripts/formal.sh` |
-| L7 mutation | one-line faults in the RTL, each run against the suite until something fails: 823 in the M2 pass, 911 in the freeze-time run, 385 on the submitted RTL | `tools/mutate` |
+| L5 gate level | the firmware scenarios on the hardened netlist with the foundry's cell models and typical-corner cell delays; up to 19a5513 also the whole cocotb suite in CI (`gl_test`), which the submission's packaging-only workflow no longer runs | `scripts/gl/`, on Hazel for the submission (job 2790176); `gl_test` job up to 19a5513 |
+| L4 formal | properties on the scheduler, FIFOs, timer, pins, SPI port, decoder, thread isolation, the Ethernet serializer and the Ethernet receiver, and the proof behind the one sign-off timing exception, unbounded where the engine closes them (section 4) | `formal/`, `scripts/formal.sh` |
+| L7 mutation | one-line faults in the RTL, each run against the suite until something fails: 823 in the M2 pass, 911 in the freeze-time run, 385 on 19a5513's RTL, 1,363 + 71 on the receiver and its wiring | `tools/mutate` |
 
 ## 3. Method: one contract, two independent implementations
 
@@ -135,7 +142,17 @@ measured, with its date.
   co-simulation, with the generator driving the new configuration bits,
   found no divergence in the default run or in a 40-seed sweep, with all 25
   new coverage bins hit.
-- L5 physical: DRC, LVS and antenna clean; precheck clean; `gl_test` 109 of
+- L5 physical, the submission (main 033939f, `hardening/README.md`):
+  Hazel build 2790134, setup and hold met at every corner at 22 ns
+  (slow +0.363 ns, typical +6.679, fast +6.574; hold +0.514, +0.229,
+  +0.067; 0 violations), with one setup-only false path, from the
+  instruction memory's read data to the host debug read flops, proved
+  false on the whole chip (DBG-FP); route DRC 0, LVS 0 errors, antenna
+  0. Gate level with typical-corner cell delays on the submitted
+  netlist (Hazel 2790176): 74 of 74 groups, 137 of 137 scenarios. The
+  hosted precheck passed on the packaged files (erx run 49607293025,
+  main run 49629084110), whose SHA-256 equal the build's.
+- L5 physical, earlier netlists: DRC, LVS and antenna clean; precheck clean; `gl_test` 109 of
   109 on the last full hardening (run 37547764383, the BUGS 11 fix at 8x4;
   the one test of the flop-memory build is skipped there). With that run's
   typical-corner cell delays (PHY-GL-SDF), one firmware scenario per
@@ -148,6 +165,22 @@ measured, with its date.
   2026-11-07, each candidate scenario named in
   `docs/VERIFICATION.md` (PHY-GL-SDF): 122 of 122 in all, none failing
   (that section's running total, 2026-11-08 at 7f22b58).
+- The Ethernet receiver (D-037, `loom_erx.v`), the one hardware change
+  since 19a5513, at every layer (`docs/VERIFICATION.md` has each in its
+  layer). Spec: SEMANTICS 6.13, twelve drafts, seven reviews by a
+  different model (Fable 5.2) that found 19 must-fix problems, all
+  applied. L1: 25 unit tests (`test/test_erx.py`). L2: model and RTL by
+  separate agents; 200 co-simulation seeds with the receive line driven
+  by a line source written from IEEE 802.3, 0 divergences, 137 of 154
+  coverage bins. L3: `eth_rx` 21 of 21 and `eth_echo` 5 of 5 on the RTL;
+  on the model, at the standard's 13.5 ns of jitter every line of the
+  grid lost 0 frames, and at 14.0 ns one line lost 1 of 500,000,
+  disclosed. L4: every receiver assertion proved unbounded (ERX-12: one
+  clock of the RTL equals a literal reference from every state meeting
+  the invariants); thread isolation ISO-1 re-proved with the receiver as
+  a split proof. L7: 1,363 mutants of `loom_erx.v` (1,191 killed, 172
+  equivalent with reasons, 0 open) and 71 of its wiring (65 killed, 6
+  equivalent, 0 open). L5: below.
 - L7 mutation: the M2 pass, 823 mutants, 99.7 per cent killed with 44
   documented equivalents set aside (`tools/mutate/equivalents.json` gives
   each its reason). The freeze-time run on d1ea0ac (2026-09-29, D-033): 911
@@ -155,7 +188,7 @@ measured, with its date.
   at 99.6 per cent or better, after eleven holes it found were closed by new
   tests; its one open survivor led to a real bug, BUGS 11, fixed on
   2026-10-05 (section 5).
-  On the submitted RTL (19a5513, run 2026-11-24/25): the two modules
+  On 19a5513's RTL (run 2026-11-24/25): the two modules
   changed since then, `loom_core` (300 sampled) and `loom_pins` (all), 385
   mutants, 359 killed and 26 equivalent, none open, 100 per cent with the
   equivalents set aside.
@@ -192,7 +225,42 @@ lived in, and TIMER-2 now proves the property it exposed.
 
 ## 6. Physical results
 
-From `docs/AREA.md`, the last full hardening (run 37547764383, `main`
+**The submission: Hazel build 2790134 (2026-12-14/15).** The design with
+the receiver cannot be hardened inside GitHub's six-hour `gds` job (an
+estimated 16.4 h on GitHub's runner). The organisers accepted, on
+2026-12-13, a GDS hardened elsewhere with its LEF and netlist committed
+to the repo, packaged by Tiny Tapeout's custom GDS action, with the build
+scripts, configuration, versions and timing and LVS reports beside it;
+only the hosted precheck has to pass on GitHub. `hardening/README.md` is
+that record. The build ran the Tiny Tapeout flow (LibreLane 3.1.0.dev8,
+IHP-Open-PDK e73adb40, tt-support-tools 53ac72e) on 20 CPUs for 19.7 h:
+50,136 standard cells, utilisation 57.7 per cent, die area 1.22526e6
+um^2. At 22 ns (45 MHz), every corner meets setup and hold: slow corner
++0.363 ns setup and +0.514 ns hold, typical +6.679 and +0.229, fast
++6.574 and +0.067, 0 violations. Route DRC 0, LVS 0 errors, antenna 0.
+Magic DRC reports 57,924 findings and 12 illegal overlaps, the same as
+the earlier routed build whose GDS passed the hosted KLayout precheck;
+the flow does not treat them as errors (below). The hosted precheck
+passed on the packaged files in erx run 49607293025 and main run
+49629084110, and the packaged netlist, GDS and LEF have the same SHA-256
+as the build's.
+
+Timing closed with one exception, stated in `src/loom.sdc` and used at
+sign-off only: a setup-only false path from the 16 read-data pins of
+the instruction-memory macro to the 16 host debug read flops. Without
+it the same netlist misses the slow corner by 1.629 ns on four of those
+flops. The path cannot carry a value in one clock: when the register
+read address comes from the instruction word, the debug read register
+does not load the register file's output. Formal property DBG-FP proves
+this on the whole chip's RTL, with two broken variants of the read logic
+that must fail and do (`formal/README.md`). Before this build, several
+settings were tried; the ones that changed placement or routing missed
+timing, stopped on a router error, or did not finish routing in 30 h (D-037, amendment of
+2026-12-14). The submitted build keeps the routing settings of the one
+build that routed clean and adds only the sign-off constraint file; its
+netlist is byte-identical to that build's.
+
+**Earlier hardenings.** From `docs/AREA.md`, the last full hardening (run 37547764383, `main`
 fdd16ef, 2026-10-07: the BUGS 11 fix's design on the 8x4 block, D-034):
 31,268 standard cells plus one 512x16 SRAM macro on an 8x4 Tiny Tapeout
 block (utilisation 41.1 per cent), DRC, LVS and antenna clean, precheck
@@ -228,7 +296,7 @@ typical corner alone. On it, 060094f's design missed the slow corner by
 was changed after that (RTL, `info.yaml` and the macro untouched). At
 20 ns with LibreLane's design repair after global routing the miss
 narrowed to 1.24 ns on two endpoints (run 44431260603). At 22 ns with the
-same repair every job passed (run 44431260638, now `main` 19a5513):
+same repair every job passed (run 44431260638, later `main` 19a5513):
 setup +1.08 ns slow, +8.91 ns typical, +11.66 ns fast; hold +0.10 ns
 worst, no violations; route DRC, LVS and antenna clean; precheck clean;
 `gl_test` 128 of 128 run tests (1 skipped); the `gds` job 5 h 15 min.
@@ -273,11 +341,22 @@ D-031's run routed in 3 h 54 min, six minutes inside it. The move to 8x4
   (F-4: the port, the register-file write port and the staged-write port
   are shared, as HOST_PROTOCOL already states). WAIT-1's bound is bounded
   at depth 40, not proved unbounded.
-- 50 MHz is met at the typical corner only; signed off at every corner
-  the chip runs at 45 MHz (22 ns, section 6). The datasheet states both.
-- 10 Mbit Ethernet is transmit only, in hardware (D-036,
-  `docs/ETHERNET.md`); receive is not attempted. 10 Mbit Manchester from
-  firmware alone is not attempted (D-029).
+- The chip is signed off at every corner at 45 MHz (22 ns, section 6),
+  with one proved false path. Ethernet runs at 40 MHz, inside that.
+- 10 Mbit Ethernet, transmit and receive, is done by two hardware blocks
+  with firmware feeding and reading them (D-036, D-037,
+  `docs/ETHERNET.md`). The receive tolerance is checked in simulation
+  only: 0 frames lost at the standard's 13.5 ns of jitter on every line
+  of the grid, 1 of 500,000 lost at 14.0 ns on one line, and the
+  receiver is not claimed to conform to 802.3 (SEMANTICS 6.13.7). The
+  analog front end (magnetics, termination, the data and carrier
+  comparators, the receive delay line) is on the board and was neither
+  built nor simulated. Half duplex only; no collision detection, jabber
+  or auto-negotiation in hardware. 10 Mbit Manchester from firmware
+  alone is not attempted (D-029).
+- Hosted `gl_test` no longer runs: the packaging-only workflow cannot
+  run it. The gate-level evidence for the submission is gate 7, run on
+  Hazel (section 4, L5).
 - The bit-engine encoders (slice A) and data memory (slice B) are built and
   hardened, and the M3 firmware passes on both backends; auto mode (slice C)
   is not built (D-032): every bit costs its thread at least one slot, and
@@ -333,6 +412,20 @@ ETX-3 closes only as 16 cases; CI's gate-level job never ran on the new
 netlist, and three Ethernet chip tests do not simulate at gate level
 (`docs/writeup/AI_USE.md`, "The Ethernet serializer").
 
+**The Ethernet receiver (D-037).** Thomas chose to build it on
+2026-11-29 and set its bar (meet the standard's 13.5 ns, zero frames lost
+in the jitter grid). The method was the serializer's, larger: twelve spec
+drafts with seven reviews by a different model, model and RTL by
+separate agents, and checks that trust neither. Several design changes
+came from checks that failed: reviews found payloads and a test switch
+that the sweeps had missed, and the full jitter grid lost three frames
+on one draft, two of them fixed and one disclosed. The RTL agent's own
+unit tests found two RTL bugs before the merge, and formal found a state
+where the RTL and the text differed (F-8, unreachable, now stated as the
+invariant ERX-10A). These were found and fixed on the receiver's branch
+before it was merged, so they are not rows in `docs/BUGS.md`
+(`docs/writeup/AI_USE.md`, "The receiver").
+
 **METH-2, the bug ledger by what found each bug** (`docs/BUGS.md`, 14 rows
 on 2026-11-05, still 14 at 15c77bd): a firmware author's question about the checker, 4 (T-1 and
 the three faults it exposed); review, 3 (the RTL implementation review, the
@@ -354,25 +447,30 @@ bash scripts/harden_report.sh <run id>       # reads a CI hardening
 This table was on the README's front page until 2026-11-24.
 
 Every count in the README, `docs/info.md` and this report comes from one
-script, `python -m tools.counts`, which measures the tree; the last three rows
-are not in the tree and are given to it with their source. Measured on
-`main` at 0462a35 (2026-11-27, the NFC-A pair; measured in the `win` worktree at its merge ce04fc3, same `firmware/` and `tools/`):
+script, `python -m tools.counts`, which measures the tree; the rows marked
+"given" are not in the tree and are given with their source. The rows
+marked "measured, 2026-12-15" were re-counted on the submission's tree
+(`win` at ab4c70f, which holds main 033939f's `firmware/`, `test/` and
+`docs/BUGS.md`) with `ls` and `grep` using the script's rules; the rows
+marked "0462a35" were measured on 2026-11-27 and have not been
+re-measured since the receiver's programs were added.
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 184 | measured |
-| written with the hardware (13 design targets and two M1 UART demos) | 15 | measured |
-| written after the hardware was complete | 169 in all: 167 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL, and `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513), plus `eth_tx` for the Ethernet serializer and `hc595_seg7`, the 2026-11-19 judge-style trial | measured |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 110 | measured |
-| L3 scenarios on the model | 1,522 | measured |
-| of them on the RTL in every CI run | 623 | measured |
-| on the model only (`model_only`, each with its reason) | 899 | measured |
-| `.bounded` declarations | 100 | measured |
-| programs using `.bounded` (design targets among them) | 66 (2) | measured |
-| rows in `docs/BUGS.md` | 14 | measured |
-| cocotb tests in CI's `test` job | 757, 757 passed (main bd6dc4d, the newest firmware tests included) | run 45951101807 on main bd6dc4d, 2026-11-27 |
-| Python tests in the `tools` suite | 3,527 passed, 1 skipped (and one test that fails only in a git worktree) | 0462a35, 2026-11-27 (eight shards) |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 122 of 122 on fdd16ef's netlist; 83 on the Ethernet netlist (060094f); all 130 on the submitted netlist (19a5513), every one of the 71 groups (48 of them on NC State's Hazel cluster, job 2057496); none failing | `docs/VERIFICATION.md` |
+| `.loom` programs in `firmware/` | 186 | measured, 2026-12-15 |
+| written with the hardware (13 design targets and two M1 UART demos) | 15 | measured, 2026-12-15 |
+| written after the hardware was complete | 171 in all: 167 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL, and `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513), plus `eth_tx` for the Ethernet serializer, `eth_rx` and `eth_echo` for the receiver, and `hc595_seg7`, the 2026-11-19 judge-style trial | measured, 2026-12-15 |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 112 | measured, 2026-12-15 |
+| L3 scenarios on the model | 1,522 | 0462a35 |
+| of them on the RTL in every CI run | 623 | 0462a35 |
+| on the model only (`model_only`, each with its reason) | 899 | 0462a35 |
+| `.bounded` declarations | 106 | measured, 2026-12-15 |
+| programs using `.bounded` | 68 | measured, 2026-12-15 |
+| `.staged_late` declarations (one a program) | 19 | measured, 2026-12-15 |
+| rows in `docs/BUGS.md` | 14 | measured, 2026-12-15 |
+| cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); on main 033939f [pending: CI test run 49629084090] | given |
+| Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 99 (10 design targets, 89 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
@@ -400,3 +498,8 @@ are not in the tree and are given to it with their source. Measured on
   42552064139) and its local gate-level runs, section 7 the Ethernet
   limits, section 8 the method and its failures.
 - 2026-11-24: the Counts table moved here from the README (section 9).
+- 2026-12-15: the receiver adopted (D-037), submission main 033939f.
+  Header, sections 2, 4, 6, 7 and 8 and the Counts table describe the
+  submitted build: Hazel 2790134, gate 7 (Hazel 2790176), the hosted
+  precheck runs 49607293025 and 49629084110, the sign-off false path and
+  its proof, and why CI's `gl_test` no longer runs.

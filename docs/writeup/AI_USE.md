@@ -7,9 +7,11 @@ Every date and commit below is from `docs/PLAN.md`'s session log, `git log`
 or `docs/BUGS.md`, unless a line names another source. Written 2026-11-02
 and completed 2026-11-07. The sections on Thomas's share, scale, prompts
 and the AI judge were added 2026-11-08. Later events were added as they
-happened; the last update is 2026-12-13 (the receiver pointer below and
-the `--strict` staged-edge change; the commit count was last brought up
-to date on 2026-12-07).
+happened. The last update is 2026-12-15: the receiver's section, after
+it was adopted (D-037), the judge passes to that date, and the commit
+count. December's events are from D-037 in `docs/DECISIONS.md`, the
+director's night log and the receiver's records; where a line rests on
+a record outside the repository, it says so.
 
 In one paragraph: Claude models wrote almost all of Loom (architecture,
 RTL, golden model, assembler, tests, formal properties, firmware and
@@ -38,13 +40,19 @@ working as a director session plus background agents:
   hardenings, formal (`formal/`, 2026-09-20), the L3 firmware tests on the
   RTL.
 - **Opus 5.5, from 2026-09-23:** director: slice B, the deadline checker
-  fix (T-1), BUGS 11, 8x4, the v3 demo-board host port, the M3 review, and
-  the D-035 batches written after the hardware was complete.
+  fix (T-1), BUGS 11, 8x4, the v3 demo-board host port, the M3 review,
+  the D-035 batches written after the hardware was complete, the Ethernet
+  serializer (D-036) and the receiver (D-037), as director and agents.
+- **Fable 5.1 and 5.2 as reviewers:** a different model reviewed each
+  Ethernet spec before any code (5.1 the serializer's, 5.2 the
+  receiver's seven times) and the receiver's split ISO-1 proof.
 - **Thomas's calls:** solo (D-013), no FPGA (D-024), D-028 delegated
   ("proceed based off your best judgement"), no slice C (D-032), the 8x4
   move (D-034), D-035 ("whatever you think will win", 2026-10-11), the
-  Ethernet hardware and the held freeze (D-036, 2026-11-08), and every
-  email and Discord post, which he sent himself.
+  Ethernet hardware and the held freeze (D-036, 2026-11-08), the
+  receiver and its bar (D-037, 2026-11-29 and 11-30), building on the
+  Hazel cluster, and every email and Discord post, which he sent himself,
+  including the question to the organisers about a locally built GDS.
 
 ## What Thomas did himself, and what he did not
 
@@ -53,8 +61,8 @@ model, no assembler code, no test and no firmware program; in particular,
 none of the programs written after the hardware was complete. No line
 in the repository is recorded as written or edited by him, and the
 sources do not record a file he reviewed line by line or an agent output
-he rejected. `git log` cannot show the split either way: all 466 commits
-on this branch (2026-09-17 to 2026-12-07, ca3fa39) are under his account, because
+he rejected. `git log` cannot show the split either way: all 577 commits
+reachable from this branch's ab4c70f (2026-09-17 to 2026-12-15) are under his account, because
 the director session commits as him and his standing rule forbids AI
 attribution trailers. So git authorship is not evidence of hand work.
 
@@ -100,10 +108,20 @@ What he did, each with its date and source:
   run 44475555796 reached the 6 h job limit once; Thomas chose to rerun it
   unchanged, the director ran `gh run rerun` at his word, and attempt 2
   passed. The submission hash moved from 060094f to 19a5513 on
-  2026-11-21, with the same RTL (night log, 2026-11-17/18 and 2026-11-21).
+  2026-11-21, with the same RTL (night log, 2026-11-17/18 and 2026-11-21),
+  and to main 033939f, with the receiver, on 2026-12-15 (section "The
+  receiver"); 19a5513 is kept as the tag `fallback-19a5513`.
 - **The standard.** Thomas obtained IEEE 802.3-2022 when the agents could
   not read it, and the Ethernet figures were checked against his copy
   (069eea9).
+- **The receiver and the cluster (December).** He set the receiver as a
+  goal on 2026-11-29, chose to build it to the standard's 13.5 ns rather
+  than ship a narrower claim, and asked for the stricter pass rule (zero
+  frames lost). He approved building on NC State's Hazel cluster and
+  opened its login link himself for each working session; no job was
+  submitted or collected while it was closed. He sent the organisers the question
+  about a locally built GDS on 2026-12-12. Section "The receiver" has the
+  rest.
 
 The restricted-reading trial of 2026-11-07 (W-067, `docs/FLEXIBILITY.md`,
 last section) does not change this. It shows that an agent allowed to
@@ -257,8 +275,8 @@ What went wrong, said plainly:
   of the five Ethernet chip tests turned out not to simulate on any
   netlist, because they compared against an RTL-only reference instance.
   This is fixed. In CI's gate-level run 44235579436 (2026-11-18) all five
-  simulate the frame and judge it at the pads. On the submitted netlist
-  (19a5513) all five, and `eth_tx`, passed with typical-corner cell
+  simulate the frame and judge it at the pads. On 19a5513's netlist
+  all five, and `eth_tx`, passed with typical-corner cell
   delays (`docs/VERIFICATION.md`, L5).
 - **An agent's log had invented times.** W-121 first wrote its log times
   as estimates and later corrected them; the rule to read the clock
@@ -266,20 +284,102 @@ What went wrong, said plainly:
 - **The CI test job is near GitHub's limit.** With the serializer's tests
   the job took 4 h 45 min of six hours on branch `eth`.
 
-## The receiver (D-037, from 2026-11-29): not in the submitted design
+## The receiver (D-037, 2026-11-29 to 2026-12-15)
 
-A 10BASE-T receiver was designed and checked from 2026-11-29 on branch
-`erx`. It is not in the submitted design (19a5513) and becomes part of
-the entry only if its build, gate-level and packaging gates pass by
-2026-12-20 (D-037). The same method was used as for the serializer:
-Thomas set the goal and made the calls that shaped it (build the
-receiver to meet the standard's 13.5 ns jitter, Q13; a stricter pass
-rule with zero frames lost, Q15; building on the Hazel cluster, and the
-question to the organisers about a locally built GDS); a director
-session ran the gates; separate agents wrote the model and the RTL
-(METH-1); and a different model reviewed the spec seven times. Who did
-what, phase by phase, is in `docs/writeup/ETHERNET_RX_DRAFT.md`, "How AI
-was used for the receiver", which moves here if the receiver is adopted.
+The second hardware change after the hardware was declared complete, and
+the largest piece of work in the project. It was adopted on 2026-12-15:
+the submission, main 033939f, has it. What the receiver does is in
+`docs/ETHERNET.md`; how the build was reached is in
+`docs/ETHERNET_BUILD.md` and `hardening/README.md`.
+
+**Who decided what.**
+
+- Thomas set the goal on 2026-11-29 ("lets aim for that hardware change
+  to get tx and rx") and switched the nightly routine from new protocols
+  to the receiver's eight gates the same day. He made the two calls that
+  shaped it on 2026-11-30: build it, improved until it meets the
+  standard's 13.5 ns of jitter, rather than ship a narrower claim; and a
+  stricter pass rule, zero frames lost in the jitter grid ("Make it
+  stricter").
+- He approved building on NC State's Hazel cluster (2026-12-04), chose
+  to run four build settings at once with a 30 h limit (2026-12-09), said
+  go ahead on diagnosing the routing failure and launching the next
+  builds (2026-12-12), and opened the cluster link for each session,
+  including after his finals (2026-12-14, 12-15).
+- He emailed the organisers on 2026-12-12, from a draft an agent wrote,
+  to ask whether a GDS hardened off GitHub would be accepted. They
+  answered yes on 2026-12-13, with conditions (D-037, amendment of
+  2026-12-14). He agreed to rewrite gates 6 and 8 for that route and to
+  start the packaging dry run.
+- The nightly director session (a scheduled Claude session) ran every
+  gate, wrote each agent's brief, collected the cluster jobs, and made
+  the rulings the records mark as its own: that gate 5 passes at 13.5 ns
+  with the 14.0 ns loss disclosed (2026-12-07), and, on 2026-12-14, to
+  keep the routing of the one build that routed clean and close timing
+  with a sign-off-only false path, once that path was proved false. It
+  made that call under Thomas's standing delegation of the open Loom
+  calls (2026-11-17). It merged the receiver into `main` and pushed on
+  2026-12-15, because every gate had passed, which is the rule Thomas
+  set in D-037.
+- Agents, each with its own brief, wrote the study's sweeps, the spec
+  drafts, the golden model, the RTL, the co-simulation line source, the
+  formal properties and the split ISO-1 proof, the mutation runs, the
+  firmware and its reference transmitter, the build variants and their
+  diagnosis, the estimate of GitHub's build time, the false-path proof,
+  the packaging, and this write-up's drafts. The director reviewed each
+  result before it reached the branch.
+- A different model, Fable 5.2, reviewed the spec seven times (19
+  must-fix problems, all applied) and reviewed the split ISO-1 proof
+  (sound, no must-fix). These are the independent reviews; the director
+  and the agents are the same family of model.
+
+**The method** was the serializer's: spec first, model and RTL by
+separate agents that could not read each other (METH-1), then checks
+that trust neither. The evidence by gate is in D-037's Outcome and in
+`docs/VERIFICATION.md`, layer by layer.
+
+**Where the AI was wrong, and what caught it.** From D-037, the
+receiver's records and the night log:
+
+- **The first study's numbers were wrong.** Its first jitter margin was
+  wrong, and when redone the same night the design did not close at all
+  with two samples a clock. The fix, eight samples a clock from a board
+  delay line, came from that failure.
+- **Sweeps that missed what reviews found.** Every sweep before one
+  review used random payloads; the reviewer tried a broadcast address
+  and zero padding, and the draft lost frames on both. A later sweep
+  reported that a sender with mirrored distortion lost nothing; the next
+  review found the sweep's switch had flipped the sampler's duty, not
+  the line's, so the test did not test what it said. Really mirrored,
+  that draft lost most broadcast frames. A third review showed that the
+  rule for learning the duty-cycle offset went wrong on 1 preamble in
+  1,024. Each led to a design change.
+- **A draft that failed its own gate.** One draft failed the 14.0 ns
+  line and its timing estimate; the full grid on a later draft lost 3
+  frames at 14.0 ns, of which two were fixed and one is the disclosed
+  limit.
+- **The RTL.** The RTL agent's own unit tests found 2 RTL bugs before
+  the merge. Formal found a state where the RTL and the spec differed
+  (finding F-8); the state is unreachable, and the invariant that says so
+  (ERX-10A) is now in the spec and proved.
+- **The test bench.** The first co-simulation run stopped on a bug in
+  the agent-written line source, not in the design.
+- **The build plan.** D-037's gate 6 was first written for a build on
+  GitHub, with a local build tried beside it; the first runs on GitHub were cancelled at six hours, and the
+  estimate is about 16.4 h. Several build settings chosen by the
+  director missed timing or did not finish routing; the replay of the
+  failing steps found that the flow's own wire-load estimate was 1.6 to
+  2.4 times too low and that a routing failure came from stale routing
+  guides, both tool behaviour rather than design faults
+  (`docs/ETHERNET_BUILD.md`).
+- **The write-up lagged the chip.** After the merge, the README, the
+  datasheet, this page and others still said that 19a5513 was the
+  submission and that Loom could not receive. The weekly AI judge pass of
+  2026-12-15 found it, and the pages were rewritten from the run records.
+
+These findings were made and fixed on the receiver's branch before the
+merge, so they are not rows in `docs/BUGS.md`, which records bugs found
+on `main` (see "Bug ledger" below).
 
 ## Reprogramming for protocols it was not designed for
 
@@ -382,6 +482,23 @@ shown, architecture, and design and verification:
   stale gate-level counts, and a gap in the deadline checker (W-124: a
   staged pin edge can land up to 5 clocks late while `--strict` passes;
   now `loomasm --staged-edges`, on main b4167f8).
+- **2026-11-24: 34 of 40.** AI-use write-up 8; a stranger's path 8 of 10
+  on `win` and about 4 on the public `main`. Pass independence was fixed
+  after it: from 2026-11-30 the brief no longer points at earlier
+  reports.
+- **2026-11-30: 34 of 40** (9, 9, 7, 9). AI-use write-up 8. Asks included
+  one program written and timed by Thomas, USB low speed at 45 MHz, the
+  staged-edge check in `--strict` (done since) and the `gds` run-time
+  risk in the limitations.
+- **2026-12-07: 34 of 40** (9, 9, 7, 9). AI-use write-up 8; a stranger's
+  path 8 of 10. Its brief also asked for a score of the receiver's
+  draft write-up as if the receiver were adopted: 36.
+- **2026-12-14: 35 of 40** (9, 9, 8, 9). AI-use write-up 8. It found this
+  page without December.
+- **2026-12-15: 34 of 40** (9, 9, 8, 8). AI-use write-up 8; the 10BASE-T
+  story as written 4 of 10. Run after the receiver was merged, it found
+  the write-up still describing 19a5513 and a chip that only transmits
+  (section "The receiver" above).
 
 Two cautions. An AI judge is not a human judge: it shares the authors'
 training and habits, so it may reward what an AI finds convincing and
@@ -413,9 +530,10 @@ items: the two D-035 batches and backlog items W-001 to W-101.
   three nightly sessions (2026-10-24 to 2026-10-29) and one day session
   (2026-10-11). `docs/PLAN.md`'s session log has 34 director entries from
   2026-09-14 to 2026-11-07, some covering two days.
-- **Commits.** 466 on this branch to 2026-12-07 (ca3fa39), on 52 dates
-  (417 to 2026-11-24, 965f1ca, on 40 dates; 372 to 2026-11-14, 2151ec0,
-  on 31 dates). Counted with `git rev-list --count` and the distinct
+- **Commits.** 577 reachable from `win` at ab4c70f (2026-12-15, after
+  main 033939f with the receiver's branch was merged in), on 59 dates
+  (466 to 2026-12-07, ca3fa39, on 52 dates; 417 to 2026-11-24, 965f1ca,
+  on 40 dates; 372 to 2026-11-14, 2151ec0, on 31 dates). Counted with `git rev-list --count` and the distinct
   author dates in `git log`. All are under Thomas's
   account (see above), so they measure the director's integrations, not
   a human share.
@@ -458,9 +576,11 @@ Recounted on 2026-12-13 (branch `win`): still 14 rows, the last added
 2026-11-03 (BUGS 14), so the counts above stand after the freeze
 (19a5513, 2026-11-19). The late staged edge (W-124) was a gap in the
 deadline checker, not a design bug; it is under "What went wrong in the
-method", not in the ledger. The receiver's own findings on `erx` (two
-RTL bugs found by its unit tests before the merge, and the formal
-finding F-8) are in `docs/writeup/ETHERNET_RX_DRAFT.md`, "What the
-checks found", not in this ledger.
+method", not in the ledger. Recounted on 2026-12-15 after the receiver's
+merge: still 14 rows. The ledger records bugs found on `main` and its
+release branches. The receiver's own findings (two RTL bugs found by its
+unit tests, and the formal finding F-8) were found and fixed on its
+branch before the merge, so they are listed in "The receiver" above and
+in `formal/README.md` (F-8), not as rows.
 Section 8 of `docs/VERIFICATION_REPORT.md` is the
 short form of this page.

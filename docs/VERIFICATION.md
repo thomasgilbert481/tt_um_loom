@@ -35,8 +35,8 @@ every ID and whether a test or proof exists for it).
 | Coverage | cocotb-coverage (functional), Verilator `--coverage` (line/toggle) | `test/coverage/` |
 | Formal | SymbiYosys with smtbmc (yices/boolector) and abc pdr | `formal/` |
 | Lint | `verilator --lint-only -Wall`, Yosys `synth` sanity | CI `lint` job |
-| Gate level | TT `gl_test` action (cmos5l cell models) | CI |
-| Physical | TT `gds` action (LibreLane), local iic-osic-tools Docker for iteration | CI, laptop |
+| Gate level | TT `gl_test` action (cmos5l cell models) until 19a5513; for the submission, `scripts/gl/` with typical-corner cell delays, run on NC State's Hazel cluster (L5) | CI, then Hazel |
+| Physical | TT `gds` action (LibreLane) until 19a5513; for the submission, LibreLane on Hazel, packaged by TT's custom GDS action with the hosted precheck (`hardening/README.md`) | CI, Hazel |
 | FPGA | Yosys + nextpnr-ice40, iCEBreaker (iCE40UP5K), Pico SPI bridge; dropped, the design does not fit (D-024) | `fpga/` |
 | Mutation | `tools/mutate` (own, small) | CI nightly |
 
@@ -78,6 +78,13 @@ every ID and whether a test or proof exists for it).
   style references over random messages; left-alignment convention.
 - L1-IMEM: all three implementations pass the same read/write test; read
   latency one cycle.
+- L1-ERX (D-037, the 10BASE-T receiver `loom_erx`): `test/test_erx.py`,
+  25 cocotb tests, against `test/erx_ref.py`, a Python transcription of
+  SEMANTICS 6.13. They include random states checked one clock at a time
+  against the reference, the CSR read and write laws, the FIFO and its
+  overflow, and a chip-level test that each delayed receive input reads
+  its own pad. The RTL agent's own unit tests found and fixed two RTL
+  bugs before the receiver was merged on its branch.
 
 ### L2: ISA co-simulation against the golden model
 
@@ -105,6 +112,17 @@ every ID and whether a test or proof exists for it).
 - L2-DEADLINE: for programs that use `WAITD`, the recorded pin-change
   timestamps match the assembler's predicted schedule exactly (not
   approximately).
+- L2-ERX (D-037): the random co-simulation with the receive line driven.
+  A line source written from IEEE 802.3, not from SEMANTICS, drives the
+  receive pins with frames, jitter, noise and link pulses; in a quarter of
+  the seeds the program also writes `ERX_CTRL` at random times. 200 seeds
+  (192 of 40,000 clocks, 8 of 130,000), RTL against the golden model every
+  clock: 0 divergences (branch `erx` eedd71e). Coverage
+  (`test/cosim_coverage_erx.py`): 137 of 154 receiver bins hit; the 17 not
+  hit are corners of the receiver's internal state, which the formal
+  property ERX-12 covers from every state (L4). The first 200-seed run
+  stopped on a bug in the line source, not in the design: a frame's first
+  crossing could fall before the last noise toggle (fixed in eedd71e).
 
 ### L3: protocol end to end (firmware on RTL vs reference models)
 
@@ -161,6 +179,38 @@ reference model, check data and timing.
     from Betaflight's timing, and `dshot_bidir` against an ESC model that
     answers with GCR telemetry (delay, clock error, bad codes and
     checksums, no reply); 19 scenarios, 12 on the RTL.
+- L3-ETH-TX (D-036): `firmware/eth_tx.loom` through the serializer of
+  SEMANTICS 6.12, checked at the pads by a reference receiver in
+  `tools/protomodels/` written from IEEE 802.3 clauses 3 and 14, not from
+  SEMANTICS (`tools/tests/test_fw_eth_tx.py`).
+- L3-ETH-RX (D-037): the receiver of SEMANTICS 6.13 with its firmware.
+  - `firmware/eth_rx.loom` (59 words) against a reference transmitter
+    written from IEEE 802.3, not from the spec
+    (`tools/tests/test_fw_eth_rx.py`): 21 of 21 on the RTL and 21 on the
+    model, no divergence. The cases: frames of 64 to 800 bytes, frames
+    through a line with jitter at the standard's limit, link pulses and
+    noise between frames, 1 to 7 dribble bits (extra bits after the last
+    whole byte) with good and bad FCS, a bad CRC, a cut frame, FIFO
+    overflow, and an 800-byte frame reported as truncated.
+  - Loopback: `eth_tx`'s frames sent through a 13.5 ns jitter line into
+    `eth_rx`, at 64, 512 and 768 bytes (the `eth_tx` side on the model
+    only).
+  - `firmware/eth_echo.loom` (receive a frame, send it back):
+    `tools/tests/test_fw_eth_echo.py`, 5 of 5 on the RTL.
+  - Jitter (D-037 gate 5, on the golden model, run on Hazel). Jitter here
+    is how far each line crossing is moved from its ideal time; 802.3
+    14.3.1.3.1 asks the receiver to cope with up to +-13.5 ns. The grid:
+    one sender at ten corners (250,000 frames a shape a line) and a change
+    of sender rate at twenty corners (500,000 a shape a line), with
+    uniform, two-level and duty-cycle jitter, random and mixed payloads.
+    At 13.5 ns every line lost 0 frames. At 14.0 ns, the margin line,
+    every line lost 0 except one: two-level jitter after a change of rate
+    with random payloads lost 1 of 500,000. That loss is disclosed in
+    SEMANTICS 6.13.7, which also sets what may be claimed: the receiver
+    is not claimed to conform to 802.3, because 802.3 7.5.2.2's decoder
+    test (18 ns of random jitter) is not met in simulation.
+  - Not checked: any board front end (magnetics, termination, the data
+    and carrier comparators, the delay line). Nothing ran on hardware.
 
 **Tools finding T-1 (2026-09-24): the deadline checker is optimistic after
 `SETD`.** Every program's header says each deadline pair is proved, and
@@ -261,17 +311,97 @@ pads and fails on the old program; before T-1 no test did.
 - WAIT-1A: the completion rule itself (SEMANTICS 6.4): a `WAITD` is `done`
   exactly when `reached(NOW, TD')`, a re-issue leaves `TD` where the first
   issue put it, and a wait-class slot that stalls leaves `PC` unchanged.
+- ETX-1 to ETX-5, ETX-READ, SCHED-ETX (D-036): the Ethernet serializer's
+  properties, proved 2026-11-08.
+- ERX-1 to ERX-16, ERX-READ, ERX-10A, SCHED-ERX (D-037): the receiver's
+  properties of SEMANTICS 6.13.11: with the block present, every pin and
+  pad the rest of the chip sees is unchanged except the two status pins;
+  the FIFO never loses or invents a word; the state machine's rules and
+  invariants; and the CSR strobes come only from a valid slot. Every
+  assertion has an unbounded proof on the submitted RTL (draft 0.12 of
+  6.13), with cover points against vacuity. ERX-12 is the strongest: from
+  every state that meets the invariants ERX-10 and ERX-10A, one clock of
+  the RTL equals `formal/erx_ref.v`, a literal reference written from
+  6.13.5's sample-by-sample text, in all five cases. The four flops that
+  sample on the falling clock edge are modelled as rising-edge flops,
+  because the formal tool takes one clock. Formal finding F-8 came from
+  this group (below).
+- ISO-1 with the receiver (D-037): the single two-copy proof stopped
+  closing with a receiver in each copy (a Hazel run of 41,400 s reached 34
+  of 125 assertions). It is now two proofs (`formal/iso_erx.sby`): the
+  miter with each receiver cut at its ports, plus three assertions that
+  the two receivers' inputs agree (112 a thread, `abc pdr`, threads 0 to
+  3); and a lemma that two real receivers given the same inputs keep the
+  same state (17 assertions, k-induction depth 5). Together, by induction
+  over time on the first failing step, they give the 125. Five negative
+  controls must fail, and `scripts/formal.sh` checks each fails on its
+  intended assertion. A review by a different model found the split
+  sound.
+- DBG-FP (D-037 amendment of 2026-12-14): the proof behind the one timing
+  exception of the sign-off (L5, PHY-STA). On a two-evaluation miter of
+  the whole chip's next-state function, the next value of the 16 host
+  debug read flops `h_dbg_rdata` never depends on this cycle's
+  instruction-memory read data `A_DOUT`: in every state (k-induction depth
+  1) and in every state reachable from reset (`abc pdr`). A cover shows a
+  debug read completing while the two `A_DOUT` values differ, and two
+  mutants of the read logic (`novd`, `noreg`) must fail and do
+  (`formal/dbgfp.sby`; CI formal 49629084148 on main 033939f).
 
 Proof depth and engines are recorded per property in `formal/README.md`. A
 property that only reaches bounded depth is listed as bounded, not proven.
 
 ### L5: physical
 
-- PHY-STA: no setup or hold violations at 20 ns on the final netlist across the
-  corners the TT flow checks; report at 16.7 ns as information.
+The submission (main 033939f, D-037) in one place. Each item is below
+in its check:
+
+| Check | Result on the submitted netlist | Record |
+|---|---|---|
+| Build | Hazel job 2790134: LibreLane 3.1.0.dev8, IHP-Open-PDK e73adb40, tt-support-tools 53ac72e, 19.7 h on 20 CPUs | `hardening/README.md` |
+| PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
+| Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
+| PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below |
+| PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main run 49629084110; packaged files equal the build's (SHA-256) | below |
+| PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
+
+- PHY-STA: no setup or hold violations on the final netlist at every
+  corner the flow checks. The planned 20 ns became 22 ns (45 MHz) with
+  the move to the ttihp27a flow, which signs off every corner (19a5513,
+  below). On the submitted build (Hazel 2790134), with `src/loom.sdc` as
+  the sign-off constraint file: setup +0.363 ns at the slow corner
+  (1.08 V, 125 C), +6.679 ns typical (1.20 V, 25 C), +6.574 ns fast
+  (1.32 V, -40 C); hold +0.514, +0.229 and +0.067 ns; 0 setup and 0 hold
+  violations at every corner. `src/loom.sdc` is LibreLane's base
+  constraints plus one setup-only false path: from the 16 read-data pins
+  `A_DOUT` of the instruction-memory macro to the 16 host debug read
+  flops `h_dbg_rdata`. A false path is a path the logic can never use in
+  one clock, so the timer is told to skip it. Hold stays timed on it, and
+  the exception is skipped with a warning unless both lists have exactly
+  16 members. This path was the only failure of the best routed build:
+  the same netlist without the constraint misses the slow corner by
+  1.629 ns on four `h_dbg_rdata` endpoints. Why it is false: `A_DOUT`
+  reaches `h_dbg_rdata` only through the register-read address of the
+  D stage, and in the cycle where that address comes from the
+  instruction word, the debug read register holds or loads another
+  value. DBG-FP (L4) proves this on the whole chip. Placement and
+  routing used the default constraints; only sign-off reads
+  `src/loom.sdc` (D-037, amendment of 2026-12-14).
 - PHY-AREA: utilisation and cell count tracked per milestone in `docs/AREA.md`.
+  The submitted build: 50,136 standard cells (114,989 instances with
+  fill and tap cells), utilisation 57.7 per cent
+  (`hardening/reports/misc/metrics.csv`).
 - PHY-GL: the L3 suite runs on the gate-level netlist through the TT `gl_test`
-  job (cell models, functional).
+  job (cell models, functional). This ran in CI on every hardening up to
+  19a5513 (the last: 129 tests, 128 passed, 1 skipped). It is no longer
+  run. The design with the receiver cannot be hardened inside GitHub's
+  six-hour job (an estimated 16.4 h on GitHub's runner), so the GDS is
+  hardened on Hazel and `.github/workflows/gds.yaml` only packages the
+  committed files with Tiny Tapeout's custom GDS action and runs the
+  hosted precheck. That action has no `gl_test`: its `pdk.json` has no
+  `PDK_VERSION`, which `gl_test` needs. The organisers' answer of
+  2026-12-13 does not require hosted `gl_test` and recommends a
+  documented gate-level simulation. Gate 7 below is that simulation,
+  with cell delays, on the submitted netlist.
 - PHY-GL-SDF: the firmware scenarios run on the gate-level netlist with the
   typical corner's post-route cell delays (`scripts/gl/run.sh` with `SDF=`).
   Done 2026-10-07 on the 8x4 netlist of run 37547764383: one scenario per
@@ -576,7 +706,7 @@ property that only reaches bounded depth is listed as bounded, not proven.
   1 skipped (`test_mem_on_the_flops_backend`), 0 failed. Its netlist
   `tt_um_loom.v` has SHA-256 `86f0d222...d80c`. Main's own gds run
   44475555796 (attempt 2, 2026-11-19; the first attempt reached GitHub's
-  6 h job limit) passed gds, precheck, gl_test (129, 128 passed, 1 skipped, 0 failed) and viewer, with the same netlist SHA-256 and byte-identical `metrics.json`: **submission hash 19a5513, run 44475555796**.
+  6 h job limit) passed gds, precheck, gl_test (129, 128 passed, 1 skipped, 0 failed) and viewer, with the same netlist SHA-256 and byte-identical `metrics.json`: 19a5513, run 44475555796, was the submission from 2026-11-21 to 2026-12-15. Since 2026-12-15 the submission is main 033939f with the receiver (gate 7 below); 19a5513 is kept as the tag `fallback-19a5513`.
   - PHY-GL-SDF on this netlist with run 44431260638's typical-corner SDF
     (cells only, `scripts/gl/sdf_filter.py --cells-only`), run locally
     up to three builds at a time, 2026-11-19 01:55 to 06:40 ET (the
@@ -646,7 +776,42 @@ property that only reaches bounded depth is listed as bounded, not proven.
     card's fc/16 subcarrier on staged edges and its answers inside the
     FDT window against the model reader. **71 groups, 130 distinct
     scenarios, none failing.**
-- PHY-PRECHECK: TT precheck clean on every push to main.
+- Gate level on the submitted netlist (D-037 gate 7, 2026-12-14/15). The
+  netlist is the one in `verilog/` (`tt_um_loom.v`, SHA-256
+  `9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143`),
+  with the typical-corner SDF of the same build (SHA-256 `8fa3c23a...`),
+  cell delays only, as above. Hazel job 2790176 ran every group of
+  `scripts/gl/sdf_groups.txt` on one node with 20 CPUs in 6 h 26 min:
+  **74 of 74 groups, 137 of 137 scenarios passed, none failing.** That is
+  the 71 groups and 130 scenarios above, re-run on the new netlist, plus
+  three receiver groups: e3, `test_erx_chip_ids_csrs_and_a_frame` (the
+  receiver's IDs, CSRs and one frame through the pads); e4, five
+  `eth_rx` scenarios (frames at the jitter limit, a bad FCS reported, a
+  FIFO overflow reported); and e5, `eth_echo` `test_eth_echo_one_frame`.
+  The job was submitted on the netlist of the earlier routed build
+  (Hazel 2501345). The submitted build, 2790134, has the same placement
+  and routing settings and adds only the sign-off constraint file, and
+  its netlist came out byte-identical (same SHA-256), so these results
+  are on the submitted netlist. The GDS bytes differ between the two
+  builds; the LEF is identical.
+- PHY-PRECHECK: TT precheck clean on every push to main. For the
+  submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
+  including KLayout DRC) runs on the packaged files:
+  - erx 634bd41, gds run 49607293025: packaging, precheck and viewer
+    passed.
+  - main 033939f, gds run 49629084110: packaging, precheck and viewer
+    passed. This is the submission run.
+  - In both runs the packaged `tt_um_loom.v`, `.gds` and `.lef` have the
+    same SHA-256 as Hazel 2790134's final files (`9dcb8c94...d143`,
+    `18d9a515...718c`, `2589f507...6f79`; `hardening/SHA256SUMS`).
+  - Earlier, a dry run of the packaging on the previous build's files
+    passed all ten precheck rows (run 49160951205).
+  - Magic DRC in the flow reports 57,924 findings and 12 illegal
+    overlaps. The count is the same as on the earlier routed build, whose
+    GDS also passed the hosted KLayout precheck. The flow does not treat
+    Magic's findings as errors on this PDK (`ERROR_ON_MAGIC_DRC` false,
+    `hardening/README.md`); the hosted precheck's KLayout deck is the DRC
+    that decides.
 
 ### L6: FPGA and bench
 
@@ -694,7 +859,7 @@ so the report shows them as open, and they become the chip's bring-up plan.
 | `formal-quick` | push | bounded runs of every property, depth 20 | < 15 min |
 | `formal-full` | nightly | full induction / pdr | hours |
 | `mutation` | nightly | L7 | hours |
-| `gds` (TT) | push | hardening, precheck, GL test, viewer | ~30 to 60 min |
+| `gds` (TT) | push of `gds/`, `lef/`, `verilog/`, `info.yaml` or the workflow | until 19a5513: hardening, precheck, GL test, viewer. Since the receiver (`gds.yaml` f0162cb): packaging of the committed GDS, LEF and netlist with the custom GDS action, hosted precheck, viewer; no hardening, no GL test | the hardening itself runs on Hazel (19.7 h for the submission) |
 | `fpga` | manual | bitstream artefact | minutes |
 
 ## Where the checks live, 2026-09-19
@@ -711,8 +876,9 @@ run it.
 | L2-DEADLINE | `test/test_timing.py`, `test/test_setpd.py`, the assembler's checker | |
 | L3-UART-TX/RX, L3-SPI-M, L3-SPI-S, L3-I2C-M, from 2026-09-22 L3-WS2812, L3-PS2, L3-JTAG, L3-SWD, from 2026-09-23 L3-USB-LS, L3-I2C-S, L3-CAN, from 2026-09-24 L3-MANCH, and from 2026-10-12 to 2026-10-29 (D-035) L3-IR-NEC, L3-ONEWIRE, L3-LIN, L3-HDLC, L3-WIEGAND, L3-DMX, L3-DSHOT | `tools/tests/test_fw_*.py` (golden model) and `test/test_fw.py` through `test/rtl_bench.py` (RTL) | the same test bodies and the same `tools/protomodels` models on both sides; 883 scenarios on the model, 384 on the RTL (2026-11-07 at 84723d0, 58 modules; 275 and 166 on 2026-10-29 in twenty-one modules, 109 and 95 before D-035), from 2026-10-06 including `test_fw_four_at_once` (four programs on four threads, every pin edge of each on the same clock as alone) (the rest marked `model_only` with the reason; all 14 of those pass on the RTL too with `LOOM_FW_SET=model_only`: 2026-09-24, 351 s, and again on 2026-09-26 at 2c8fa48 after the T-1 firmware fixes, 256 s), no divergence between the sides |
 | L4 formal | `formal/` (9 groups, `scripts/formal.sh`) | 22 properties: SCHED-1..3, FIFO-1..3, PIN-1, PIN-2, TIMER-1B/C, TIMER-2, ISA-1, ISA-2, SPI-1A..C, ISO-1, WAIT-1, WAIT-1A; unbounded where the engine closes it, k-induction otherwise, each recorded in `formal/README.md` with engine and depth. The two-copy miter `iso` is proved unbounded by `abc pdr` for all four threads with the debug port quiet, with a depth-24 BMC cross-check; `wait` is bounded at depth 40 at the reset tick period. Nothing in the list is unattempted. Four findings: F-1 (the TIMER-1 wording, corrected above), F-2 (PIN-1, a real bug, D-023), F-4 (the ISO-1 wording and the shared debug / register-file / staged-write ports) and F-5 (the WAIT-1 bound's unit); two harness findings came with slice B, F-6 (properties that took the LD/ST completion slot for an instruction) and F-7 (ISO-1 not comparing slice B's state or a thread's stores) |
-| L7 mutation | `tools/mutate` (operators, runner, report; `make SRC_DIR=<mutated copy>` under it) | M2 full pass: 823 mutants, 99.7 per cent killed with the 44 equivalents set aside; freeze-time run on d1ea0ac (2026-09-29): 911 mutants, 99.9 per cent with 60 equivalents set aside, eleven holes closed by new tests, one open survivor that is a bug (BUGS 11); on the submitted RTL (19a5513, 2026-11-25): `loom_core` and `loom_pins` again, 385 mutants, 100 per cent with 26 equivalents set aside, none open; the three results sections below |
-| L5 physical, L6 FPGA | | L5 is the CI `gds` run (DRC, LVS, antenna, precheck, gate-level tests); L6 is not done, by decision (D-024): nothing runs on hardware before silicon |
+| L7 mutation | `tools/mutate` (operators, runner, report; `make SRC_DIR=<mutated copy>` under it) | M2 full pass: 823 mutants, 99.7 per cent killed with the 44 equivalents set aside; freeze-time run on d1ea0ac (2026-09-29): 911 mutants, 99.9 per cent with 60 equivalents set aside, eleven holes closed by new tests, one open survivor that is a bug (BUGS 11); on 19a5513's RTL (2026-11-25): `loom_core` and `loom_pins` again, 385 mutants, 100 per cent with 26 equivalents set aside, none open; the three results sections below |
+| Receiver (D-037), every layer | `test/test_erx.py`, `test/erx_ref.py`, `test/cosim_coverage_erx.py`, `tools/tests/test_fw_eth_rx.py`, `tools/tests/test_fw_eth_echo.py`, `formal/erx*.sby`, `formal/iso_erx.sby`, `formal/dbgfp.sby`, `tools/mutate` | L1 25 tests; L2 200 seeds, 0 divergences, 137 of 154 bins; L3 `eth_rx` 21 of 21 and `eth_echo` 5 of 5 on the RTL, the gate 5 jitter grid on the model; L4 every ERX assertion proved unbounded, ISO-1 as a split proof, DBG-FP; L7 1,363 + 71 mutants, 0 open; L5 gate 7, 74 of 74 groups. Each is described in its layer above |
+| L5 physical, L6 FPGA | `hardening/` (the Hazel build record), `scripts/gl/` (gate level), CI `gds` (packaging and hosted precheck) | L5 was the CI `gds` run (DRC, LVS, antenna, precheck, gate-level tests) up to 19a5513; for the submission it is the Hazel build 2790134, gate 7 (Hazel 2790176) and the hosted precheck (runs 49607293025, 49629084110); L6 is not done, by decision (D-024): nothing runs on hardware before silicon |
 
 ## Mutation testing results (L7), 2026-09-21
 
@@ -866,12 +1032,12 @@ thread 0 (the rest are the whole effect of a reset, a clock phase and a far
 deadline), and the one bug sat in state the host can write but not fully
 restore. Check the other threads, and read every surviving reset value.
 
-## Mutation testing results (L7), on the submitted RTL, 2026-11-24/25
+## Mutation testing results (L7), on 19a5513's RTL, 2026-11-24/25
 
 The freeze-time run above is on d1ea0ac's `src/`. Since then `loom_core`
 changed (the BUGS 11 fix, the Ethernet serializer's CSRs) and so did
 `loom_pins`. So the two changed MUT-TARGET modules were run again on the
-submitted RTL (19a5513's `src/`, identical at main 457800c), with the same
+RTL then submitted (19a5513's `src/`, identical at main 457800c), with the same
 selection as before: `tools.mutate run --modules loom_core,loom_pins
 --core-sample 300 --seed 1 --jobs 12`, every `loom_pins` mutant and a
 stratified 300 of `loom_core`'s. The other four modules did not change
@@ -909,6 +1075,27 @@ No hole and no bug this time. The freeze-time run found eleven holes and
 BUGS 11. The tests added then, and since, kill every non-equivalent
 mutant in this sample. The results file is kept with the director's
 notes (`director/n17/loom_m5_19a5513.jsonl`, not in the repository).
+The receiver (next section) changed `loom_core`, `loom_pins`, the
+decoder and the top level again; those changed lines have their own
+run there.
+
+## Mutation testing results (L7), the receiver, 2026-12-05 to 2026-12-07
+
+D-037's gate 4, on branch `erx`, run on Hazel. Two runs.
+
+**`loom_erx.v`, every mutant: 1,363.** The first pass killed 1,155. Each
+of the 208 survivors was read against the RTL and the spec. 36 were
+killed by six new unit tests in `test/test_erx.py`; 172 are equivalent,
+each with its written reason in `tools/mutate/equivalents.json`. Final:
+1,363 = 1,191 killed + 172 equivalent, 0 open, no RTL bug found (merged
+as 2da9943).
+
+**The receiver's wiring: 71 mutants** on the 94 lines it changed in
+`loom_core` (31), the decoder (12), `loom_pins` (6) and the top level
+(22). 65 killed, 6 equivalent (reset values of write enables that are
+only read together with a valid bit), 0 open, no RTL bug. Two survivors
+made two delayed receive inputs read the same pad; a new chip-level test
+(`test_erx_chip_oct1_pads_w197`) kills them (merged as 82ff407).
 
 ## What "done" means for a check
 

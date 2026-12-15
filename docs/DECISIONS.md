@@ -996,6 +996,12 @@ new freeze commit; D-033's fallback order (re-run, local hardening, then
 D-031 out) applies to it, and if all of that fails the submission is
 fdd16ef. Open questions are in W-115 `QUESTIONS.md`.
 
+Note added 2026-12-15: the serializer was adopted. The submission became
+main 060094f (the merge, 2026-11-13), then 19a5513 (the same RTL with a
+`src/config.json` change for the ttihp27a flow, run 44475555796), and on
+2026-12-15 main 033939f, which adds D-037's receiver (D-037, Outcome).
+fdd16ef stays tagged `fallback-fdd16ef`.
+
 ## D-037 2026-11-30 Thomas: a 10BASE-T receiver is built; 19a5513 stays the fallback
 
 Decision: Loom gains a second hardware block, the Ethernet receiver of
@@ -1071,7 +1077,9 @@ section 1); a block that writes data memory (above); a looser gate 5 rule
 Fallback: **19a5513** (run 44475555796, every job passed; tag
 `fallback-19a5513`, pushed 2026-11-29) is the submission unless every gate
 below passes by **2026-12-20**, the go or no-go date; the deadline is
-2027-01-18. Trying costs nothing on the chip side.
+2027-01-18. Trying costs nothing on the chip side. (Note added
+2026-12-15: every gate passed and the receiver was adopted; the
+submission is main 033939f. See Outcome at the end of this entry.)
 
 Gates, in order, all by 2026-12-20 (W-139 section 4):
 
@@ -1117,7 +1125,8 @@ payloads 0 of 250,000 a shape; W-184) and is otherwise pending; its lines
 are recorded in `.loom_agent_scratch/win/NIGHTS.md` as they finish.
 Gate 5 closes on draft 0.12's grid with the 13.5 ns lines at 0; whether
 the 14.0 ns rule is met with the second limit disclosed is the
-director's decision [pending]. The two-level-plus-shift line (W-176
+director's decision [pending at this commit; ruled on 2026-12-07, see
+Outcome]. The two-level-plus-shift line (W-176
 MF-1) is measured and disclosed in 6.13.7, not part of the pass rule
 (director's decision, 2026-12-02).
 
@@ -1215,11 +1224,48 @@ as v2 did. Evidence:
 
 Build v16 (Hazel 2790134) is v2's configuration plus `SIGNOFF_SDC_FILE`
 and nothing else, so the flow's own sign-off uses `loom.sdc`; if routing
-is deterministic it reproduces v2's netlist [pending]. Gate 7 runs on
-v2's netlist (Hazel 2790176) [pending].
+is deterministic it reproduces v2's netlist [pending at this commit; it
+did, see Outcome]. Gate 7 runs on v2's netlist (Hazel 2790176) [pending
+at this commit; passed, see Outcome].
 Rejected: the SDC for placement and routing as well (v14, v15: it moved
 the routing into non-convergence); the RTL change W-218 calls option C
 (the debug read of r0..r7 completes from `op_a` a cycle later, pre-verified
 off-branch by W-220), kept as the fallback because it needs a new build
 and its full verification before 2026-12-20; a multicycle path (the path
 is false, not slow).
+
+Outcome, 2026-12-15: **adopted**. The submission is main 033939f, which
+is main 0de5295 with branch `erx` (head 634bd41) merged by `git merge
+--no-ff`; gds run 49629084110 packaged it. 19a5513 stays as the tag
+`fallback-19a5513`. Every gate passed before 2026-12-20. Gate 1: SEMANTICS
+6.13 to draft 0.12, seven reviews by a different model (Fable 5.2), 19
+must-fix problems, all applied. Gate 2: model and RTL by separate agents,
+neither reading the other. Gate 3: 200 co-simulation seeds with the
+receive line driven, 0 divergences; every receiver assertion proved
+unbounded on draft 0.12, and ISO-1 re-proved as a split proof that a
+different model reviewed as sound. Gate 4: 1,363 mutants of `loom_erx.v`
+(1,191 killed, 172 equivalent with reasons, 0 open) and 71 of the
+wiring (65 killed, 6 equivalent, 0 open). Gate 5: ruled by the director
+on 2026-12-07: passed at 13.5 ns, where no line of draft 0.12's grid lost
+a frame; the 14.0 ns line is not met on one shape and corner (two-level
+jitter after a change of rate, 1 of 500,000) and that is disclosed in
+6.13.7; `eth_rx` passes 21 of 21 and `eth_echo` 5 of 5 on the RTL.
+Gate 6: Hazel build 2790134 (v16: v2's configuration plus
+`SIGNOFF_SDC_FILE` only) meets setup and hold at every corner at 22 ns
+(slow +0.363 / +0.514 ns, typical +6.679 / +0.229, fast +6.574 /
++0.067, 0 violations), route DRC 0, LVS 0 errors, antenna 0; its netlist
+is byte-identical to v2's (SHA-256 9dcb8c94...d143), so routing was
+deterministic. Gate 7: Hazel 2790176, on that netlist with its
+typical-corner SDF, 74 of 74 groups and 137 of 137 scenarios. Gate 8:
+the build's GDS, LEF and netlist and its `hardening/` record committed on
+erx (634bd41); the hosted precheck passed on erx (run 49607293025) and on
+main (run 49629084110), with the packaged netlist, GDS and LEF equal to
+the build's by SHA-256; on the merge before the push, `loomasm --strict`
+186 of 186 programs, the ISA check, the lints, and the tools suite 3,726
+passed, 1 skipped (the one failure is a test that fails only in a git
+worktree); CI formal 49629084148 and docs 49629084092 passed on main
+[pending: CI test 49629084090 and lint 49629084119 on main 033939f].
+Evidence: `docs/VERIFICATION.md` (each layer), `docs/ETHERNET.md`,
+`docs/ETHERNET_BUILD.md`, `hardening/README.md`. Since the receiver is
+in, `docs/ETHERNET.md` no longer says "No receive" (6.13.9 item 7).
+Nothing has run on silicon, and no board front end was built.
