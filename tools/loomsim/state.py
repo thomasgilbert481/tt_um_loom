@@ -334,6 +334,9 @@ class CycleTrace:
     uio_in: int
     retire: Optional[RetireRecord] = None
     host_irq: int = 0
+    #: ``ui_in`` at the falling edge inside this cycle (SEMANTICS 10, the
+    #: receiver's falling-edge samples, 6.13.2).
+    ui_fall: int = 0
 
 
 @dataclasses.dataclass
@@ -414,6 +417,12 @@ class Commit:
     #: ``(csr, value)`` of a ``CSRW`` to one of ``ETX_*``, committing at the
     #: slot's W edge.  Global state, but carried by the slot's commit.
     etx_write: Optional[Tuple[int, int]] = None
+    #: Ethernet receiver (SEMANTICS 6.13, feature ``"ERX"``): the ``(csr,
+    #: value)`` of a ``CSRW`` to ``ERX_CTRL`` or ``ERX_STAT``, and the pop of
+    #: a ``CSRR ERX_DATA`` that saw ``RQN > 0`` in X (6.13.4), both at the
+    #: slot's W edge.
+    erx_write: Optional[Tuple[int, int]] = None
+    erx_pop: bool = False
     #: Host debug writes of ``STEPS`` and ``TICK_SEEN`` (HOST_PROTOCOL space 4).
     steps: Optional[int] = None
     tick_seen: Optional[int] = None

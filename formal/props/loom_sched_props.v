@@ -33,6 +33,9 @@ module loom_sched_props #(
     input wire        clk,
     input wire        rst_n,
     input wire [4:0]  etx_we,
+    input wire [2:0]  erx_we,
+    input wire        erx_nempty,
+    input wire        x_csrr, x_csrw, x_erx_ctrl, x_erx_stat, x_erx_data,
 
     // Slot grid as the RTL keeps it.
     input wire [1:0]  ph,
@@ -319,6 +322,31 @@ module loom_sched_props #(
     if (etx_we != 5'd0) assert (w_valid);
   end
 
+  // ==================================================================
+  // SCHED-ERX (D-037): the caller's side of SEMANTICS 6.13.4, which
+  // formal/erx_top.v assumes of the write port: "At most one ERX write or
+  // one ERX pop commits at any edge (one slot is in W)", with a valid slot
+  // in W; a CSRW of ERX_CTRL / ERX_STAT in X cycle x is presented in x + 1
+  // (commits at x + 2); and "if RQN > 0 was visible in x it is a pop":
+  // the pop strobe (erx_we[2]) only for a CSRR of ERX_DATA in X cycle x
+  // that saw erx_nempty, and only a thread's CSRR (an X slot) pops.
+  // erx_we = {pop, ERX_STAT write, ERX_CTRL write} (loom_core.v).
+  // ==================================================================
+  reg p_vx, p_csrr, p_csrw, p_xc, p_xs, p_xd, p_ne;
+  always @(posedge clk) begin
+    p_vx <= vx; p_csrr <= x_csrr; p_csrw <= x_csrw; p_xc <= x_erx_ctrl;
+    p_xs <= x_erx_stat; p_xd <= x_erx_data; p_ne <= erx_nempty;
+  end
+  always @(*) if (f_past_valid) begin
+    assert ((erx_we & (erx_we - 3'd1)) == 3'd0);
+    if (erx_we != 3'd0) assert (w_valid);
+  end
+  always @(posedge clk) if (f_past_valid && $past(rst_n) && rst_n) begin
+    if (erx_we[0]) assert (p_vx && p_csrw && p_xc);
+    if (erx_we[1]) assert (p_vx && p_csrw && p_xs);
+    if (erx_we[2]) assert (p_vx && p_csrr && p_xd && p_ne);
+  end
+
   // ------------------------------------------------- cover (anti-vacuity)
   wire [9:0] c_pc0 = pc_all[9:0];
   always @(posedge clk) if (f_past_valid && $past(rst_n)) begin
@@ -337,6 +365,9 @@ endmodule
 // The port expressions are elaborated in the scope of the loom_core instance.
 bind loom_core loom_sched_props #(.FIFO_DEPTH(4), .FAW(2)) u_sched_props (
     .etx_we(etx_we),
+    .erx_we(erx_we), .erx_nempty(erx_nempty), .x_csrr(is_csrr),
+    .x_csrw(is_csrw), .x_erx_ctrl(csr_erx_ctrl), .x_erx_stat(csr_erx_stat),
+    .x_erx_data(csr_erx_data),
     .clk(clk), .rst_n(rst_n),
     .ph(ph), .vd(vd), .td_th(td_th), .vx(vx), .tx_th(tx_th),
     .w_valid(w_valid), .w_thread(w_thread),

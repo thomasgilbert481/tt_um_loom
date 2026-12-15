@@ -16,7 +16,9 @@
  * ------------------------------------------------------------------ the model
  *
  * Two `loom_core` instances, A and B, each with its own `loom_pins` and (since
- * D-036) its own `loom_etx`, wired as in loom_top, on one clock and one reset.
+ * D-036) its own `loom_etx` and (since D-037) its own `loom_erx`, wired as in
+ * loom_top, on one clock and one reset. Under the precondition that no other
+ * thread reads or writes ERX_* (6.13.8), thread T owns the receiver too.
  * Under the precondition that no other thread writes ETX_* (6.12.7), thread T
  * owns the serializer and its state is compared like T's own. `loom_imem`, `loom_host_ctl` and `loom_spi_host` are
  * outside the miter: the instruction word is a free input per copy, exactly
@@ -79,6 +81,8 @@
 `ifndef ISO_DBG_FREE
 `define ISO_DBG_FREE 0
 `endif
+
+`include "iso_erx_checks.vh"
 
 `default_nettype none
 
@@ -149,6 +153,18 @@ module loom_iso_miter #(
     input wire [1:0]  h_dbg_thread_bf,
     input wire [7:0]  h_dbg_reg_bf,
     input wire [15:0] h_dbg_wdata_bf
+`ifdef ISO_ERX_SHARED
+    ,
+    // ISO_ERX_SHARED (iso_erx.sby, W-206): the two receivers are cut out and
+    // their outputs are free inputs, one value per copy in the first time
+    // step (where the two receivers' unreset state is independent) and one
+    // value for both copies after it. Sound with formal/iso_erx_lemma.v; the
+    // argument is in formal/README.md, "ISO-1 with the receiver".
+    input wire [4:0]  erx_ctrl_fa, erx_ctrl_fb,
+    input wire [10:0] erx_stat_fa, erx_stat_fb,
+    input wire [15:0] erx_data_fa, erx_data_fb,
+    input wire [1:0]  erx_ne_f, erx_rdy_f, erx_end_f   // {B, A}
+`endif
 );
 
   localparam [1:0]  TT  = T[1:0];
@@ -252,6 +268,31 @@ module loom_iso_miter #(
       .w_last1_we(etx_we_a[3]), .w_stat_we(etx_we_a[4]), .w_val(etx_wd_a),
       .cfg_rd(etx_cfg_a), .stat_rd(etx_stat_a),
       .busy(etx_busy_a), .rdy(etx_rdy_a), .tdp(etx_tdp_a), .tdn(etx_tdn_a));
+  // The Ethernet receiver (SEMANTICS 6.13, D-037), wired as in loom_top:
+  // the raw pads {ui[7], ui[3], ui[2], ui[0]} and PIN_IN[12:8].
+  wire [2:0]  erx_we_a;
+  wire [15:0] erx_wd_a, erx_data_a;
+  wire [4:0]  erx_ctrl_a;
+  wire [10:0] erx_stat_a;
+  wire        erx_ne_a, erx_rdy_a, erx_end_a;
+
+`ifdef ISO_ERX_SHARED
+  assign erx_ctrl_a = erx_ctrl_fa;
+  assign erx_stat_a = erx_stat_fa;
+  assign erx_data_a = erx_data_fa;
+  assign erx_ne_a   = erx_ne_f[0];
+  assign erx_rdy_a  = erx_rdy_f[0];
+  assign erx_end_a  = erx_end_f[0];
+`else
+  loom_erx u_erxa (
+      .clk(clk), .rst_n(rst_n),
+      .pad_rxd({pad_in[12], pad_in[11], pad_in[10], pad_in[8]}),
+      .sync_in(pin_in_reg_a[12:8]),
+      .w_ctrl_we(erx_we_a[0]), .w_stat_we(erx_we_a[1]), .w_pop(erx_we_a[2]),
+      .w_val(erx_wd_a),
+      .ctrl_rd(erx_ctrl_a), .stat_rd(erx_stat_a), .data_rd(erx_data_a),
+      .nempty(erx_ne_a), .rrdy(erx_rdy_a), .rend(erx_end_a));
+`endif
 
   loom_core #(.IMEM_AW(IMEM_AW), .IMEM_WORDS(IMEM_WORDS),
               .FIFO_DEPTH(FIFO_DEPTH)) u_a (
@@ -268,6 +309,9 @@ module loom_iso_miter #(
       .lw_oe_mask(lwem_a), .lw_oe_data(lwed_a),
       .etx_we(etx_we_a), .etx_wdata(etx_wd_a),
       .etx_cfg_rd(etx_cfg_a), .etx_stat_rd(etx_stat_a),
+      .erx_we(erx_we_a), .erx_wdata(erx_wd_a),
+      .erx_ctrl_rd(erx_ctrl_a), .erx_stat_rd(erx_stat_a),
+      .erx_data_rd(erx_data_a), .erx_nempty(erx_ne_a),
       .h_run_we(h_run_we), .h_run(h_run_a), .h_reset(h_reset_a),
       .h_step_we(h_step_we), .h_step(h_step_a),
       .h_rpc_we(h_rpc_we), .h_rpc_sel(h_rpc_sel), .h_rpc(h_rpc),
@@ -301,6 +345,7 @@ module loom_iso_miter #(
       .h_od_we(h_od_we), .h_od(h_od),
       .etx_rdy(etx_rdy_a), .etx_busy(etx_busy_a),
       .etx_tdp(etx_tdp_a), .etx_tdn(etx_tdn_a),
+      .erx_rdy(erx_rdy_a), .erx_end(erx_end_a),
       .pin_in_vec(pin_in_vec_a), .pin_in_reg(pin_in_reg_a),
       .pin_out_reg(pin_out_reg_a), .pin_oe_reg(pin_oe_reg_a),
       .od_mask_reg(od_mask_reg_a),
@@ -345,6 +390,37 @@ module loom_iso_miter #(
       .w_last1_we(etx_we_b[3]), .w_stat_we(etx_we_b[4]), .w_val(etx_wd_b),
       .cfg_rd(etx_cfg_b), .stat_rd(etx_stat_b),
       .busy(etx_busy_b), .rdy(etx_rdy_b), .tdp(etx_tdp_b), .tdn(etx_tdn_b));
+  wire [2:0]  erx_we_b;
+  wire [15:0] erx_wd_b, erx_data_b;
+  wire [4:0]  erx_ctrl_b;
+  wire [10:0] erx_stat_b;
+  wire        erx_ne_b, erx_rdy_b, erx_end_b;
+
+`ifdef ISO_ERX_SHARED
+  // ISO_ERX_NEVER_SHARED (iso_erx.sby:never, a negative control): B's
+  // receiver outputs are never tied to A's, so ISO-1 must fail; the tie
+  // is what the lemma pays for.
+`ifdef ISO_ERX_NEVER_SHARED
+  wire f_tie = 1'b0;
+`else
+  wire f_tie = f_past_valid;
+`endif
+  assign erx_ctrl_b = f_tie ? erx_ctrl_fa : erx_ctrl_fb;
+  assign erx_stat_b = f_tie ? erx_stat_fa : erx_stat_fb;
+  assign erx_data_b = f_tie ? erx_data_fa : erx_data_fb;
+  assign erx_ne_b   = f_tie ? erx_ne_f[0]  : erx_ne_f[1];
+  assign erx_rdy_b  = f_tie ? erx_rdy_f[0] : erx_rdy_f[1];
+  assign erx_end_b  = f_tie ? erx_end_f[0] : erx_end_f[1];
+`else
+  loom_erx u_erxb (
+      .clk(clk), .rst_n(rst_n),
+      .pad_rxd({pad_in[12], pad_in[11], pad_in[10], pad_in[8]}),
+      .sync_in(pin_in_reg_b[12:8]),
+      .w_ctrl_we(erx_we_b[0]), .w_stat_we(erx_we_b[1]), .w_pop(erx_we_b[2]),
+      .w_val(erx_wd_b),
+      .ctrl_rd(erx_ctrl_b), .stat_rd(erx_stat_b), .data_rd(erx_data_b),
+      .nempty(erx_ne_b), .rrdy(erx_rdy_b), .rend(erx_end_b));
+`endif
 
   loom_core #(.IMEM_AW(IMEM_AW), .IMEM_WORDS(IMEM_WORDS),
               .FIFO_DEPTH(FIFO_DEPTH)) u_b (
@@ -361,6 +437,9 @@ module loom_iso_miter #(
       .lw_oe_mask(lwem_b), .lw_oe_data(lwed_b),
       .etx_we(etx_we_b), .etx_wdata(etx_wd_b),
       .etx_cfg_rd(etx_cfg_b), .etx_stat_rd(etx_stat_b),
+      .erx_we(erx_we_b), .erx_wdata(erx_wd_b),
+      .erx_ctrl_rd(erx_ctrl_b), .erx_stat_rd(erx_stat_b),
+      .erx_data_rd(erx_data_b), .erx_nempty(erx_ne_b),
       .h_run_we(h_run_we), .h_run(h_run_b), .h_reset(h_reset_b),
       .h_step_we(h_step_we), .h_step(h_step_b),
       .h_rpc_we(h_rpc_we), .h_rpc_sel(h_rpc_sel), .h_rpc(h_rpc),
@@ -394,6 +473,7 @@ module loom_iso_miter #(
       .h_od_we(h_od_we), .h_od(h_od),
       .etx_rdy(etx_rdy_b), .etx_busy(etx_busy_b),
       .etx_tdp(etx_tdp_b), .etx_tdn(etx_tdn_b),
+      .erx_rdy(erx_rdy_b), .erx_end(erx_end_b),
       .pin_in_vec(pin_in_vec_b), .pin_in_reg(pin_in_reg_b),
       .pin_out_reg(pin_out_reg_b), .pin_oe_reg(pin_oe_reg_b),
       .od_mask_reg(od_mask_reg_b),
@@ -415,6 +495,23 @@ module loom_iso_miter #(
     assume (!(dreq_a && dack_a));
     assume (!(dreq_b && dack_b));
   end
+
+  // The receiver's FIFO entries in queue order (head first), per copy, for
+  // the ERX comparison below; the RTL's encoding is four entries and a
+  // 2-bit head pointer (loom_erx.v).
+`ifndef ISO_ERX_SHARED
+  wire [16:0] f_eqa [0:3];
+  wire [16:0] f_eqb [0:3];
+  genvar gq;
+  generate for (gq = 0; gq < 4; gq = gq + 1) begin : g_erxq
+    wire [1:0] ia = u_erxa.rqh + gq;
+    wire [1:0] ib = u_erxb.rqh + gq;
+    assign f_eqa[gq] = (ia == 2'd0) ? u_erxa.rq0 : (ia == 2'd1) ? u_erxa.rq1
+                     : (ia == 2'd2) ? u_erxa.rq2 : u_erxa.rq3;
+    assign f_eqb[gq] = (ib == 2'd0) ? u_erxb.rq0 : (ib == 2'd1) ? u_erxb.rq1
+                     : (ib == 2'd2) ? u_erxb.rq2 : u_erxb.rq3;
+  end endgenerate
+`endif
 
   // ==================================================================
   // ISO-1. Every cycle, thread T's architectural state is the same in the
@@ -551,6 +648,28 @@ module loom_iso_miter #(
     assert (u_etxa.hl  == u_etxb.hl  && u_etxa.h1  == u_etxb.h1);
     assert (u_etxa.lseen == u_etxb.lseen && u_etxa.crc == u_etxb.crc);
 
+    // ---- the Ethernet receiver (SEMANTICS 6.13.8): under the precondition
+    // that no other thread reads or writes ERX_* (loom_iso_props.v), thread T
+    // owns the block, whose inputs are then T's accesses, the pads (one free
+    // bus for both copies) and the clock, and "the miter compares the ERX
+    // state when t is the owner". The views first (ERX_CTRL, ERX_STAT,
+    // ERX_DATA, pin_in(15/22)), then 6.13.3's state in the RTL's encoding;
+    // FIFO entries only where live (they are not reset, 6.13.6).
+    // The assertions are written once, in iso_erx_checks.vh, and shared
+    // with formal/iso_erx_lemma.v (W-209's review).
+`ifdef ISO_ERX_SHARED
+    // With the receivers cut out, the receiver assertions are proved in
+    // formal/iso_erx_lemma.v (iso_erx.sby:lemma) under RX-IN, the hypothesis
+    // that the two receivers' inputs agree, which is proved here: the pads
+    // are one bus; PIN_IN[12:8], the receiver's `sync_in`, agrees; and
+    // outside reset the core's write port into the receiver agrees, its
+    // value whenever a CSRW strobe is up.
+    `ISO_ERX_RXIN(assert, rst_n, pin_in_reg_a[12:8], pin_in_reg_b[12:8],
+                  erx_we_a, erx_we_b, erx_wd_a, erx_wd_b)
+`else
+    `ISO_ERX_STATE
+`endif
+
     // ---- thread T's retire record (SEMANTICS 8)
     assert (u_a.u_view.s_tr_v == u_b.u_view.s_tr_v);
     if (u_a.u_view.s_tr_v) begin
@@ -645,6 +764,9 @@ module loom_iso_miter #(
     // diverged (6.12.4 start), and 13. reads ETX_STAT during one
     cover (f_diverged && u_etxa.start);
     cover (f_diverged && etx_busy_a && u_a.u_view.c_t_etxrd);
+    // 14. thread T's ERX_CTRL write enabling the receiver commits while the
+    // other thread has diverged (6.13.4, 6.13.6)
+    cover (f_diverged && erx_we_a[0] && erx_wd_a[0]);
   end
 
   // Lint sink: outputs the miter does not compare at this level (the

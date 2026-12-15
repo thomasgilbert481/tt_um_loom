@@ -16,7 +16,7 @@ SRCS = $(PROJ).v \
        $(addprefix $(SRC_DIR)/, tt_um_loom.v loom_top.v loom_sync.v \
          loom_spi_host.v loom_host_ctl.v loom_imem.v loom_imem_macro.v \
          loom_core.v loom_decode.v loom_regfile.v loom_alu.v loom_timer.v \
-         loom_pins.v loom_fifo.v loom_be.v)
+         loom_pins.v loom_fifo.v loom_be.v loom_etx.v loom_erx.v)
 MACRO_BB = $(SRC_DIR)/RM_IHPSG13_1P_512x16_c2_bm_bist.v
 
 all: $(BUILD)/$(PROJ).bin

@@ -1,0 +1,319 @@
+; eth_echo.loom
+; A 10BASE-T echo: every good frame received is sent back with its
+; destination and source addresses swapped, with no host in the loop.
+; Thread 0 receives (firmware/eth_rx.loom's loop), thread 1 sends
+; (firmware/eth_tx.loom's feed, gap and link pulses); they share one frame
+; buffer in data memory and hand it over with two shared flags.
+;
+; Written on 2026-12-06, after the hardware was complete (D-032), for D-037
+; gate 5, from the two programs it joins. Hardware: the Ethernet receiver
+; (SEMANTICS 6.13, D-037) and the Ethernet serializer (6.12, D-036), both
+; built for 10BASE-T; LD/ST (6.11, built for device emulation) for the
+; buffer; the shared flags SIG/WAITS (built for thread hand-offs). What the
+; firmware does that no hardware does: the frame buffer, the choice of which
+; frames to echo, the address swap, the hand-off between the threads, the
+; padding, the interframe gap and the link pulse schedule (eth_tx's).
+; Not done: address filtering (every good frame is echoed, broadcasts
+; too, which a real station would not do), a second buffer (a frame that
+; arrives while the echo is on the wire is dropped whole, unreported), and
+; frames above MAXB bytes.
+;
+; Board and clock: as eth_rx.loom and eth_tx.loom: 40 MHz; RXD IN0, RXC
+; IN1, the tapped delay on IN2..IN4 (OCT = 1); TD+ OUT0, TD- OUT1.
+;
+; Thread 0 reports LEN, STATUS of every frame in OUTQ[0] and at RES, as
+; eth_rx.loom does (same STATUS bits). A frame is echoed when STATUS has no
+; ERR and 64 <= LEN: then thread 0 swaps the addresses in the buffer, puts
+; L = LEN - 4 (the frame without its FCS) at MBX, raises SFLAGS[0] and
+; drains and drops frames until SFLAGS[1] says the buffer is free. Thread 1 sends the L
+; bytes (the serializer adds a fresh FCS), reports 0x8004 in OUTQ[1] as
+; eth_tx does, and raises SFLAGS[1] after the frame's release.
+;
+; Thread 1 takes eth_tx's commands in INQ[1]: 0x8000 | L (send the buffer,
+; L <= MAXB) and 0x4000 | P (link pulse period), not the load command
+; (the buffer is thread 0's). It looks for an echo once per 4 us unit of
+; the link pulse schedule, beside INQ, so the echo needs link pulses on
+; (P != 0, the default 16 ms); with P = 0 it waits on INQ only.
+;
+; Buffer: BUF = 0x100 to 0x1FF, 256 words, MAXB = 512 bytes with the FCS
+; (MAXB - 4 sent back). Words: thread 0 at 0x000, thread 1 at 0x080.
+; Timing: thread 0's loop is eth_rx's (11 of 16 slots a word); thread 1's
+; feed is eth_tx's (6 of 16). The echo test adds two slots to each unit
+; of the link pulse wait (WAITS, BNT); the waits count from the deadline TD,
+; not from the slot, so the period stays P * 160 clocks exactly (REM as in
+; eth_tx, measured by the test). The echo starts at most one unit (4 us)
+; after the flag; thread 0's swap and report take about 30 slots.
+
+        .imem   512
+        .equ    BUF   = 0x100           ; the shared frame buffer
+        .equ    MAXW  = 256
+        .equ    MAXB  = 2 * MAXW        ; 512 bytes, the FCS included
+        .equ    MBX   = 0x07D           ; L of the frame to echo
+        .equ    RES   = 0x07E           ; LEN, STATUS of the last frame
+        .equ    READY = 0               ; SFLAGS[0]: thread 0 -> 1, a frame to echo
+        .equ    SENT  = 1               ; SFLAGS[1]: thread 1 -> 0, the buffer is free
+
+; ------------------------------------------------------------ thread 0
+        .thread 0
+        .equ    CTRL  = 0x03            ; ERX_CTRL: OCT, REN
+        .equ    STK   = 0x0700          ; ERX_STAT FALSC, ELOST, OVFL
+        .equ    FCSOK = 0x0010
+        .equ    TRUNC = 0x1000
+        .equ    ERR   = 0x8000
+        .equ    EMASK = 0x17F0
+
+start0: .csr    ERX_STAT, STK
+        .csr    ERX_CTRL, CTRL
+
+; One frame: words to BUF, BUF + 1, ... until the end word (eth_rx.loom).
+frame:  MOV16   r1, BUF
+        MOV16   r2, BUF + MAXW
+next:   JP      ERX_RDY, 1, word        ; a data word at the head
+        JP      ERX_END, 1, rfin        ; the end word at the head
+        JMP     next
+word:   CSRR    r6, ERX_DATA            ; pops the word (6.13.4)
+        CMP     r1, r2                  ; C = (r1 >= BUF + MAXW): full, drop
+        BC      skip
+        ST      r6, r1, 0
+skip:   ADDI    r1, 1
+        JP      ERX_RDY, 1, word
+        JMP     next
+
+; The end word: LEN and STATUS as eth_rx.loom, reported, then the echo.
+rfin:   CSRR    r6, ERX_DATA            ; EW, popped
+        CSRR    r5, ERX_STAT
+        .csr    ERX_STAT, STK           ; clear OVFL, ELOST, FALSC (r7)
+        SHRI    r5, 8
+        ANDI    r5, 7
+        SHLI    r5, 9                   ; FALSC, ELOST, OVFL to bits 11:9
+        OR      r5, r5, r6              ; EW in bits 8:0
+        CMP     r2, r1                  ; C = (BUF + MAXW >= r1): it fitted
+        BC      fit
+        MOV16   r7, TRUNC
+        OR      r5, r5, r7
+fit:    LDI     r7, FCSOK
+        XOR     r4, r5, r7              ; FCSOK inverted: 1 = bad
+        MOV16   r7, EMASK
+        TEST    r4, r7                  ; Z = no error bit
+        BZ      good
+        MOV16   r7, ERR
+        OR      r5, r5, r7
+good:   MOV16   r7, BUF
+        SUB     r4, r1, r7              ; words delivered
+        ADD     r4, r4, r4
+        MOV     r7, r6
+        SHRI    r7, 4                   ; C = ONE
+        BNC     even
+        SUBI    r4, 1
+even:   MOV16   r7, RES
+        ST      r4, r7, 0               ; LEN
+        ST      r5, r7, 1               ; STATUS
+        SETD    0                       ; TD = now: the WAITBs below are tests
+        WAITB   OUTQ_NF, T
+        BT      echo                    ; OUTQ full: the pair is dropped
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 0 pushes OUTQ[0]"
+        PUSH    r4
+        WAITB   OUTQ_NF, T
+        BT      echo
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 0 pushes OUTQ[0]"
+        PUSH    r5
+
+; The echo: a good frame of 64 bytes or more, addresses swapped in place.
+echo:   ADD     r5, r5, r5              ; C = ERR
+        BC      frame
+        MOV     r7, r4
+        SHRI    r7, 1
+        CMPI    r7, 32                  ; C = (LEN / 2 >= 32): LEN >= 64
+        BNC     frame
+        MOV16   r7, BUF
+        LD      r5, r7, 0               ; DA words 0..2 <-> SA words 3..5
+        LD      r6, r7, 3
+        ST      r6, r7, 0
+        ST      r5, r7, 3
+        LD      r5, r7, 1
+        LD      r6, r7, 4
+        ST      r6, r7, 1
+        ST      r5, r7, 4
+        LD      r5, r7, 2
+        LD      r6, r7, 5
+        ST      r6, r7, 2
+        ST      r5, r7, 5
+        SUBI    r4, 4                   ; L: the frame without its FCS
+        MOV16   r7, MBX
+        ST      r4, r7, 0
+        SIG     READY                   ; thread 1 sends it
+        LDI     r4, 0                   ; 1: a frame's words seen, its end not yet
+
+; While the echo is on the wire the buffer is thread 1's: frames that arrive
+; are drained from the receiver's FIFO and dropped whole, with no report,
+; and one still arriving when the buffer comes back is dropped to its end.
+hold:   WAITS   SENT, T                 ; TD (SETD 0 above) is past: a test
+        BNT     back
+        JP      ERX_RDY, 1, hword
+        JP      ERX_END, 1, hend
+        JMP     hold
+hword:  CSRR    r6, ERX_DATA            ; dropped
+        LDI     r4, 1
+        JMP     hold
+hend:   CSRR    r6, ERX_DATA            ; dropped
+        LDI     r4, 0
+        JMP     hold
+back:   OR      r4, r4, r4              ; Z = no frame half taken
+        BZ      frame
+hskip:  JP      ERX_RDY, 1, hsw
+        JP      ERX_END, 1, hse
+        JMP     hskip
+hsw:    CSRR    r6, ERX_DATA            ; dropped
+        JMP     hskip
+hse:    CSRR    r6, ERX_DATA            ; its end word, dropped
+        JMP     frame
+
+; ------------------------------------------------------------ thread 1
+; eth_tx.loom with its buffer at BUF, the load command gone, and the echo
+; flag tested beside INQ. Its comments there hold the timing arguments.
+        .thread 1
+        .pins   TDP = OUT0, TDN = OUT1
+        .equ    HALFN = 1               ; N = 2 clocks a half bit at 40 MHz
+        .equ    IDL   = 6
+        .equ    CFG   = IDL * 64 + 0x30 + HALFN
+        .equ    TSTK  = 0x1C            ; ETX_STAT REF, UNDER, FDONE
+        .equ    MAXL  = MAXB            ; the longest send (eth_tx's MAXB)
+        .equ    MINB  = 60
+        .equ    UNIT  = 160             ; 4 us
+        .equ    LEAD  = 10
+        .equ    REM   = UNIT - 16       ; as eth_tx: WAITD counts from TD, so the echo slots cost nothing
+        .equ    GAP   = 237
+        .equ    P0    = 4000            ; 16 ms
+        .equ    PMIN  = 4
+
+start1: .csr    TICK_INT, 1
+        .csr    ETX_CFG, CFG
+        SETP    TDP, 0
+        SETP    TDN, 0
+        MOV16   r0, P0
+        LDI     r3, 0                   ; MBX while an echo is on the wire, else 0
+        SETD    2
+
+arm:    OR      r4, r0, r0              ; P, Z = (P == 0)
+        BZ      quiet
+        SUBI    r4, 1
+wait:   WAITD   UNIT
+wtest:  WAITB   INQ_NE, T               ; TD is reached: a test, one slot
+        BNT     cmd
+        WAITS   READY, T                ; the echo flag, a test (cleared if set)
+        BNT     echo1
+        DJNZ    r4, wait
+        WAITD   REM
+        SETD    LEAD
+        SETP    TDP, 1, D               ; the NLP rise, staged on TD
+        NOP
+        SETP    TDP, 0                  ; the fall, 4 clocks later
+        JMP     arm
+
+quiet:  POP     r6                      ; no NLPs: INQ only
+        JMP     cmd1
+cmd:    .bounded "the WAITB INQ_NE, T at wtest completed with T = 0, so INQ held a word in that slot's X cycle; only thread 1 pops INQ[1] (SEMANTICS 6.7)"
+        POP     r6
+cmd1:   ADD     r5, r6, r6              ; C = bit 15
+        BC      send
+        ADD     r7, r5, r5              ; C = bit 14
+        BC      period
+resume: SETD    2                       ; anything else is ignored
+        OR      r5, r0, r0
+        BZ      quiet
+        JMP     wait
+
+echo1:  MOV16   r3, MBX                 ; r3 != 0: an echo is on the wire
+        LD      r5, r3, 0               ; L
+        ADD     r5, r5, r5
+        JMP     send
+
+period: MOV16   r7, 0x3FFF
+        AND     r0, r6, r7
+        BZ      pset
+        CMPI    r0, PMIN
+        BC      pset
+        LDI     r0, PMIN
+pset:   SETD    2
+        JMP     arm
+
+bad:    LDI     r6, 0x20                ; 0x8020: refused, no frame
+        LDIH    r6, 0x80
+        WAITB   OUTQ_NF, T
+        BT      resume
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 1 pushes OUTQ[1]"
+        PUSH    r6
+        JMP     resume
+
+; Send L bytes from BUF, padded to MINB (eth_tx.loom).
+send:   SHRI    r5, 1                   ; L, Z = (L == 0)
+        BZ      bad
+        MOV16   r7, MAXL
+        CMP     r7, r5                  ; C = (MAXL >= L)
+        BNC     bad
+        CMPI    r5, MINB
+        BC      full
+        MOV16   r2, BUF
+        MOV     r1, r5
+        SHRI    r1, 1                   ; L / 2, C = L odd
+        BNC     peven
+        ADD     r1, r1, r2
+        LD      r6, r1, 0               ; the odd last word: clear its high byte
+        LDI     r7, 0xFF
+        AND     r6, r6, r7
+        ST      r6, r1, 0
+        ADDI    r1, 1
+        JMP     pz
+peven:  ADD     r1, r1, r2
+pz:     MOV16   r7, BUF + MINB / 2
+        LDI     r6, 0
+pzl:    CMP     r1, r7
+        BC      pdone
+        ST      r6, r1, 0
+        ADDI    r1, 1
+        JMP     pzl
+pdone:  LDI     r5, MINB
+
+full:   MOV     r2, r5
+        ADDI    r2, 1
+        SHRI    r2, 1                   ; M
+        SUBI    r2, 1                   ; M - 1
+        MOV16   r1, BUF
+feed:   LD      r6, r1, 0
+        ADDI    r1, 1
+fw:     JP      ETX_RDY, 1, fgo
+        JP      ETX_BUSY, 1, fw
+        JMP     under
+fgo:    CSRW    ETX_DATA, r6
+        DJNZ    r2, feed
+        LD      r6, r1, 0
+lw:     JP      ETX_RDY, 1, lgo
+        JP      ETX_BUSY, 1, lw
+        JMP     under
+lgo:    SHRI    r5, 1                   ; C = L odd
+        BC      ogo
+        CSRW    ETX_LAST, r6
+        JMP     tfin
+ogo:    CSRW    ETX_LAST1, r6
+tfin:   WAITP   ETX_BUSY, 0             ; the release
+
+under:  SETD    0
+        CSRR    r6, ETX_STAT
+        LDI     r7, TSTK
+        AND     r6, r6, r7
+        CSRW    ETX_STAT, r7
+        LDIH    r6, 0x80
+        WAITB   OUTQ_NF, T
+        BT      gap
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 1 pushes OUTQ[1]"
+        PUSH    r6
+gap:    OR      r3, r3, r3              ; an echo: hand the buffer back
+        BZ      gap1
+        SIG     SENT
+        LDI     r3, 0
+gap1:   WAITD   GAP
+        WAITD   GAP                     ; TD = release + 3 UNIT
+        OR      r4, r0, r0
+        BZ      quiet
+        SUBI    r4, PMIN - 1
+        JMP     wtest

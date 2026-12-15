@@ -72,6 +72,7 @@ module loom_etx_fv (
       .h_out_we(h_out_we), .h_out(h_out), .h_oe_we(h_oe_we), .h_oe(h_oe),
       .h_od_we(h_od_we), .h_od(h_od),
       .etx_rdy(rdy), .etx_busy(busy), .etx_tdp(tdp), .etx_tdn(tdn),
+      .erx_rdy(1'b0), .erx_end(1'b0),      // the receiver is not here (6.13)
       .pin_in_vec(piv), .pin_in_reg(pir), .pin_out_reg(por),
       .pin_oe_reg(poe), .od_mask_reg(odm),
       .uio_out(uo), .uio_oe(uoe), .out_pins(op));
@@ -85,6 +86,7 @@ module loom_etx_fv (
       .h_out_we(h_out_we), .h_out(h_out), .h_oe_we(h_oe_we), .h_oe(h_oe),
       .h_od_we(h_od_we), .h_od(h_od),
       .etx_rdy(1'b0), .etx_busy(1'b0), .etx_tdp(1'b0), .etx_tdn(1'b0),
+      .erx_rdy(1'b0), .erx_end(1'b0),
       .pin_in_vec(piv_r), .pin_in_reg(pir_r), .pin_out_reg(por_r),
       .pin_oe_reg(poe_r), .od_mask_reg(odm_r),
       .uio_out(uo_r), .uio_oe(uoe_r), .out_pins(op_r));

@@ -995,3 +995,231 @@ Consequences: PLAN M4 gains these steps and the freeze moves from
 new freeze commit; D-033's fallback order (re-run, local hardening, then
 D-031 out) applies to it, and if all of that fails the submission is
 fdd16ef. Open questions are in W-115 `QUESTIONS.md`.
+
+## D-037 2026-11-30 Thomas: a 10BASE-T receiver is built; 19a5513 stays the fallback
+
+Decision: Loom gains a second hardware block, the Ethernet receiver of
+SEMANTICS 6.13: a shared receive block read by CSR from one thread
+(`ERX_CTRL`, `ERX_STAT`, `ERX_DATA` at 0x1B to 0x1D) and two status pins
+(`pin_in(15)` a data word at the FIFO head, `pin_in(22)` the end word). It
+samples the receive line, recovers the bit phase with a digital PLL, finds
+the preamble and the SFD, decodes the Manchester bits, checks the CRC-32,
+finds the end of the frame and delivers the frame as 16-bit words through
+a 4-entry FIFO, then one end word that says how the frame ended. It drives
+no pad, reads no memory and has no host register. Two modes: `OCT = 1`
+takes 8 samples a clock, RXD on IN0 and three copies delayed on the board
+by about 3.125, 6.25 and 9.375 ns on IN2 to IN4, each sampled on both
+clock edges; `OCT = 0` takes 2 a clock, RXD on IN0 on both edges, for a
+board without the delay line. The carrier (squelch) comparator is on IN1
+unless `NOCD`. The analog front end (magnetics, termination, the data and
+carrier comparators, the tapped delay) is on the board, as the line
+driver is for 6.12. `CAPS[11]` (`CAPS` 0x9EBA, 0x96BA with bit 11 set),
+`VERSION` 6, ISA 0.6.0. The clock stays 40 MHz for Ethernet (D-036).
+This supersedes D-036's "No receive" and the receiver it rejected (W-114
+section 3).
+
+History: Thomas asked on 2026-11-29 ("lets aim for that hardware change to
+get tx and rx"); the director's study the same day is W-139 `STUDY.md`.
+Its first margin was wrong. Redone that night from W-140 and W-141
+(STUDY section 0), the margin did not close at 40 MHz dual-edge on one
+input for any decoder (12.5 ns grid; measured 8 ns uniform, 6 ns
+two-level against 13.5 ns required), and with one delayed copy it closed
+for uniform jitter only. Q13 (2026-11-30, Thomas): build it, improved to
+meet 13.5 ns, not the narrower claim. The design then moved to 8 samples a
+clock (`OCT = 1`, above), with `OCT = 0` kept. Q15 (2026-11-30, Thomas,
+"Make it stricter") set gate 5's pass rule, quoted from 6.13.7: "zero
+frames lost in 25,000 per jitter shape (uniform, two-level, duty-cycle)
+at 13.5 ns at each corner (duty 45/50/55 %, taps +-1 ns, +-200 and 0
+ppm), both for one sender and for a change of sender, and zero lost in
+25,000 at 14.0 ns at the worst corner of each shape." The spec reached
+draft 0.11 and was reviewed by Fable 5.2 three times on
+its last drafts (W-166 on 0.9, W-171 on 0.10, W-176 on 0.11), every
+must-fix applied (W-176: one must-fix, text only, applied by W-177).
+Draft 0.12 (2026-12-04, W-185) amends it after draft 0.11's gate 5
+grid: the frequency term is halved at every lock with `OCT = 1`, a
+`Q_SFD` block that touched the window edge it leans toward votes
+whatever `|t|` (W-183's `c1n`, which keeps the two `uni` frames draft
+0.11 lost at 14.0 ns after a change of sender), the end word gains bit
+8 `LONG` (more than 1518 octets after the SFD; delivery unchanged),
+and gate 2's questions are answered in the text; Fable 5.2 reviewed it
+(W-186: four must-fixes, text only, applied by W-185). The
+802.3 figures were checked against IEEE 802.3-2022 7.5.2.2 and 14.3.1.3
+(W-140 `IEEE_7522.md`): 14.3.1.3.1 is the front end's +-13.5 ns per
+crossing, the receiver's target; 7.5.2.2's decoder test (18 ns of random
+jitter) is not met in simulation, so 6.13.7 forbids "conforms to 802.3",
+"compliant" and "meets 14.3.1.3.1" in either mode.
+
+Why: the organisers name 10 Mbit Ethernet as a stretch protocol, and with
+D-036 Loom sends it; a receiver turns "10BASE-T transmit" into "10BASE-T
+send and receive", the protocol as they named it (W-139 section 7).
+Firmware cannot receive it for the reason it cannot send it (a half bit is
+50 ns, a thread acts every 4 clocks, D-029). W-114's three reasons for no
+receiver each have an answer (W-139 section 1): more samples (both clock
+edges, and in `OCT = 1` the board's delayed copies), a carrier comparator
+on the board for squelch, and a FIFO read by CSR instead of a memory port
+(the one SRAM port carries a fetch every clock, SEMANTICS 2, 6.11). A word
+arrives every 1.6 us, 16 slots of one thread at 40 MHz, the pace `eth_tx`
+keeps on transmit.
+Rejected: keep 19a5513 transmit only (Thomas chose otherwise, Q13); build
+on the narrower claim "uniform jitter up to 13.5 ns" (Q13); one input at
+40 MHz dual-edge alone (does not close, STUDY section 0); 50 or 60 MHz (the
+transmitter needs 40 MHz, and 60 MHz is outside the 45 MHz sign-off); an
+edge-to-edge timer instead of a PLL (counts two edges' jitter, W-139
+section 1); a block that writes data memory (above); a looser gate 5 rule
+(at most 1 lost in 1,000; Thomas asked for zero, Q15).
+
+Fallback: **19a5513** (run 44475555796, every job passed; tag
+`fallback-19a5513`, pushed 2026-11-29) is the submission unless every gate
+below passes by **2026-12-20**, the go or no-go date; the deadline is
+2027-01-18. Trying costs nothing on the chip side.
+
+Gates, in order, all by 2026-12-20 (W-139 section 4):
+
+1. **Spec**: SEMANTICS 6.13 from IEEE 802.3 clause 14 receive and 7.5.2.2,
+   every figure checked, reviewed by a different model; with the edits
+   6.13.9 lists (SEMANTICS 3, 5, 6.6, 10; ARCHITECTURE 3.1, 5.1, 7, 8;
+   CLAUDE.md's Verilog subset; ETHERNET.md) and `isa.yaml` 0.6.0, in one
+   docs commit. This entry is part of it.
+2. **Golden model and RTL** by separate agents from 6.13, neither reading
+   the other (METH-1).
+3. **Co-simulation** at random, every clock, no divergence; **formal**:
+   ERX-1 to ERX-14 (6.13.11) and the re-proofs it lists (SCHED-1..4,
+   TIMER-1B/C, TIMER-2, PIN-1, PIN-2, ETX-1..5, ISO-1 with the new
+   precondition).
+4. **Mutation** of the changed RTL, every mutant killed or justified.
+5. **An 802.3 loopback on the model**: Q15's rule above, with random and
+   mixed payloads (6.13.7), plus `eth_tx` frames through a line model at
+   the standard's limit and a reference transmitter written from 802.3,
+   not from the spec.
+6. **A build** that passes every job (gds, precheck, gl_test) with setup
+   and hold met at every corner at 40 MHz. The risk is build time:
+   19a5513's `gds` job took 5 h 09 min of 6 h (W-139 section 3), and the
+   throwaway syntheses of the receiver's datapath gave 2,356 to 12,293
+   cells by form and a post-route estimate near the 25 ns period [E: ABC,
+   no wires; W-151, W-155, W-170, W-172]. The local hardening route is
+   tried beside the first CI run.
+7. **Every PHY-GL-SDF group** re-run on the new netlist, plus receiver
+   groups. All pass.
+8. **The whole tools suite and CI** pass on the new RTL.
+
+Where gate 5 stands at this commit (6.13.7's table): draft 0.11's grid
+(Hazel, W-173 `run9.sh` jobs 1 to 16, per-corner seeds) lost 0 on every
+13.5 ns line, so Q15's 13.5 ns rule passes on the model for draft 0.11,
+and 3 frames at 14.0 ns after a change of rate (`uni` mixed 2 of
+500,000, `two` random 1 of 500,000), so its 14.0 ns rule does not pass
+as written. Draft 0.12 keeps the two `uni` frames (0 of 75,000 a line on
+the three hub corners run, W-183) and loses the `two` frame, which
+6.13.7 discloses as a second limit (a run of one sign in the preamble
+under two-level jitter; 1 of 2,000,000 two-level 14.0 ns frames on
+draft 0.11's grid, no small fix). Draft 0.12's own grid has run only the
+one-sender 14.0 ns lines (mixed payloads 0 of 250,000 a shape, random
+payloads 0 of 250,000 a shape; W-184) and is otherwise pending; its lines
+are recorded in `.loom_agent_scratch/win/NIGHTS.md` as they finish.
+Gate 5 closes on draft 0.12's grid with the 13.5 ns lines at 0; whether
+the 14.0 ns rule is met with the second limit disclosed is the
+director's decision [pending]. The two-level-plus-shift line (W-176
+MF-1) is measured and disclosed in 6.13.7, not part of the pass rule
+(director's decision, 2026-12-02).
+
+What it does not fix (W-139 section 6): still no bench, transceiver or
+board (D-024, D-029), so the proof is simulation, as for transmit; half
+duplex only, no collision detection, jabber or auto-negotiation in
+hardware (the link-pulse programs stay); frames up to the data memory's
+room; the board needs magnetics, termination, two fast comparators and,
+for `OCT = 1`, a tapped delay line.
+
+Consequences: the firmware freeze of 2026-12-01 stays for everything but
+the receive program and its tests; the nightly firmware batch stops and
+its time goes to these gates. `docs/ETHERNET.md` loses "No receive" in
+its own commit (6.13.9 item 7), and quotes the receive tolerances only in
+the words of 6.13.7 "What may be claimed", with its caveats. `loom_pins.v`'s
+comment and `pin_in_vec` (6.13.9 item 6), `CAPS` and `VERSION` change in
+the RTL commit.
+
+Amended 2026-12-14 (director, delegated by Thomas): the hardening route
+of gates 6 to 8, and how gate 6 closes timing.
+
+Hardening route. GitHub's `gds` job cannot harden the design with the
+receiver inside its six-hour limit: both erx `gds` runs on GitHub were
+cancelled at six hours, and the estimate for a whole run on GitHub's
+runner is about 16 h (W-216). D-033's amendment of 2026-10-11 already made
+local hardening the step for a design over the limit. The builds run on
+NC State's Hazel cluster (Slurm), with the Tiny Tapeout flow
+(`tt_tool.py`, tt-support-tools 53ac72e) driving LibreLane 3.1.0.dev8 in
+its container, PDK ihp-sg13cmos5l at IHP-Open-PDK e73adb40, the commit the
+hosted precheck pins. The organisers' answer of 2026-12-13 (to Thomas's
+question of 2026-12-12) set the rest:
+
+- a locally hardened GDS with its matching LEF and Verilog netlist,
+  committed to the repo and packaged by Tiny Tapeout's custom GDS action
+  (`TinyTapeout/tt-gds-action/custom_gds@ttihp27a`, as in
+  `TinyTapeout/ttihp-analog-template`), is accepted, with the local build
+  scripts and configuration, the tool and PDK versions, and the timing
+  and LVS reports committed beside it (`hardening/`);
+- the hosted ttihp27a precheck on the packaged artifact must pass on
+  GitHub; hosted `gl_test` is not required, and a gate-level simulation
+  (on GitHub or local) is strongly recommended and documented;
+- no flow commit is locked: the current ttihp27a flow and PDK, and a
+  passing hosted precheck. They recommend LibreLane 3.1.0.dev4 with the
+  IHP SRAM macros because of a false-positive IR-drop short check in
+  dev6 and later; `src/pdn_cfg.tcl` (6012bcb) already answers that check,
+  and the dev4 build (v0, Hazel 2501338) missed setup by 6.37 ns.
+
+So `.github/workflows/gds.yaml` (f0162cb) packages `gds/`, `lef/` and
+`verilog/` with the custom GDS action and runs the hosted precheck and the
+viewer on the result; it never runs LibreLane and has no `gl_test` (the
+custom action's `pdk.json` has no `PDK_VERSION`, which `gl_test` needs).
+The packaging dry run on the v2 build's files passed: run 49160951205,
+packaging and all ten precheck rows, with the packaged netlist and GDS
+SHA-256 equal to Hazel 2501345's. The gates read accordingly. Gate 6: a
+Hazel build of the adopted configuration, routing DRC-clean, LVS and
+antenna clean, setup and hold met at every corner at sign-off, and the
+hosted precheck passing on its packaged GDS. Gate 7: every PHY-GL-SDF
+group plus the receiver groups, run on Hazel against that build's
+netlist and SDF; it stands in for hosted `gl_test`. Gate 8: the build's
+GDS, LEF and netlist and its `hardening/` record committed, the packaged
+netlist's SHA-256 equal to the build's, hosted precheck passing, and the
+tools suite and CI green, then the merge to main.
+
+Timing closure. Of the gate 6 variants (W-207, W-211, W-219, W-221,
+W-222), only v2 (repair of wires over 600 um after placement and 400 um
+after global routing; Hazel 2501345) routed clean: DRC-clean routing, LVS
+0 errors, antenna 0. It missed setup at `nom_slow_1p08V_125C` by 1.629 ns
+on four endpoints, all host debug read data flops `h_dbg_rdata[8,7,2,1]`,
+through the imem macro's read data `A_DOUT` (W-218). Every later variant
+(v11, v12 and v14 timed out at 30 h in detailed routing; v15 was cancelled
+at about iteration 61 of 64 with 722 violations) failed to route, so the
+adopted build keeps v2's placement and routing exactly. The miss is on a
+false path: `A_DOUT` reaches `h_dbg_rdata` only through the register-A
+address of the D stage (`rf_ra_addr = vd ? d_f_ra : h_dbg_reg[2:0]`), and
+when `vd = 1` the debug read register either holds or loads
+`dbg_rd_other`, never `rf_rd_a` (W-218). `src/loom.sdc` (W-221) is
+LibreLane's base SDC plus a setup-only false path from the 16 `A_DOUT`
+pins to the 16 `h_dbg_rdata` flops; hold stays timed, and the exception
+is skipped with a warning unless both counts are 16. It is the sign-off
+SDC only (`SIGNOFF_SDC_FILE`); placement and routing keep the default SDC,
+as v2 did. Evidence:
+
+- STA replay of v2's final netlist and SPEF with `loom.sdc` (W-221, Hazel
+  2756461 and 2756503; the control without it reproduces -1.629 ns):
+  setup +0.363 ns at nom_slow (next path to `op_a[2]`), +6.679 at typ,
+  +6.574 at fast; hold +0.514, +0.229, +0.067.
+- Formal proof on the RTL (W-228, `formal/dbgfp.sby`, formal/README.md
+  DBG-FP): a two-evaluation miter of the whole chip's next-state function
+  shows the next value of `h_dbg_rdata` never depends on the current
+  cycle's `A_DOUT`, in every state (k-induction depth 1) and from reset
+  (abc pdr), with a cover that a debug read of r0..r7 completes while the
+  two `A_DOUT` values differ, and two mutants of the read logic as
+  negative controls that fail. The SDC's object lists in v2's netlist are
+  exactly the 16 `A_DOUT` pins and the 16 `h_dbg_rdata` flops.
+
+Build v16 (Hazel 2790134) is v2's configuration plus `SIGNOFF_SDC_FILE`
+and nothing else, so the flow's own sign-off uses `loom.sdc`; if routing
+is deterministic it reproduces v2's netlist [pending]. Gate 7 runs on
+v2's netlist (Hazel 2790176) [pending].
+Rejected: the SDC for placement and routing as well (v14, v15: it moved
+the routing into non-convergence); the RTL change W-218 calls option C
+(the debug read of r0..r7 completes from `op_a` a cycle later, pre-verified
+off-branch by W-220), kept as the fallback because it needs a new build
+and its full verification before 2026-12-20; a multicycle path (the path
+is false, not slow).

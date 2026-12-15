@@ -92,7 +92,7 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 from tools.loomisa import Isa
 from tools.loomisa import load as load_isa
 
-from . import etxgen
+from . import erxgen, etxgen
 from .hostplan import HostPlan, build_host_plan
 from .stimulus import StimulusPlan, build_plan
 
@@ -150,6 +150,12 @@ UNBUILT_CSR_NAMES: Tuple[str, ...] = (
 #: The same list under the name the M2 build uses for it: built with ``"BE"``.
 M2_CSR_NAMES: Tuple[str, ...] = UNBUILT_CSR_NAMES
 
+#: The Ethernet receiver's CSRs (SEMANTICS 6.13, D-037). Without ``"ERX"``
+#: they read 0 and ignore writes (6.6). With it the generator builds for the
+#: receiver but does not yet touch it (its CSRs are neither read nor written,
+#: so it stays off); receive stimulus is gate 3's.
+ERX_CSR_NAMES: Tuple[str, ...] = ("ERX_CTRL", "ERX_STAT", "ERX_DATA")
+
 #: Features :func:`generate` can build for (the ones that change what an
 #: instruction does; ``DMEM`` and ``BOOTROM`` are not modelled). ``BEENC``
 #: (the slice-A encoders, SEMANTICS 6.9.1, CAPS[9]) is accepted so that a
@@ -161,7 +167,7 @@ M2_CSR_NAMES: Tuple[str, ...] = UNBUILT_CSR_NAMES
 #: running thread the writer of the ETX CSRs and lets the others read them
 #: (:mod:`tools.loomgen.etxgen`); a build without it draws exactly the random
 #: stream it drew before the feature existed.
-FEATURES: FrozenSet[str] = frozenset(("FIFO", "BE", "SETPD", "BEENC", "DMEM", "ETX"))
+FEATURES: FrozenSet[str] = frozenset(("FIFO", "BE", "SETPD", "BEENC", "DMEM", "ETX", "ERX"))
 #: The M2 chip: ``CAPS`` reports the FIFOs (depth 4), the manual bit engine
 #: and the deadline-latched ``SETP``. What :func:`generate` assumes unless told.
 DEFAULT_FEATURES: Tuple[str, ...] = ("BE", "FIFO", "SETPD")
@@ -480,6 +486,12 @@ PROFILES: Dict[str, Dict[str, int]] = {
 #: one that opens its main loop.
 ETX_OBS_WEIGHT = 6
 ETX_FRAME_WEIGHT = 5
+#: D-037 gate 3: with the receiver and its line (:mod:`tools.loomgen.erxgen`)
+#: every thread reads its status and one thread, the owner, drains it.
+ERX_OBS_WEIGHT = 4
+ERX_OWN_WEIGHT = 24
+#: Cycles the SPI variant may spend loading before RUN; the line covers them.
+ERX_SPI_LOAD_CYCLES = 150000
 
 #: Probability that a thread's program contains one ``HALT``.
 HALT_RATE = 0.12
@@ -503,7 +515,9 @@ class _ThreadBuilder:
                  avoid: FrozenSet[str], features: Sequence[str] = (),
                  fifo_depth: int = DEFAULT_FIFO_DEPTH,
                  host_traffic: bool = False, entry: int = 0,
-                 etx_writer: bool = False):
+                 etx_writer: bool = False, erx: bool = False,
+                 erx_owner: bool = False, erx_oct: int = 1,
+                 erx_disrupt: bool = False):
         self.rng = rng
         self.isa = isa
         self.thread = thread
@@ -520,6 +534,13 @@ class _ThreadBuilder:
         # D-036: the serializer; one thread writes its CSRs (etx_writer).
         self.etx = "ETX" in self.features
         self.etx_writer = self.etx and etx_writer
+        # D-037 gate 3: the receiver with its line; one thread owns its CSRs.
+        self.erx = erx and "ERX" in self.features
+        self.erx_owner = self.erx and erx_owner
+        self.erx_oct = erx_oct                 # the mode the line was drawn for
+        # A "disrupt" seed (seed % 4 == 3): the owner writes ERX_CTRL unguarded
+        # about one block in 8 (erxgen.owner_block).
+        self.erx_disrupt = erx_disrupt
         # Slice B: the top DATA_WORDS words of the region are data, never code.
         self.dmem = "DMEM" in self.features
         self.data_base = entry + size - DATA_WORDS
@@ -563,9 +584,13 @@ class _ThreadBuilder:
         built_csrs = list(M1_CSR_NAMES) + (list(M2_CSR_NAMES) if self.be else [])
         self.m1_csrs = [csr[n] for n in built_csrs]
         # Unbuilt CSRs plus the CSR numbers isa.yaml does not define at all:
-        # both read 0 and ignore writes (SEMANTICS 6.6).
+        # both read 0 and ignore writes (SEMANTICS 6.6). The receiver's CSRs
+        # (D-037, SEMANTICS 6.13) count as undefined in a build without
+        # ``"ERX"``, so such a build draws the stream it drew before 0.6.0.
+        erx_dead = set() if "ERX" in self.features else \
+            {csr[n] for n in ERX_CSR_NAMES}
         self.dead_csrs = [csr[n] for n in UNBUILT_CSR_NAMES if not self.be] + \
-            [n for n in range(32) if n not in isa.csrs]
+            [n for n in range(32) if n not in isa.csrs or n in erx_dead]
         self.csr_cycle = list(self.m1_csrs)
         rng.shuffle(self.csr_cycle)
         self.csr_next = 0
@@ -1187,8 +1212,30 @@ class _ThreadBuilder:
             self.push(words)
 
     # ------------------------------------------------------------- assembly
+    # ---------------------------------------- D-037: the receiver (6.13)
+    def _emit_erx_own(self) -> None:
+        """A piece of the owner's loop (:func:`tools.loomgen.erxgen.owner_block`)."""
+        if not self.erx_owner:
+            return self._emit_erx_obs()
+        words = erxgen.owner_block(self)
+        if len(words) <= self.room:
+            self.push(words)
+
+    def _emit_erx_obs(self) -> None:
+        """A status read (:func:`tools.loomgen.erxgen.observer_block`)."""
+        if not self.erx:
+            return self._emit_nop()
+        words = erxgen.observer_block(self)
+        if len(words) <= self.room:
+            self.push(words)
+
     def build(self, weights: Dict[str, int], want_halt: bool) -> List[_Block]:
         self.emit_prologue()
+        if self.erx_owner:
+            # The receiver goes on once, before the loop (6.13.6: every
+            # ERX_CTRL write restarts it); later writes are the loop's.
+            self.push(erxgen.enable_block(self), targetable=False)
+            self.loop_head_index = len(self.blocks)
         # The main loop starts by signalling the shared flags (most of the
         # time), so an untimed WAITS in another thread has something to wait
         # for on every lap.
@@ -1203,6 +1250,20 @@ class _ThreadBuilder:
             if self.etx_writer:
                 weights["etx_frame"] = ETX_FRAME_WEIGHT
                 self._emit_etx_frame()       # every lap of the writer sends a frame
+        if self.erx:
+            weights = dict(weights)
+            weights["erx_obs"] = ERX_OBS_WEIGHT
+            if self.erx_owner:
+                # The owner is mostly a receive loop (as firmware is, 6.13.7
+                # "Pace"): every other construct stays in, at a quarter of
+                # its weight, and about half the blocks are the owner's. It
+                # never halts, and every lap starts with a full drain.
+                weights = {n: max(1, w // 4) if w > 0 else 0
+                           for n, w in weights.items()}
+                weights["erx_own"] = max(ERX_OWN_WEIGHT, sum(weights.values()))
+                want_halt = False
+                self.push(erxgen.drain_block(self))
+                self._emit_erx_own()
         names = sorted(n for n in weights if weights[n] > 0)
         totals = [weights[n] for n in names]
         halt_at = None
@@ -1405,7 +1466,8 @@ def generate(seed: int, threads: int = 1, imem_words: int = 256,
              features: Iterable[str] = DEFAULT_FEATURES,
              fifo_depth: int = DEFAULT_FIFO_DEPTH,
              host_traffic: bool = False,
-             weights: Optional[Dict[str, int]] = None) -> GeneratedProgram:
+             weights: Optional[Dict[str, int]] = None,
+             erx_line: bool = True) -> GeneratedProgram:
     """Build one random program.
 
     Args:
@@ -1488,13 +1550,26 @@ def generate(seed: int, threads: int = 1, imem_words: int = 256,
     # D-036: one running thread writes the ETX CSRs (SEMANTICS 6.12.7); drawn
     # only in a build with the serializer.
     etx_writer = rng.choice(running) if "ETX" in feature_names else None
+    # D-037 gate 3: with the receiver, a receive line on IN0..IN4 and one
+    # running thread that owns the ERX CSRs (6.13.8). ``erx_line=False``
+    # gives the stream of f4de5cc (the receiver built and left off).
+    erx = erx_line and "ERX" in feature_names
+    erx_owner = None
+    if erx:
+        line_cycles = cycles + 4 + 64 + (ERX_SPI_LOAD_CYCLES if host_traffic else 0)
+        erx_oct = 1 if rng.random() < 0.6 else 0
+        plan = plan.with_line(erxgen.LinePlan(seed, line_cycles, oct_mode=erx_oct))
+        erx_owner = rng.choice(running)
     for thread in running:
         builder = _ThreadBuilder(rng, isa, thread, stride, profile, plan,
                                  len(running) > 1, flag_pool, avoid,
                                  features=feature_names, fifo_depth=fifo_depth,
                                  host_traffic=host_traffic,
                                  entry=entry_list[thread],
-                                 etx_writer=thread == etx_writer)
+                                 etx_writer=thread == etx_writer,
+                                 erx=erx, erx_owner=thread == erx_owner,
+                                 erx_oct=plan.line.oct if erx else 1,
+                                 erx_disrupt=erx and seed % 4 == 3)
         blocks = builder.build(chosen_weights, rng.random() < HALT_RATE)
         _place(blocks, entry_list[thread])
         loop_head = blocks[builder.loop_head_index].addr

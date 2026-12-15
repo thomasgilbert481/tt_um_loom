@@ -627,14 +627,14 @@ def decoder(regs, extra=None):
 
 @cocotb.test()
 async def test_etx_chip_ids_and_csrs(dut):
-    """CAPS reads 0x96BA and VERSION 5 (6.12.8); through firmware ETX_CFG
+    """CAPS reads 0x9EBA and VERSION 6 (6.12.8, 6.13.9); through firmware ETX_CFG
     reads 0x01B1 and ETX_STAT 0x0002 after reset, the three data CSRs read
     0, IN over 13..15 reads {0, BUSY, RDY} = 0b001, PIN_IN keeps 15:13 at
     0, ETX_CFG takes 10 bits while idle, and an ETX_STAT write of 1s to
     bits 1:0 changes nothing."""
     host = await chip(dut)
-    assert await host.read1(SP_CTRL, CTRL_CAPS) == 0x96BA
-    assert await host.read1(SP_CTRL, CTRL_VERSION) == 5
+    assert await host.read1(SP_CTRL, CTRL_CAPS) == 0x9EBA
+    assert await host.read1(SP_CTRL, CTRL_VERSION) == 6
     prog = [asm("CSRR", rd=1, csr=ETX_CFG), asm("CSRR", rd=2, csr=ETX_STAT),
             asm("CSRR", rd=3, csr=ETX_DATA), asm("CSRR", rd=4, csr=ETX_LAST),
             asm("CSRR", rd=5, csr=ETX_LAST1), asm("IN", rd=6),

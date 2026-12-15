@@ -12,7 +12,14 @@
  * The retire record (tr_*) is simulation and debug only; it is exported so a
  * testbench can reach it, and left unconnected in tt_um_loom.
  *
- * VERSION reads 5 with the Ethernet serializer (SEMANTICS 6.12, D-036),
+ * VERSION reads 6 with the Ethernet receiver (SEMANTICS 6.13, D-037),
+ * loom_erx, which sits beside loom_etx and is wired the same way: loom_core
+ * feeds it the W-stage ERX_CTRL/ERX_STAT writes and the ERX_DATA pop and
+ * reads its three CSRs back; loom_pins takes RRDY and REND for pin_in(15)
+ * and pin_in(22). It reads the raw pads ui_in[0], [2], [3], [7] for its
+ * falling-edge samples and PIN_IN[12:8] for the rising ones.
+ *
+ * VERSION read 5 with the Ethernet serializer (SEMANTICS 6.12, D-036),
  * loom_etx, which sits here beside loom_pins: loom_core feeds it the
  * W-stage writes of the ETX CSRs and reads ETX_CFG and ETX_STAT back into
  * its X-stage CSR mux, and loom_pins takes its status for pin_in(13/14)
@@ -42,7 +49,7 @@ module loom_top #(
     parameter [15:0]  IMEM_WORDS = 16'd512,
     parameter integer FIFO_DEPTH = 4,
     parameter [15:0]  ID_VALUE   = 16'h4C4D,
-    parameter [15:0]  VERSION    = 16'h0005
+    parameter [15:0]  VERSION    = 16'h0006
 ) (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
@@ -68,13 +75,15 @@ module loom_top #(
   localparam integer IMEM_AW = $clog2(IMEM_WORDS);
   localparam [31:0]  IMEM_LOG2 = $clog2(IMEM_WORDS);
   localparam [31:0]  FIFO_LOG2 = $clog2(FIFO_DEPTH);
-  // CAPS (docs/SEMANTICS.md 5): [15:12] log2(IMEM_WORDS), [11] zero,
+  // CAPS (docs/SEMANTICS.md 5): [15:12] log2(IMEM_WORDS),
+  // [11] Ethernet receiver (6.13, D-037),
   // [10] Ethernet serializer (6.12, D-036),
   // [9] bit-engine encoders, stuffing and DIFF (M3 slice A, 6.9.1),
   // [8] bit engine auto mode, [7] deadline-latched SETP, [6] boot ROM,
   // [5] data memory, [4] bit engine (manual mode), [3] FIFOs,
   // [2:0] log2(FIFO_DEPTH).
-  localparam [15:0]  CAPS_VAL = {IMEM_LOG2[3:0], 1'b0,
+  localparam [15:0]  CAPS_VAL = {IMEM_LOG2[3:0],
+                                 1'b1,    // [11] Ethernet receiver (6.13)
                                  1'b1,    // [10] Ethernet serializer (6.12)
                                  1'b1,    // [9] encoders, stuffing, DIFF (slice A)
                                  1'b0,    // [8] bit engine auto mode (M3)
@@ -114,6 +123,11 @@ module loom_top #(
   wire [9:0]  etx_cfg_rd;
   wire [4:0]  etx_stat_rd;
   wire        etx_rdy, etx_busy, etx_tdp, etx_tdn;
+  wire [2:0]  erx_we;
+  wire [15:0] erx_wdata, erx_data_rd;
+  wire [4:0]  erx_ctrl_rd;
+  wire [10:0] erx_stat_rd;
+  wire        erx_nempty, erx_rdy, erx_end;
 
   loom_pins u_pins (
       .clk(clk), .rst_n(rst_n),
@@ -128,6 +142,7 @@ module loom_top #(
       .h_od_we(h_od_we), .h_od(h_od),
       .etx_rdy(etx_rdy), .etx_busy(etx_busy),
       .etx_tdp(etx_tdp), .etx_tdn(etx_tdn),
+      .erx_rdy(erx_rdy), .erx_end(erx_end),
       .pin_in_vec(pin_in_vec), .pin_in_reg(pin_in_reg),
       .pin_out_reg(pin_out_reg), .pin_oe_reg(pin_oe_reg),
       .od_mask_reg(od_mask_reg),
@@ -141,6 +156,19 @@ module loom_top #(
       .w_last1_we(etx_we[3]), .w_stat_we(etx_we[4]), .w_val(etx_wdata),
       .cfg_rd(etx_cfg_rd), .stat_rd(etx_stat_rd),
       .busy(etx_busy), .rdy(etx_rdy), .tdp(etx_tdp), .tdn(etx_tdn)
+  );
+
+  // --------------------------------------------------- Ethernet receiver
+  // The raw data pads for its falling-edge samples, and the synchroniser's
+  // second flops of IN4..IN0 (PIN_IN[12:8]) for the rising ones (6.13.2).
+  loom_erx u_erx (
+      .clk(clk), .rst_n(rst_n),
+      .pad_rxd({ui_in[7], ui_in[3], ui_in[2], ui_in[0]}),
+      .sync_in(pin_in_reg[12:8]),
+      .w_ctrl_we(erx_we[0]), .w_stat_we(erx_we[1]), .w_pop(erx_we[2]),
+      .w_val(erx_wdata),
+      .ctrl_rd(erx_ctrl_rd), .stat_rd(erx_stat_rd), .data_rd(erx_data_rd),
+      .nempty(erx_nempty), .rrdy(erx_rdy), .rend(erx_end)
   );
 
   // ------------------------------------------------------ instruction memory
@@ -196,6 +224,9 @@ module loom_top #(
       .lw_oe_mask(lw_oe_mask), .lw_oe_data(lw_oe_data),
       .etx_we(etx_we), .etx_wdata(etx_wdata),
       .etx_cfg_rd(etx_cfg_rd), .etx_stat_rd(etx_stat_rd),
+      .erx_we(erx_we), .erx_wdata(erx_wdata),
+      .erx_ctrl_rd(erx_ctrl_rd), .erx_stat_rd(erx_stat_rd),
+      .erx_data_rd(erx_data_rd), .erx_nempty(erx_nempty),
       .h_run_we(h_run_we), .h_run(h_run), .h_reset(h_reset),
       .h_step_we(h_step_we), .h_step(h_step),
       .h_rpc_we(h_rpc_we), .h_rpc_sel(h_rpc_sel), .h_rpc(h_rpc),

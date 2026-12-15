@@ -12,7 +12,11 @@ The bench is the only thing that steps the machine. Every cycle it
    drive is therefore looped back as the Tiny Tapeout pad does
    (SEMANTICS section 3), and I2C gets its open-drain wired-AND for free;
 3. hands the resolved pads to the machine (sampled at the edge that ends the
-   cycle, SEMANTICS 3) and steps it one cycle;
+   cycle, SEMANTICS 3) and steps it one cycle. A ``ui`` pad holds that value
+   from before the falling edge inside the cycle, unless a model gave its
+   falling-edge value separately (:meth:`Drive.set_fall`), which goes to the
+   machine as ``ui_fall`` (only the Ethernet receiver samples that edge,
+   SEMANTICS 6.13.2 and 10);
 4. lets each model observe the resolved lines of that cycle
    (``Model.observe``) and calls the per-cycle observers with the retire
    record.
@@ -80,7 +84,8 @@ def pad_of(pin: PinSpec, isa: Optional[Isa] = None) -> Pad:
 class Drive:
     """What the models drive during one cycle. Reset by the bench each cycle."""
 
-    __slots__ = ("ui_mask", "ui_val", "uio_mask", "uio_val", "uio_low")
+    __slots__ = ("ui_mask", "ui_val", "uio_mask", "uio_val", "uio_low",
+                 "fall_mask", "fall_val")
 
     def __init__(self) -> None:
         self.clear()
@@ -88,6 +93,20 @@ class Drive:
     def clear(self) -> None:
         self.ui_mask = self.ui_val = 0
         self.uio_mask = self.uio_val = self.uio_low = 0
+        self.fall_mask = self.fall_val = 0
+
+    def set_fall(self, pad: Pad, value: int) -> None:
+        """The value of a ``ui`` pad at the falling clock edge inside this
+        cycle, where it differs from the value :meth:`set` gives for the
+        rising edge that ends the cycle. Only the Ethernet receiver samples
+        a falling edge (SEMANTICS 6.13.2 and 10). Bits never given here
+        hold the rising value at the falling edge too, as before."""
+        port, bit = pad
+        if port != UI:
+            raise ValueError("only ui pads have a falling-edge sample")
+        m = 1 << bit
+        self.fall_mask |= m
+        self.fall_val = (self.fall_val | m) if value else (self.fall_val & ~m)
 
     def set(self, pad: Pad, value: int) -> None:
         """Push-pull drive of a ``ui`` or ``uio`` pad."""
@@ -161,6 +180,13 @@ def resolve_pads(drive: Drive, uio_out: int, uio_oe: int, pullups: int,
     return ui, uio, low & high & 0xFF
 
 
+def resolve_fall(drive: Drive, ui: int) -> int:
+    """``ui_in`` at the falling edge inside the cycle: ``ui`` (the value
+    :func:`resolve_pads` gives for the rising edge that ends it) with the
+    bits the models gave through :meth:`Drive.set_fall` replaced."""
+    return ((ui & ~drive.fall_mask) | (drive.fall_val & drive.fall_mask)) & 0xFF
+
+
 class Bench:
     """Steps a :class:`tools.loomsim.Machine` and its pin models together.
 
@@ -231,7 +257,11 @@ class Bench:
             uio = (high | (pullups & ~(high | low))) & ~low & 0xFF
             if low & high:
                 self.contentions.append((cycle, low & high & 0xFF))
-            m.set_pad_inputs(ui_in=ui, uio_in=uio)
+            if d.fall_mask:
+                m.set_pad_inputs(ui_in=ui, uio_in=uio,
+                                 ui_fall=(ui & ~d.fall_mask) | (d.fall_val & d.fall_mask))
+            else:
+                m.set_pad_inputs(ui_in=ui, uio_in=uio)
             record = m.step_cycle()
             lines.cycle = cycle
             lines.ui = ui

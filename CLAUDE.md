@@ -49,33 +49,49 @@ running gate level (section 12) or writing the demo-board host transfer
   it). Fixing without logging is not done.
 - **Verilog subset:** Verilog-2005 that Icarus 14, Verilator 5 with
   `--lint-only -Wall`, Yosys 0.63 and the TT LibreLane flow accept.
-  `default_nettype none` in every file. Synchronous active-low reset. No
+  `default_nettype none` in every file. Synchronous active-low reset, with one
+  exception: the Ethernet receiver's four falling-edge sampling flops `FA0`,
+  `FA2`, `FA3` and `FA7` (SEMANTICS 6.13.2) have no reset, because their value
+  is first used at edge 1, after `FBi`'s reset; do not "fix" them. No
   `initial` in synthesisable code. No latches outside `loom_imem.v`. Parameters
   not macros. One file per module, file name = module name.
 - **Do not edit `src/config.json`** except `CLOCK_PERIOD` and
   `PL_TARGET_DENSITY_PCT`, and only with a DECISIONS entry. The SRAM macro
   keys that D-021 added (`MACROS`, the PDN grid, the Magic waivers) fall under
   the same rule, and `src/pdn_cfg.tcl` with them. Never edit the
-  jobs in `.github/workflows/gds.yaml`, `docs.yaml`, `test.yaml`; add our own
-  jobs in new files. The trigger block of `gds.yaml` (paths filter and
-  concurrency) is ours under D-018.
-- **Hardening is expensive, and six hours is a hard budget.** The `gds` job
-  takes about four hours at 8x4 (4 h 04 min, run 37547764383; it reached
-  5 h 11 min at 6x4) plus about 2 h of precheck beside it, and GitHub kills
-  a job at six hours, as it did to run 35470401774. Detailed
+  jobs in `.github/workflows/docs.yaml`, `test.yaml`; add our own jobs in new
+  files. **`gds.yaml` is the custom-GDS route** (D-037, amended 2026-12-14):
+  the GDS is hardened off GitHub, on Hazel, and committed with its LEF and
+  netlist in `gds/`, `lef/` and `verilog/`, with the build's scripts,
+  configuration, versions and timing and LVS reports in `hardening/`.
+  `gds.yaml`'s jobs are TinyTapeout/ttihp-analog-template's: the custom GDS
+  action packages those three files, then the hosted precheck and the viewer
+  run on the package; it never runs LibreLane. Keep its jobs equal to the
+  template's (only the netlist path and the PDK differ), never hand-edit the
+  committed GDS, LEF or netlist, and replace all three and `hardening/`
+  together, from one build. Its trigger block (paths filter and concurrency)
+  is ours under D-018.
+- **Hardening is expensive.** Without the receiver, GitHub's `gds` job took
+  about four hours at 8x4 (4 h 04 min, run 37547764383; 5 h 11 min at 6x4)
+  and GitHub kills a job at six hours, as it did to run 35470401774 and to
+  both erx runs. With the receiver a build takes about 21 h on Hazel, so
+  builds run there (`hardening/README.md`) and `gds.yaml` only packages and
+  prechecks (about 2 h). Detailed
   routing is the long pole and grows superlinearly with congestion: two per
   cent more cells in one corner of the floorplan tripled the Metal3 overflow
-  and nearly doubled the routing time (D-022's outcome, `docs/AREA.md`). Judge
+  and nearly doubled the routing time (D-022's outcome, `docs/AREA.md`); with
+  the receiver, small configuration changes moved routing from clean to
+  non-convergent (D-037, amended 2026-12-14). Judge
   an RTL change that adds wiring by the global router's overflow, not only by
-  cell count. Commits that only touch docs or Python tools do not trigger a
-  hardening (D-018). Before submission, run `gds` by hand on the exact commit
-  being submitted. A Claude session's own `gh workflow run` is refused by
+  cell count. An RTL change needs a new Hazel build before its GDS is
+  committed: `src/` no longer triggers `gds.yaml`, so a stale GDS is not
+  caught by CI. A Claude session's own `gh workflow run` is refused by
   the permission classifier, so ask Thomas to run
   `gh workflow run gds.yaml --ref main --repo thomasgilbert481/tt_um_loom`.
-  **A push that touches `src/`, `info.yaml` or `macro/` cancels a hardening
-  in progress** (the workflow's concurrency group), and `git push` sends
-  every unpushed local commit, so while a run is going make sure
-  `git log origin/main..main -- src info.yaml macro` is empty before
+  **A push that touches `gds/`, `lef/`, `verilog/` or `info.yaml` cancels a
+  `gds` run in progress** (the workflow's concurrency group), and `git push`
+  sends every unpushed local commit, so while a run is going make sure
+  `git log origin/main..main -- gds lef verilog info.yaml` is empty before
   pushing anything (2026-09-22: a local ISA-regeneration commit rode
   along with a docs push and cancelled run 35773244433 at 54 minutes).
 - **Tiny Tapeout hygiene:** all outputs assigned; unused inputs listed in the
@@ -114,8 +130,9 @@ running gate level (section 12) or writing the demo-board host transfer
 - Local hardening: Docker Desktop with the `hpretl/iic-osic-tools` image (has
   OpenROAD, Yosys, KLayout, Magic). Use it for quick synthesis area checks
   (`yosys -p "synth; stat"` with the sg13cmos5l liberty once the PDK is
-  installed) between CI runs. The official GDS comes from the GitHub `gds`
-  workflow, never from a local run. Beware: the template's `.devcontainer`
+  installed) between CI runs. The official GDS comes from a Hazel build
+  committed with its `hardening/` record (D-037, amended 2026-12-14), never
+  from a Docker run on this laptop. Beware: the template's `.devcontainer`
   still targets `ihp-sg13g2` with tt-support-tools `main` and an older
   LibreLane; CI uses `pdk: ihp-sg13cmos5l`, tools branch `ihp-sg13cmos5l`
   (the action branch is `ihp-cmos5l`) and `--pdk ihp-sg13cmos5l --manual-pdk`.

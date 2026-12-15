@@ -10,7 +10,8 @@ the bench produced, and the same contention bits.
 
 import random
 
-from tools.protomodels.bench import (UI, UIO, Bench, Drive, Model, resolve_pads)
+from tools.protomodels.bench import (UI, UIO, Bench, Drive, Model, resolve_fall,
+                                     resolve_pads)
 
 
 class Noise(Model):
@@ -77,3 +78,39 @@ def test_resolve_pads_on_an_idle_bench():
     assert check.conflicts == [] and bench.contention_free()
     assert bench.lines.uio == 0b11                    # only the pull-ups
     assert bench.lines.ui == 0x10                     # host CS_n idles high
+
+
+class FallNoise(Model):
+    """Gives a random falling-edge value to some ui bits, some cycles none."""
+
+    def __init__(self, seed):
+        self.rng = random.Random(seed)
+
+    def drive(self, drive, cycle):
+        if cycle % 3 == 0:
+            return                                    # no falling value at all
+        for bit in (0, 2, 3, 7):
+            if self.rng.random() < 0.5:
+                drive.set_fall((UI, bit), self.rng.getrandbits(1))
+
+
+class FallCheck(Check):
+    """The machine's ``ui_fall`` is ``resolve_fall`` of the drive, and the
+    rising value when no model gave a falling one (``test/rtl_bench.py``
+    puts the same value on the pad before the falling edge)."""
+
+    def observe(self, lines):
+        super().observe(lines)
+        want = resolve_fall(self.snap, lines.ui)
+        if not self.snap.fall_mask:
+            assert want == lines.ui
+        assert self.bench.machine.ui_fall == want, (lines.cycle, want)
+
+
+def test_falling_values_reach_the_machine_as_ui_fall():
+    bench = Bench()
+    bench.add(Noise(3))
+    bench.add(FallNoise(5))
+    check = bench.add(FallCheck(bench))
+    bench.step(120)
+    assert check.checked == 120
