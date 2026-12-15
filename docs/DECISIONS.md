@@ -1254,8 +1254,10 @@ Gate 6: Hazel build 2790134 (v16: v2's configuration plus
 `SIGNOFF_SDC_FILE` only) meets setup and hold at every corner at 22 ns
 (slow +0.363 / +0.514 ns, typical +6.679 / +0.229, fast +6.574 /
 +0.067, 0 violations), route DRC 0, LVS 0 errors, antenna 0; its netlist
-is byte-identical to v2's (SHA-256 9dcb8c94...d143), so routing was
-deterministic. Gate 7: Hazel 2790176, on that netlist with its
+is byte-identical to v2's (SHA-256 9dcb8c94...d143), and so are its
+final layout database and DEF; its SPEF and SDF differ from v2's only in
+the creation-date line. Sign-off also lists 4 max-slew (slow corner) and
+1 max-fanout design-rule violations, not fixed. Gate 7: Hazel 2790176, on that netlist with its
 typical-corner SDF, 74 of 74 groups and 137 of 137 scenarios. Gate 8:
 the build's GDS, LEF and netlist and its `hardening/` record committed on
 erx (634bd41); the hosted precheck passed on erx (run 49607293025) and on

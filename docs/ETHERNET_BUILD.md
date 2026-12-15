@@ -33,6 +33,7 @@ timing.
 | Clock | 22 ns (45.45 MHz); Ethernet runs at 40 MHz, inside this |
 | Setup | slow (1.08 V, 125 C) +0.363 ns; typical (1.20 V, 25 C) +6.679 ns; fast (1.32 V, -40 C) +6.574 ns; 0 violations |
 | Hold | slow +0.514 ns; typical +0.229 ns; fast +0.067 ns; 0 violations |
+| Design rules | 4 max-slew violations (slow corner), 1 max-fanout (each corner), 0 max-capacitance; not fixed |
 | LVS, routing DRC, antenna | 0 errors, 0, 0 violating nets |
 | Magic DRC | 57,924 errors and 12 illegal overlaps, the same as the v2 build below; 57,924 is also the count of the transmit-only submission 19a5513 (`docs/AREA.md`). Magic reads the inside of the IHP SRAM macro, which the reference SRAM project's configuration notes triggers massive DRC in Magic, so the flow does not stop on it (`ERROR_ON_MAGIC_DRC` false, `docs/tt_cmos5l_facts.md`). The precheck for this process does not run Magic; it runs the foundry's KLayout DRC deck, and that passed |
 | Size | 50,136 standard cells (114,989 instances with fill and tap cells), 57.7 % utilisation, die 1724.16 x 710.64 um |

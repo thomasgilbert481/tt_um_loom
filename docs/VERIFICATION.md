@@ -371,7 +371,14 @@ in its check:
   the sign-off constraint file: setup +0.363 ns at the slow corner
   (1.08 V, 125 C), +6.679 ns typical (1.20 V, 25 C), +6.574 ns fast
   (1.32 V, -40 C); hold +0.514, +0.229 and +0.067 ns; 0 setup and 0 hold
-  violations at every corner. `src/loom.sdc` is LibreLane's base
+  violations at every corner. Sign-off also reports design-rule counts:
+  4 max-slew violations (slow corner only), 1 max-fanout violation (each
+  corner) and 0 max-capacitance (`hardening/reports/misc/metrics.csv`).
+  These are the cell library's limits on input transition time and on how
+  many loads one driver should have, not setup or hold failures, and this
+  build does not fix them. Delays on a net past such a limit come from the
+  edge of the library's tables, so they are less certain than the rest.
+  `src/loom.sdc` is LibreLane's base
   constraints plus one setup-only false path: from the 16 read-data pins
   `A_DOUT` of the instruction-memory macro to the 16 host debug read
   flops `h_dbg_rdata`. A false path is a path the logic can never use in
@@ -792,8 +799,12 @@ in its check:
   (Hazel 2501345). The submitted build, 2790134, has the same placement
   and routing settings and adds only the sign-off constraint file, and
   its netlist came out byte-identical (same SHA-256), so these results
-  are on the submitted netlist. The GDS bytes differ between the two
-  builds; the LEF is identical.
+  are on the submitted netlist. The layout is the same too: the two
+  builds' final OpenROAD database (`odb`) and DEF are byte-identical,
+  and their SPEF and every SDF (fast, typical, slow) differ only in the
+  one line that holds the file's creation date. So the typical-corner
+  delays gate 7 used are the submitted build's delays. The GDS bytes
+  differ between the two builds; the LEF is identical.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:
