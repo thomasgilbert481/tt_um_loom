@@ -1,7 +1,7 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 184 programs: the 182 counted on this page, and
-`eth_tx` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
+`firmware/` holds 186 programs: the 182 counted on this page, and
+`eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
 programs by **line discipline** (how bits are put on and taken off the
@@ -647,3 +647,14 @@ Written on 2026-11-26/27 on the 19a5513 RTL under the same rules as the
 MFM, EPC Gen2, IEEE 802.15.4 and RDS pairs, so they count: 167
 post-hardware programs, 157 on fdd16ef's RTL and ten on 19a5513's. 184
 files, 182 of them in exactly one row.
+
+Outside the count (2026-12-15, main 033939f, the submission): `eth_rx`
+and `eth_echo`, which drive the Ethernet receiver D-037 added
+(`docs/ETHERNET.md`). Like `eth_tx`, they were written for the block
+they drive, so they are not evidence for reprogramming. The receiver
+recovers the clock, decodes the Manchester code (F5's discipline),
+finds the frame start and checks the CRC-32; `eth_rx` moves the words
+to a buffer in data memory and reports each frame's length and status,
+and `eth_echo` joins `eth_rx`'s loop to `eth_tx`'s feed on two threads
+and sends every good frame back. 186 files, 182 of them in exactly one
+row.

@@ -11,7 +11,8 @@ You can also include images in this folder and reference them in the markdown. E
 
 Loom is a small programmable I/O processor for bit-level protocols: firmware
 decides what the pins do, and the chip's timing model makes that firmware's
-timing exact and checkable before it runs.
+timing exact and checkable before it runs. Two hardware blocks let it send
+and receive 10 Mbit Ethernet (10BASE-T).
 
 ![Loom block diagram: an SPI host port, host control and a 512x16 SRAM around a four-thread barrel pipeline; each thread has registers, a deadline timer, a bit engine and FIFOs; one pin space and the Ethernet serializer drive the pads](loom_block.png)
 
@@ -41,7 +42,16 @@ timing exact and checkable before it runs.
   it 16 bits at a time, appends the CRC-32 frame check sequence and ends
   the frame with the idle pulse. It drives TD+ and TD- on `uo[0]` and
   `uo[1]` while a frame is on the line and gives them back to the thread
-  between frames. It only transmits.
+  between frames.
+- **An Ethernet receiver** (D-037): it samples the receive line eight
+  times a clock (on both clock edges, from the data pin and three copies
+  delayed on the board), tracks the bit phase with a loop (clock
+  recovery), decodes the Manchester code, locks on the preamble, finds
+  the start-of-frame byte, checks the CRC-32 and ends the frame on the
+  idle pulse or loss of carrier. It hands a thread 16-bit words through
+  a four-word FIFO (`CSRR ERX_DATA`), then one end word with the frame's
+  status (bad CRC, FIFO overflow, odd bit count, too long). The analog
+  front end is on the board.
 - **Memory and FIFOs**: a 512 x 16 SRAM holds the four threads' programs and
   their data (`LD`/`ST`); each thread has a four-word input and output FIFO
   to the host.
@@ -53,10 +63,16 @@ timing exact and checkable before it runs.
 - **The protocol pins** are the other 19, one index space for firmware:
   IN0..IN4 (`ui[0..3]`, `ui[7]`), OUT0..OUT5 (`uo[0..5]`) and
   BIDIR0..BIDIR7 (`uio[7:0]`), each bidirectional pin with its own
-  open-drain mode.
+  open-drain mode. When a program turns the Ethernet receiver on, IN0
+  (`ui[0]`) is the receive data (RXD), IN1 (`ui[1]`) the carrier from
+  the board's squelch comparator (RXC), and IN2, IN3 and IN4 (`ui[2]`,
+  `ui[3]`, `ui[7]`) are RXD delayed by the board's delay line (RXD1 to
+  RXD3, used in eight-sample mode). Firmware also sees the receiver on
+  two internal status pins: `pin_in(15)` is high when a data word is at
+  the head of the FIFO, and `pin_in(22)` when the end word is.
 
-184 programs come with the design (counted by `tools/counts.py` at
-0462a35), each with a test whose bodies run both
+186 programs come with the design (the `.loom` files in `firmware/` at
+033939f), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -68,11 +84,16 @@ and an interrupt IN endpoint) and a Manchester loopback.
 Loom was not designed for: 157 with no change to the RTL, and ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
-decoder, and an NFC-A card and reader) later, on the submitted RTL. One more program,
+decoder, and an NFC-A card and reader) later, on the RTL of 19a5513 (with
+the serializer, before the receiver). One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
-with the block it drives. The last, `hc595_seg7` (a 74HC595 display
-driver), came from a judge-style trial of the porting guide. The 157 were re-run on the RTL with the
-serializer and still pass. Among the 167 (the repository's
+with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
+the Ethernet receiver: `eth_rx` keeps each frame in data memory and
+reports its length and status, and `eth_echo` sends every good frame
+back with the addresses swapped, with no host in the loop. The last,
+`hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
+of the porting guide. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 167 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -81,7 +102,8 @@ serializer and still pass. Among the 167 (the repository's
   IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a
   STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), and the
   10BASE-T link pulses (normal link pulses and auto-negotiation bursts;
-  the frames themselves need the serializer, `eth_tx`).
+  the frames themselves need the Ethernet blocks, `eth_tx` and
+  `eth_rx`).
 - Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, NMRA
   DCC, CPPM.
@@ -110,8 +132,11 @@ serializer and still pass. Among the 167 (the repository's
 and rates.
 
 Clock: signed off at every corner at 45 MHz (22 ns), slow (1.08 V, 125 C)
-included. 50 MHz holds at the typical corner. Ethernet transmit at exactly 10 Mbit/s
-needs a 40 MHz clock (two clocks a half bit).
+included. 50 MHz holds at the typical corner. Ethernet at exactly 10 Mbit/s,
+sending and receiving, needs a 40 MHz clock (two clocks a half bit).
+
+Nothing has run on silicon yet, and no Ethernet front end has been built:
+the receiver has run only in simulation, against a model of the line.
 
 ## How to test
 
@@ -183,6 +208,12 @@ protocol programs, as wanted:
   bidirectional DShot.
 - 10BASE-T transmit (`eth_tx`): a 40 MHz clock, and a line driver, the
   10BASE-T filter, magnetics and an RJ45 on `uo[0]` and `uo[1]`.
+- 10BASE-T receive (`eth_rx`, `eth_echo`): a 40 MHz clock, magnetics and
+  termination, a data comparator to `ui[0]`, a squelch comparator for
+  the carrier to `ui[1]`, and a delay line that feeds RXD delayed by
+  about 3.125, 6.25 and 9.375 ns to `ui[2]`, `ui[3]` and `ui[7]` (a
+  two-sample mode works without the delay line; `eth_rx` uses the
+  eight-sample mode).
 - A logic analyser to watch it all.
 
 Each program sets its pins in its source; `firmware/README.md` lists them.

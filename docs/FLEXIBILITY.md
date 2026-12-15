@@ -11,7 +11,7 @@ protocol named in no design document (D-035), with no change to `src/`.
 There are 167 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
-the submitted 19a5513 RTL from 2026-11-24 to 2026-11-26/27 (MFM floppy,
+the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
 EPC Gen2 UHF RFID, IEEE 802.15.4 868 MHz, RDS/RBDS and NFC-A, one pair
 each, rows below), which count by decision W-131 because they were
 written under the same rules and timed the same way as the others;
@@ -349,8 +349,14 @@ serializer: CI's `test` job passed 739 of 739 on branch `eth`
 (run 42643952634, 069eea9) and passed again on the merged `main`
 (run 43388136808, 060094f), which re-runs them on every push. The 2026-11-13 hardening of that `main`
 (run 43388136956) passed its gate-level job too (`docs/VERIFICATION.md`).
+D-037 later added the Ethernet receiver. The 184 earlier programs
+assemble on it to the same images as before, apart from the ISA version
+stamp, and CI's `test` job passed on the receiver branch (erx 61d2da8,
+run 49362924625). The receiver build, main 033939f, is the submission.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,
 has no row here: it was written together with the block it drives, so it
 is not evidence that Loom can be reprogrammed for a protocol it was not
-designed for. `docs/ETHERNET.md` says how it was built.
+designed for. `docs/ETHERNET.md` says how it was built. For the same
+reason `eth_rx` and `eth_echo`, written for the Ethernet receiver they
+drive, have no row.
