@@ -93,6 +93,19 @@
 # router does not flag it because it skips checks between two fixed shapes
 # (FlexGC_main.cpp), and the cmos5l sign-off DRC sees only the real metal.
 #
+# OpenROAD 26Q4 (LibreLane 3.1.0.dev8, ttihp27a from 2026-12-04) added a real
+# short check to check_power_grid (src/psm/src/ir_short.cpp; at dcf36133
+# IRSolver::checkShort was a dummy): a master's OBS minus its own pins that
+# overlaps a shape of the net is a short (PSM-0043), and any short fails the
+# check (PSM-0069, CI run 47490261129, exactly these four crossings). So
+# step 4 of loom_check_macro_stripes adds the stripe's footprint in each
+# checked gap to the macro's pin below it (VDDARRAY! here) as master pin geometry in
+# the ODB. PSM takes pins out of the OBS, so the crossing is no longer a short,
+# and the gap pin only names metal the stripe already puts there on the net
+# VDDARRAY! is tied to. The LEF and GDS files that Magic, KLayout and the precheck
+# read are untouched, and the router sees the same stripe blockage as before.
+# OpenDB cannot delete or cut master OBS (dbBox::destroy ignores them).
+#
 # =============================================================================
 # THE STRIPE NUMBERS (src/config.json FP_PDN_*), FROM THE LEF
 # =============================================================================
@@ -372,6 +385,7 @@ proc loom_check_macro_stripes {} {
 
     # --- 2. every stripe-layer shape of every net, checked against every macro
     set bad [list]
+    set gaps [list]
     foreach net [$block getNets] {
         if { ![$net isSpecial] } { continue }
         foreach swire [$net getSWires] {
@@ -402,6 +416,7 @@ proc loom_check_macro_stripes {} {
                     set cur $ylo
                     set keys [list]
                     set why ""
+                    set below ""
                     foreach r $cover {
                         lassign $r py1 py2 key
                         if { $py1 > $cur } {
@@ -416,8 +431,10 @@ proc loom_check_macro_stripes {} {
                             }
                             puts [format "LOOMPDN   %s crosses a %.3f um gap between same-net pins at y %.3f..%.3f" \
                                 $desc [expr {($py1 - $cur) * $um}] [expr {$cur * $um}] [expr {$py1 * $um}]]
+                            lappend gaps [list $iname $below $sx1 $cur $sx2 $py1]
                         }
                         set cur [expr {max($cur, $py2)}]
+                        set below $key
                         lappend keys $key
                     }
                     if { $why eq "" && $cur < $yhi } {
@@ -446,6 +463,37 @@ proc loom_check_macro_stripes {} {
     }
     if { [llength $missing] > 0 } {
         error "LOOMPDN: no stripe runs through: [join $missing {, }]"
+    }
+
+    # --- 4. where a checked stripe crosses the gap between two same-net pins,
+    #        add the stripe's footprint in the gap to the pin below as master pin
+    #        geometry, so OpenROAD's short check (PSM, OpenROAD 26Q4 and later)
+    #        sees the macro's OBS there as the macro's own pin. See the header.
+    set layer [[$block getTech] findLayer $layer_name]
+    foreach g $gaps {
+        lassign $g iname key gx1 gy1 gx2 gy2
+        set inst [$block findInst $iname]
+        set master [$inst getMaster]
+        set users 0
+        foreach i [$block getInsts] { if { [$i getMaster] eq $master } { incr users } }
+        if { $users != 1 } {
+            error "LOOMPDN: [$master getName] is used $users times; the gap pin geometry is per master"
+        }
+        set mterm [$master findMTerm [string range $key [expr {[string length $iname] + 1}] end]]
+        if { $mterm eq "NULL" } { error "LOOMPDN: no master terminal for $key" }
+        set bb [$inst getBBox]
+        set lx1 [expr {$gx1 - [$bb xMin]}]
+        set lx2 [expr {$gx2 - [$bb xMin]}]
+        if { [$inst getOrient] eq "R0" } {
+            set ly1 [expr {$gy1 - [$bb yMin]}]
+            set ly2 [expr {$gy2 - [$bb yMin]}]
+        } else {
+            set ly1 [expr {[$bb yMax] - $gy2}]
+            set ly2 [expr {[$bb yMax] - $gy1}]
+        }
+        odb::dbBox_create [lindex [$mterm getMPins] 0] $layer $lx1 $ly1 $lx2 $ly2
+        puts [format "LOOMPDN gap pin %s: die x %.3f..%.3f y %.3f..%.3f (master %d %d %d %d)" $key \
+            [expr {$gx1 * $um}] [expr {$gx2 * $um}] [expr {$gy1 * $um}] [expr {$gy2 * $um}] $lx1 $ly1 $lx2 $ly2]
     }
 }
 

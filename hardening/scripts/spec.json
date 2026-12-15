@@ -1,0 +1,8 @@
+{"schema":"hpcrun/jobspec/1","name":"loom-harden-erx3v16","scheduler":"slurm",
+ "account":"qrc_cpu","partition":"compute","qos":"normal",
+ "nodes":1,"tasks_per_node":1,"cpus_per_task":20,"gpus_per_node":0,
+ "mem_per_node_gb":96,"walltime_minutes":1800,
+ "environment":{"modules":[],"conda_env":null,"container":null,
+                "vars":{"PYTHONUNBUFFERED":"1"}},
+ "entrypoint":["bash","run.sh"],"inputs":[],"outputs":["results/*"],
+ "retry_policy":{"maximum_attempts":1}}

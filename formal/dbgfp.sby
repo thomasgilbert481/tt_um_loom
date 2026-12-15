@@ -1,0 +1,59 @@
+# DBG-FP (W-228, W-229): the setup false path of src/loom.sdc, from the imem
+# macro's read data A_DOUT to the 16 h_dbg_rdata flops, is false: in every
+# state, the next value of h_dbg_rdata does not depend on this cycle's A_DOUT.
+# formal/README.md, "DBG-FP", has the argument, the results and the limits.
+#
+# The models are generated from src/ by dbgfp_gen.sh into dbgfp_gen/ (not
+# committed); scripts/formal.sh runs it before these tasks. dbgfp_top.v
+# evaluates the whole chip's next-state function (dbgfp_step) twice on one
+# state, one set of chip inputs and one set of x values, with two independent
+# A_DOUT values, and asserts (dbgfp_same) that every h_dbg_rdata bit's next
+# value is the same.
+#
+# comb:  every state, reachable or not (k-induction, depth 1).
+# prove: every state reachable after a reset (abc pdr).
+# cover: some state in which an r0..r7 debug read completes while the two
+#        A_DOUT values differ (non-vacuity).
+# Negative controls, `expect fail` (scripts/formal.sh EXPECT_AT names the
+# assertion): novd and noreg are comb on the two mutants of dbgfp_gen.sh;
+# novd_pdr and noreg_pdr are prove on them (from reset, minutes; `quick`
+# skips them).
+
+[tasks]
+comb      m_rtl ind
+prove     m_rtl pdr
+cover     m_rtl
+novd      m_novd ind ctl
+noreg     m_noreg ind ctl
+novd_pdr  m_novd pdr ctl
+noreg_pdr m_noreg pdr ctl
+
+[options]
+ind:   mode prove
+ind:   depth 1
+pdr:   mode prove
+pdr:   depth 4
+cover: mode cover
+cover: depth 1
+ctl:   expect fail
+timeout 3600
+
+[engines]
+ind:   smtbmc yices
+pdr:   abc pdr
+cover: smtbmc yices
+
+[script]
+read_rtlil dbgfp_step.il
+ind:   read_verilog -formal -sv dbgfp_top.v
+pdr:   read_verilog -formal -sv -DDBGFP_FROM_RESET dbgfp_top.v
+cover: read_verilog -formal -sv dbgfp_top.v
+prep -top dbgfp_top
+
+[files]
+m_rtl:   dbgfp_gen/rtl/dbgfp_step.il
+m_rtl:   dbgfp_gen/rtl/dbgfp_top.v
+m_novd:  dbgfp_gen/novd/dbgfp_step.il
+m_novd:  dbgfp_gen/novd/dbgfp_top.v
+m_noreg: dbgfp_gen/noreg/dbgfp_step.il
+m_noreg: dbgfp_gen/noreg/dbgfp_top.v
