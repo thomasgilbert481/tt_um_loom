@@ -1,0 +1,400 @@
+; crsf_rx.loom
+; A CRSF (Crossfire / ExpressLRS) receiver link, flight-controller side:
+; frames from a radio-control receiver come in on IN0, every frame's
+; length and CRC-8 are checked, the 16 channels of an RC-channels frame
+; are unpacked into a table in data memory and one status word per frame
+; goes to the host through OUTQ[0].
+;
+; Written on 2026-12-16, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): CRSF is in no design
+; document. It uses the M2 core (pins, deadlines, a timed WAITP for the
+; idle line, a FIFO for the status words), the thread's bit engine in
+; manual mode (SHI, SEMANTICS 6.9, built for the synchronous serial
+; programs) and its CRC unit (built for USB's CRC5/CRC16 and CAN's
+; CRC15), and LD/ST to data memory (6.11, built so device emulators can
+; keep a register file). The CRC unit is given CRSF's polynomial, 0xD5
+; (CRC_POLY 0xD500, left-aligned), and is fed by SHO to pin index 31,
+; which no write reaches (6.3), so SHO does nothing but shift the byte
+; into the CRC most significant bit first: the UART sends a byte least
+; significant bit first, the CRC-8 is defined on bytes taken most
+; significant bit first, and SHI, which feeds the CRC in line order,
+; cannot compute it. No hardware knows CRSF or even a UART: the 8N1
+; framing, the length rule, the per-byte CRC feed, the 11-bit channel
+; unpacking, the counters and the frame sync are firmware.
+;
+; The protocol (tools/protomodels/crsf.py cites the sources): UART 8N1,
+; not inverted (idle high), 420000 baud (Betaflight, iNav, ExpressLRS;
+; the TBS spec gives 416666 for receiver to flight controller, Rev7 gave
+; 400000). A frame is the address byte (0xC8, the flight controller),
+; the length byte N (the bytes after it: type, payload, CRC; 2 .. 62
+; valid, else the frame is discarded), the type, N - 2 payload bytes and
+; a CRC-8 (polynomial 0xD5, initial 0, no reflection, no final XOR) over
+; the type and the payload. Type 0x16, RC channels packed: N = 24, 22
+; payload bytes holding 16 channels of 11 bits, channel k in bits
+; 11k .. 11k + 10 of the 176-bit little-endian field (172 .. 1811 for
+; 988 .. 2012 us, 992 the centre).
+;
+; Rate and sampling: 4 ticks a bit. The host sets TICK_INT/TICK_FRAC to a
+; quarter bit before RUN: 420000 baud is 27 + 14/256 at 45.45 MHz (the
+; signed-off clock, 22 ns; a bit is 108.2 clocks, 27 slots, a byte 270
+; slots) and 29 + 195/256 at 50 MHz. The deadline pairs are proved for
+; ticks of 27 clocks or more (.tick below), so the program meets its
+; timing at 45.45 MHz and any faster clock. WAITP finds the start bit,
+; SETD 0 anchors on it and every sample is the instruction right after
+; its WAITD: within -15 .. +12 clocks of mid-bit at 45.45 MHz
+; (uart_rx.loom's slow entry, -P + 12 .. +12 with P the tick). A sender
+; at 416666 baud (0.8 % slow) is received with the 420000 setting: by the
+; stop bit its edges have drifted 8 clocks of the 54 the samples allow.
+;
+; A byte: the start bit must still be low at its middle (else a glitch);
+; SHI takes the 8 data bits (CNT = 8, LSB first, so SR 15:8 holds the
+; byte); the stop bit is sampled at its middle. The work is placed in
+; the two idle stretches every byte has: between the start bit's middle
+; and the first data bit ("setup", 27 slots) the previous byte, still in
+; SR, is fed to the CRC by 8 SHO (when it is a type or payload byte); the
+; last data bit and the stop bit's middle ("stop window", 27 slots) take
+; the byte and act on it (the address, the length, the type, a channel).
+; So the CRC of the last payload byte is fed while the CRC byte comes in,
+; and the frame is decided at the CRC byte's stop window, with no work
+; left after the frame.
+;
+; Frame sync. Frames are length-delimited (Betaflight resets its position
+; after each frame), so a byte after a frame's CRC byte is the next
+; frame's address, back to back or not. Inside a frame, GAPB bit times
+; of idle after a byte end it as truncated (Betaflight's rule is a frame
+; time-out of 1748 us from the frame's start; a gap rule needs no second
+; timer). The receiver starts out of sync, and after a bad length or a
+; framing error it discards bytes, until it has seen GAPB bits of idle,
+; so it never takes the middle of a frame for a start.
+;
+; Channels are taken from a frame with a good CRC, address 0xC8, type
+; 0x16 and N = 24 (Betaflight takes RC frames only from address 0xC8).
+; They are unpacked as the bytes arrive into the table that is not
+; published; a good frame publishes it by writing its address to CUR
+; (one store, made in the stop window of the CRC byte, so the host never
+; sees a half-written table through CUR and nothing is copied). A low
+; stop bit on the CRC byte does not change the frame's verdict: every bit
+; the CRC covers was read.
+;
+; Status (OUTQ[0]), one word per frame, if OUTQ has room (else dropped;
+; the counters keep everything):
+;     bits 7:0    the type byte (0 if the frame ended before it)
+;     bit 8       a channels frame for the flight controller (0xC8, 0x16,
+;                 N = 24); with a good CRC its channels were published
+;     bits 15:12  why it was rejected, 0 for a good frame: 1 the CRC,
+;                 2 the length byte (outside 2 .. 62), 3 truncated (a gap
+;                 inside the frame), 4 a low stop bit (a framing error)
+; A frame's word is pushed half a bit after its CRC byte's stop bit, or
+; in the next frame's first start bit when that follows sooner; a bad
+; length, a framing error or a truncated frame is reported at the gap
+; that ends it.
+;
+; Data memory (thread 2's quarter; the host reads it through IMEM space):
+;     0x100 .. 0x10F  TABA  channels 1 .. 16 (11 bits), 0 at load
+;     0x110 .. 0x11F  TABB  the same; CUR says which is the last good one
+;     0x120  GOOD     good frames, any type     (16-bit counters,
+;     0x121  BCRC     CRC errors                 0 at load; reason k
+;     0x122  BLEN     length bytes out of range  counts at GOOD + k)
+;     0x123  TRUNC    truncated frames
+;     0x124  FERR     framing errors inside a frame
+;     0x125  CUR      the published table's address, TABA at load
+;
+; Pins: RX = IN0, from the receiver's CRSF TX (3.3 V logic, idle high).
+; Words: 254. Code 0x000 .. 0x07E (thread 0's quarter: everything a
+; byte's timing depends on), data 0x100 .. 0x125, then the code that no
+; bit's timing depends on (the length and type bytes' handling, which
+; one JMP reaches inside the stop window; the set-up; the framing error,
+; the gap and the report) at 0x126 .. 0x17E in thread 2's quarter, which
+; this program does not start. Thread 1's and thread 3's quarters are
+; free for crsf_tx.loom.
+;
+; Weaker than a hardware UART: a byte's start edge is found to within a
+; tick (a quarter bit), not the sixteenth a UART's 16x clock gives, so
+; the samples sit up to 15 clocks early or 12 late rather than centred;
+; tested back to back with a sender 2 % fast or slow and at TBS's 416666
+; baud. While a decided frame is reported in idle time the line is tested
+; every 7 slots or less, so a start bit that comes then is found up to 28
+; clocks late, which narrows the rate tolerance for that one byte
+; (tested at a matched rate with every idle from 0 to 4 bits in quarter
+; bits). A frame is reported bad or good only once its CRC byte is in;
+; a hardware CRSF receiver would be no faster, but a UART with a FIFO
+; would not need the reporting to fit around the next start bit.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   RX = IN0
+        .equ    OVS = 4                 ; ticks a bit
+        .equ    GAPB = 50               ; bit times of idle that end a frame
+        .equ    GAPT = GAPB * OVS + OVS / 2     ; ticks, from a stop bit's middle
+        .equ    LATE = OVS / 2 + 2      ; a back-to-back start bit is seen by then, 3 % slow
+        .equ    NOPIN = 31              ; SHO's pin: no write reaches it (6.3)
+        .equ    CFG_RX = 0              ; SHI: NRZ, LSB first, no CRC
+        .equ    CFG_CRC = 0x202         ; SHO: MSB first (DIR), CRC_EN
+        .equ    TABA = 0x100            ; data memory (header)
+        .equ    TABB = TABA + 16
+        .equ    GOOD = TABB + 16        ; GOOD + reason: the counters
+        .equ    CUR = GOOD + 5
+        .equ    RCRC = 1                ; the reasons
+        .equ    RLEN = 2
+        .equ    RTRUNC = 3
+        .equ    RFERR = 4
+        .equ    DISC = 0x40             ; r1 while discarding bytes until a gap
+        .equ    PEND = 1                ; r2 once a frame is decided, until reported
+
+; Registers: r0 where the next channel goes (0: this frame's channels are
+; not taken; set to the staging table at an address byte 0xC8), r1 the
+; byte's index in the frame (0xFFFF between frames, DISC while
+; discarding), r2 the index of the CRC byte, N + 1 (0 before the length
+; byte, PEND after the CRC byte), r3 the frame's counter, GOOD + its
+; reason, r4 and r5 the unpacking's bit count and bits held (r5 the type
+; byte in a frame whose channels are not taken, and the status word's low
+; 9 bits at the end), r6 and r7 scratch (r7 the byte).
+        .thread 0
+        .tick   27                      ; 420000 baud at 45.45 MHz; proved from here up
+        .csr    BE_PINS, (pin(RX) << 5) | NOPIN ; SHI reads RX, SHO writes nothing
+        .csr    BE_CFG, CFG_RX
+        JMP     init                    ; the rest of the set-up is after the data
+
+glitch: JMP     gapw                    ; no byte; the gap timer restarts
+hunt:   WAITP   RX, 0                   ; between frames: a start bit (low)
+char:   SETD    0                       ; re-anchor on the start edge
+        WAITD   OVS / 2                 ; the middle of the start bit
+        JP      RX, 1, glitch           ; high again: not a start bit
+        INC     r1                      ; this byte's index
+        CMPI    r2, PEND
+        BNZ     fchk
+        JMP     report0                 ; the last frame, decided: report it now
+fchk:   CMPI    r1, 3                   ; the byte before this one is fed to
+        BNC     nofold                  ; the CRC if it was the type or payload:
+        CMP     r2, r1                  ; 3 <= this index <= N + 1
+        BNC     nofold
+        MOV16   r6, CFG_CRC
+        CSRW    BE_CFG, r6              ; MSB first, CRC on
+        SHO                             ; SR 15:8 is that byte: 8 bits to the
+        SHO                             ; CRC, bit 7 first, and to no pin
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        LDI     r6, CFG_RX
+        CSRW    BE_CFG, r6              ; back to LSB first, CRC off
+nofold: LDI     r6, 8
+        CSRW    CNT, r6                 ; eight data bits
+bit:    WAITD   OVS                     ; the middle of the next data bit
+        SHI                             ; sample; Z on the eighth
+        BNZ     bit
+
+; The stop window: the byte is acted on before the stop bit's middle.
+        STSR    r7
+        SHRI    r7, 8                   ; the byte
+        CMPI    r1, 3
+        BNC     head                    ; the address, the length, the type
+        CMP     r1, r2
+        BC      endb                    ; the CRC byte, or discarding
+        TEST    r0, r0
+        BZ      stop1                   ; a payload byte whose channels are not taken
+
+; A channels payload byte: it goes above the bits held; once 11 or more
+; are held the low 11 are a channel (sbus_rx.loom's unpacking: at most 10
+; bits are held before a byte, so its top bits are taken from r7).
+        MOV     r6, r7
+        SHL     r6, r6, r4
+        OR      r5, r5, r6
+        ADDI    r4, 8
+        CMPI    r4, 11
+        BNC     stop1                   ; under 11 bits: no channel yet
+        SHLI    r5, 5
+        SHRI    r5, 5                   ; the channel, 11 bits
+        ST      r5, r0, 0
+        INC     r0
+        SUBI    r4, 11                  ; the bits left over
+        LDI     r6, 8
+        SUB     r6, r6, r4
+        SHR     r5, r7, r6              ; the byte's bits not yet used
+stop1:  WAITD   OVS                     ; the middle of the stop bit
+        JP      RX, 0, fstub            ; low: a framing error
+        CMPI    r2, PEND
+        BNZ     gapw
+        CSRR    r7, TD                  ; the frame is decided: a start bit by
+        ADDI    r7, LATE                ; LATE is the next frame back to back,
+        CSRW    TD, r7                  ; which reports it in its setup
+        WAITP   RX, 0, T
+        BNT     char
+        JMP     tdone                   ; idle: report it now
+fstub:  JMP     ferr
+
+; The first three bytes (stop window).
+head:   TEST    r1, r1
+        BNZ     hd12
+        MOV16   r3, GOOD                ; the address: a frame starts
+        LDI     r2, 0
+        LDI     r4, 0
+        LDI     r5, 0
+        LDI     r0, 0
+        LDI     r6, 0xC8
+        CMP     r7, r6
+        BNZ     stop1                   ; not for the flight controller
+        MOV16   r6, CUR
+        LD      r0, r6, 0
+        XORI    r0, TABB - TABA         ; the other table (bit 4 of TABA is 0)
+        JMP     stop1
+hd12:   JMP     lenty                   ; the length or the type, after the data
+
+; The CRC byte, or a byte while discarding (stop window).
+endb:   TEST    r2, r2
+        BZ      disc
+        STCRC   r6
+        SHRI    r6, 8                   ; the CRC of the type and the payload
+        LDI     r2, PEND
+        TEST    r0, r0
+        BZ      cnorc
+        LDI     r5, 0x16
+        LDIH    r5, 1                   ; type 0x16, bit 8: a channels frame
+        CMP     r6, r7
+        BNZ     cbad
+        SUBI    r0, 16                  ; the staging table, now full
+        MOV16   r6, CUR
+        ST      r0, r6, 0               ; published
+        JMP     stop1
+cnorc:  CMP     r6, r7
+        BZ      stop1
+cbad:   ORI     r3, RCRC
+        JMP     stop1
+disc:   LDI     r1, DISC                ; r1 does not run on
+        JMP     stop1
+
+; The idle line after a byte: the next start bit, or GAPB bits of idle.
+gapw:   CSRR    r7, TD
+        LDI     r6, GAPT
+        ADD     r7, r7, r6
+        CSRW    TD, r7                  ; the stop bit's middle + GAPT
+        WAITP   RX, 0, T                ; the next start bit, or a gap
+        BNT     char                    ; a byte in time
+        JMP     gap
+
+; The same, jumped to from a byte's setup and back (a copy with no CALL,
+; because the deadline checker sends a RET to every CALL's return site,
+; and the setup's pair must see only its own path).
+report0: LD     r7, r3, 0
+        INC     r7
+        ST      r7, r3, 0
+        MOV     r7, r3
+        SHLI    r7, 12
+        OR      r7, r7, r5
+        WAITB   OUTQ_NF, T              ; TD (the start bit's middle) is reached
+        BT      rfull0
+        .bounded "guarded by the WAITB above (TD reached); only the host pops OUTQ"
+        PUSH    r7
+rfull0: LDI     r1, 0                   ; this byte is the next frame's first
+        JMP     nofold
+
+; The tables, the counters and CUR, as the header lays them out. The code
+; after them is the part of the program that no byte's timing depends on.
+        .org    TABA
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0     ; TABA
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0     ; TABB
+        .word   0, 0, 0, 0, 0           ; GOOD, BCRC, BLEN, TRUNC, FERR
+        .word   TABA                    ; CUR
+
+; The length and the type bytes (stop window; one JMP from thread 0's quarter).
+lenty:  CMPI    r1, 1
+        BNZ     typeb
+        CMPI    r7, 2                   ; the length: 2 .. 62
+        BNC     blen
+        CMPI    r7, 63
+        BC      blen
+        MOV     r2, r7
+        INC     r2                      ; the CRC byte's index
+        JMP     stop1
+blen:   ORI     r3, RLEN                ; reported at the gap that ends it
+        LDI     r0, 0
+        LDI     r1, DISC
+        JMP     stop1
+typeb:  CRCI                            ; the type: the CRC starts at 0
+        LDI     r6, 0x16
+        CMP     r7, r6
+        BNZ     notrc
+        CMPI    r2, 25
+        BNZ     notrc
+        TEST    r0, r0
+        BZ      notrc                   ; not from 0xC8: the type is reported
+        JMP     stop1                   ; 0x16, N = 24, 0xC8: channels
+notrc:  MOV     r5, r7                  ; the type, for the status word
+        LDI     r0, 0
+        JMP     stop1
+
+; The set-up: out of thread 0's quarter, which the byte code fills.
+init:   .csr    CRC_POLY, 0xD5 << 8     ; CRC-8/DVB-S2, left-aligned (6.9)
+        .csr    CRC_INIT, 0
+        MOV16   r3, GOOD
+        JMP     fdisc                   ; out of sync: idle, then a gap, first
+
+; A low stop bit (TD reached: the stop bit's deadline). The frame is
+; reported at the gap that follows the break, unless it was already
+; decided (its CRC byte's stop bit): that verdict stands and is reported
+; as usual, at the next byte's setup or at the gap.
+ferr:   CMPI    r2, PEND
+        BZ      fbrk
+        TEST    r2, r2
+        BNZ     fin                     ; inside a frame
+        TEST    r1, r1
+        BNZ     fdisc                   ; discarding: no frame to report
+fin:    MOV16   r3, GOOD + RFERR
+        CMPI    r1, 3
+        BC      fdisc                   ; the type came: r0 says if channels
+        LDI     r0, 0
+fdisc:  LDI     r1, DISC                ; discard until a gap
+        LDI     r2, 0
+fbrk:   WAITP   RX, 1                   ; wait out a break
+        SETD    0
+        JMP     gapw
+
+; A gap (TD reached): it ends a frame cut short, a discarded stretch (a
+; bad length byte, or a framing error and its break), or a frame decided
+; just before a framing error; each is reported here.
+gap:    CMPI    r2, PEND
+        BZ      grep                    ; decided
+        BC      gtr                     ; N known: the frame is cut short
+        TEST    r1, r1
+        BZ      gtr                     ; only its address byte came
+        MOV16   r6, GOOD
+        CMP     r3, r6
+        BNZ     grep                    ; a bad length byte, or a framing error
+        JMP     tidle                   ; idle, or discarding with nothing to say
+gtr:    MOV16   r3, GOOD + RTRUNC
+grep:   CMPI    r1, 3
+        BNC     rpend
+        TEST    r0, r0
+        BZ      rpend
+        LDI     r5, 0x16
+        LDIH    r5, 1                   ; a channels frame (its type came)
+rpend:  LDI     r2, PEND                ; reported below, or by a start bit's setup
+
+; A decided frame (r3 = GOOD + reason, r5 the word's low 9 bits), reported
+; while the line is idle (TD reached). A start bit may come at any time:
+; the line is tested between the steps, and a start bit seen before the
+; counter and the word are written leaves the frame pending (r2 = PEND),
+; to be reported in that byte's setup (report0). Between two tests at most
+; 7 slots pass, so such a start bit is found at most 28 clocks late (a
+; quarter bit, which the sampling absorbs at a matched rate).
+tdone:  MOV     r7, r3
+        SHLI    r7, 12                  ; the reason in bits 15:12
+        OR      r7, r7, r5              ; the word
+        JP      RX, 0, tch
+        LD      r6, r3, 0
+        INC     r6
+        JP      RX, 0, tch
+        WAITB   OUTQ_NF, T              ; TD reached: T = 1 only if OUTQ is full
+        ST      r6, r3, 0               ; GOOD + reason += 1 (ST keeps T)
+        BT      tidle                   ; full: the word is dropped
+        .bounded "guarded by the WAITB above (TD reached); only the host pops OUTQ"
+        PUSH    r7
+tidle:  LDI     r2, 0                   ; reported
+        JP      RX, 0, tch3
+        NOT     r1, r2                  ; 0xFFFF: between frames, the next byte is index 0
+        MOV16   r3, GOOD
+        JMP     hunt
+tch3:   NOT     r1, r2
+        MOV16   r3, GOOD
+tch:    JMP     char
