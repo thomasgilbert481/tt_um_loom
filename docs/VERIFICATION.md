@@ -835,8 +835,10 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   - main e77f058, gds run 49717847542: the workflow runs when
     `info.yaml` changes, and 83e361d changed its pin labels. `gds/`,
     `lef/` and `verilog/` are the same as at 033939f
-    (`git diff 033939f e77f058`). [pending: gds 49717847542]
-  - In both runs the packaged `tt_um_loom.v`, `.gds` and `.lef` have the
+    (`git diff 033939f e77f058`). Packaging, precheck
+    and viewer passed, and the packaged files hash to the same three
+    SHA-256 values (checked on the run's `tt_submission` artifact).
+  - In all three runs the packaged `tt_um_loom.v`, `.gds` and `.lef` have the
     same SHA-256 as Hazel 2790134's final files (`9dcb8c94...d143`,
     `18d9a515...718c`, `2589f507...6f79`; `hardening/SHA256SUMS`).
   - Earlier, a dry run of the packaging on the previous build's files

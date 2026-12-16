@@ -578,15 +578,17 @@ finished inside six hours; the L3 suite passes at gate level on that netlist;
       `test/test_host.py` run the helper's own code against the RTL host port
       at the protocol's minimum timing. A first run on a real v3 board is
       still wanted when one is available.
-- [ ] `README.md`: architecture, why it is different, results table (area,
+- [x] `README.md`: architecture, why it is different, results table (area,
       clock, protocols, coverage, mutation score, formal properties), how to
-      build, how to program, honest limitations.
-- [ ] `docs/VERIFICATION_REPORT.md`: numbers, bug ledger, what AI did and how
-      it was checked.
-- [ ] Demo material (no FPGA, D-024): the assembler listing with slot
+      build, how to program, honest limitations. Rewritten 2026-12-15 for the
+      adopted receiver; not yet published to `main`.
+- [x] `docs/VERIFICATION_REPORT.md`: numbers, bug ledger, what AI did and how
+      it was checked (with `docs/writeup/AI_USE.md`). Not yet published to `main`.
+- [x] Demo material (no FPGA, D-024): the assembler listing with slot
       annotations, waveforms from the RTL L3 runs (the 433- and 434-clock
       `SETP ... D` edges at a 433.5-clock tick), the gate-level log, the
-      mutation table.
+      mutation table. In `docs/demo/` (LISTINGS, WAVES, the receiver's frame
+      trace), `docs/reviews/d037-gate7-results.txt` and `docs/VERIFICATION.md` L7.
 - [ ] Tag `v1.0-rc1`; final `gds` run archived as a release asset (D-033:
       `tt_submission`, `gds_render`, `precheck_reports`,
       `gatelevel_test_results` and the metrics the report quotes, as soon as
@@ -1603,3 +1605,13 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   with the constraint if v16 fails. The receiver draft now covers the
   12-14 builds and the false-path proof. Gates 1 to 5 stand; 19a5513
   stays the submission.
+- 2026-12-15 day: the Hazel link was warm. v16 (Hazel 2790134) passed
+  gate 6: every corner meets setup and hold with the sign-off constraint,
+  LVS 0, and its netlist is byte-identical to v2's. Gate 7 on that
+  netlist (Hazel 2790176) passed 74 of 74 groups and 137 of 137
+  scenarios. v16's files were committed on erx (634bd41; gds run
+  49607293025 passed packaging and the hosted precheck) and merged to
+  main as 033939f (gds run 49629084110; test 49629084090 808 of 808).
+  D-037 is adopted: the receiver is in the submission, and 19a5513 is
+  kept as the tag fallback-19a5513. The write-up was then rewritten for
+  TX and RX together (judge passes 34, 35 and 36 of 40).
