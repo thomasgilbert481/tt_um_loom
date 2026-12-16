@@ -1,0 +1,235 @@
+; midi_out.loom
+; A MIDI 1.0 sender (DIN serial, 31,250 baud) on OUT0: takes messages from
+; the host through INQ, sends them with running status, and sends a MIDI
+; Timing Clock (F8) at a host-set interval between messages.
+;
+; Written on 2026-12-16, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses only the M2 core:
+; pins with the deadline-latched pin write (SETP ... D, built so that a
+; firmware edge lands on its exact tick), the deadline timer and the FIFOs.
+; No hardware knows MIDI: the framing, the running-status rule, the length
+; of each message and the clock schedule are all firmware.
+;
+; Pins: TX = OUT0 (movable with --pin TX=<pin>), idle high; it drives the
+; MIDI OUT current-loop driver (high = current off = idle, 1 bits).
+;
+; Rate: one tick is one bit. The host sets TICK_INT/TICK_FRAC before RUN:
+; at the signed-off 45.45 MHz TICK_INT 1454, TICK_FRAC 102 (1454.398
+; clocks, 31,250.04 baud); at 50 MHz TICK_INT 1600, TICK_FRAC 0. Every edge
+; is a staged SETP ... D, so it lands on the exact clock of its tick
+; (SEMANTICS 6.10): bit times are 1454 or 1455 clocks, 0.03 % from nominal
+; against the specification's +-1 %. The pairs are proved for that tick.
+;
+; Host words (INQ[thread]):
+;   bit 15 = 0: a message. Bits 7:0 the status byte, bits 14:8 the first
+;       data byte. If the status takes two data bytes (8n, 9n, An, Bn, En,
+;       F2) the next word holds the second in bits 6:0 (bits 15:7 ignored).
+;       Lengths are the Detailed Specification's (Table I/II): Cn, Dn, F1,
+;       F3 one data byte, F0, F4 .. FF none.
+;   bits 15:14 = 10: a raw byte, bits 7:0, sent as it is (System Exclusive
+;       bodies: send F0 as a message, the body as raw bytes, F7 as a
+;       message).
+;   bits 15:14 = 11: the clock interval in bits 13:0, in bit times (32 us;
+;       0 = no clock). 120 BPM at 24 clocks a beat: 651 (20.83 ms). The
+;       first F8 follows one interval after this word.
+;
+; Running status (the sender's rule): a Voice/Mode status (80 .. EF) equal
+; to the last status sent is omitted. Any System Exclusive or System Common
+; status (F0 .. F7), as a message or a raw byte, clears it, so the next
+; channel message sends its status. Real-Time (F8 .. FF) never touches it.
+; Raw data bytes leave it alone. (Detailed Specification, "Running Status".)
+;
+; Clock: F8 is sent only between messages, never inside one (a receiver
+; may take it anywhere, but need not); the schedule is absolute, r6 += the
+; interval for every F8, so lateness never accumulates. An F8 goes out
+; exactly 2 bits after its tick when the line is idle (the idle wait's
+; SETD 1), or right after the message being sent, before the next one (up
+; to 30 bits late behind a three-byte message).
+;
+; Back to back. After each message TD is its last stop bit's tick, already
+; reached, so WAITB INQ_NE, T is a test: a queued word is decoded and sent
+; on the same schedule, its start bit right after that stop bit, so a host
+; that keeps INQ fed gets the full 3,125 bytes a second with no idle bit
+; between messages. Only an empty INQ sends the program to the idle wait,
+; which re-anchors with SETD 1 when a word comes (the start bit then lands
+; 1 to 2 bits after the word, after a whole stop bit), and a raw byte
+; re-anchors the same way (one idle bit before it).
+; The second word of a three-byte message is fetched by a second test. On
+; the back-to-back path TD is reached and it is a pure test. After the idle
+; path's SETD 1 it may wait, but only until that SETD's tick (TD), and the
+; send's WAITD is a tick later: the checker counts the WAITB as one slot
+; (tools/loomasm/README.md, known limit 1), and by hand the worst case is
+; that tick plus the 20 slots after it, 1454 - 80 clocks of slack. T = 1
+; (not queued) takes the path that waits with POP and re-anchors.
+;
+; Memory: 124 words, thread 2's quarter (0x100 .. 0x17B); no data memory.
+; Runs beside midi_in.loom (threads 0 and 1's quarters).
+
+        .imem   512
+        .thread 2
+        .pins   TX = OUT0
+        .tick   1454                    ; 45.45 MHz / 31250
+        .equ    CLOCK = 0xF8
+
+; Registers: r0 the byte being sent, r1 scratch, r2 the running status
+; (0 = none), r3 the host word, r4 the second data byte, r5 the clock
+; interval, r6 the tick the next F8 is due, r7 the data byte count.
+
+start:  SETP    TX, 1                   ; idle
+        LDI     r2, 0
+        LDI     r5, 0                   ; no clock until the host sets one
+
+; ------------------------------------------------------------- idle
+; Nothing queued: wait for a word (or the clock), then re-anchor with
+; SETD 1, so the start bit lands on the second tick boundary after the
+; word arrived, after a whole stop bit.
+idle:   TEST    r5, r5
+        BZ      noclk
+        CSRW    TD, r6                  ; the clock's tick
+        WAITB   INQ_NE, T               ; a word, or the clock falls due
+        BT      clock
+        JMP     getw
+noclk:  WAITB   INQ_NE
+getw:   POP     r3
+        SETD    1
+        JMP     dec
+
+; ------------------------------------------------------- back to back
+; After a message, TD is its last stop bit's tick, already reached, so a
+; WAITB INQ_NE, T is a test: a queued word is sent on the schedule, its
+; start bit right after the stop bit, with no idle bit between messages.
+next:   WAITB   INQ_NE, T
+        BT      idle                    ; nothing queued
+        .bounded "guarded by the WAITB INQ_NE, T above, completed by its condition; only this thread pops INQ"
+        POP     r3
+
+; Both paths: decode the word. r0 = the status byte, r7 = its number of
+; data bytes (Detailed Specification Table I/II).
+dec:    MOV     r1, r3
+        SHLI    r1, 1                   ; C = bit 15
+        BC      ctrl
+        MOV     r0, r3
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; the status byte
+        MOV     r1, r0
+        SHRI    r1, 4                   ; its high nibble
+        LDI     r7, 2
+        CMPI    r1, 15
+        BNZ     dchan
+        MOV     r1, r0                  ; F0 .. FF
+        ANDI    r1, 15
+        CMPI    r1, 2                   ; F2: two
+        BZ      dlen
+        LDI     r7, 1
+        CMPI    r1, 1                   ; F1, F3: one
+        BZ      dlen
+        CMPI    r1, 3
+        BZ      dlen
+        LDI     r7, 0                   ; the rest: none
+        JMP     stat
+dchan:  CMPI    r1, 12                  ; C = Cn or later
+        BNC     dlen
+        CMPI    r1, 14                  ; C = En
+        BC      dlen
+        LDI     r7, 1                   ; Cn, Dn: one
+dlen:   CMPI    r7, 2
+        BNZ     stat
+; The second word. Back to back, TD is reached and this is a test; after
+; the idle path's SETD 1 it waits at most until that tick, which leaves the
+; start bit's whole tick for the rest. Either way, T = 1 means not queued.
+        WAITB   INQ_NE, T
+        BT      late
+        .bounded "guarded by the WAITB INQ_NE, T above, completed by its condition; only this thread pops INQ"
+        POP     r4
+        JMP     stat
+late:   POP     r4                      ; not yet: wait for it, re-anchor
+        SETD    1
+
+; The status byte, unless running status omits it, then the data bytes.
+stat:   MOV     r1, r0
+        SHRI    r1, 4
+        CMPI    r1, 15
+        BZ      sysst
+        CMP     r0, r2                  ; Voice/Mode: the running status?
+        BZ      d1                      ; yes: omit it (it has a data byte)
+        MOV     r2, r0
+        CALL    send
+        JMP     data
+sysst:  MOV     r1, r0
+        ANDI    r1, 15
+        CMPI    r1, 8                   ; C = Real-Time
+        BC      rtst
+        LDI     r2, 0                   ; System Exclusive/Common: cleared
+rtst:   CALL    send
+data:   TEST    r7, r7
+        BZ      after
+d1:     MOV     r0, r3
+        SHRI    r0, 8                   ; the first data byte
+        CALL    send
+        CMPI    r7, 2
+        BNZ     after
+        MOV     r0, r4                  ; the second
+        CALL    send
+
+; ------------------------------------------------------- between messages
+; A clock that has fallen due goes out now, back to back with the stop bit
+; just sent. Due: reached(NOW, r6), that is NOW - r6 has bit 15 clear.
+after:  TEST    r5, r5
+        BZ      next
+        CSRR    r1, NOW
+        SUB     r1, r1, r6
+        SHLI    r1, 1                   ; C = bit 15: not yet due
+        BC      next
+        LDI     r0, CLOCK
+        CALL    send
+        ADD     r6, r6, r5              ; the next one, on the absolute grid
+        JMP     next                    ; (still behind: idle sends it at once)
+
+clock:  SETD    1                       ; idle and due: two ticks on at most
+        LDI     r0, CLOCK
+        CALL    send
+        ADD     r6, r6, r5
+        JMP     after
+
+; A control word (bit 15 set), r1 = the word << 1. Both paths reach it; a
+; raw byte re-anchors with SETD 1 (one idle bit after a message).
+ctrl:   SHLI    r1, 1                   ; C = bit 14
+        BC      setclk
+        MOV     r0, r3                  ; a raw byte
+        SHLI    r0, 8
+        SHRI    r0, 8
+        SETD    1
+        MOV     r1, r0
+        SHRI    r1, 3
+        CMPI    r1, 16                  ; C = bit 7 set: a status byte
+        BNC     rawgo
+        CMPI    r1, 31                  ; F8 .. FF: Real-Time, no change
+        BZ      rawgo
+        LDI     r2, 0                   ; 80 .. F7: running status cleared
+rawgo:  CALL    send
+        JMP     after
+setclk: MOV     r5, r3
+        SHLI    r5, 2
+        SHRI    r5, 2                   ; the interval, bits 13:0
+        CSRR    r6, NOW
+        ADD     r6, r6, r5              ; the first F8 one interval on
+        JMP     idle
+
+; send: the byte in r0 bits 7:0 as one 8N1 frame. On entry TD is the tick
+; before the start bit's (the last stop bit's start, or the SETD 1 anchor);
+; every edge is staged and lands exactly on its tick. On return TD is the
+; stop bit's tick, so a following send starts the next frame right after a
+; whole stop bit. Uses r0, r1.
+send:   SETP    TX, 0, D                ; start bit
+        WAITD   1
+        LDI     r1, 8
+sbit:   SHRI    r0, 1                   ; C = the next bit, LSB first
+        BC      s1
+        SETP    TX, 0, D
+        JMP     snext
+s1:     SETP    TX, 1, D
+snext:  WAITD   1
+        DJNZ    r1, sbit
+        SETP    TX, 1, D                ; stop bit
+        WAITD   1
+        RET

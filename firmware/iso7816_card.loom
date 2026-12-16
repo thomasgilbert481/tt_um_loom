@@ -1,0 +1,350 @@
+; iso7816_card.loom
+; An ISO/IEC 7816-3 contact smart card speaking T=0: it waits for RST,
+; sends its Answer To Reset 500 CLK cycles after RST rises, then answers
+; command headers (CLA INS P1 P2 P3) with procedure bytes, data and status
+; words, from a 16-byte file and two instructions.
+;
+; Written on 2026-12-16, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): ISO 7816 is in no design
+; document. It uses the M2 core: pins (JP, WAITE, OEP), the thread's bit
+; engine in manual mode (SHI, SEMANTICS 6.9, built for the synchronous
+; serial programs) whose DIR and INV bits give the two conventions for
+; free, PAR (built for UART parity), and LD/ST to data memory (6.11, built
+; for i2c_slave_eeprom's 256 bytes). No hardware knows a smart card, a
+; character frame or an etu: the clock counting, the framing, parity, the
+; error signal and repetition, the ATR and the T=0 command handling are
+; firmware.
+;
+; The card's clock is the reader's CLK on a pin, as in a real card: every
+; time in this program is a count of CLK rising edges (WAITE CLK, RISE in
+; a DJNZ loop), never the chip's tick. So the program has no deadline
+; pairs and no .tick: it follows the reader's CLK at any rate it can see,
+; and one etu is ETU rises (372 in the image: Fi = 372, Di = 1, the
+; initial etu of ISO 7816-3; tools/protomodels/iso7816.py cites the
+; sources). What that costs: a rise is seen 2 to 6 chip clocks after the
+; pad edge (synchroniser and slot grid, SEMANTICS 2 and 3), and the work
+; done at an etu boundary must finish before the next rise is seen, or that
+; rise is not counted. The longest such run is 7 slots (the bit loop of
+; send) and the next WAITE makes 8, so CLK must be at most 1/32 of the
+; chip clock, duty 50 %: 1.42 MHz at 45.45 MHz (measured on the model:
+; good at / 30, lost at / 28). iso7816_reader.loom gives / 40, 1.136
+; MHz; the tests also run / 32, / 48, / 64 and / 100. Between
+; characters, where nothing is counted, the program re-synchronises to a
+; rise before each start bit.
+;
+; Characters: a start bit (low), 8 data bits, an even parity bit, then the
+; guard time; 12 etu and 3 or 4 CLK cycles from start to start in one
+; direction (it builds the next character, then waits for a rise), 16 etu
+; and 9 CLK cycles when the direction turns (measured, etu 16). Direct
+; convention (TS = 0x3B): high = 1, least significant bit first. Inverse
+; (TS = 0x3F, CONV = 1): low = 1, most significant bit first. A received
+; character is sampled at 0.5 etu (the start bit again), then 1.5 .. 9.5
+; etu; with bad parity the card pulls I/O low from 10.5 to 12 etu (the
+; error signal) and takes the repetition. A sent character is followed by
+; a look at I/O at 11 etu: low is an error signal, and the card sends the
+; character again 2 etu later, up to five times in all.
+;
+; Commands (T=0): READ BINARY (INS 0xB0): procedure byte INS, then P3
+; bytes of FILE from offset P2 (mod 16), then 90 00. UPDATE BINARY (INS
+; 0xD6): procedure byte INS, P3 bytes into FILE from P2, then 90 00.
+; P3 of 0 or over 16: 67 00 (wrong length). Any other INS: 6D 00.
+; The class byte is not checked.
+;
+; Pins: CLK = IN0 and RST = IN1 (from the reader), I/O = BIDIR1, open
+; drain: PIN_OUT[1] stays 0 and OEP pulls I/O low or releases it, so the
+; program never writes OD_MASK, the global register whose read-modify-
+; write raced in BUGS row 14; the bench (or the board) has the pull-up.
+;
+; Memory (512-word build), 239 words: code 0x000 .. 0x0D9 (210 words,
+; thread 0's quarter and on into thread 1's, which no thread of this
+; program runs: do not start thread 1 with this image; 0x080 .. 0x087 are
+; left free for iso7816_reader's CLK thread, which is thread 1 in an
+; image with both), data 0x0DE ..:
+;     0x0DE ETUW   CLK cycles in an etu, 372
+;     0x0DF CONVW  0 direct, 1 inverse convention
+;     0x0E0 ATRDW  CLK cycles from RST high to the ATR, 500
+;     0x0E1 RXERR  parity errors the card signalled      (counters,
+;     0x0E2 TXREP  error signals seen (repetitions)        0 at load)
+;     0x0E3 FAILW  characters given up after five tries
+;     0x0E4 LEFT   bytes left in a data phase (work)
+;     0x0E5 NATR   ATR bytes after TS, 5
+;     0x0E6 ..     T0 TA1 TD1 H1 H2 = 92 11 00 4C 4D: TA1 = 0x11 (Fi 372,
+;                  Di 1), TD1 = 0x00 (T=0 and nothing more), two
+;                  historical bytes "LM"; no TCK (only T=0 is offered)
+;     0x0EB HDR    CLA INS P1 P2 P3 of the current command
+;     0x0F0 FILE   16 bytes, one a word; byte k is 7k + 3
+;
+; Weaker than a dedicated UART-style smart-card interface: the clock
+; limit above; RST is looked at only while the card waits for a start
+; bit, so a reset in the middle of a character the card is sending is
+; seen after it; no PPS (the card stays at its initial etu) and no
+; NULL procedure bytes (every command here is answered at once).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   CLK = IN0, RST = IN1, IO = BIDIR1
+        .equ    ETUW = 0x0DE
+        .equ    CONVW = ETUW + 1
+        .equ    ATRDW = ETUW + 2
+        .equ    RXERR = ETUW + 3
+        .equ    TXREP = ETUW + 4
+        .equ    FAILW = ETUW + 5
+        .equ    LEFT = ETUW + 6
+        .equ    NATR = ETUW + 7
+        .equ    HDR = 0x0EB
+        .equ    FILE = 0x0F0
+        .equ    TRIES = 5
+        .equ    NOPIN = 31              ; BE_PINS.out: SHO is never used
+        .equ    CFG_DIRECT = 0          ; SHI: LSB first, levels as they are
+        .equ    CFG_INVERSE = 0x82      ; SHI: MSB first (DIR), inverted (INV)
+
+; Registers: r0 the character, r1 its pattern or 9 bits, r2 bits left,
+; r3 tries (send) or bytes left (header), r4 the CLK count, r5 a pointer,
+; r6 ETU (CLK cycles in an etu), r7 scratch.
+        .thread 0
+        OEP     IO, 0                   ; I/O released (PIN_OUT[1] is 0)
+        .csr    BE_PINS, (pin(IO) << 5) | NOPIN
+
+; ------------------------------------------------------------ reset, ATR
+; Entered at load and whenever RST is seen low while waiting for a start
+; bit. I/O is released (state Z); the ATR's TS starts ATRD rises after the
+; first rise at which RST reads high.
+reset:  OEP     IO, 0
+        LDI     r7, ETUW
+        LD      r6, r7, 0               ; ETU
+        LD      r0, r7, 1               ; CONV
+        LDI     r1, CFG_DIRECT
+        TEST    r0, r0
+        BZ      rcfg
+        LDI     r1, CFG_INVERSE
+rcfg:   CSRW    BE_CFG, r1              ; SHI decodes the convention
+        WAITP   RST, 0                  ; an activation starts with RST low
+rhi:    WAITE   CLK, RISE
+        JP      RST, 0, rhi             ; RST is looked at on every rise
+        LD      r4, r7, 2               ; ATRD
+        CALL    clks
+        LDI     r0, 0x3B                ; TS, direct
+        LDI     r7, CONVW
+        LD      r7, r7, 0
+        TEST    r7, r7
+        BZ      ats
+        LDI     r0, 0x3F                ; TS, inverse
+ats:    CALL    send
+        LDI     r7, ETUW
+        LD      r0, r7, NATR - ETUW
+        ST      r0, r7, LEFT - ETUW
+        LDI     r5, NATR + 1
+abyte:  LD      r0, r5, 0               ; T0, TA1, TD1, the historical bytes
+        INC     r5
+        CALL    send
+        CALL    dleft
+        BNZ     abyte
+
+; ------------------------------------------------------------- commands
+cmd:    LDI     r5, HDR
+        LDI     r3, 5
+chdr:   CALL    recv                    ; CLA INS P1 P2 P3
+        ST      r0, r5, 0
+        INC     r5
+        DJNZ    r3, chdr
+        LDI     r7, HDR
+        LD      r1, r7, 4               ; P3
+        LD      r2, r7, 1               ; INS
+        LDI     r0, 0xB0
+        CMP     r2, r0
+        BZ      lenok
+        LDI     r0, 0xD6
+        CMP     r2, r0
+        BZ      lenok
+        LDI     r0, 0x6D                ; INS not supported
+        JMP     sw1t
+lenok:  TEST    r1, r1
+        BZ      wlen                    ; P3 = 0 would mean 256 bytes
+        CMPI    r1, 17
+        BNC     dok                     ; 1 .. 16
+wlen:   LDI     r0, 0x67                ; wrong length
+        JMP     sw1t
+dok:    LDI     r7, LEFT
+        ST      r1, r7, 0               ; P3 bytes to move
+        LDI     r7, HDR
+        LD      r5, r7, 3               ; from offset P2
+        MOV     r0, r2                  ; the procedure byte: INS, all the data
+        CALL    turn
+        CALL    send
+        LDI     r7, HDR
+        LD      r2, r7, 1               ; INS again (send used r2)
+        LDI     r0, 0xD6
+        CMP     r2, r0
+        BZ      wrb                     ; UPDATE BINARY: the reader sends
+rdb:    ANDI    r5, 15                  ; READ BINARY: FILE[P2 + k mod 16]
+        LDI     r7, FILE
+        ADD     r7, r7, r5
+        LD      r0, r7, 0
+        INC     r5
+        CALL    send                    ; 12 etu apart
+        CALL    dleft
+        BNZ     rdb
+        LDI     r0, 0x90
+        JMP     sw1                     ; same direction: no turn
+wrb:    CALL    recv
+        ANDI    r5, 15
+        LDI     r7, FILE
+        ADD     r7, r7, r5
+        ST      r0, r7, 0
+        INC     r5
+        CALL    dleft
+        BNZ     wrb
+        LDI     r0, 0x90
+sw1t:   CALL    turn                    ; the direction turns: 16 etu
+sw1:    CALL    send                    ; SW1 (r0)
+        LDI     r0, 0
+        CALL    send                    ; SW2: 00 for 90, 67 and 6D
+        JMP     cmd
+
+; ------------------------------------------------------------ subroutines
+; clks: wait for r4 rises of CLK (r4 >= 1).
+clks:   WAITE   CLK, RISE
+        DJNZ    r4, clks
+        RET
+
+; turn: 6.5 etu more, from 9.5 etu after the start of the last character
+; received to 16 etu (plus the few slots of work since: a later reply is
+; allowed, an earlier one is not). Keeps r0.
+turn:   MOV     r4, r6
+        SHLI    r4, 1
+        MOV     r7, r4
+        SHLI    r7, 1
+        ADD     r4, r4, r7              ; 6 etu
+        MOV     r7, r6
+        SHRI    r7, 1
+        ADD     r4, r4, r7              ; and a half
+        JMP     clks
+
+; dleft: LEFT - 1, Z when it reaches 0. Uses r0, r7.
+dleft:  LDI     r7, LEFT
+        LD      r0, r7, 0
+        DEC     r0
+        ST      r0, r7, 0               ; (ST keeps the flags)
+        RET
+
+; recv: one character into r0. Time 0 is the first rise at which I/O
+; reads low (the start edge was in the CLK period before it). Samples at
+; 0.5 etu (still low, else it was a glitch) and 1.5 .. 9.5 etu, through
+; SHI and the convention in BE_CFG. Bad parity: the error signal from
+; 10.5 to 12 etu, and the character is taken again. RST low while idle:
+; reset. Uses r0, r1, r2, r4, r7.
+recv:   WAITE   CLK, RISE
+        JP      IO, 0, rgo
+        JP      RST, 1, recv
+        JMP     reset
+rgo:    MOV     r4, r6
+        SHRI    r4, 1                   ; half an etu
+rw1:    WAITE   CLK, RISE
+        DJNZ    r4, rw1
+        JP      IO, 1, recv             ; high at 0.5 etu: not a start bit
+        LDI     r7, 0
+        LDSR    r7
+        LDI     r2, 9                   ; 8 data bits and the parity bit
+rbit:   MOV     r4, r6
+rw2:    WAITE   CLK, RISE
+        DJNZ    r4, rw2
+        SHI                             ; 4 slots from the rise to the next WAITE
+        DJNZ    r2, rbit
+        JMP     rext                    ; over 0x080 .. 0x087, iso7816_reader's
+        .org    0x088                   ; CLK thread (thread 1) in one image
+rext:   STSR    r1                      ; 9.5 etu
+        LDI     r7, CONVW
+        LD      r7, r7, 0
+        TEST    r7, r7
+        BNZ     rinv
+        SHRI    r1, 7                   ; direct: SR[15:7] = parity, b7 .. b0
+        MOV     r0, r1
+        SHLI    r0, 8
+        SHRI    r0, 8
+        JMP     rpar
+rinv:   MOV     r0, r1                  ; inverse: SR[8:0] = b7 .. b0, parity
+        SHRI    r0, 1
+rpar:   PAR     r1, r1                  ; C = 1: odd, a parity error
+        BC      rerr
+        RET
+rerr:   MOV     r4, r6
+        DEC     r4                      ; one rise passes in the 13 slots above
+        CALL    clks                    ; 10.5 etu
+        OEP     IO, 1                   ; the error signal
+        MOV     r4, r6
+        SHRI    r4, 1
+        ADD     r4, r4, r6
+        CALL    clks                    ; 1.5 etu
+        OEP     IO, 0                   ; 12 etu: released
+        LDI     r7, RXERR
+        LD      r1, r7, 0
+        INC     r1
+        ST      r1, r7, 0
+        JMP     recv                    ; the repetition
+
+; send: the character in r0, then 12 etu from its start bit. Pattern r1:
+; bit 0 the start bit (0), bits 9:1 the levels of the 8 data bits and the
+; parity bit in line order, bit 10 a 1 (released at 10 etu). At 11 etu a
+; low I/O is an error signal: 2 etu later the character goes again, up to
+; TRIES times. Uses r0 .. r4, r7.
+send:   LDI     r3, TRIES
+        LDI     r7, 0
+        PAR     r1, r0                  ; C = odd: the even-parity bit is 1
+        BNC     sp0
+        LDIH    r7, 1                   ; r7 = the parity bit << 8
+sp0:    LDI     r2, CONVW
+        LD      r2, r2, 0
+        TEST    r2, r2
+        BZ      sdir
+        REV     r1, r1                  ; inverse: MSB first
+        SHRI    r1, 8
+        OR      r1, r1, r7
+        LDI     r7, 0xFF
+        LDIH    r7, 1
+        XOR     r1, r1, r7              ; and low = 1
+        JMP     spat
+sdir:   OR      r1, r1, r7              ; direct: LSB first, high = 1
+spat:   SHLI    r1, 1                   ; the start bit
+        LDI     r7, 0
+        LDIH    r7, 4
+        OR      r1, r1, r7              ; released after the parity bit
+stry:   MOV     r0, r1
+        LDI     r2, 11
+        WAITE   CLK, RISE               ; every level starts on a rise:
+        NOP                             ; the start bit 5 slots after it,
+        NOP                             ; as the bits after it are
+sbit:   SHRI    r0, 1
+        BC      s1
+        OEP     IO, 1                   ; low
+        JMP     s2
+s1:     OEP     IO, 0                   ; released: high
+s2:     MOV     r4, r6
+sw:     WAITE   CLK, RISE               ; 7 slots from the rise before
+        DJNZ    r4, sw
+        DJNZ    r2, sbit
+        JP      IO, 0, serr             ; 11 etu: an error signal?
+        MOV     r4, r6
+        JMP     clks                    ; 12 etu, and return
+serr:   LDI     r7, TXREP
+        LD      r0, r7, 0
+        INC     r0
+        ST      r0, r7, 0
+        MOV     r4, r6
+        ADD     r4, r4, r6
+        CALL    clks                    ; 13 etu: 2 etu after the signal
+sidle:  WAITE   CLK, RISE
+        JP      IO, 0, sidle            ; still held low: wait
+        DJNZ    r3, stry
+        LDI     r7, FAILW               ; given up after TRIES
+        LD      r0, r7, 0
+        INC     r0
+        ST      r0, r7, 0
+        RET
+
+; ------------------------------------------------------------------ data
+        .org    ETUW
+        .word   372, 0, 500             ; ETU, CONV, ATRD
+        .word   0, 0, 0, 0              ; RXERR, TXREP, FAILW, LEFT
+        .word   5                       ; NATR
+        .word   0x92, 0x11, 0x00, 0x4C, 0x4D    ; T0 TA1 TD1 "L" "M"
+        .org    FILE
+        .word   3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87, 94, 101, 108
