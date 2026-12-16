@@ -1615,3 +1615,18 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   D-037 is adopted: the receiver is in the submission, and 19a5513 is
   kept as the tag fallback-19a5513. The write-up was then rewritten for
   TX and RX together (judge passes 34, 35 and 36 of 40).
+- 2026-12-15/16 night: the chip was not touched; the packaged netlist,
+  GDS and LEF on main still hash to the submitted values. A table in
+  `hardening/README.md` and `docs/VERIFICATION.md` now maps every hash
+  that names the build. The receiver's pins are labelled in `info.yaml`
+  (gds run 49717847542: packaging and hosted precheck passed, packaged
+  files unchanged). `scripts/try_eth_rx.sh` runs the receiver firmware
+  on the golden model with a frame and prints the decoded frame (main
+  e77f058). The README front, the Ethernet pages and the review trail
+  for gate 7 were tightened after an internal judge pass (35 of 40).
+  Seven new post-hardware programs went to main for four protocols:
+  CRSF (2fcc25d), an S/PDIF receiver (f95266d), MIDI 1.0 (ff0fcdf) and
+  ISO/IEC 7816-3 T=0 (33d8d47), each assembled with `--strict` and
+  tested on the model and the RTL; none has run on the gate-level
+  netlist. Counts on every page were recounted: 193 programs, 174 after
+  the hardware, 102 protocols.
