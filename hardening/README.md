@@ -1,5 +1,14 @@
 # Hardening record: Hazel job 2790134 (submission build)
 
+**The submission is the packaged files of `main` 033939f**: GDS SHA-256
+`18d9a515d1bb8b2a0720358b18c64ccec46ce529ff641b11b27afd0f6905718c`, LEF
+`2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`, netlist
+`9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143` (all three in `SHA256SUMS`),
+packaged and prechecked by `gds` run 49629084110. Later `main` commits leave these three files
+unchanged; check with `sha256sum gds/tt_um_loom.gds lef/tt_um_loom.lef verilog/tt_um_loom.nl.v`
+against `hardening/SHA256SUMS`. Commit 83e361d changed only the pin labels in `info.yaml`, which
+starts a new `gds` run; a later `gds` run repackages the same files.
+
 This is the gate 6 build of the D-037 design: its GDS `gds/tt_um_loom.gds`, LEF
 `lef/tt_um_loom.lef` and gate-level netlist `verilog/tt_um_loom.nl.v` are the submission (the
 packaging step names the netlist `tt_um_loom.v` inside `tt_submission`). Every corner meets setup
@@ -7,16 +16,18 @@ and hold with no violation.
 
 ## Which hash names what
 
+This is the one copy of this table; other pages link here. The first row is the submission; the
+rows after it are the chain that built it, in order.
+
 | Name | What it is |
 |---|---|
+| 033939f | **The submission.** `main` after merging erx 634bd41. `gds` run 49629084110 (custom GDS packaging, hosted ttihp27a precheck, viewer) passed; test run 49629084090 passed 808 of 808. |
 | 1fba210 | The RTL source of the submitted build. Its `src/*.v` files are identical to 033939f's. |
 | b406b54 | erx commit with the build's configuration: `src/config.json` and the sign-off timing file `src/loom.sdc` (one setup false path). |
 | Hazel 2790134 | The build itself ("v16") on NC State's Hazel cluster: 1fba210 with b406b54's configuration, LibreLane 3.1.0.dev8, 19.7 h on 20 CPUs. It produced the submitted GDS, LEF and netlist. |
 | Hazel 2501345 | An earlier build ("v2") with the same placement and routing settings. Its netlist and LEF are byte-identical to 2790134's; its GDS differs. Its GDS passed the hosted precheck in the packaging dry run, erx `gds` run 49160951205. |
 | 61d2da8 | erx commit just before this record was replaced; its CI was green (test run 49362924625, formal run 49362924785). It is the parent of 634bd41. |
-| 634bd41 | erx commit that put Hazel 2790134's GDS and this `hardening/` record in the repo, replacing the dry run's (erx `gds` run 49607293025: packaging, precheck and viewer passed). |
-| 033939f | `main` after merging erx 634bd41: the packaged submission. `gds` run 49629084110 (custom GDS packaging, hosted ttihp27a precheck, viewer) passed; test run 49629084090 passed 808 of 808. |
-| 0e25ab5 | Later `main` commit. It changes only `firmware/eth_tx.loom` comments and `tools/counts.py`; the packaged files are unchanged, so run 49629084110 still describes them. |
+| 634bd41 | erx commit that put Hazel 2790134's GDS and this `hardening/` record in the repo, replacing the dry run's (erx `gds` run 49607293025: packaging, precheck and viewer passed). Merged into `main` as 033939f (first row). |
 
 ## Why LibreLane 3.1.0.dev8 and not dev4
 
@@ -30,10 +41,56 @@ build of the same design (Hazel 2501338, "v0") missed setup timing by 6.37 ns. T
 supply voltage lost across the power grid) of this build is 0.03 % on both VPWR and VGND at the
 typical corner (`reports/misc/irdrop.rpt`).
 
-Sign-off also reports two kinds of design-rule warnings, which were not fixed. At the slow corner,
-4 pins have a slew (signal rise or fall time) above the 2.507 ns limit, the worst at 2.714 ns. At
-every corner, one buffer (`wire11863`) drives 9 inputs against a fanout limit of 8. Both are in
-`reports/sta/<corner>/checks.rpt`. No analysis in this repository shows why they are safe.
+## Slew and fanout warnings (not fixed)
+
+Sign-off reports two kinds of design-rule warnings, both in `reports/sta/<corner>/checks.rpt`.
+They were not fixed. Slew is a signal's rise or fall time; fanout is the number of inputs one
+output drives. Below is what they touch. The cell and net names come from that report; which
+logic each one belongs to was found by following connections in the committed netlist
+`verilog/tt_um_loom.nl.v` (flop names are the names of the nets their outputs drive). The
+script that did this is not in the repository.
+
+**Max slew, slow corner only (nom_slow_1p08V_125C).** Four pins are above the 2.507 ns limit.
+The configuration sets no slew limit of its own (`MAX_TRANSITION_CONSTRAINT` is null in
+`config/resolved.json`), so the limit appears to come from the cell library (no report says so directly). The typical and fast corners report
+none. The four pins are two ends of two nets:
+
+| Pin | Slew | Net | Where the net sits |
+|---|---|---|---|
+| `_58867_/Y` (driver) | 2.702 ns | `_28446_` | Host debug read path. It starts at the host's debug selector flops (`u_loom.h_dbg_reg[0..7]`, `u_loom.h_dbg_sel[1]`, `[3]`) and four core state flops (`u_core.be_enc_all[17]`, `[25]`, `u_core.rs0_all[21]`, `[31]`), and ends at one flop, `u_loom.h_dbg_rdata[1]` (the data the host reads back over the debug port). |
+| `_58874_/B` (its one load) | 2.714 ns | `_28446_` | Same net. |
+| `_50039_/Y` (driver) | 2.587 ns | `_21654_` | Instruction fetch path. It starts at the instruction memory macro's read data (`u_loom.imem_rdata[0..15]`) and nothing else, and ends at the 16 flops `u_loom.u_core.op_b[0..15]` (operand B, read from the register file at an address taken from the instruction). |
+| `wire667/A` (its one load) | 2.592 ns | `_21654_` | Same net. |
+
+**Max fanout, every corner.** The buffer `wire11863` (output net `net11862`) drives 9 inputs
+against a limit of 8. Three of the nine are antenna diodes (`ANTENNA_37`, `ANTENNA_38`,
+`ANTENNA_39`); the other six are `_39077_/C1`, `_56363_/C1`, `_56430_/A`, `_58333_/A`,
+`_58466_/B` and the buffer `max_length11862/A`. The net carries a decode of the debug thread
+selector (`u_loom.h_dbg_sel[1]` and `[3]`) to five debug read data flops,
+`u_loom.h_dbg_rdata[0]`, `[10]`, `[12]`, `[13]` and `[15]`.
+
+**What they do not touch.** None of the five nets is a clock net, and none of their loads is a
+clock pin. None ends at the instruction memory macro: one starts at its read data, and none
+writes to it. None is on the receiver's samplers. The receiver's inputs (pads `ui[0]`, `ui[1]`,
+`ui[2]`, `ui[3]`, `ui[7]`) reach their first flops through the pad's input buffer and at most one
+more cell: the rising-edge synchroniser `u_loom.u_pins.u_sync.ff1[8..12]` and, for IN0 and IN2
+to IN4, the falling-edge samplers `u_loom.u_erx.fa[0..3]` (`src/loom_erx.v` describes the sampler
+chain `fa`, `fb`, `fc` and the synchroniser's second flops). None of the five nets is in those
+input paths, and no flop of `u_erx` or of the synchroniser is a start or end point of the paths
+through them.
+
+**Slack of the paths through them.** The committed reports do not show it. They keep only the
+worst path of each corner; the full path reports (`max.rpt`, `min.rpt`) were not committed. What
+they do show: all three groups of paths are timed (the one setup false path in `config/loom.sdc`
+runs from the macro's read data to `h_dbg_rdata`; the slew path into `h_dbg_rdata[1]` and the
+fanout net start at flops, and the `op_b` path does not end at `h_dbg_rdata`). At the slow corner
+no timed path has setup slack below +0.363 ns or hold slack below +0.514 ns
+(`reports/sta/summary.rpt`), and `report_checks --slack_max -0.01` finds no path. So each of
+these paths meets setup and hold in STA by at least those margins. That figure carries a caveat:
+where a slew is above the library's limit, STA computes the cell delays outside the range the
+library describes, so those delays are less certain than elsewhere. Gate-level simulation used
+typical-corner delays only, where no slew warning is reported. No analysis here shows the slow
+corner is safe beyond what STA reports.
 
 ## Why the GDS is hardened off GitHub
 
