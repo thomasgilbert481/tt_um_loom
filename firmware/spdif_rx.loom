@@ -1,0 +1,356 @@
+; spdif_rx.loom
+; S/PDIF (IEC 60958 consumer) receiver on IN0: biphase mark code with clock
+; recovery, the B, M and W preambles, the subframe fields, the parity and
+; the block start, at 32 kHz on the signed-off 45.45 MHz clock (22 ns).
+;
+; Written on 2026-12-16, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; digital audio or for biphase mark code, and Loom has no clock recovery
+; for it. The program uses hardware built for other jobs: the bit engine's
+; NRZI decoder (SEMANTICS 6.9.1, built for USB: SHI gives 1 when the line
+; has not changed since the last sample) turns the line into half-cell
+; symbols; WAITE (built for edge-triggered protocols) is the phase
+; detector; the data memory (6.11, built for device emulation) is a ring
+; between two threads; the shared flags pace them. What the firmware does
+; that no hardware does: the clock recovery (a fixed sampling schedule
+; re-anchored on a cell-boundary edge every 16 half-cells), the cell
+; alignment and the preamble lock, the biphase mark check, the bit
+; extraction, the parity, the channel and block bookkeeping, and the
+; output words. A dedicated receiver (a PLL, or a 4x to 8x oversampler)
+; tolerates far more: see "Margins" below.
+;
+; Timing (EBU Tech 3250-E 2.1.13, 2.2.1; IEC 60958-1 4.1, section number
+; unchecked): a frame is 128 unit intervals (UI, half-cells), so at 32 kHz
+; a UI is 1 / (32000 * 128) = 244.1 ns, 11.096 clocks at 45.45 MHz, 2.77
+; thread slots. At 44.1 kHz a UI is 8.05 clocks (2.01 slots), at 48 kHz
+; 7.40 (1.85 slots). Every half-cell needs one SHI, and a slot reads the
+; pin at a point fixed to the thread's 4-clock grid, so each half-cell is
+; sampled somewhere in a 4-clock span, set by where the anchoring edge fell
+; inside the slot that saw it. At 32 kHz that span fits 1 clock inside
+; every half-cell, and the 2.77 slots a UI leave 26 spare slots a window,
+; some of them in pairs, which the two-slot ST to the ring needs. At 44.1
+; kHz the best schedule has SHIs exactly two slots apart: the span touches
+; a half-cell edge (no margin for any jitter) and no two spare slots are
+; ever adjacent, so the symbols cannot be handed on; at 48 kHz some
+; half-cell cannot be caught at all. So 32 kHz is the highest standard
+; rate this receiver can take. The schedule is in slots, so it is for one
+; clock: 45.45 MHz, the line's UI from 0.1 % short to 1.3 % long with a
+; clock of margin, 0.8 % short to 1.4 % long with none
+; (tools/protomodels/spdif_rx.py capture_window; a 45.1584 MHz board, 0.64
+; % short, decodes with no margin).
+;
+; Thread 2, the sampler. One window is 16 half-cells. A WAITE ANY that
+; follows the window's last SHI completes in the first slot (S) that sees
+; the next cell-boundary edge, which BMC always has; the SHI of half-cell n
+; then sits in slot S + j(n), j = 1 4 7 9 12 15 18 20 23 26 29 32 34 37 40
+; 43, the slots nearest the half-cell centres (n + 1/2) P, and the next
+; WAITE is in slot 44. Every other slot of the window holds one of 26
+; fillers: no instruction in the window can stall (LD/ST are exactly two
+; slots, SEMANTICS 6.11), so the schedule is exact. After half-cell 1 the
+; SR holds the last 16 symbols, which STSR and ST put in an 8-word ring,
+; then SIG 2. Symbols: 0 is a transition, so a data bit b gives 0, ~b; a
+; 1 in an even position is a missing bit-boundary transition, a BMC
+; violation, which only the preambles may have.
+;
+; Lock. Nothing tells the sampler where a subframe starts. If a window
+; starts at a half-cell boundary inside a cell (no edge when the bit is 0),
+; WAITE waits one more half-cell and the windows move to cell boundaries
+; by themselves, but only when a 0 bit falls there. Thread 3 asks for
+; slips (SIG 3) until the low byte of a ring word is a preamble: the
+; sampler tests SFLAGS[3] in slots 35 and 38 and, if set, runs a
+; 17-half-cell window (slot 45 for the extra SHI, the next WAITE in 46),
+; which moves the words by one half-cell, HUNT words after the last slip
+; or the last W; a W means the alignment is right and the next M or B
+; (four words on) takes the lock. A preamble is 0xC6 (B), 0x36 (M) or
+; 0x96 (W) as symbols, the same after either level (EBU 2.4: B 11101000, M 11100010, W 11100100
+; after a 0). Then the windows start at half-cell 62 of a subframe, so
+; every window boundary is a data cell boundary, and ring word k of a
+; subframe holds its cells 8k .. 8k + 7 exactly.
+;
+; Thread 3, the decoder. Per ring word (WAITS 2, LD): word 0 must be B or M
+; for a left subframe, W for a right one, else the lock is lost (status
+; bit 1) and the hunt starts again; its high byte is the auxiliary field
+; (slots 4..7), BMC-checked under 0x5500. Words 1..3 are BMC-checked under
+; 0x5555 (a violation sets status bit 0, sticky), XORed into the parity
+; (the XOR of the second-half symbols, ~b, has the parity of the bits,
+; slots 4..31 being 28 bits) and folded to 8 bits. The 16-bit sample is
+; slots 12..27 (EBU 2.2.1: the MSB in slot 27); slots 8..11 and the auxiliary bits are read,
+; checked and dropped. After each right subframe, three words go to
+; OUTQ[3], each behind a WAITB OUTQ_NF, T guard, so a slow host loses words
+; (status bit 2) but never stalls the decoder:
+;   1. the left sample, 2. the right sample, 3. the status word:
+;   bit 0  a BMC violation outside a preamble since the start (sticky)
+;   bit 1  the lock was lost after it was taken (sticky)
+;   bit 2  OUTQ was full and words were dropped (sticky)
+;   bit 3  this frame's left subframe carried B: C bit 0 of a block
+;   bits 4..7   left V, U, C, parity ok
+;   bits 8..11  right V, U, C, parity ok
+;   bits 12..15 0
+; 96 k words a second at 32 kHz; the host assembles the 192-bit channel
+; status block from bit 6 (consumer: both channels carry the same C bits).
+;
+; Margins (32 kHz, 45.45 MHz). Each half-cell's 4-clock capture span lies
+; at least 1 clock inside the half-cell from -1000 to +1000 ppm (the
+; consumer clock accuracy of level II, IEC 60958-3, unchecked). Measured
+; on the model with that rate error, the receiver takes +-0.5 clock
+; (0.045 UI) of random edge jitter on top of the source's own clock
+; quantisation; at +-0.75 some bits go wrong, and the BMC check flags them.
+; That is far below the 0.25 UI peak to peak a receiver should tolerate at
+; high jitter frequencies (EBU Tech 3250-E 6.3.6, Fig. 11, unchecked): the
+; weak point of a receiver with one sample a half-cell. The window
+; re-anchors every 16 UI, so wander and rate error never build up beyond
+; one window. A missing input stalls the sampler in its WAITE: no words,
+; no error. A BMC violation exactly at a window boundary is not sampled
+; (WAITE takes the next edge and the window slips): it shows as a lock
+; loss (status bit 1), not as bit 0.
+;
+; Host: load the image and start threads 2 and 3. No INQ words.
+;
+; Size: 202 words. Thread 2: 0x100..0x13D (62 words) and the ring at
+; 0x178..0x17F. Thread 3: 0x180..0x1EE (111 words), and getbits at
+; 0x150..0x16C (29 words) in thread 2's quarter. Threads 0 and 1 are free,
+; and spdif_tx.loom (threads 0 and 1, SFLAGS 0 and 1, 0x000..0x0D6) loads
+; beside it, but the two cannot talk: the transmitter's half-cell is at
+; least 12 clocks (3 slots), outside this receiver's 11.0 to 11.25
+; (test_spdif_rx_tx_loopback_out_of_range).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   RX = IN0
+        .equ    CFG   = 1 << 3          ; ENC NRZI (1: no change), DIR LSB first
+        .equ    PRE_B = 0xC6            ; preamble symbols, half-cells 0..7
+        .equ    PRE_M = 0x36
+        .equ    PRE_W = 0x96
+        .equ    RING  = 0x178           ; 8 words at the end of thread 2's quarter
+        .equ    FRDY  = 2               ; SFLAGS[2]: a ring word is ready
+        .equ    FSLIP = 3               ; SFLAGS[3]: slip one half-cell
+        .equ    HUNT  = 6               ; words between slip requests
+
+; ----------------------------------------------------------- thread 2: sample
+; r0 the word, r1 SFLAGS, r2 the ring index (0..7), r3 the entry's address,
+; r4 the slip mask, r5 the ring base. Slot numbers are from the WAITE's
+; completing slot S; the SHI of half-cell n is at S + j(n).
+        .thread 2
+        .csr    BE_PINS, pin(RX) << 5   ; SHI samples RX
+        .csr    BE_CFG, CFG
+        LDI     r2, 0
+        MOV16   r5, RING
+        LDI     r4, 1 << FSLIP
+        JMP     wait
+
+top:    ADD     r3, r5, r2              ; 3
+        SHI                             ; 4  hc 1
+        STSR    r0                      ; 5  the 16 symbols up to hc 1
+        NOP                             ; 6
+        SHI                             ; 7  hc 2
+        NOP                             ; 8
+        SHI                             ; 9  hc 3
+        ST      r0, r3, 0               ; 10, 11
+        SHI                             ; 12 hc 4
+        SIG     FRDY                    ; 13
+        ADDI    r2, 1                   ; 14
+        SHI                             ; 15 hc 5
+        ANDI    r2, 7                   ; 16
+        NOP                             ; 17
+        SHI                             ; 18 hc 6
+        NOP                             ; 19
+        SHI                             ; 20 hc 7
+        NOP                             ; 21
+        NOP                             ; 22
+        SHI                             ; 23 hc 8
+        NOP                             ; 24
+        NOP                             ; 25
+        SHI                             ; 26 hc 9
+        NOP                             ; 27
+        NOP                             ; 28
+        SHI                             ; 29 hc 10
+        NOP                             ; 30
+        NOP                             ; 31
+        SHI                             ; 32 hc 11
+        NOP                             ; 33
+        SHI                             ; 34 hc 12
+        CSRR    r1, SFLAGS              ; 35
+        NOP                             ; 36
+        SHI                             ; 37 hc 13 (SHI sets Z: TEST after it)
+        TEST    r1, r4                  ; 38
+        BNZ     slip                    ; 39
+        SHI                             ; 40 hc 14
+        NOP                             ; 41
+        NOP                             ; 42
+        SHI                             ; 43 hc 15
+wait:   WAITE   RX, ANY                 ; 0  the next cell boundary
+        SHI                             ; 1  hc 0
+        JMP     top                     ; 2
+
+; A 17-half-cell window: the ring words move by one half-cell.
+slip:   SHI                             ; 40 hc 14
+        CLR     FSLIP                   ; 41
+        NOP                             ; 42
+        SHI                             ; 43 hc 15
+        NOP                             ; 44
+        SHI                             ; 45 hc 16
+        WAITE   RX, ANY                 ; 0  (46)
+        SHI                             ; 1  hc 0
+        JMP     top                     ; 2
+
+; ---------------------------------------------------------- thread 3: decode
+; r0 the word, r1 scratch, r2 the ring index, r3 the ring base, r4 the left
+; sample (the hunt counter while hunting), r5 the sample being built (the
+; preamble code after prechk), r6 the status word, r7 the parity.
+        .thread 3
+        LDI     r2, 0
+        MOV16   r3, RING
+        LDI     r6, 0
+hunt0:  LDI     r4, HUNT
+hunt:   CALL    fetch
+        CALL    prechk
+        TEST    r5, r5
+        BZ      hmiss
+        CMPI    r5, 3
+        BNZ     lhave                   ; B or M: locked, a left subframe
+        JMP     hunt0                   ; W: aligned; the next M or B, no slip
+hmiss:  DEC     r4
+        BNZ     hunt
+        SIG     FSLIP                   ; no preamble in HUNT words: slip a cell
+        JMP     hunt0
+
+left:   CALL    fetch
+        CALL    prechk
+        TEST    r5, r5
+        BZ      lost
+        CMPI    r5, 3
+        BZ      lost
+lhave:  CMPI    r5, 1
+        BNZ     lf1
+        ORI     r6, 8                   ; B: C bit 0 of a block
+lf1:    CALL    aux
+        CALL    body
+        SHLI    r1, 4
+        OR      r6, r6, r1
+        MOV     r4, r5                  ; the left sample
+        CALL    fetch                   ; the right subframe: W
+        CALL    prechk
+        CMPI    r5, 3
+        BNZ     lost
+        CALL    aux
+        CALL    body
+        SHLI    r1, 8
+        OR      r6, r6, r1
+        SETD    0                       ; TD = NOW: the guards below are tests
+        WAITB   OUTQ_NF, T
+        BT      ovf
+        .bounded "guarded by the WAITB OUTQ_NF, T above; only thread 3 pushes OUTQ[3]"
+        PUSH    r4
+        WAITB   OUTQ_NF, T
+        BT      ovf
+        .bounded "guarded by the WAITB OUTQ_NF, T above; only thread 3 pushes OUTQ[3]"
+        PUSH    r5
+        WAITB   OUTQ_NF, T
+        BT      ovf
+        .bounded "guarded by the WAITB OUTQ_NF, T above; only thread 3 pushes OUTQ[3]"
+        PUSH    r6
+        ANDI    r6, 7                   ; keep the sticky bits
+        JMP     left
+ovf:    ORI     r6, 4                   ; OUTQ full: the rest of the frame is lost
+        ANDI    r6, 7
+        JMP     left
+lost:   ORI     r6, 2                   ; not the preamble expected: hunt again
+        ANDI    r6, 7
+        JMP     hunt0
+
+; fetch: the next ring word in r0.
+fetch:  WAITS   FRDY
+        ADD     r1, r3, r2
+        LD      r0, r1, 0
+        ADDI    r2, 1
+        ANDI    r2, 7
+        RET
+
+; prechk: r5 = 1 (B), 2 (M), 3 (W) or 0 from the symbols in r0[7:0].
+prechk: MOV     r1, r0
+        SHLI    r1, 8
+        LDI     r5, 0
+        LDIH    r5, PRE_B
+        CMP     r1, r5
+        BZ      pb
+        LDIH    r5, PRE_M
+        CMP     r1, r5
+        BZ      pm
+        LDIH    r5, PRE_W
+        CMP     r1, r5
+        BZ      pw
+        LDI     r5, 0
+        RET
+pb:     LDI     r5, 1
+        RET
+pm:     LDI     r5, 2
+        RET
+pw:     LDI     r5, 3
+        RET
+
+; aux: word 0's high byte, the auxiliary slots 4..7: BMC check, parity.
+aux:    MOV16   r1, 0x5500
+        TEST    r0, r1
+        BZ      ax1
+        ORI     r6, 1                   ; no transition at a bit boundary
+ax1:    MOV     r7, r0                  ; the parity starts from the four ~b
+        SHRI    r7, 1                   ; (second halves), whatever the
+        AND     r7, r7, r1              ; first halves held
+        RET
+
+; body: words 1..3 of a subframe. r5 = the sample (slots 12..27), r1 =
+; {parity ok, C, U, V} (slots 28..30 and the parity over 4..31).
+body:   CALL    getbits                 ; slots 8..15
+        MOV     r5, r0
+        SHRI    r5, 4
+        ANDI    r5, 15                  ; ~sample bits 0..3
+        CALL    getbits                 ; slots 16..23
+        SHLI    r0, 8
+        SHRI    r0, 4
+        OR      r5, r5, r0              ; ~sample bits 4..11
+        CALL    getbits                 ; slots 24..31
+        MOV     r1, r0
+        SHLI    r1, 12
+        OR      r5, r5, r1
+        NOT     r5, r5                  ; the sample
+        NOT     r1, r0
+        SHRI    r1, 4
+        ANDI    r1, 7                   ; V, U, C
+        PAR     r7, r7                  ; C = 1: odd parity over slots 4..31
+        BC      bd1
+        ORI     r1, 8
+bd1:    RET
+
+; Thread 3 needs more than its quarter: getbits lives in thread 2's, after
+; the sampler (0x100 to 0x13D) and before the ring (0x178 to 0x17F).
+        .org    0x150
+
+; getbits: the next ring word, BMC-checked and folded into the parity; its
+; eight bits, inverted (a symbol is ~b), in r0[7:0] (r0[11:8] = r0[7:4]).
+; Each bit is read from its second half against its first, as the standard
+; defines it (EBU 2.3), whether or not the bit boundary had its transition.
+getbits: WAITS  FRDY
+        ADD     r1, r3, r2
+        LD      r0, r1, 0
+        ADDI    r2, 1
+        ANDI    r2, 7
+        MOV16   r1, 0x5555              ; first halves: always a transition
+        TEST    r0, r1
+        BZ      gb1
+        ORI     r6, 1                   ; no transition at a bit boundary
+gb1:    SHRI    r0, 1                   ; ~b(i) at bit 2i, from the second
+        AND     r0, r0, r1              ; halves only, so a violation's first
+        XOR     r7, r7, r0              ; half cannot change the bits
+        MOV     r1, r0
+        SHRI    r1, 1
+        OR      r0, r0, r1
+        MOV16   r1, 0x3333
+        AND     r0, r0, r1              ; pairs at bits 4k, 4k + 1
+        MOV     r1, r0
+        SHRI    r1, 2
+        OR      r0, r0, r1
+        MOV16   r1, 0x0F0F
+        AND     r0, r0, r1              ; nibbles at bits 8k .. 8k + 3
+        MOV     r1, r0
+        SHRI    r1, 4
+        OR      r0, r0, r1              ; the byte in bits 0..7
+        RET

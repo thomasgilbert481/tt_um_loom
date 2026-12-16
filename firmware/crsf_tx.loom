@@ -1,0 +1,292 @@
+; crsf_tx.loom
+; A CRSF (Crossfire / ExpressLRS) receiver's output: RC-channels frames
+; (type 0x16) go out on OUT0 at a host-set period, built from a channel
+; table that the host updates through INQ, each followed, every LSN-th
+; frame, by a link-statistics frame (type 0x14), the telemetry an
+; ExpressLRS receiver sends to the flight controller.
+;
+; Written on 2026-12-16, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): CRSF is in no design
+; document. It uses the M2 core (pins, deadlines, INQ), the thread's bit
+; engine in manual mode (SHO, SEMANTICS 6.9, built for the synchronous
+; serial programs) with CNT as the bit counter, its CRC unit (built for
+; USB and CAN) given CRSF's polynomial 0xD5, and LD/ST to data memory
+; (6.11). As in crsf_rx.loom, the CRC is fed by SHO most significant bit
+; first to pin index 31, which no write reaches (6.3), while a frame is
+; built; the frame is then sent least significant bit first on TX. No
+; hardware knows CRSF or a UART: the 8N1 framing, the frame layout, the
+; channel packing, the CRC feed, the period and the telemetry schedule
+; are firmware.
+;
+; The frames (tools/protomodels/crsf.py cites the sources): UART 8N1, not
+; inverted, 420000 baud; 0xC8 (the flight controller's address), the
+; length (24 for channels, 12 for link statistics), the type, the payload
+; (22 bytes of 16 channels, 11 bits each, channel k in bits 11k .. 11k +
+; 10 of the little-endian field; or the ten link-statistics bytes), and
+; the CRC-8 (0xD5, initial 0) over the type and the payload. Every byte is
+; a start bit (low), 8 data bits LSB first and a stop bit (high), back to
+; back; the line idles high. The link-statistics frame follows its
+; channels frame back to back. The link between a receiver and a flight
+; controller is two wires, full duplex (TBS), so this thread only sends.
+;
+; Rate: one tick a bit. The host sets TICK_INT/TICK_FRAC to a bit before
+; RUN: 420000 baud is 108 + 57/256 at 45.45 MHz (the signed-off clock,
+; 22 ns) and 119 + 12/256 at 50 MHz. The deadline pairs are proved for
+; ticks of 108 clocks or more (.tick below), so the program meets its
+; timing at 45.45 MHz and any faster clock. Each edge is the SHO right
+; after its WAITD 1, 0 to 3 clocks after its tick on the slot grid
+; (SEMANTICS 2), and a fractional tick is within a clock of the ideal
+; grid (SEMANTICS 4): an edge is within 4 clocks (3.7 % of a bit) of its
+; place, measured -2.9 .. +3.2 clocks against the ideal 420000-baud grid
+; over a frame at 45.45 MHz (tests/test_fw_crsf.py checks every edge).
+;
+; The period: frames start PERIOD ticks apart, exactly. A frame is 260
+; ticks, 400 with link statistics; the next is built in the 160 ticks
+; after it (one byte every 4 ticks), so a PERIOD under the frame plus
+; 163 ticks is raised to that (423, or 563 with telemetry). PERIOD is
+; 1680 at load: 4 ms at 420000 baud, ExpressLRS's 250 Hz (a common
+; setting, unchecked in the sources). Channels are read once each while
+; the frame is built.
+;
+; INQ (thread 1), one word per update, taken one a tick in the idle ticks
+; after a frame's build (so at least one a frame):
+;     bits 15:11 = 0 .. 15   channel k + 1 = bits 10:0
+;     bits 15:11 = 16        PERIOD = bits 10:0 * 8 ticks
+;     bits 15:11 = 17        LSN = bits 10:0: link statistics after every
+;                            LSN-th channels frame, 0 for never
+; Other words are ignored.
+;
+; Data memory (thread 3's quarter; the host may also write it through
+; IMEM space before RUN):
+;     0x180 .. 0x18F  CHT    channels 1 .. 16 (11 bits), 992 at load
+;     0x190 .. 0x199  LSF    the link-statistics bytes, ExpressLRS's order
+;                            (uplink RSSI 1, RSSI 2, LQ, SNR, antenna, RF
+;                            mode, TX power, downlink RSSI, LQ, SNR), 0
+;     0x19A  PERIOD   ticks from frame to frame, 1680 at load
+;     0x19B  LSN      0 at load (no telemetry)
+;     0x19C  LSC      channels frames left until the next telemetry
+;     0x19D .. 0x1C4  FB the 40 byte patterns of the next frames
+;
+; Pins: TX = OUT0 (to the flight controller's CRSF RX, 3.3 V logic). Runs
+; on thread 1 (code 0x080 ..), so that it can share an image with
+; crsf_rx.loom on thread 0 (code 0x000 .., data 0x100 .. 0x17B), as the
+; tests do with OUT0 wired to IN0. Words: 206, plus FB's 40 (no image):
+; code 0x080 .. 0x0F6 (everything a bit's timing depends on), data 0x180
+; .. 0x19C, FB 0x19D .. 0x1C4, and the code after a frame (the idle
+; count, the build's set-up, the INQ polling) at 0x1C5 .. 0x1FE. With
+; crsf_rx.loom's 254 words the pair uses 500 of the 512.
+;
+; Weaker than a hardware UART: the edges sit on the slot grid (within 4
+; clocks, above, where a UART's follow its baud generator); a channel
+; rewritten while a frame is being built goes out in that frame or the
+; next; INQ is read only between a build and the next frame, at least
+; once a frame.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   TX = OUT0
+        .equ    NOPIN = 31              ; SHO's pin while building: no write reaches it
+        .equ    CFG_TX = 0              ; sending: NRZ, LSB first, no CRC
+        .equ    CFG_CRC = 0x202         ; building: MSB first (DIR), CRC_EN
+        .equ    CHT = 0x180             ; data memory (header)
+        .equ    LSF = CHT + 16
+        .equ    PERW = LSF + 10
+        .equ    LSNW = PERW + 1         ; LSN, then LSC
+        .equ    FB = LSNW + 2
+        .equ    NBYTES = 40             ; FB: a channels frame and a link-statistics one
+        .equ    BUILD = NBYTES * 4      ; ticks the build takes
+        .equ    SPARE = BUILD + 2       ; the build and the tick before the first poll
+
+; Registers: r0 the byte, then its pattern; r1 where in FB; r2 the next
+; channel (then the next link-statistics byte); r3 the channel bits not
+; yet sent, r4 how many; r5 the bytes (then the idle ticks) left; r6 the
+; byte being built (sending: 1 once the telemetry frame has started);
+; r7 scratch.
+        .thread 1
+        .tick   108                     ; 420000 baud at 45.45 MHz; proved from here up
+        .csr    CRC_POLY, 0xD5 << 8     ; CRC-8/DVB-S2, left-aligned (6.9)
+        .csr    CRC_INIT, 0
+        SETP    TX, 1                   ; idle: high
+        LDI     r5, 1                   ; the first build, then the first frame
+        SETD    1                       ; anchor the schedule a tick ahead
+        JMP     bstart
+
+; --------------------------------------------------------------- a frame
+; Entered on a tick (the WAITD 1 before it); the start bit is the next.
+frame:  .csr    BE_PINS, pin(TX)        ; SHO writes TX
+        .csr    BE_CFG, CFG_TX          ; LSB first, CRC off
+        MOV16   r1, FB
+        LDI     r5, 26                  ; the channels frame
+        LDI     r6, 0
+byte:   LD      r0, r1, 0               ; the next pattern
+        INC     r1
+        LDSR    r0
+        LDI     r7, 10
+        CSRW    CNT, r7                 ; ten bits
+bit:    WAITD   1                       ; the bit's tick
+        SHO                             ; every edge: the slot after its WAITD
+        BNZ     bit                     ; Z after the tenth
+        DJNZ    r5, byte
+        TEST    r6, r6                  ; the channels frame is out: telemetry?
+        BNZ     fend                    ; (sent already)
+        MOV16   r7, LSNW
+        LD      r6, r7, 0               ; LSN
+        TEST    r6, r6
+        BZ      fend                    ; never
+        LD      r4, r7, 1               ; LSC
+        DEC     r4
+        BNZ     lsno
+        ST      r6, r7, 1               ; LSC = LSN: this frame has it
+        LDI     r5, NBYTES - 26
+        JMP     byte                    ; r6 = LSN, not 0: no second time
+lsno:   ST      r4, r7, 1
+fend:   JMP     after
+
+; ---------------------------------------------------------- the build
+; One byte every 4 ticks: made, fed to the CRC (types and payloads), and
+; stored as its 10-bit pattern (bit 0 the start bit, 0; bits 8:1 the
+; byte; bit 9 the stop bit, 1).
+build:  WAITD   4
+        TEST    r6, r6
+        BZ      b0
+        CMPI    r6, 26
+        BZ      b0
+        BC      blsb                    ; 27 .. 39: link statistics
+        CMPI    r6, 25
+        BZ      bcrc
+        CMPI    r6, 3
+        BC      bch                     ; 3 .. 24: the channels
+        CMPI    r6, 1
+        BZ      blen
+        CRCI                            ; 2: the type; the CRC starts
+        LDI     r0, 0x16
+        JMP     bfeed
+blen:   LDI     r0, 24
+        JMP     bpat
+b0:     LDI     r0, 0xC8                ; 0 and 26: the address
+        JMP     bpat
+bcrc:   STCRC   r0                      ; 25 and 39: the CRC byte
+        SHRI    r0, 8
+        JMP     bpat
+bch:    CMPI    r4, 8                   ; sbus_tx.loom's packing
+        BC      held                    ; 8 bits or more held: no channel needed
+        LD      r7, r2, 0               ; the next channel
+        INC     r2
+        SHLI    r7, 5
+        SHRI    r7, 5                   ; 11 bits
+        MOV     r0, r7
+        SHL     r0, r0, r4
+        OR      r0, r0, r3              ; the held bits, then the channel's
+        LDI     r3, 8
+        SUB     r3, r3, r4
+        SHR     r3, r7, r3              ; the channel's bits not in this byte
+        ADDI    r4, 3                   ; n + 11 - 8
+        JMP     bmask
+held:   MOV     r0, r3
+        SHRI    r3, 8
+        SUBI    r4, 8
+bmask:  SHLI    r0, 8
+        SHRI    r0, 8
+bfeed:  MOV     r7, r0
+        SHLI    r7, 8
+        LDSR    r7                      ; the byte in SR 15:8: 8 bits to the
+        SHO                             ; CRC, bit 7 first, and to no pin
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+bpat:   SHLI    r0, 1                   ; the start bit, 0
+        LDI     r7, 0
+        LDIH    r7, 2                   ; the stop bit
+        OR      r0, r0, r7
+        ST      r0, r1, 0
+        INC     r1
+        INC     r6
+        CMPI    r6, NBYTES
+        BNZ     build
+        WAITD   2                       ; the build's last byte is stored by then
+        JMP     wpoll
+blsb:   CMPI    r6, 27
+        BNZ     bls1
+        LDI     r0, 12                  ; the link-statistics length
+        JMP     bpat
+bls1:   CMPI    r6, 28
+        BNZ     bls2
+        CRCI                            ; its type; the CRC starts again
+        LDI     r0, 0x14
+        JMP     bfeed
+bls2:   CMPI    r6, NBYTES - 1
+        BZ      bcrc
+        LD      r0, r2, 0               ; a link-statistics byte (r2 runs on
+        INC     r2                      ; from CHT into LSF)
+        JMP     bmask
+
+; The table, the telemetry bytes, PERIOD, LSN and LSC, as the header
+; gives them (FB needs no image: every word is stored before it is read).
+        .org    CHT
+        .word   992, 992, 992, 992, 992, 992, 992, 992
+        .word   992, 992, 992, 992, 992, 992, 992, 992
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0    ; LSF
+        .word   1680                    ; PERIOD: 4 ms at 420000 baud
+        .word   0, 1                    ; LSN, LSC
+
+; The code no bit's timing depends on, after FB in thread 3's quarter.
+        .org    FB + NBYTES
+
+; After a frame (on its last tick): the idle ticks until the next frame,
+; PERIOD - the frame - 162, at least 1.
+after:  MOV16   r7, FB
+        SUB     r7, r1, r7              ; the bytes sent
+        MOV     r6, r7
+        SHLI    r7, 3
+        ADD     r7, r7, r6
+        ADD     r7, r7, r6              ; their ticks
+        MOV16   r6, SPARE
+        ADD     r7, r7, r6
+        MOV16   r6, PERW
+        LD      r5, r6, 0
+        CMP     r5, r7
+        BNC     short                   ; PERIOD too short: raised
+        SUB     r5, r5, r7
+        BNZ     bstart
+short:  LDI     r5, 1
+bstart: .csr    BE_PINS, NOPIN          ; SHO writes nothing: CRC only
+        .csr    BE_CFG, CFG_CRC         ; MSB first, CRC on
+        MOV16   r1, FB
+        LDI     r6, 0
+        MOV16   r2, CHT
+        LDI     r3, 0
+        LDI     r4, 0
+        JMP     build
+
+; ------------------------------------------------- the idle ticks: INQ
+wait:   WAITD   1
+wpoll:  WAITB   INQ_NE, T               ; TD is reached: T = 1 only if INQ is empty
+        BT      wnext
+        .bounded "guarded by the WAITB above (TD reached); only this thread pops INQ"
+        POP     r0
+        MOV     r7, r0
+        SHRI    r7, 11                  ; what the word sets
+        SHLI    r0, 5
+        SHRI    r0, 5                   ; the value, 11 bits
+        CMPI    r7, 16
+        BC      wcmd
+        MOV16   r6, CHT
+        ADD     r6, r6, r7
+        ST      r0, r6, 0               ; a channel
+        JMP     wnext
+wcmd:   MOV16   r6, PERW            ; (keeps Z: 16 or not)
+        BNZ     wls
+        SHLI    r0, 3
+        ST      r0, r6, 0               ; PERIOD
+        JMP     wnext
+wls:    CMPI    r7, 17
+        BNZ     wnext
+        ST      r0, r6, 1               ; LSN, and LSC from it
+        ST      r0, r6, 2
+wnext:  DJNZ    r5, wait
+        WAITD   1                       ; the tick before the start bit
+        JMP     frame
+
