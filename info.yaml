@@ -44,18 +44,18 @@ project:
 # everything else is a firmware-addressable pin index.
 pinout:
   # Inputs
-  ui[0]: "IN0 (pin index 8)"
-  ui[1]: "IN1 (pin index 9)"
-  ui[2]: "IN2 (pin index 10)"
-  ui[3]: "IN3 (pin index 11)"
+  ui[0]: "IN0 (pin index 8); Ethernet RX: RXD, data comparator"
+  ui[1]: "IN1 (pin index 9); Ethernet RX: RXC, carrier comparator"
+  ui[2]: "IN2 (pin index 10); Ethernet RX: RXD1, RXD delayed ~3.125 ns"
+  ui[3]: "IN3 (pin index 11); Ethernet RX: RXD2, RXD delayed ~6.25 ns"
   ui[4]: "HOST_CS_n (RP2040 SPI0 CSn on the TT demo board)"
   ui[5]: "HOST_SCK (RP2040 SPI0 SCK)"
   ui[6]: "HOST_MOSI (RP2040 SPI0 TX)"
-  ui[7]: "IN4 (pin index 12)"
+  ui[7]: "IN4 (pin index 12); Ethernet RX: RXD3, RXD delayed ~9.375 ns"
 
   # Outputs
-  uo[0]: "OUT0 (pin index 16)"
-  uo[1]: "OUT1 (pin index 17)"
+  uo[0]: "OUT0 (pin index 16); Ethernet TX: TD+"
+  uo[1]: "OUT1 (pin index 17); Ethernet TX: TD-"
   uo[2]: "OUT2 (pin index 18)"
   uo[3]: "OUT3 (pin index 19)"
   uo[4]: "OUT4 (pin index 20)"
