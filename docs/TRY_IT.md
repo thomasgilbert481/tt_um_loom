@@ -65,6 +65,10 @@ This was checked against the Dockerfile, not yet by building the
 container: its apt packages give the same Python and Icarus versions as
 the WSL run measured above.
 
+### Try the Ethernet receiver
+
+`bash scripts/try_eth_rx.sh` sends one 10BASE-T frame into `firmware/eth_rx.loom` on the golden model and prints the bytes received, the length, the status bits by name and the CRC check, in a few seconds. Add `--rtl` to run the same frame on the Verilog (13 to 25 s on a laptop, build included), `--bad-crc` for the error path, `--echo` for `eth_echo.loom`, or `--trace DIR` for a pin trace. [docs/ETHERNET.md, "Try the receiver"](ETHERNET.md#try-the-receiver) shows the output and the trace.
+
 ## 2. Write your own protocol in 15 minutes
 
 The first examples on this page use ten instructions. [ISA.md](ISA.md) has

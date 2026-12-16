@@ -360,7 +360,25 @@ ERX-12 shows the RTL's clock equals a literal sample-by-sample reference.
 | `firmware/eth_echo.loom` | receive and send on one chip: one thread receives a frame, another sends it back with the two MAC addresses swapped. Frames of 64 to 512 bytes with the FCS (its buffer is half the memory, since the code of its two threads fills the other half). One buffer, no address filter |
 | `firmware/tenbaset_link.loom`, `firmware/tenbaset_link_rx.loom` | send and check the normal link pulses, and the fast link pulse bursts of auto-negotiation |
 
-<!-- try-it block: added after scripts/try_eth_rx.sh lands on main -->
+## Try the receiver
+
+One command sends a 10BASE-T frame into `firmware/eth_rx.loom` and prints what the program received:
+
+```
+bash scripts/try_eth_rx.sh                  # golden model, about 1 to 4 s
+bash scripts/try_eth_rx.sh --bad-crc        # the error path
+bash scripts/try_eth_rx.sh --echo           # eth_echo.loom sends the frame back
+bash scripts/try_eth_rx.sh --rtl            # the same on the Verilog in src/
+bash scripts/try_eth_rx.sh --trace DIR      # also a pin trace of the frame start
+```
+
+The frame comes from the IEEE 802.3 reference transmitter in the tests (`tools/protomodels/ethernet_tx_ref.py`), after link pulses and noise, with 13.5 ns of jitter. The script prints the bytes in the program's buffer and whether they equal the frame sent, `LEN`, `STATUS` with every bit named, and the received FCS against one computed with `zlib.crc32`. For the default frame it prints `LEN 64`, `STATUS 0x0010` (CRC ok, normal end) and a CRC match. With `--bad-crc` it prints `STATUS 0x8000` (error, CRC not ok) and a mismatch. Other options: `--len N` (over 768 bytes shows truncation, over 1518 too long), `--slow-reader` (FIFO overflow), `--text`, `--jitter-ns`, `--seed`; `--help` lists them.
+
+Measured on a laptop in WSL on 2026-12-15: 1 to 5 s on the golden model for the default frame, `--bad-crc` and `--echo` (up to 6 s for a 1,600-byte frame), 13 to 25 s with `--rtl` (Icarus Verilog and cocotb, the Verilog build included), and the RTL printed the same result as the model for the default frame, `--bad-crc` and `--echo`. `tools/tests/test_try_eth_rx.py` runs the model cases.
+
+![Pin trace of a received frame's start](demo/eth_rx_frame_start.svg)
+
+The trace (`--trace`) covers 4.4 to 7.9 us of line time: the last preamble bits, the SFD and the first data bits. Time 0 is the frame's first line crossing. The rows RXD, RXC and IN2 to IN4 are the pads as sampled at each 25 ns clock, so a delayed copy differs from RXD only at clocks where a crossing falls between the taps. The rows "bit", "locked" and "in frame" are the golden model's receiver state (the last bit decided, `RLCK`, `RFRM`), not pins. "In frame" rises just after the SFD ends.
 
 ## Limits: what it does not do
 
