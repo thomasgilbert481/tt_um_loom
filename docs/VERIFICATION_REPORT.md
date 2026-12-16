@@ -100,17 +100,18 @@ measured, with its date.
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 1,522 scenarios on the model and 623 of them on the RTL in
-  every CI run, in 110 test modules over 184 programs (counted at 0462a35
-  by `tools/counts.py`; 184 includes `eth_tx`, the one program for new hardware,
-  and `hc595_seg7`, the 2026-11-19 judge-style trial;
+- L3 protocol: 1,610 scenarios on the model and 665 of them on the RTL in
+  every CI run, in 116 test modules over 193 programs (counted at main
+  33d8d47 on 2026-12-16 by `tools/counts.py`; 193 includes `eth_tx`,
+  `eth_rx` and `eth_echo`, the three programs for new hardware, and
+  `hc595_seg7`, the 2026-11-19 judge-style trial;
   15 written with the
-  hardware, two of them small UART demos, and 167 after it was complete for protocols Loom was not designed
+  hardware, two of them small UART demos, and 174 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
   with design targets, `test_fw_four_at_once_d035` with post-hardware
-  programs only: ISO-1 on the pins). The 809 left out of the routine RTL
+  programs only: ISO-1 on the pins). The 945 left out of the routine RTL
   run are slow cases, each marked with the reason: 115200-baud UART reception, most of the SPI mode
   sweep, the longest PS/2 frames, the USB host at +-0.25 per cent of the bit
   rate, the 257-byte EEPROM read, and the long cases of the later programs;
@@ -452,26 +453,27 @@ script, `python -m tools.counts`, which measures the tree; the rows marked
 marked "measured, 2026-12-15" were re-counted on the submission's tree
 (`win` at ab4c70f, which holds main 033939f's `firmware/`, `test/` and
 `docs/BUGS.md`) with `ls` and `grep` using the script's rules; the rows
-marked "0462a35" were measured on 2026-11-27 and have not been
-re-measured since the receiver's programs were added.
+marked "33d8d47" were measured on 2026-12-16 with `python -m tools.counts`
+on main 33d8d47, after the seven programs of 2026-12-15/16 were added
+(its `src/` is the submission's).
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 186 | measured, 2026-12-15 |
-| written with the hardware (13 design targets and two M1 UART demos) | 15 | measured, 2026-12-15 |
-| written after the hardware was complete | 171 in all: 167 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL, and `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513), plus `eth_tx` for the Ethernet serializer, `eth_rx` and `eth_echo` for the receiver, and `hc595_seg7`, the 2026-11-19 judge-style trial | measured, 2026-12-15 |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 112 | measured, 2026-12-15 |
-| L3 scenarios on the model | 1,522 | 0462a35 |
-| of them on the RTL in every CI run | 623 | 0462a35 |
-| on the model only (`model_only`, each with its reason) | 899 | 0462a35 |
-| `.bounded` declarations | 111 | measured, 2026-12-15 |
-| programs using `.bounded` | 70 | measured, 2026-12-15 |
+| `.loom` programs in `firmware/` | 193 | 33d8d47 |
+| written with the hardware (13 design targets and two M1 UART demos) | 15 | 33d8d47 |
+| written after the hardware was complete | 178 in all: 174 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL; `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513; and `crsf_rx`, `crsf_tx`, `spdif_rx`, `midi_in`, `midi_out`, `iso7816_card` and `iso7816_reader` on the submitted RTL), plus `eth_tx` for the Ethernet serializer, `eth_rx` and `eth_echo` for the receiver, and `hc595_seg7`, the 2026-11-19 judge-style trial | 33d8d47 |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 116 | 33d8d47 |
+| L3 scenarios on the model | 1,610 | 33d8d47 |
+| of them on the RTL in every CI run | 665 | 33d8d47 |
+| on the model only (`model_only`, each with its reason) | 945 | 33d8d47 |
+| `.bounded` declarations | 120 | 33d8d47 |
+| programs using `.bounded` | 75 | 33d8d47 |
 | `.staged_late` declarations (one a program) | 19 | measured, 2026-12-15 |
 | rows in `docs/BUGS.md` | 14 | measured, 2026-12-15 |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
-| protocols (a transmitter and its receiver count once) | 99 (10 design targets, 89 post-hardware) | `docs/FAMILIES.md`, by hand |
+| protocols (a transmitter and its receiver count once) | 102 (10 design targets, 92 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
 ## 10. Changelog

@@ -151,6 +151,8 @@
 - [ISO/IEC 14443 Type A (NFC-A): nfca_card.loom and nfca_reader.loom](#isoiec-14443-type-a-nfc-a-nfca_cardloom-and-nfca_readerloom)
 - [CRSF: crsf_rx.loom and crsf_tx.loom](#crsf-crsf_rxloom-and-crsf_txloom)
 - [spdif_rx: S/PDIF (IEC 60958 consumer) receiver at 32 kHz](#spdif_rx-spdif-iec-60958-consumer-receiver-at-32-khz)
+- [MIDI: midi_in.loom and midi_out.loom](#midi-midi_inloom-and-midi_outloom)
+- [ISO/IEC 7816-3 T=0: iso7816_card.loom and iso7816_reader.loom](#isoiec-7816-3-t0-iso7816_cardloom-and-iso7816_readerloom)
 
 </details>
 
@@ -383,6 +385,10 @@ own from the bit rate it measures on every sync byte.
 | `crsf_rx.loom` | RX = IN0 (from a CRSF receiver's TX, idle high) | 254: code 0x000-0x07E and 0x126-0x17E, data 0x100-0x125 | 27 clocks per tick, 4 ticks a bit (420000 baud at 45.45 MHz) | 4 clocks (two `.bounded` PUSHes) | 420000 baud at 45.45 MHz (TICK 27 + 14/256; RTL and model) and at 50 MHz (29 + 195/256, model); senders at 416666 baud and +-2 %, idle 0 to 4 bits between frames (model) |
 | `crsf_tx.loom` | TX = OUT0 (to a flight controller's CRSF RX) | 206: code 0x080-0x0F6 and 0x1C5-0x1FE, data 0x180-0x19C; and a 40-word frame buffer at 0x19D-0x1C4, not in the image (with `crsf_rx`: 500 of 512 words) | 108 clocks per tick, one tick a bit (420000 baud at 45.45 MHz) | 4 clocks (one `.bounded` POP) | 420000 baud at 45.45 MHz (TICK 108 + 57/256; RTL and model) and at 50 MHz (119 + 12/256, model); PERIOD 1680 ticks (4 ms), 700, 600, and 300 raised to 563 |
 | `spdif_rx.loom` | RX = IN0 (the S/PDIF line as a logic level) | 202 (threads 2 and 3: 62 + 111, and `getbits`, 29, at 0x150 in thread 2's quarter); an 8-word ring at 0x178, not in the image | none: a fixed slot schedule, re-anchored on an edge every 16 UI | no deadline pairs (3 `.bounded` PUSHes); every half-cell's 4-clock capture span at least 1 clock inside the half-cell from -1000 to +1000 ppm | 32 kHz at 45.45 MHz (a UI 11.096 clocks); +-1000 ppm with +-0.25 clock of jitter (RTL and model) and +-0.5 (model); parity errors, BMC violations, lock loss; 44.1 and 48 kHz refused (model) |
+| `midi_in.loom` | RX = IN0 (the MIDI IN opto-isolator's output, idle high) | 199 (thread 0's quarter and 71 words of thread 1's, 0x080-0x0C6) | 181 clocks per tick, 8 ticks per bit | 543 clocks (4 pairs) | 31,250 baud at 45.45 MHz (TICK 181 + 205/256; RTL and model) and at 50 MHz (200, proved); senders at -1 and +1 % (RTL and model) and -2 and +2 % (model); running status, Real-Time inside a message, System Exclusive (limit 255, a 258-byte body on the model), stray bytes, framing errors and a break, overrun |
+| `midi_out.loom` | TX = OUT0 (to the MIDI OUT current-loop driver, idle high) | 124 (thread 2's quarter) | 1454 clocks per tick, one tick per bit | 1250 clocks (8 pairs, two `.bounded` POPs) | 31,250 baud at 45.45 MHz (TICK 1454 + 102/256; RTL and model) and at 50 MHz (1600, proved); every edge within 1 clock of the 31,250-baud grid, messages back to back; running status, System Exclusive as raw bytes, a Timing Clock every 30 bits between messages (model); `midi_out` to `midi_in` on two threads |
+| `iso7816_card.loom` | CLK = IN0, RST = IN1 (from the reader), I/O = BIDIR1 (open drain by `OEP`; board pull-up) | 239: code 0x000-0x0D9 (into thread 1's quarter, skipping 0x080-0x087), 29 data words at 0x0DE | none: it counts the reader's CLK rises, so no deadline pairs | no deadline pairs; every edge a fixed 5 slots after its CLK rise (0.000 etu measured); needs CLK at most the chip clock / 32 (good at / 30, lost at / 28 on the model) | CLK = chip clock / 40 (1.136 MHz at 45.45 MHz) at a test etu of 8 CLK (RTL and model) and the initial etu of 372 CLK (model); CLK / 32, / 48, / 64, / 100, direct and inverse convention (model) |
+| `iso7816_reader.loom` | CLK = OUT0, RST = OUT1, I/O = BIDIR0 (open drain, `OD_MASK` bit 0; board pull-up) | 253: thread 1's CLK loop 0x080-0x087 (8), thread 2 0x100-0x1F2 (243), data from 0x1F5 | thread 1: 20 clocks (set by the program); thread 2: half an etu, proved down to 160 clocks (an etu of 8 CLK; 7440 at the initial etu) | thread 1: 8 clocks (3 pairs); thread 2: 157 clocks (13 pairs, one `.bounded` PUSH) | CLK 1.136 MHz at 45.45 MHz; etu 8 CLK (RTL and model) and 372 (model); ATRs direct and inverse, with and without TCK, 3B 00, a bad TS; NULL and INS xor FF procedure bytes (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -11161,7 +11167,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -11874,3 +11880,266 @@ lock loss and relock, the refused rates, the loopback finding and the
 schedule margins. PHY-GL-SDF candidate, not run on the netlist:
 `test_spdif_rx_rate[-1000]` (73,600 clocks), the line at its fastest
 legal rate with jitter, where the sampling has least margin.
+
+## MIDI: midi_in.loom and midi_out.loom
+
+Written on 2026-12-16, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). MIDI 1.0 is the serial link
+between electronic musical instruments: a UART (8N1) at 31,250 baud
+(+-1 %), idle high on the logic side of the receiver's opto-isolator. A
+message is a status byte and 0 to 2 data bytes. Running status lets a
+sender leave out a status byte equal to the last one sent. System
+Real-Time bytes (F8 to FF; F8 is the Timing Clock) may come between any
+two bytes, even inside another message. A System Exclusive message runs
+from F0 to F7 with a body of any length. Both programs run at the
+signed-off 45.45 MHz clock (a bit is 1454.4 clocks). The reference is
+`tools/protomodels/midi.py`: a parser and a running-status encoder from
+the specification's message tables and its "Running Status", "System
+Real-Time" and "System Exclusive" sections, with the line framing of
+`uart.py`.
+
+Hardware it borrows: the M2 core only. Pins, the deadline timer and the
+FIFOs (`PUSH`, `WAITB OUTQ_NF`) were built for the UART programs, and the
+receiver's framing is `uart_rx.loom`'s. The sender adds the
+deadline-latched pin write (`SETP ... D`, SEMANTICS 6.10, built so a
+firmware edge lands on its exact tick). No hardware knows MIDI: the
+running status, the Real-Time pass-through inside a message, the message
+lengths, the System Exclusive streaming and its limit, the error counts,
+the record format and the clock schedule are firmware.
+
+### midi_in.loom: the receiver
+
+Thread 0, 199 words: thread 0's quarter and 71 words of thread 1's
+(0x080-0x0C6). It samples on an eighth-bit tick (TICK 181 + 205/256 at
+45.45 MHz, 200 at 50 MHz). Every sample is the `JP` right after its
+`WAITD`, from P - 12 clocks before the middle of its bit to 12 after
+(P = 182 clocks, one tick). Measured on the model, the samples sit -3.7
+to -3.5 % of a bit from the middle at 31,250 baud, -20.6 to -1.7 % with
+a sender 1 % slow and -11.1 to +8.1 % with one 1 % fast. The tests
+assert the window for every sample at +-1 % and decode at +-2 %. After a
+stop bit the parser is back at the start-bit wait in at most 62 slots
+(248 clocks, measured), well before a back-to-back start bit (715 clocks
+or more).
+
+Parsing follows the specification. A Real-Time byte is delivered as soon
+as its stop bit is sampled and changes nothing, so a clock byte between
+the two data bytes of a Note On comes first and the Note On completes
+untouched. 80 to EF set running status; F0 to F7 clear it; a data byte
+with no status in effect is stray; any status other than Real-Time
+closes an open System Exclusive. Where the specification is silent the
+program takes the reading safest on the wire, and the model takes the
+same: a framing error (a low stop bit) drops the byte, abandons the
+message in progress and clears running status (an open System Exclusive
+stays open); a body over 255 bytes is truncated and its end record says
+so; the F7 that closes a System Exclusive is reported only as its end.
+
+One two-word record per message to OUTQ[0]. W0 = b0 | b1 << 8 (bit 15
+0); W1 = b2 | OVR << 7 | N << 8 | kind << 12 | 0x8000. Kinds: 0 a message
+(b0 the status, b1 and b2 the data, N data bytes), 1 Real-Time, 2 System
+Exclusive data (up to three body bytes, streamed as they arrive), 3
+System Exclusive end (b1 = 1 if truncated), 4 a framing error and 5 a
+stray data byte (b1 the count, modulo 128). Bit 15 tells W0 from W1, so a
+host can resynchronise after a dropped W1. A message takes two words
+because it carries up to 22 bits and a FIFO word has 16.
+
+### midi_out.loom: the sender
+
+Thread 2, 124 words, in its own quarter. One tick is one bit (TICK
+1454 + 102/256 at 45.45 MHz, 1600 at 50 MHz), and every edge is a staged
+`SETP ... D`, so it lands on the exact clock of its tick: measured -0.8
+to 0.0 clocks from the 31,250-baud grid, bit times of 1454 or 1455
+clocks. The tests check every edge against k x 1 % of a bit at bit k and
+against 2 clocks. With INQ fed, frames follow each other with no idle
+bit, inside and between messages (11 bytes of six messages, every frame
+exactly 10 bits after the one before). From idle, the start bit lands 1
+to 2 bits after the word arrives.
+
+Host words on INQ[2]: bit 15 = 0, a message (the status in bits 7:0, the
+first data byte in 14:8, and for a status with two data bytes a second
+word with the second in 6:0); bits 15:14 = 10, a raw byte (System
+Exclusive bodies; F0 and F7 go as messages); bits 15:14 = 11, the Timing
+Clock interval in bit times of 32 us (0 = off; 651 is 120 BPM). It leaves
+out a channel status equal to the last one sent. Any F0 to F7 status, as
+a message or a raw byte, clears running status; Real-Time does not touch
+it. The Timing Clock goes out only between messages, on an absolute
+schedule, so lateness never adds up: when the line is idle exactly 2
+bits after its tick (at an interval of 30, the F8s are exactly 30 bits
+apart), and behind a message right after it.
+
+### Running both together
+
+`midi_in` on thread 0 and `midi_out` on thread 2 load together, and
+thread 3's quarter is free. `test_loopback_out_to_in_on_two_threads`
+wires OUT0 to IN0.
+
+Weaker than a dedicated MIDI UART, stated plainly:
+
+- `midi_in` spills 71 words into thread 1's quarter, so thread 1 cannot
+  run beside it.
+- OUTQ holds two records. A record that finds no room is dropped whole
+  (or its W1 is), never stalling the receiver, and the next record
+  delivered carries OVR. A host that falls behind loses records.
+- The framing-error and stray-byte counts wrap at 128. A framing error
+  inside a System Exclusive loses that byte (it is reported).
+- `midi_out` never splits a message for a Timing Clock, so an F8 behind
+  a three-byte message is up to 30 bits (about 1 ms) late. Raw bytes
+  each get one idle bit before them.
+- One timing argument in `midi_out` is by hand, not by the checker. On
+  the idle path the wait for a message's second word may last up to one
+  tick, and the checker counts it as one slot; the header gives the
+  argument (1454 - 80 clocks of slack).
+- The MIDI specification was not re-read for this work. Its figures are
+  as the agent knew them, cross-referenced to Linux `seq_midi_event.c`
+  and the Arduino MIDI Library, and those citations are unchecked.
+
+`--strict`: `midi_in` 4 deadline pairs, worst slack 543 clocks;
+`midi_out` 8 pairs, worst slack 1250 clocks, two `POP`s `.bounded`
+behind a `WAITB INQ_NE`. Both proofs hold at 50 MHz too.
+
+Reference: `tools/protomodels/midi.py`. Tests:
+`tools/tests/test_fw_midi.py`, 16 on the model, 6 of them also on the
+RTL (`test_in_note_on_running_status_and_a_clock_inside_a_message`,
+`test_in_sysex_a_stray_byte_and_a_program_change`,
+`test_in_sender_at_one_per_cent_off_and_every_sample_inside_its_bit` at
+-1 and +1 %, `test_out_running_status_rules_and_every_edge_in_its_window`
+and the loopback; about 898 k clocks, about 17 % over the RTL clock
+guideline, no divergence from the model). On the model only: a framing
+error and a break, overrun, a System Exclusive over a lowered limit of 6
+and one of 258 bytes at the real limit, System Common lengths, senders at
++-2 %, a random 18-byte stream, System Exclusive sent as raw bytes and
+the clock every 30 bits. PHY-GL-SDF candidate, not run on the netlist:
+`test_out_running_status_rules_and_every_edge_in_its_window` (11 bytes,
+about 165 k clocks), whose every edge is a deadline-latched write checked
+to 2 clocks; for the receiver,
+`test_in_sender_at_one_per_cent_off_and_every_sample_inside_its_bit` at
++1 % (about 35 k clocks).
+
+## ISO/IEC 7816-3 T=0: iso7816_card.loom and iso7816_reader.loom
+
+Written on 2026-12-16, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). ISO/IEC 7816-3 is the
+contact interface of SIM, bank and identity cards. The reader drives the
+card's clock (CLK) and reset (RST), and one open-drain I/O line carries
+characters both ways, one at a time: a start bit, 8 data bits and an
+even parity bit, each one etu long (elementary time unit; 372 CLK cycles
+at the initial rate). After RST rises the card sends its Answer To Reset
+(ATR): TS (0x3B for the direct convention, 0x3F for the inverse), T0,
+the interface bytes, the historical bytes and, when a protocol other
+than T=0 is offered, a check byte TCK. In T=0 a receiver that sees bad
+parity pulls I/O low in the guard time (the error signal) and the sender
+repeats the character. A command is a 5-byte header (CLA INS P1 P2 P3)
+answered by procedure bytes (0x60: wait; INS: all the data; INS xor 0xFF:
+one byte; SW1: the status word follows). Both programs run at the
+signed-off 45.45 MHz clock. The reference is
+`tools/protomodels/iso7816.py`. ISO/IEC 7816-3 itself was not read: it
+is not open. The model cites SIMtrace2 (`card_emu.c`, `iso7816_fidi.c`)
+and the CCID driver (`towitoko/atr.c`) by file and function, and marks
+unchecked every figure taken from published summaries instead: the
+character frame and guard time, the error signal at 10.5 +- 0.2 etu for
+1 to 2 etu, the 16 etu between characters in opposite directions, the
+procedure bytes, RST low for at least 400 CLK and CLK from 1 to 5 MHz.
+
+Hardware it borrows. The card: pins (`JP`, `WAITE` on CLK, `OEP` for
+the open drain), the bit engine's `SHI` in manual mode (SEMANTICS 6.9,
+built for the synchronous serial programs), whose `DIR` and `INV` bits
+give the inverse convention for free, `PAR` (built for UART parity) and
+`LD`/`ST` (6.11, built for `i2c_slave_eeprom`). The reader: the same,
+plus `SHO` with the open-drain pin mode (`OD_MASK`, built for I2C), the
+deadline-latched pin write (`SETP ... D`, 6.10) for a CLK with
+clock-exact edges on its own thread, `WAITE ... T` with the deadline as
+a time-out, and the tick restart of SEMANTICS 4 to lock its sampling to
+each start edge. No hardware knows a smart card: the card's whole time
+base, the framing and parity in both conventions, the error signal and
+repetition both ways, the ATR and its timing, the ATR parse (TS, T0, the
+TDi chain, the historical bytes, TCK) and T=0's commands and procedure
+bytes are firmware.
+
+### iso7816_card.loom: the card
+
+Thread 0, 239 words. A card has no clock of its own, and neither has
+this program: every time in it is a count of the reader's CLK rises
+(`WAITE CLK, RISE` in a `DJNZ` loop). So its etu is exact whatever CLK
+the reader gives, and it has no deadline pairs to prove. The cost is a
+bound on CLK. A rise is seen 2 to 6 chip clocks after the pad edge, and
+the work at an etu boundary (8 slots at most, with the next `WAITE`) must
+end before the next rise is seen, so CLK must be at most the chip clock
+/ 32 with a 50 % duty: 1.42 MHz at 45.45 MHz (on the model it works at
+/ 30 and loses rises at / 28). It sends its ATR about 500 CLK after RST
+rises (503 measured) and knows READ BINARY and UPDATE BINARY on a
+16-byte file (67 00 for a bad length, 6D 00 for any other instruction).
+It drives I/O with `OEP` alone and never writes `OD_MASK`, so the two
+programs do not race on that register (the race of `docs/BUGS.md` row
+14). Its code runs from thread 0's quarter into thread 1's and skips
+0x080-0x087, where the reader's CLK thread lives.
+
+### iso7816_reader.loom: the reader
+
+Two threads, 253 words. Thread 1 (8 words) makes CLK on OUT0: a staged
+`SETP ... D` on every tick of 20 clocks, the chip clock / 40, 1.136 MHz
+at 45.45 MHz, every edge exact (measured: 40 clocks a period after the
+first, which is 44). Thread 2 runs the protocol on a tick of half an
+etu, a whole number of its own CLK periods, and rewrites `TICK_INT` at
+every start edge it sees, so it samples each character at (k + 0.5) etu
+after its edge. Its pairs are proved for an etu of 8 CLK or more. It
+holds RST low for 504 CLK, reads and parses the ATR, then sends the host's
+T=0 commands from INQ[2] and pushes every character it receives, with a
+tag and the count of error signals it sent, to OUTQ[2]. Getting it into
+its words took three rounds of cuts from a first draft of about 310.
+
+### Running both together
+
+The two programs fill 492 of the 512 words, on three threads: the card
+on thread 0, the reader's CLK on thread 1 and its protocol on thread 2.
+Thread 3 must not be started. The tests wire OUT0 to IN0, OUT1 to IN1
+and BIDIR0 to BIDIR1 with a pull-up, as a board would.
+
+Measured on the pins (CLK = chip clock / 40; a test etu of 8 CLK, 320
+clocks, and 372 CLK on the model): every edge of every character from
+either program 0.000 etu from its place (the tests allow 0.2 etu,
+unchecked); the card's ATR 503 CLK after RST rises (window 400 to
+40000); the reader's RST low 504 CLK (at least 400); at least 12 etu
+from start to start one way and 16 where the direction turns; error
+signals at 10.5 etu, 1.5 etu long; the repetition at least 13 etu after
+the first copy's start.
+
+Weaker than dedicated hardware, stated plainly:
+
+- The card counts CLK in software, so CLK must be at most the chip
+  clock / 32, 1.42 MHz at 45.45 MHz. Cards may be run up to 5 MHz
+  (unchecked). The reader's CLK is fixed at the chip clock / 40.
+- The RTL runs use a test etu of 8 CLK (Fi 512 / Di 64, a legal pair,
+  but only after a PPS exchange this reader does not do), to keep RTL
+  time near the guideline. The real initial etu, 372 CLK, runs on the
+  model only.
+- No PPS, so both stay at the initial etu (the etu is a data word, for
+  the tests); no T=1, no warm reset, no clock stop.
+- The reader reports that a TCK is present but does not check its
+  value, and does not refuse an ATR that starts before 400 CLK. It waits
+  57600 CLK for TS where a card is allowed 40000, so a good card is
+  never cut short, but a late one is not refused at 40000.
+- The reader's output goes straight to OUTQ: a host that lets OUTQ fill
+  loses words (never the line's timing).
+- The pair needs three threads and 492 words, so nothing else fits
+  beside it.
+- The card looks at RST only while it waits for a start bit.
+- Five tries at most each way, then the card counts a failure and the
+  reader abandons the command (ISO 7816-3 leaves the number to the
+  application).
+- ISO/IEC 7816-3 was not read (above).
+
+Reference: `tools/protomodels/iso7816.py`. Tests:
+`tools/tests/test_fw_iso7816.py`, 20 scenarios on the model (15 test
+bodies), 3 of them also on the RTL (`test_card_parity_errors_both_ways`,
+`test_reader_update_with_errors_both_ways` and
+`test_reader_and_card_on_two_programs`; 682 k clocks, no divergence from
+the model). On the model only: the card's ATR, READ and UPDATE, its pin
+timing (the RTL parity scenario makes the same checks), the inverse
+convention, the error status words, the initial etu of 372 CLK for both
+programs, CLK / 32, / 48, / 64 and / 100 for the card, four ATR variants
+for the reader, NULL and one-byte procedure bytes, a bad TS, and the
+reader's ATR and READ (the RTL loop runs it against the card program).
+PHY-GL-SDF candidate, not run on the netlist:
+`test_card_parity_errors_both_ways` (about 185 k clocks at the test etu):
+the ATR, a header with a parity error and its repetition, the error
+signal the card drives and a data byte sent twice, with the ATR window,
+every edge and the spacing checked.

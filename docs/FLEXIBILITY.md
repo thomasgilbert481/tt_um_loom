@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 170 programs for protocols Loom was not designed for: 157
+There are 174 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -17,9 +17,12 @@ each, rows below), which count by the director's decision of
 2026-11-25 because they were written under the same rules and timed the same way as the others;
 19a5513 also runs the 157 unchanged. Three more were written the same way
 on 2026-12-15/16 on the RTL of the submitted build (033939f): `crsf_rx`
-and `crsf_tx` (CRSF) and `spdif_rx` (an S/PDIF receiver).
+and `crsf_tx` (CRSF) and `spdif_rx` (an S/PDIF receiver). Four more were
+written the same way on 2026-12-16 on the same RTL: `midi_in` and
+`midi_out` (MIDI 1.0) and `iso7816_card` and `iso7816_reader`
+(ISO/IEC 7816-3, T=0).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 170.
+judge-style trial, which is not one of the 174.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -206,7 +209,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `crsf_rx` | 2026-12-15 | 23:55 | about 23:58 | 00:17 on 2026-12-16 (model about 00:03); reworked to fit beside `crsf_tx` and to report in idle time, green again on the RTL at 00:21 | 22 min to the first RTL pass, 26 min to the shipped one | 254 | 2fcc25d |
 | `crsf_tx` | 2026-12-16 | about 00:05 | about 00:09 | 00:17 (model 00:13); its code moved to fit beside `crsf_rx`, green again on the RTL at 00:21 | about 12 min to the first RTL pass, about 16 min to the shipped one | 206, and a 40-word frame buffer | 2fcc25d |
 | `spdif_rx` | 2026-12-15 | 23:58 | 00:05 on 2026-12-16 | 00:12 (model about 00:08 in the agent's summary; see FLEXIBILITY_SOURCES.md) | 14 min | 202 (2 threads) | f95266d |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 170, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `midi_in` | 2026-12-16 | 02:08 | 02:10 | 02:30 (model 02:27) | 22 min | 199 | ff0fcdf |
+| `midi_out` | 2026-12-16 | 02:13 | 02:14 | 02:30 (model 02:20); revised for messages back to back 02:28 to 02:33 (model 02:33), green again on the RTL at 02:37 | 17 min to the first RTL pass, 24 min to the shipped one | 124 | ff0fcdf |
+| `iso7816_card` | 2026-12-16 | 02:12 | 02:22 (final layout 02:30, in the agent's summary) | 02:50 at a test etu of 16 CLK (model 02:38; RTL time in the agent's summary only); 03:40 at the final test etu of 8 CLK | 38 min to the first RTL pass, 88 min to the final one | 239 | 33d8d47 |
+| `iso7816_reader` | 2026-12-16 | 02:19 | 02:29 | 03:05 at a test etu of 16 CLK (model 02:41); 03:40 at the final test etu of 8 CLK | 46 min to the first RTL pass, 81 min to the final one | 253 (2 threads) | 33d8d47 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 174, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -269,6 +276,16 @@ Programs written in later nights are added here as they are integrated.
   45.45 MHz clock. The CRSF pair first
   came to 518 words with the frame buffer; fitting both in one image
   cost a rework of the receiver's reporting, 4 more minutes.
+
+- The 2026-12-16 night (MIDI and ISO/IEC 7816-3; two agents started
+  together at 02:05) took 17 to 46 minutes a program from its first
+  line to its first pass on both backends, at the signed-off 45.45 MHz
+  clock. The MIDI sender was revised once for messages back to back (7
+  more minutes). The ISO 7816 reader's first draft was about 310 words
+  for its 256, and three rounds of cuts fitted it. The ISO 7816 RTL runs
+  first passed at a test etu of 16 CLK, which took about 1.2 M clocks;
+  the test etu was then cut to 8 CLK and the RTL set to three scenarios,
+  which passed at 03:40 (682 k clocks).
 
 ## Three time measures
 
@@ -351,7 +368,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 170) and
+(ten of the 174) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -360,7 +377,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF and S/PDIF receiver rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI and ISO 7816-3 rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -372,8 +389,9 @@ assemble on it to the same images as before, apart from the ISA version
 stamp, and CI's `test` job passed on the receiver branch (erx 61d2da8,
 run 49362924625). The receiver build, main 033939f, is the submission.
 The CRSF and S/PDIF receiver rows (2026-12-15/16, commits 2fcc25d and
-f95266d) were written on that RTL: `src/` at those commits is the same
-as at 033939f.
+f95266d) and the MIDI and ISO 7816-3 rows (2026-12-16, commits ff0fcdf
+and 33d8d47) were written on that RTL: `src/` at those commits is the
+same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,
 has no row here: it was written together with the block it drives, so it

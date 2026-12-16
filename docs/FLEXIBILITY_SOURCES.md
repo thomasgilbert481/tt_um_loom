@@ -82,9 +82,28 @@ The shipped programs passed their modules on both backends in the
 director's check of `main` at f95266d on 2026-12-16 (28 model tests;
 7 of 7 RTL scenarios, 3 CRSF and 4 S/PDIF).
 
+The MIDI and ISO 7816-3 rows (2026-12-16, inside the 174) were added by
+hand on 2026-12-16 the same way. The MIDI file keeps its times in a
+"Timestamps" list above its log; the first lines, the clean assemblies,
+the model greens and the first RTL green (02:30, one run for both
+programs) are in that list, and the RTL runs are in the log too. The
+sender was revised for messages back to back from 02:28 to 02:33 (the
+list) and passed again on the RTL at 02:37 (the log). The table gives
+both RTL times for it. The ISO 7816 log has the first lines, the clean
+assemblies (the card's at 238 words; the summary gives its final layout,
+239 words, at 02:30), the model greens and both RTL runs of the reader's
+module. The card's first RTL green, 02:50, is only in the summary table
+at the end of the same file; the log says only that its scenarios passed
+in the run started at 02:43. The first RTL runs used a test etu of 16
+CLK (03:05, four scenarios, about 1.2 M clocks); the module was then cut
+to three RTL scenarios at a test etu of 8 CLK, which passed at 03:40.
+The table gives both. The shipped programs were checked by the director
+before each commit (`--strict` clean at 199 and 124 words, and at 239
+and 253; 16 MIDI and 20 ISO 7816 model tests passed).
+
 Log lines are cut at 200 characters. The Source column says whether the
-line is from the agent's log or from the summary at the end of the same
-file; each program's lines come from the log of the agent that wrote it.
+line is from the agent's log, from the summary at the end of the same
+file, or (MIDI only) from the timestamps list above the log; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -620,3 +639,23 @@ file; each program's lines come from the log of the agent that wrote it.
 | `spdif_rx` | 2026-12-16 | 00:05 | log | - 2026-12-16 00:05 ET: S2 first line written 23:58 (12-15), assembled clean --strict 00:05. |
 | `spdif_rx` | 2026-12-16 | 00:08 | summary, not log | Timestamps (ET): first line ~23:58 12-15; assembled clean ~00:05; model green ~00:08; |
 | `spdif_rx` | 2026-12-16 | 00:12 | log | - 00:12 ET: RTL module green (00:10 -> 00:12): audio 80.8k clocks, parity_and_bmc 79.2k, |
+| `midi_in` | 2026-12-16 | 02:08 | timestamps list, not log | - midi_in: first line 02:08; assembled clean 02:10; model green 02:27; RTL green 02:30 (run 1) |
+| `midi_in` | 2026-12-16 | 02:10 | timestamps list, not log | - midi_in: first line 02:08; assembled clean 02:10; model green 02:27; RTL green 02:30 (run 1) |
+| `midi_in` | 2026-12-16 | 02:27 | timestamps list, not log | - midi_in: first line 02:08; assembled clean 02:10; model green 02:27; RTL green 02:30 (run 1) |
+| `midi_in` | 2026-12-16 | 02:30 | log | - 02:30 RTL run 1: 6/6 passed, 194 s wall, 19.5 ms simulated (about 970 k clocks): over the 770 k budget, trimmed 3 RTL scenarios. |
+| `midi_out` | 2026-12-16 | 02:13 | timestamps list, not log | - midi_out: first line 02:13; assembled clean 02:14; model green 02:20; RTL green 02:30 (run 1). |
+| `midi_out` | 2026-12-16 | 02:14 | timestamps list, not log | - midi_out: first line 02:13; assembled clean 02:14; model green 02:20; RTL green 02:30 (run 1). |
+| `midi_out` | 2026-12-16 | 02:20 | timestamps list, not log | - midi_out: first line 02:13; assembled clean 02:14; model green 02:20; RTL green 02:30 (run 1). |
+| `midi_out` | 2026-12-16 | 02:30 | log | - 02:30 RTL run 1: 6/6 passed, 194 s wall, 19.5 ms simulated (about 970 k clocks): over the 770 k budget, trimmed 3 RTL scenarios. |
+| `midi_out` | 2026-12-16 | 02:33 | timestamps list, not log | Revised 02:28-02:33 (back to back between queued messages, decode inlined): clean 02:32, model green 02:33. |
+| `midi_out` | 2026-12-16 | 02:37 | log | - 02:34 RTL run 2 started (rtl.log); 02:37 6/6 passed, 185 s wall, 17.95 ms simulated (rtl_run2.log). |
+| `iso7816_card` | 2026-12-16 | 02:12 | log | - 02:12 card first line written; 02:22 card assembles --strict clean (238 words). |
+| `iso7816_card` | 2026-12-16 | 02:22 | log | - 02:12 card first line written; 02:22 card assembles --strict clean (238 words). |
+| `iso7816_card` | 2026-12-16 | 02:38 | log | - 02:38 card green on the model: 9 tests (ATR+READ+UPDATE, pin timing, parity errors both |
+| `iso7816_card` | 2026-12-16 | 02:50 | summary, not log | \| iso7816_card \| 02:12 \| 02:22 (final layout 02:30) \| 02:38 \| 02:50 (etu 16); 03:40 (etu 8, final) \| |
+| `iso7816_card` | 2026-12-16 | 03:40 | log | - 03:40 RTL at etu 8: TESTS=3 PASS=3 FAIL=0, 13.64 ms simulated at 20 ns a cycle = 682 k |
+| `iso7816_reader` | 2026-12-16 | 02:19 | log | - 02:19 reader first line written; 02:29 reader assembles --strict clean (253 words) after |
+| `iso7816_reader` | 2026-12-16 | 02:29 | log | - 02:19 reader first line written; 02:29 reader assembles --strict clean (253 words) after |
+| `iso7816_reader` | 2026-12-16 | 02:41 | log | - 02:41 reader green on the model (after fixing its first CLK period: SETD 0, not 1; the |
+| `iso7816_reader` | 2026-12-16 | 03:05 | log | - 03:05 RTL at test etu 16: TESTS=4 PASS=4 FAIL=0, but 24.0 ms simulated (1.2 M clocks at |
+| `iso7816_reader` | 2026-12-16 | 03:40 | log | - 03:40 RTL at etu 8: TESTS=3 PASS=3 FAIL=0, 13.64 ms simulated at 20 ns a cycle = 682 k |

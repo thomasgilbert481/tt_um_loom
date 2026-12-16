@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 186 programs: the 182 counted on this page, and
+`firmware/` holds 193 programs: the 189 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -25,8 +25,9 @@ program that needed a new idiom and what the later members reused.
   complete (D-032, 2026-09-27). **Post-hardware**: every other program;
   the 157 written on fdd16ef's RTL were added between 2026-10-12 and
   2026-11-08, the two MFM and two EPC Gen2 programs on 2026-11-25, the
-  two IEEE 802.15.4 and two RDS programs on 2026-11-26, and the two
-  NFC-A programs on 2026-11-27.
+  two IEEE 802.15.4 and two RDS programs on 2026-11-26, the two
+  NFC-A programs on 2026-11-27, and the two CRSF, one S/PDIF receiver,
+  two MIDI and two ISO/IEC 7816-3 programs on 2026-12-16.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -39,11 +40,11 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 27 (4 / 23) | 13 (1 / 12) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 33 (4 / 29) | 16 (1 / 15) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 9 (3 / 6) | 5 (2 / 3) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 28 (2 / 26) | 16 (2 / 14) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 29 (2 / 27) | 16 (2 / 14) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 29 (1 / 28) | 15 (1 / 14) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 19 (0 / 19) | 12 (0 / 12) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
@@ -51,9 +52,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 9 (1 / 8) | 7 (1 / 6) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **182 (15 / 167)** | **99 (10 / 89)** | | |
+| | **Total** | **189 (15 / 174)** | **102 (10 / 92)** | | |
 
-In one line: **12 families, 99 protocols (89 of them post-hardware), 182
+In one line: **12 families, 102 protocols (92 of them post-hardware), 189
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -79,6 +80,9 @@ receiver times every bit from that edge. No clock line.
 | ISO 9141-2 K-line | `kline_tester`, `kline_ecu` | 2026-11-07 |
 | MDB/ICP | `mdb_ctrl`, `mdb_cashless` | 2026-11-07 |
 | RDM (ANSI E1.20) | `rdm_responder` | 2026-11-07 |
+| CRSF (Crossfire), 420000 baud | `crsf_rx`, `crsf_tx` | 2026-12-16 |
+| MIDI 1.0, 31,250 baud | `midi_in`, `midi_out` | 2026-12-16 |
+| ISO/IEC 7816-3 T=0 smart card | `iso7816_card`, `iso7816_reader` | 2026-12-16 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -95,8 +99,14 @@ receiver times every bit from that edge. No clock line.
   marks-after-break (DMX, LIN, SDI-12), inter-character silence as the
   frame delimiter (Modbus RTU), a ninth mode bit (MDB), a 5-baud wake-up
   (K-line), 3/16-bit pulses in place of NRZ levels (IrDA SIR), five-bit
-  characters with shift states (Baudot), and the RS-485 turnaround of a
-  half-duplex responder (RDM, built on `dmx_fixture`).
+  characters with shift states (Baudot), the RS-485 turnaround of a
+  half-duplex responder (RDM, built on `dmx_fixture`), a CRC-8 fed
+  through the bit engine's CRC unit (CRSF), running status and bytes
+  that may arrive inside another message (MIDI, whose receiver takes
+  `uart_rx`'s framing), and an etu counted in the reader's clock with an
+  error signal and repetition on one open-drain line (ISO/IEC 7816-3
+  T=0: it has a clock line, but no data bit is clocked by its edges, so
+  it is here and not in F2).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -222,7 +232,7 @@ on transitions.
 | Magnetic stripe F2F (ISO/IEC 7811) | `magstripe_emu`, `magstripe_reader` | 2026-11-07 |
 | IEC 61158-2 MBP | `mbp_tx`, `mbp_rx` | 2026-11-07 |
 | UNI/O | `unio_master`, `unio_device` | 2026-11-07 |
-| S/PDIF (IEC 60958), 32 kHz | `spdif_tx` | 2026-11-08 |
+| S/PDIF (IEC 60958), 32 kHz | `spdif_tx`, `spdif_rx` | 2026-11-08, 12-16 |
 | MFM floppy (IBM System/34 double density) | `mfm_write`, `mfm_read` | 2026-11-25 |
 | EPC Gen2 UHF RFID (ISO/IEC 18000-63), at baseband | `gen2_tag`, `gen2_reader` | 2026-11-25 |
 | RDS/RBDS (NRSC-4-A, ITU-R BS.643-3), at baseband | `rds_enc`, `rds_dec` | 2026-11-26 |
@@ -567,7 +577,7 @@ carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
 `hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
 `bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
 design targets, `uart_hello` is the M1 acceptance program and repeats
-`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12)
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI)
 is the same UART bit timing with a different frame and link layer above
 it: real protocols with their own timing rules (silences, breaks, a
 ninth bit), but not a new line discipline.
@@ -658,3 +668,15 @@ to a buffer in data memory and reports each frame's length and status,
 and `eth_echo` joins `eth_rx`'s loop to `eth_tx`'s feed on two threads
 and sends every good frame back. 186 files, 182 of them in exactly one
 row.
+
+Added 2026-12-16 at main 2fcc25d, f95266d, ff0fcdf and 33d8d47 (seven
+programs, three new protocols, in the count): `crsf_rx` and `crsf_tx`
+(F1: CRSF, the UART link between a radio-control receiver and a flight
+controller), `spdif_rx` (F5: the receiver for the S/PDIF row, which had
+only `spdif_tx`; a program, not a new protocol), `midi_in` and
+`midi_out` (F1: MIDI 1.0) and `iso7816_card` and `iso7816_reader` (F1:
+ISO/IEC 7816-3 T=0). Written on 2026-12-15/16 on the RTL of the
+submission, 033939f (`src/` unchanged at all four commits), under the
+same rules as the 157, so they count: 174 post-hardware programs, 157 on
+fdd16ef's RTL, ten on 19a5513's and seven on 033939f's. 193 files, 189 of
+them in exactly one row.
