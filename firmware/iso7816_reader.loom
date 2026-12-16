@@ -1,0 +1,395 @@
+; iso7816_reader.loom
+; An ISO/IEC 7816-3 contact smart-card reader (interface device) speaking
+; T=0: it makes the card's clock, holds RST low for 504 CLK cycles,
+; raises it, reads the Answer To Reset (the convention from TS, then T0
+; and the TDi chain to learn how many interface bytes, historical bytes
+; and whether a TCK follows), and sends T=0 commands from the host: the
+; header, then what each procedure byte asks (NULL: wait; INS: all the
+; data; INS xor 0xFF: one byte; SW1: SW2 follows), data either way.
+; Everything it receives goes to OUTQ.
+;
+; Written on 2026-12-16, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): ISO 7816 is in no design
+; document. It uses the M2 core (pins, deadlines, WAITE with a time-out,
+; the tick restart of SEMANTICS 4 to lock to each start bit, INQ and
+; OUTQ), the deadline-latched pin write (SETP ... D, 6.10, built for
+; clock-exact edges) for CLK, the bit engine in manual mode (SHI and SHO,
+; 6.9, built for the synchronous serial programs) whose DIR and INV bits
+; give the two conventions, the open-drain pin mode (OD_MASK, built for
+; I2C), PAR (built for UART parity) and LD/ST to data memory (6.11). No
+; hardware knows a smart card: CLK, RST, the framing, parity, the error
+; signal and repetition, the ATR parse and the T=0 procedure are firmware.
+;
+; Two threads. Thread 1 makes CLK = OUT0: a SETP ... D on every tick of
+; HALF = 20 clocks, so CLK is the chip clock / 40 with a 50 % duty and
+; every edge exact to the clock (1.136 MHz at 45.45 MHz, the signed-off
+; clock; 1.25 MHz at 50 MHz; ISO 7816-3's 1 to 5 MHz is unchecked). Its
+; first period after RUN is 44 clocks (measured), then 40 exactly.
+; Thread 2 runs the protocol on a tick of half an etu, ETUH clocks (the
+; data word ETUW: ETU * HALF = 7440 in the image, for the initial etu of
+; 372 CLK, Fi 372 / Di 1), i.e. ETU / 2 periods of its own CLK; it
+; rewrites TICK_INT at every start edge it sees, so its samples sit at
+; (k + 0.5) etu after the edge (4 to 8 clocks late: the synchroniser and
+; the slot). While it resets the card its tick is 3 CLK cycles. Its
+; deadline pairs are proved for half an etu of 160 clocks or more (.tick:
+; an etu of 8 CLK), worst slack 157 clocks, so it meets its timing at
+; 45.45 MHz for any etu the card may use from 8 CLK up.
+;
+; Timing (tools/protomodels/iso7816.py cites the sources and marks every
+; figure not checked against the standard): RST low 168 ticks of 3 CLK
+; (504 CLK; at least 400); TS awaited for 19200 of those ticks (57600
+; CLK: a card is allowed 40000, so this never cuts a good one short, and
+; a card that starts before 400 CLK is not refused); 10 bits of one etu
+; each; 12.5 to 13 etu from start to start when the reader sends (12 at
+; least: it starts on its own tick), 16.5 to 17 when the direction turns
+; (16 at least); a received character is sampled at 0.5 .. 9.5 etu, and
+; with bad parity the reader pulls I/O low from 10.5 to 12 etu and takes
+; the repetition; a character it sends is checked at 11 etu and sent
+; again from 13 etu on an error signal; five tries at most either way.
+; Waiting time 9600 etu (WI = 10, D = 1) for every character.
+;
+; Host words (INQ[2]):
+;     bit 15 set       activation: cold reset and ATR
+;     bit 15 clear     a T=0 command; bit 0 = 1: data goes to the card.
+;                      Then its 5 header words (CLA INS P1 P2 P3), then,
+;                      with bit 0, its P3 data words, taken as the card
+;                      asks for them. An activation must come first.
+; OUTQ[2], as each character arrives:
+;     bits 11:8 a tag, 7:0 the byte, 14:12 the error signals the reader
+;     sent before the character came good (its repetitions):
+;     0x01xx ATR byte (TS as 0x3B or 0x3F), 0x02xx data from the card,
+;     0x03xx a procedure byte (NULL, INS, INS xor 0xFF or SW1), 0x04xx SW2
+;     0x05nn end of a command: nn error signals the card sent
+;     0x06ff end of an ATR: bit 0 inverse convention, bit 1 TCK present
+;            (a protocol other than T=0 offered; its value is not checked)
+;     0x0Exx error, the exchange abandoned, I/O released: 2 TS not 3B or
+;            3F, 3 nothing for 9600 etu (or no ATR), 4 a byte T=0 does not
+;            allow as a procedure byte, 5 five tries failed
+; A word that finds OUTQ full is lost (the line's timing is kept): the
+; host must take them as they come (one per 12 etu at most).
+;
+; Pins: CLK = OUT0, RST = OUT1, I/O = BIDIR0, open drain (OD_MASK bit 0,
+; written whole: the card program never writes OD_MASK, it releases and
+; pulls with OEP); the board, or the bench, has the pull-up.
+;
+; Memory (512-word build), 253 words: thread 1's CLK loop at 0x080 ..
+; 0x087 (8 words, in iso7816_card's half, which skips them), thread 2's
+; code 0x100 .. 0x1F2 (243 words), data at 0x1F5 (r5 points there):
+;     ETUW half an etu in clocks; SHW 1 direct, 7 inverse; TAG; LEFT
+;     (the ATR's K); DIRW (1 when a TCK follows); NREP (the TA TB TC TD
+;     bits in hand); HDR, five words to 0x1FF (CLA, then rxn's count).
+; Runs with iso7816_card.loom (thread 0) in one image: 239 + 253 = 492
+; words, threads 0, 1 and 2; do not start thread 3.
+;
+; Weaker than a reader chip: CLK is fixed at the chip clock / 40; no warm
+; reset, no PPS, no CLK stop, no T=1, no TCK check, no lower bound on the
+; ATR's start; a host that does not keep up loses output words.
+
+        .imem   512
+        .pins   CLK = OUT0, RST = OUT1, IO = BIDIR0
+        .equ    HALF = 20               ; clocks per half CLK period
+        .equ    CFG_INVERSE = 0x82      ; SHI: MSB first (DIR), inverted (INV)
+        .equ    TRIES = 5
+        .equ    WWT = 19200             ; 9600 etu in half-etu ticks
+        .equ    ETUW = 0x1F5            ; the data; r5 points here, offsets:
+        .equ    SHW = 1                 ; 1 direct, 7 inverse (rx and tx use it)
+        .equ    TAG = 2                 ; output tag of what rxs receives
+        .equ    LEFT = 3                ; data bytes the command has left
+        .equ    DIRW = 4                ; 1: data to the card
+        .equ    NREP = 5                ; error signals from the card
+        .equ    AK = LEFT               ; (the ATR's words share the command's:)
+        .equ    ATCK = DIRW             ; K, 1 when a TCK follows,
+        .equ    AY = NREP               ; the TA TB TC TD bits in hand
+        .equ    HDR = 6                 ; CLA INS P1 P2 P3 (to 0x1FF)
+        .equ    CNTW = HDR              ; rxn's count (CLA is not needed once sent)
+
+; ------------------------------------------------------------ the clock
+        .thread 1                       ; (in the card's half: see Memory)
+        .csr    TICK_INT, HALF
+        SETD    0                       ; CLK (PIN_OUT[8]) is 0 from reset; the
+                                        ; first rise on the next tick, as all others
+ck:     SETP    CLK, 1, D               ; lands on the next tick exactly
+        WAITD   1
+        SETP    CLK, 0, D
+        WAITD   1
+        JMP     ck
+
+; ------------------------------------------------------------- protocol
+; Registers: r5 = ETUW (the data) and r6 = half an etu in clocks, kept;
+; r0 the character; r1 .. r4 and r7 work (rxs: r3 the error signals for
+; this character, r4 1 for TS).
+        .thread 2
+        .tick   160                     ; half an etu of 8 CLK: proved from here up
+; RST, I/O (PIN_OUT, PIN_OE) are 0 from reset: RST low, I/O released.
+; BE_PINS keeps its reset value 0: SHI and SHO on BIDIR0, which is I/O.
+        .csr    OD_MASK, 1 << pin(IO)   ; SHO open drain (the card never writes it)
+        MOV16   r5, ETUW
+        LD      r6, r5, 0               ; half an etu in clocks
+idle:   POP     r0                      ; a host word
+        ADD     r1, r0, r0              ; C = bit 15
+        BNC     cmd                     ; bit 15 clear: a command
+
+; Activation: RST low for 168 ticks of 3 CLK (504 CLK), then high; TS
+; read by rxs in the direct convention without an error signal, its
+; time-out 19200 ticks (57600 CLK) on.
+act:    SETP    RST, 0
+        OEP     IO, 0
+        LDI     r1, 0
+        CSRW    BE_CFG, r1              ; direct
+        ST      r1, r5, ATCK
+        LDI     r1, 1
+        ST      r1, r5, SHW
+        ST      r1, r5, TAG             ; ATR bytes: tag 1
+        LDI     r7, 6 * HALF            ; a tick of 3 CLK
+        CSRW    TICK_INT, r7
+        SETD    1
+        WAITD   168
+        SETP    RST, 1
+        LDI     r4, 1                   ; TS: no error signal, r3 unused
+        CALL    rxarm
+        CMPI    r0, 0x3B
+        BZ      tsok
+        CMPI    r0, 0x03                ; 0x3F in the inverse convention
+        BNZ     badts
+        LDI     r1, 7
+        ST      r1, r5, SHW
+        LDI     r7, CFG_INVERSE
+        CSRW    BE_CFG, r7
+        LDI     r0, 0x3F
+tsok:   LDI     r1, 1
+        SWAP    r1, r1
+        OR      r1, r1, r0
+        CALL    out                     ; TS
+        CALL    rxs                     ; T0
+        MOV     r1, r0
+        ANDI    r1, 15
+        ST      r1, r5, AK
+        SHRI    r0, 4
+aloop:  ST      r0, r5, AY              ; Y: TA TB TC TD present
+        ANDI    r0, 7
+        ADD     r0, r0, r0
+        MOV16   r1, 0xE994              ; 2 bits each: the 1s in 0 .. 7
+        SHR     r1, r1, r0
+        ANDI    r1, 3
+        CALL    rxn                     ; TA, TB, TC as present
+        LD      r0, r5, AY
+        ANDI    r0, 8
+        BZ      ahist
+        CALL    rxs                     ; TDi
+        MOV     r1, r0
+        ANDI    r1, 15
+        BZ      at0
+        LDI     r1, 1
+        ST      r1, r5, ATCK            ; T not 0: a TCK at the end
+at0:    SHRI    r0, 4
+        JMP     aloop
+ahist:  LD      r1, r5, AK
+        CALL    rxn                     ; the historical bytes
+        LD      r1, r5, ATCK
+        CALL    rxn                     ; TCK, if any
+        LD      r0, r5, ATCK
+        ADD     r0, r0, r0              ; bit 1: TCK present
+        LD      r1, r5, SHW
+        SHRI    r1, 2                   ; bit 0: 7 >> 2 = 1, inverse
+        OR      r0, r0, r1
+        LDI     r1, 0
+        LDIH    r1, 0x06
+        JMP     sumx
+badts:  LDI     r0, 2
+        JMP     fail
+
+; A T=0 command. The header goes 16 etu after the host word was taken
+; (so at least 16 etu after the card's last character); each procedure
+; byte (output with tag 3) then says what comes next.
+cmd:    ANDI    r0, 1
+        ST      r0, r5, DIRW
+        LDI     r0, 0
+        ST      r0, r5, NREP
+        SETD    1
+        WAITD   32                      ; 16 etu
+        MOV16   r4, ETUW + HDR          ; (tx keeps r4)
+hl:     POP     r0                      ; CLA, INS, P1, P2, P3
+        ST      r0, r4, 0
+        INC     r4
+        CALL    tx                      ; re-anchors after the POP
+        MOV     r7, r4
+        ANDI    r7, 63
+        BNZ     hl                      ; to 0x200
+        LD      r0, r5, HDR + 4
+        ST      r0, r5, LEFT            ; P3 bytes to move
+pb:     LDI     r1, 3
+        ST      r1, r5, TAG
+        CALL    rxs                     ; a procedure byte
+        LDI     r7, 0x60
+        CMP     r0, r7
+        BZ      pb                      ; NULL: wait on
+        LD      r1, r5, HDR + 1         ; INS
+        CMP     r0, r1
+        BZ      pall
+        LDI     r2, 0xFF
+        XOR     r2, r1, r2
+        CMP     r0, r2
+        BZ      pone
+        MOV     r2, r0
+        SHRI    r2, 4
+        CMPI    r2, 6
+        BZ      psw
+        CMPI    r2, 9
+        BZ      psw
+        LDI     r0, 4                   ; not a procedure byte
+        JMP     fail
+psw:    LDI     r1, 4                   ; SW1 is out: SW2
+        ST      r1, r5, TAG
+        CALL    rxs
+        LD      r0, r5, NREP
+        LDI     r1, 0
+        LDIH    r1, 0x05
+        JMP     sumx
+pone:   LDI     r1, 1                   ; INS xor FF: one byte
+        JMP     pmove
+pall:   LD      r1, r5, LEFT            ; INS: all that is left
+pmove:  TEST    r1, r1
+        BZ      pb                      ; nothing left to move
+        LD      r0, r5, LEFT
+        SUB     r0, r0, r1
+        ST      r0, r5, LEFT
+        LD      r0, r5, DIRW
+        TEST    r0, r0
+        BNZ     pout
+        LDI     r0, 2
+        ST      r0, r5, TAG             ; data from the card: tag 2
+        CALL    rxn
+        JMP     pb
+pout:   MOV     r4, r1
+        SETD    12                      ; the turn: 6 etu from here (9.5 etu
+        WAITD   0                       ; and a few slots), then tx's tick
+po:     POP     r0                      ; the next data word
+        CALL    tx
+        DJNZ    r4, po
+        JMP     pb
+
+
+; rxn: r1 characters through rxs (r1 may be 0); r0 the last.
+rxn:    ST      r1, r5, CNTW
+rxnl:   LD      r1, r5, CNTW
+        TEST    r1, r1
+        BZ      outr
+        CALL    rxs
+        LD      r1, r5, CNTW
+        DEC     r1
+        ST      r1, r5, CNTW
+        JMP     rxnl
+
+; out: r1 to OUTQ. Every caller has reached TD (after a WAITD, or a
+; time-out), so the WAITB is a test: with OUTQ full the word is lost (a
+; host that does not keep up loses words, never the line's timing).
+out:    WAITB   OUTQ_NF, T
+        BT      outr
+        .bounded "guarded by the WAITB above (TD reached); only this thread pushes OUTQ[2]"
+        PUSH    r1
+outr:   RET
+
+; ------------------------------------------------------------ subroutines
+; rxs: one character into r0 with the error signal and repetition, then
+; if TAG is not 0, TAG << 8 | r0, with the error signals it took in
+; bits 14:12, to OUTQ. rxgo is the entry for TS, with r4 = 1 (no parity
+; check, nothing output) and the start edge already seen. Time 0 is the
+; edge; the tick restarts on it. Uses r0 .. r4, r7.
+rxs:    LDI     r3, 0                   ; error signals sent for it
+        LDI     r4, 0
+rxarm:  CSRR    r7, NOW
+        MOV16   r1, WWT
+        ADD     r7, r7, r1
+        CSRW    TD, r7                  ; 9600 etu
+        WAITE   IO, FALL, T
+        BT      rxto
+rxgo:   CSRW    TICK_INT, r6            ; tick 0: the start edge
+        SETD    0
+        WAITD   1                       ; 0.5 etu
+        JP      IO, 1, rxarm            ; high again: not a start bit
+        LDSR    r4                      ; 0 (TS: 1, shifted out at once)
+        LDI     r2, 9
+rxb:    WAITD   2                       ; 1.5 .. 9.5 etu
+        SHI
+        DJNZ    r2, rxb
+        STSR    r1                      ; the 9 bits and nothing else
+        LD      r7, r5, SHW
+        SHL     r0, r1, r7              ; direct: SR[14:7], shifted by 1;
+        SHRI    r0, 8                   ; inverse: SR[8:1], by 7
+        TEST    r4, r4
+        BNZ     rxret                   ; TS: as it came
+        PAR     r1, r1
+        BC      rxerr                   ; odd: a parity error
+        LD      r1, r5, TAG
+        TEST    r1, r1
+        BZ      rxret
+        SWAP    r1, r1
+        OR      r1, r1, r0
+        SHLI    r3, 12
+        OR      r1, r1, r3              ; bits 14:12: error signals it took
+        JMP     out                     ; (out returns)
+rxret:  RET
+rxerr:  WAITD   2                       ; 10.5 etu
+        OEP     IO, 1                   ; the error signal
+        WAITD   3
+        OEP     IO, 0                   ; 12 etu
+        INC     r3
+        CMPI    r3, TRIES
+        BC      tfail
+        JMP     rxarm                   ; the repetition
+
+; Ends: the summary word r1 | r0 to OUTQ; I/O released.
+rxto:   LDI     r0, 3
+        JMP     fail
+tfail:  LDI     r0, 5
+fail:   LDI     r1, 0
+        LDIH    r1, 0x0E
+sumx:   OR      r1, r1, r0
+        OEP     IO, 0
+        CALL    out
+        JMP     idle
+
+; tx: the character in r0 from the next tick, through SHO (open drain:
+; OD_MASK), in the convention BE_CFG has; returns at 12 etu. At 11 etu a
+; low I/O is an error signal: the character again from 13 etu, once I/O
+; is released. Uses r0 .. r3, r7.
+tx:     LDI     r7, 0
+        PAR     r1, r0                  ; C = the even-parity bit
+        BNC     tp0
+        LDI     r7, 1
+tp0:    LD      r2, r5, SHW
+        CMPI    r2, 1
+        BZ      tdir
+        SHLI    r0, 1                   ; inverse, MSB first: b7 .. b0 p
+        OR      r0, r0, r7              ; in SR[15:7]
+        SHLI    r0, 7
+        JMP     ttry
+tdir:   ORI     r7, 2                   ; direct, LSB first: 1 p b7 .. b0
+        SHLI    r7, 8                   ; in SR[9:0] (the 1 releases I/O)
+        OR      r0, r0, r7
+ttry:   LDSR    r0
+        LDI     r7, 10
+        CSRW    CNT, r7
+        SETD    1
+        WAITD   1                       ; on a tick
+        OEP     IO, 1                   ; the start bit
+tbit:   WAITD   2
+        SHO                             ; 8 data bits, the parity bit, and
+        BNZ     tbit                    ; at 10 etu the release
+        WAITD   2
+        JP      IO, 0, terr             ; 11 etu: an error signal?
+        WAITD   2                       ; 12 etu
+        RET
+terr:   LD      r1, r5, NREP
+        INC     r1
+        ST      r1, r5, NREP
+        INC     r3
+        CMPI    r3, TRIES
+        BC      tfail
+        WAITD   4                       ; 13 etu
+        WAITP   IO, 1                   ; until the card releases I/O
+        JMP     ttry
+
+; ------------------------------------------------------------------ data
+        .org    ETUW
+        .word   372 * HALF / 2, 1       ; half an etu in clocks (Fi 372 / Di 1), SHW
