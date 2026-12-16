@@ -11053,8 +11053,8 @@ jabber function, no address filter.
 - **Results** (OUTQ[0]): `0x8004` a good frame; `0x800C` an underrun (the
   feed fell behind, the frame was cut with no FCS, and a receiver rejects
   it); bit 4 (`0x8010`) set if the serializer refused a word write;
-  `0x8020` for a refused length, L = 0 or over 768, with no frame (from
-  the code and the test; the header's `0xC000 | L` is out of date).
+  `0x8020` for a refused length, L = 0 or over 768, with no frame (the
+  code at `bad`; `test_fw_eth_tx.py` checks it).
   Results are pushed only if OUTQ has room: a host that
   never reads loses results, never frames.
 - **Timing.** A 16-bit word lasts 64 clocks (16 slots) on the wire; the

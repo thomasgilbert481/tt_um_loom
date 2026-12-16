@@ -352,8 +352,31 @@ property that only reaches bounded depth is listed as bounded, not proven.
 
 ### L5: physical
 
-The submission (main 033939f, D-037) in one place. Each item is below
-in its check:
+The submission (the hardware of main 033939f, D-037) in one place. Each
+item is below in its check.
+
+Which hash names what. Several commits and cluster jobs name the same
+build, each from a different side:
+
+| Name | What it is |
+|---|---|
+| 1fba210 | the RTL source of the submitted build; its `src/*.v` are identical to 033939f's |
+| erx b406b54 | the build's configuration: `src/config.json` and the sign-off timing file `src/loom.sdc` (one setup false path) |
+| erx 61d2da8 | the last `erx` commit before the gate 6 build files (BUGS row 14; CI `test` 49362924625 and formal 49362924785 passed); the parent of 634bd41, with the same `src/` |
+| erx 634bd41 | the commit that replaced the packaging dry run's GDS and `hardening/` record (Hazel job 2501345, committed in 1f69484 and 63652d1) with Hazel job 2790134's; the LEF and netlist were already byte-identical and did not change; `gds` run 49607293025 (packaging, precheck, viewer) passed |
+| main 033939f | main 0de5295 with `erx` 634bd41 merged (`--no-ff`): the packaged submission. `gds` run 49629084110 (custom GDS packaging, hosted ttihp27a precheck, viewer) passed; `test` 49629084090 808 of 808, `lint` 49629084119, `formal` 49629084148 (re-run after a runner rate limit), `docs` 49629084092 |
+| main 0e25ab5 | the next `main` commit: header comments of `firmware/eth_tx.loom` and `tools/counts.py` only. No packaged file changed, and `gds.yaml` runs only when `gds/`, `lef/`, `verilog/`, `info.yaml` or the workflow change, so run 49629084110 still describes main's packaged files |
+| Hazel 2790134 | the "v16" build on NC State's Hazel cluster: 1fba210 with b406b54's configuration, LibreLane 3.1.0.dev8, 19.7 h on 20 CPUs; it made the submitted GDS, LEF and netlist (`hardening/README.md`) |
+| Hazel 2501345 | the "v2" build: the same placement and routing settings, without the sign-off timing file. Netlist byte-identical to 2790134's (`9dcb8c94...d143`), GDS different (`c7aca57f...70cbc`), LEF identical. Its GDS passed the hosted precheck in the dry run 49160951205 (f0162cb). Gate 7 was staged from its netlist and SDF files, which equal 2790134's apart from the date line |
+| Hazel 2790176 | gate 7: gate-level simulation with typical-corner delays (SDF) on netlist `9dcb8c94...d143`; 74 of 74 groups, 137 of 137 scenarios |
+
+The netlist is `verilog/tt_um_loom.nl.v` at the build and in the
+repository; Tiny Tapeout's packaging names it `tt_um_loom.v` in its
+`tt_submission` folder. Packaged SHA-256: netlist
+`9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143`,
+GDS `18d9a515d1bb8b2a0720358b18c64ccec46ce529ff641b11b27afd0f6905718c`,
+LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
+(`hardening/SHA256SUMS`).
 
 | Check | Result on the submitted netlist | Record |
 |---|---|---|
@@ -713,7 +736,7 @@ in its check:
   1 skipped (`test_mem_on_the_flops_backend`), 0 failed. Its netlist
   `tt_um_loom.v` has SHA-256 `86f0d222...d80c`. Main's own gds run
   44475555796 (attempt 2, 2026-11-19; the first attempt reached GitHub's
-  6 h job limit) passed gds, precheck, gl_test (129, 128 passed, 1 skipped, 0 failed) and viewer, with the same netlist SHA-256 and byte-identical `metrics.json`: 19a5513, run 44475555796, was the submission from 2026-11-21 to 2026-12-15. Since 2026-12-15 the submission is main 033939f with the receiver (gate 7 below); 19a5513 is kept as the tag `fallback-19a5513`.
+  6 h job limit) passed gds, precheck, gl_test (129, 128 passed, 1 skipped, 0 failed) and viewer, with the same netlist SHA-256 and byte-identical `metrics.json`: 19a5513, run 44475555796, was the submission from 2026-11-21 to 2026-12-15. Since 2026-12-15 the submission is the hardware of main 033939f, with the receiver (gate 7 below); 19a5513 is kept as the tag `fallback-19a5513`.
   - PHY-GL-SDF on this netlist with run 44431260638's typical-corner SDF
     (cells only, `scripts/gl/sdf_filter.py --cells-only`), run locally
     up to three builds at a time, 2026-11-19 01:55 to 06:40 ET (the
@@ -784,7 +807,7 @@ in its check:
     FDT window against the model reader. **71 groups, 130 distinct
     scenarios, none failing.**
 - Gate level on the submitted netlist (D-037 gate 7, 2026-12-14/15). The
-  netlist is the one in `verilog/` (`tt_um_loom.v`, SHA-256
+  netlist is the one in `verilog/` (`tt_um_loom.nl.v`, SHA-256
   `9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143`),
   with the typical-corner SDF of the same build (SHA-256 `8fa3c23a...`),
   cell delays only, as above. Hazel job 2790176 ran every group of
@@ -799,9 +822,13 @@ in its check:
   (Hazel 2501345). The submitted build, 2790134, has the same placement
   and routing settings and adds only the sign-off constraint file, and
   its netlist came out byte-identical (same SHA-256), so these results
-  are on the submitted netlist. The layout is the same too: the two
-  builds' final OpenROAD database (`odb`) and DEF are byte-identical,
-  and their SPEF and every SDF (fast, typical, slow) differ only in the
+  are on the submitted netlist. The layout is the same too. Three files
+  describe it: the `odb` (OpenROAD's own database of the finished
+  layout), the DEF (the standard text file of where every cell and wire
+  is) and the SPEF (the resistance and capacitance of every wire,
+  extracted from the layout). The two builds' final `odb` and DEF are
+  byte-identical, and their SPEF and every SDF (the cell and wire
+  delays at the fast, typical and slow corners) differ only in the
   one line that holds the file's creation date. So the typical-corner
   delays gate 7 used are the submitted build's delays. The GDS bytes
   differ between the two builds; the LEF is identical.
@@ -872,6 +899,14 @@ so the report shows them as open, and they become the chip's bring-up plan.
 | `mutation` | nightly | L7 | hours |
 | `gds` (TT) | push of `gds/`, `lef/`, `verilog/`, `info.yaml` or the workflow | until 19a5513: hardening, precheck, GL test, viewer. Since the receiver (`gds.yaml` f0162cb): packaging of the committed GDS, LEF and netlist with the custom GDS action, hosted precheck, viewer; no hardening, no GL test | the hardening itself runs on Hazel (19.7 h for the submission) |
 | `fpga` | manual | bitstream artefact | minutes |
+
+The Python tests of the tools and the golden model (`tools/tests/`) run
+in the `lint` job (`python -m pytest -q tools`; `lint` 49629084119
+passed on main 033939f) and locally. Locally, on the merge 033939f
+before the push, in eight shards: 3,726 passed and 1 skipped. One more test failed there:
+`test_mutate_rekey` has a case that fails only when it runs in a git
+worktree, as that run did, and it passes from the main checkout (10 of
+10).
 
 ## Where the checks live, 2026-09-19
 
