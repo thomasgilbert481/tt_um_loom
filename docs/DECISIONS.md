@@ -1122,7 +1122,7 @@ under two-level jitter; 1 of 2,000,000 two-level 14.0 ns frames on
 draft 0.11's grid, no small fix). Draft 0.12's own grid has run only the
 one-sender 14.0 ns lines (mixed payloads 0 of 250,000 a shape, random
 payloads 0 of 250,000 a shape; W-184) and is otherwise pending; its lines
-are recorded in `.loom_agent_scratch/win/NIGHTS.md` as they finish.
+were recorded as they finished; every line run is in `docs/reviews/d037-grid.md`.
 Gate 5 closes on draft 0.12's grid with the 13.5 ns lines at 0; whether
 the 14.0 ns rule is met with the second limit disclosed is the
 director's decision [pending at this commit; ruled on 2026-12-07, see
@@ -1238,8 +1238,9 @@ Outcome, 2026-12-15: **adopted**. The submission is main 033939f, which
 is main 0de5295 with branch `erx` (head 634bd41) merged by `git merge
 --no-ff`; gds run 49629084110 packaged it. 19a5513 stays as the tag
 `fallback-19a5513`. Every gate passed before 2026-12-20. Gate 1: SEMANTICS
-6.13 to draft 0.12, seven reviews by a different model (Fable 5.2), 19
-must-fix problems, all applied. Gate 2: model and RTL by separate agents,
+6.13 to draft 0.12, eight reviews by a different model (Fable 5.2), 23
+must-fix problems (4 in draft 0.1, which stopped that design; 19 in drafts 0.4 to 0.12, all
+applied; `docs/reviews/d037-spec-review.md`). Gate 2: model and RTL by separate agents,
 neither reading the other. Gate 3: 200 co-simulation seeds with the
 receive line driven, 0 divergences; every receiver assertion proved
 unbounded on draft 0.12, and ISO-1 re-proved as a split proof that a

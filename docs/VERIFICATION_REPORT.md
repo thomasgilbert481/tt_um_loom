@@ -167,9 +167,9 @@ measured, with its date.
   (that section's running total, 2026-11-08 at 7f22b58).
 - The Ethernet receiver (D-037, `loom_erx.v`), the one hardware change
   since 19a5513, at every layer (`docs/VERIFICATION.md` has each in its
-  layer). Spec: SEMANTICS 6.13, twelve drafts, seven reviews by a
-  different model (Fable 5.2) that found 19 must-fix problems, all
-  applied. L1: 25 unit tests (`test/test_erx.py`). L2: model and RTL by
+  layer). Spec: SEMANTICS 6.13, twelve drafts, eight reviews by a
+  different model (Fable 5.2) that found 23 must-fix problems (4 stopped draft 0.1; the 19 later ones all
+  applied; `docs/reviews/d037-spec-review.md`). L1: 25 unit tests (`test/test_erx.py`). L2: model and RTL by
   separate agents; 200 co-simulation seeds with the receive line driven
   by a line source written from IEEE 802.3, 0 divergences, 137 of 154
   coverage bins. L3: `eth_rx` 21 of 21 and `eth_echo` 5 of 5 on the RTL;
@@ -415,7 +415,7 @@ netlist, and three Ethernet chip tests do not simulate at gate level
 **The Ethernet receiver (D-037).** Thomas chose to build it on
 2026-11-29 and set its bar (meet the standard's 13.5 ns, zero frames lost
 in the jitter grid). The method was the serializer's, larger: twelve spec
-drafts with seven reviews by a different model, model and RTL by
+drafts with eight reviews by a different model, model and RTL by
 separate agents, and checks that trust neither. Several design changes
 came from checks that failed: reviews found payloads and a test switch
 that the sweeps had missed, and the full jitter grid lost three frames

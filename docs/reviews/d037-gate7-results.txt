@@ -1,0 +1,112 @@
+# Gate 7 of D-037: every PHY-GL-SDF group on the submitted netlist, typical-corner cell delays
+#
+# Hazel job 2790176, NC State's Hazel cluster, one node, 20 CPUs, 20 groups at a time.
+# Start 2026-12-14 13:01:36 -05:00, end 2026-12-14 19:27:20 -05:00 (6 h 25 min 44 s). Job exit 0.
+# Test bench and group list: commit f0162cb6cb072f0f9258c2aeba15b15641924423
+#   (scripts/gl/, test/Makefile and test/tb.v are the same at win 57105d7;
+#   scripts/gl/sdf_groups.txt has the same 74 groups).
+# Netlist SHA-256 9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143
+#   (the netlist of Hazel build 2501345; byte-identical to verilog/tt_um_loom.nl.v and to
+#   hardening/SHA256SUMS, the submitted build 2790134).
+# SDF given to the simulator, SHA-256 8fa3c23aab5fb77514d68a8f5e338f8470f20593541402cd9f63f389e2e2d186
+#   = scripts/gl/sdf_filter.py --cells-only of build 2501345's full typical-corner SDF
+#   (results/final/sdf/nom_typ_1p20V_25C/tt_um_loom__nom_typ_1p20V_25C.sdf).
+# Full typical-corner SDF of build 2501345, SHA-256 d4ec71a74a45b365548756aafb6a4731364be5ccac31115d321cd2ad579da8f2
+# Full typical-corner SDF of build 2790134 (the submission), SHA-256 89164341cfcbe54f5f28a59db72a905bb4fe43c145a3895f4eee90b313504666
+#   The two full SDFs differ only in line 4, the file's creation date. Filtered the same way, the
+#   2790134 file gives SHA-256 b61efeec84465bd5f7f88262c312e28db20cbcdc7275ed61451c9b8949d4d53c,
+#   again different from the file above only in that date line. (Re-made and hashed on 2026-12-15
+#   from the two builds' result files; the 8fa3c23a... file came out byte for byte.)
+# Cell models: IHP-Open-PDK commit e73adb4045731ddec21634146d536380057f6a26 (the build's PDK),
+#   sg13cmos5l_stdcell.v 485945f1b167daa68354548f46c95bdbff7d931516fc5b4edd47f2e2cd555735,
+#   sg13cmos5l_udp.v 5491a3edf7468792b5222e7abe057e0583a407c01b2086d4fd44a55b6cf88055,
+#   sg13cmos5l_io.v ae986803821a9d6c3af9c221c33c3aa58ca23c283d3ad93ed4b3a2c45d6ccb4d.
+#
+# Totals: 74 groups, 74 PASS, 0 FAIL. Scenarios: 137 run, 137 passed, 0 failed, 0 skipped.
+#
+# One line a group, in the order of scripts/gl/sdf_groups.txt. Columns:
+#   tag       the group's tag in scripts/gl/sdf_groups.txt
+#   result    PASS if the group's run exited 0 and no scenario failed
+#   module    the cocotb module (test_fw: firmware programs run on the netlist; test_etx,
+#             test_erx: the serializer's and the receiver's chip tests)
+#   scenarios N passed P failed F   from cocotb's summary line for the group
+#   sim_us    simulated time of the group, in microseconds (cocotb's SIM TIME, rounded down)
+#   wall_min  wall-clock minutes the group took
+#   exit      exit code of the group's run
+#   then the names of the scenarios that ran and passed (cocotb test names; the parameter,
+#   if any, is part of the name)
+#
+o1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 9871  wall_min 105  exit 0  test_four_protocols_at_once_land_on_the_same_clocks_as_alone
+o2    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 5664  wall_min 71  exit 0  test_usb_get_device_descriptor test_chip_receives_and_acks_the_nodes_frames_rate_500000
+o3    PASS test_fw   scenarios 4 passed 4 failed 0  sim_us 6916  wall_min 83  exit 0  test_write_then_random_read_back test_ps2_receives_a_make_and_a_break test_byte_writes_then_random_reads_rate_400000 test_loopback_back_to_back_tick_12
+o4    PASS test_fw   scenarios 7 passed 7 failed 0  sim_us 3692  wall_min 49  exit 0  test_uart_rx_delivers_bytes_and_a_framing_error_in_bit_8 test_uart_tx_sends_a_host_pushed_string test_reads_the_jedec_id_in_mode_0 test_slave_exchanges_queued_bytes_with_the_master test_ws2812_bit_widths_are_clock_exact test_jtag_resets_the_tap_and_reads_the_idcode test_swd_connects_and_reads_the_dpidr
+k1    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 2698  wall_min 45  exit 0  test_tx_leader_and_four_bits test_loopback_fcs_check_vector
+k2    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 3132  wall_min 46  exit 0  test_rx_repeat_code test_master_reset_and_presence
+k3    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 3127  wall_min 48  exit 0  test_device_presence_pulse test_lin_master_publishes_two_bytes_fast
+k5    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 4165  wall_min 63  exit 0  test_lin_master_and_slave_together
+k6    PASS test_fw   scenarios 4 passed 4 failed 0  sim_us 5351  wall_min 74  exit 0  test_every_other_mode_exchanges_bytes_mode_1 test_every_other_mode_exchanges_bytes_mode_2 test_um10204_table_10_holds_at_the_datasheet_rates_mode_fast_tick_int_7_tick_frac_0 test_loopback_short_and_stuff_heavy_frames
+k7    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1808  wall_min 34  exit 0  test_um10204_table_10_holds_at_the_datasheet_rates_mode_standard_tick_int_31_tick_frac_64
+k10   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 747  wall_min 18  exit 0  test_tx_one_shot_frames_across_the_range_board_600_48MHz
+k11   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1367  wall_min 27  exit 0  test_bidir_reply_errors_bad_code_0
+e1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 928  wall_min 21  exit 0  test_eth_tx_arp_request_minimum_frame
+e2    PASS test_etx  scenarios 5 passed 5 failed 0  sim_us 1155  wall_min 22  exit 0  test_etx_chip_ids_and_csrs test_etx_chip_frame_from_firmware test_etx_chip_feeder_stops test_etx_chip_pin_writes_during_frame test_etx_chip_waite_on_status_pins_is_never_true
+s1    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 3166  wall_min 48  exit 0  test_controller_sends_and_reads_a_gear test_tx_rc6_frame
+s2    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4366  wall_min 63  exit 0  test_client_and_server_on_one_bus test_generator_edges_are_exact
+s3    PASS test_fw   scenarios 3 passed 3 failed 0  sim_us 7045  wall_min 85  exit 0  test_bc_and_rt_on_one_bus test_master_reads_slave_ssi_False test_master_reads_slave_ssi_True
+s4    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4352  wall_min 55  exit 0  test_hub75_one_row_pair test_vga_sync_vsync_and_display_enable
+s5    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4841  wall_min 70  exit 0  test_zxtape_save_block test_dcf77_rx_parity_error
+b1g2  PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 8315  wall_min 108  exit 0  test_swap_dshot_for_ws2812_while_three_run test_dcc_station_sends_host_packets
+b2g2  PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4822  wall_min 64  exit 0  test_recorder_and_sensor_together test_manager_and_phy_together
+b3g1  PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3656  wall_min 57  exit 0  test_bridge_sends_26_and_34_bit_cards_as_lines
+b3g2  PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 734  wall_min 21  exit 0  test_i2s_frames_are_decoded_and_timed_board_tick12
+n2g1  PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 7243  wall_min 111  exit 0  test_bridge_a_frame_and_its_repeat_change_the_strip_as_mapped
+n2g2  PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 15078  wall_min 185  exit 0  test_four_d035_programs_at_once_land_on_the_same_clocks_as_alone
+n3a   PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4834  wall_min 73  exit 0  test_bridge_prints_one_line_per_reply test_arinc_tx_and_rx_on_two_threads
+n3c   PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 5010  wall_min 70  exit 0  test_sbus_rx_takes_frames_and_counts_frame_lost test_host_and_sensor_together
+n4    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 3038  wall_min 45  exit 0  test_hx711_host_reads_each_gain test_controller_and_device_together
+n5    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 897  wall_min 23  exit 0  test_sirc_tx_header_and_four_bits
+n6    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3140  wall_min 50  exit 0  test_nak_on_a_bad_check_byte
+n7    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2234  wall_min 39  exit 0  test_iolink_master_wakes_and_reads_the_page_fast
+n8a   PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4012  wall_min 59  exit 0  test_device_answers_a_host test_tx_3_16_pulses_at_115200
+n8b   PASS test_fw   scenarios 3 passed 3 failed 0  sim_us 6890  wall_min 89  exit 0  test_hdq_host_and_gauge_together test_host_and_device_together test_host_and_device_together_gamecube
+n8c   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2476  wall_min 39  exit 0  test_initiator_to_model_follower
+n8d   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 4503  wall_min 64  exit 0  test_init_hello_and_a_second_line
+d1a   PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4226  wall_min 59  exit 0  test_baudot_tx_to_model test_x10_tx_sends_each_command_as_a_pair
+d1b   PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4717  wall_min 69  exit 0  test_snes_host_fastest_clock test_pocsag_tx_to_model_decoder
+d1c   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 4523  wall_min 79  exit 0  test_em4100_tag_and_reader_on_one_chip_rate_32
+d1d   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 28849  wall_min 385  exit 0  test_ax25_loopback_short_frame
+d2b   PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 6872  wall_min 95  exit 0  test_lego_tx_message_mode_combo_direct test_dtmf_short_tone
+d2c   PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 9352  wall_min 120  exit 0  test_iec62056_client_reads_model_meter test_swim_host_and_target_together
+d3a   PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 1932  wall_min 32  exit 0  test_centronics_host_to_fast_printer test_gpib_controller_reads_from_device_with_eoi
+d3c   PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 6994  wall_min 100  exit 0  test_cbm_iec_host_and_device_together test_irig_gen_year_end
+u1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 4479  wall_min 74  exit 0  test_bridge_frames_reach_the_next_packet_whole
+u2    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 18999  wall_min 238  exit 0  test_endat_master_reads_encoder_delay_2 test_nmea_rmc_shows_and_a_bad_checksum_is_ignored
+u3    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 12966  wall_min 158  exit 0  test_sstv_vis_and_first_line test_mstp_bad_header_crc_ignored_and_host_frame_waits_for_token
+a1    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 1704  wall_min 32  exit 0  test_stepper_moves_forward_then_back test_tenbaset_nlp_width_and_period_exact
+a2    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2490  wall_min 40  exit 0  test_i3c_controller_bad_t_bit_is_refused
+a3    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 3466  wall_min 53  exit 0  test_kcs_enc_cuts test_bldc_dead_time_on_a_reversal
+a4    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 3235  wall_min 48  exit 0  test_composite_vertical_interval_and_first_lines test_spdif_tx_first_frames
+a5    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4614  wall_min 72  exit 0  test_tlc5940_dc_and_two_frames test_xy2_ctrl_frames_reach_the_driver_board_xy2_2mhz
+a6    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 5209  wall_min 69  exit 0  test_mbp_tx_and_rx_together test_unio_master_reads_a_model_device_at_100k
+b1    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 2221  wall_min 36  exit 0  test_sensor_sync_counter_crc_False test_sensor_sync_counter_crc_True
+b2    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 3487  wall_min 51  exit 0  test_morse_tx_sidetone test_microwire_host_and_device_together
+b3    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1114  wall_min 25  exit 0  test_host_single_byte_write_and_read
+b4    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 7533  wall_min 100  exit 0  test_cppm_rx_decodes_model_frames test_bell202_demod_slow_source
+b5    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 7308  wall_min 100  exit 0  test_j1708_node_sends_fast test_callerid_rx_number_only
+b6    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 6336  wall_min 93  exit 0  test_j1850_tx_to_model test_kline_tester_and_ecu_together
+c1    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 4064  wall_min 61  exit 0  test_reader_and_panel_together test_reader_sends_a_26_bit_card_with_exact_pulses
+c2    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 3663  wall_min 53  exit 0  test_controller_sends_short_packets_timed_to_e111 test_fixture_keeps_its_window_and_reports_each_packet
+c3    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1271  wall_min 27  exit 0  test_tx_frames_and_repeat
+c4    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 5564  wall_min 77  exit 0  test_rdm_dub_answer_and_turnaround test_mdb_cashless_bad_chk_nak
+c5    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 7314  wall_min 101  exit 0  test_lanc_ctrl_and_cam_together test_ltc_together
+c6    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 9967  wall_min 119  exit 0  test_magstripe_emu_to_model test_psk31_square_text
+c7    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 6931  wall_min 92  exit 0  test_wspr_rtl_prefix test_feldhell_word
+h1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 577  wall_min 20  exit 0  test_hc595_seg7_three_digits
+m1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 4976  wall_min 59  exit 0  test_mfm_write_short_sector
+g1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3366  wall_min 48  exit 0  test_gen2_query_rn16_miller4
+z1    PASS test_fw   scenarios 2 passed 2 failed 0  sim_us 9419  wall_min 128  exit 0  test_zb868_rx_from_model_source test_zb868_tx_to_model_decoder
+r1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 4427  wall_min 65  exit 0  test_rds_dec_syncs_mid_block
+f1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3485  wall_min 49  exit 0  test_nfca_card_reqa_to_sak
+e3    PASS test_erx  scenarios 1 passed 1 failed 0  sim_us 277  wall_min 16  exit 0  test_erx_chip_ids_csrs_and_a_frame
+e4    PASS test_fw   scenarios 5 passed 5 failed 0  sim_us 3039  wall_min 45  exit 0  test_eth_rx_bad_fcs_reported test_eth_rx_fifo_overflow_reported test_eth_rx_frame_at_the_jitter_limit_length_64 test_eth_rx_frame_at_the_jitter_limit_length_65 test_eth_rx_frame_at_the_jitter_limit_length_128
+e5    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1517  wall_min 25  exit 0  test_eth_echo_one_frame

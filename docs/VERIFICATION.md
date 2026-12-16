@@ -373,7 +373,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | Build | Hazel job 2790134: LibreLane 3.1.0.dev8, IHP-Open-PDK e73adb40, tt-support-tools 53ac72e, 19.7 h on 20 CPUs | `hardening/README.md` |
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
-| PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below |
+| PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main run 49629084110; packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -799,8 +799,10 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 - Gate level on the submitted netlist (D-037 gate 7, 2026-12-14/15). The
   netlist is the one in `verilog/` (`tt_um_loom.nl.v`, SHA-256
   `9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143`),
-  with the typical-corner SDF of the same build (SHA-256 `8fa3c23a...`),
-  cell delays only, as above. Hazel job 2790176 ran every group of
+  with the typical-corner SDF of build 2501345 reduced to cell delays only, as above
+  (that cells-only file: SHA-256 `8fa3c23a...`; the full SDFs of 2501345 and 2790134 differ
+  only in their creation-date line; every hash in
+  [`reviews/d037-gate7-results.txt`](reviews/d037-gate7-results.txt)). Hazel job 2790176 ran every group of
   `scripts/gl/sdf_groups.txt` on one node with 20 CPUs in 6 h 26 min:
   **74 of 74 groups, 137 of 137 scenarios passed, none failing.** That is
   the 71 groups and 130 scenarios above, re-run on the new netlist, plus
