@@ -64,6 +64,24 @@ programs passed on the RTL at 00:01. The table gives both times. The
 agent's write-up says "about 40 minutes" for the pair; that is its
 estimate, and the table uses the log.
 
+The CRSF and S/PDIF receiver rows (2026-12-15/16, inside the 170) were
+added by hand on 2026-12-16 the same way. The CRSF log has a line for
+every time in its rows. Its first RTL run passed at 00:17; `crsf_rx`'s
+reporting was then reworked and `crsf_tx`'s code moved so that both fit
+in one image, and the second RTL run, on the final images, passed at
+00:21. The table gives both times. The S/PDIF receiver's log gives the
+first line (23:58; the agent's summary writes "~23:58"), the clean
+assembly (00:05) and the RTL green (00:12). Its model green, about
+00:08, is only in the summary at the end of the same file. The log's
+own model entry is stamped 00:20 but sits above the 00:12 entry, and it
+lists fixes made on the way to green (masking before the parity, a
+one-half-cell slip, the hunt count reset on a W). The table uses the
+summary's 00:08 for the model and the log's 00:12 for the RTL; the log
+does not settle whether that RTL pass came before or after those fixes.
+The shipped programs passed their modules on both backends in the
+director's check of `main` at f95266d on 2026-12-16 (28 model tests;
+7 of 7 RTL scenarios, 3 CRSF and 4 S/PDIF).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log or from the summary at the end of the same
 file; each program's lines come from the log of the agent that wrote it.
@@ -588,3 +606,17 @@ file; each program's lines come from the log of the agent that wrote it.
 | `nfca_reader` | 2026-11-26 | 23:55 | log | - 23:55 ET: first RTL run 4/4 PASS but 899 k clocks (324 s on the loaded machine): loads now verify=False on the RTL (431/402-word images, about 70 k clocks each saved). |
 | `nfca_reader` | 2026-11-26 | 23:58 | log | - 23:58 ET: reader detector changed from edge counting (WAITE ANY) to high-run counting (WAITP 1/0, T): two cards 20 clocks apart (the two ends of the FDT window) OR into a wave with a 9.5-clock low g |
 | `nfca_reader` | 2026-11-27 | 00:01 | log | - 00:01 ET: RTL rerun with the final programs 4/4 PASS. Done. |
+| `crsf_rx` | 2026-12-15 | 23:55 | log | - 23:55 crsf_rx.loom first line; ~23:58 assembles --strict clean. |
+| `crsf_rx` | 2026-12-15 | 23:58 | log | - 23:55 crsf_rx.loom first line; ~23:58 assembles --strict clean. |
+| `crsf_rx` | 2026-12-16 | 00:03 | log | - ~00:03 RX model tests green. LATE raised 3 -> 4 ticks after a 2 %-slow sender failed back to back. |
+| `crsf_rx` | 2026-12-16 | 00:17 | log | - 00:13-00:17 first RTL run: 3/3 PASS. |
+| `crsf_rx` | 2026-12-16 | 00:21 | log | - 00:18-00:21 second RTL run on the final images: 3/3 PASS (147 s wall). |
+| `crsf_tx` | 2026-12-16 | 00:05 | log | - ~00:05 crsf_tx.loom first line; ~00:09 assembles clean; 00:13 all model tests green. |
+| `crsf_tx` | 2026-12-16 | 00:09 | log | - ~00:05 crsf_tx.loom first line; ~00:09 assembles clean; 00:13 all model tests green. |
+| `crsf_tx` | 2026-12-16 | 00:13 | log | - ~00:05 crsf_tx.loom first line; ~00:09 assembles clean; 00:13 all model tests green. |
+| `crsf_tx` | 2026-12-16 | 00:17 | log | - 00:13-00:17 first RTL run: 3/3 PASS. |
+| `crsf_tx` | 2026-12-16 | 00:21 | log | - 00:18-00:21 second RTL run on the final images: 3/3 PASS (147 s wall). |
+| `spdif_rx` | 2026-12-15 | 23:58 | log | - 2026-12-16 00:05 ET: S2 first line written 23:58 (12-15), assembled clean --strict 00:05. |
+| `spdif_rx` | 2026-12-16 | 00:05 | log | - 2026-12-16 00:05 ET: S2 first line written 23:58 (12-15), assembled clean --strict 00:05. |
+| `spdif_rx` | 2026-12-16 | 00:08 | summary, not log | Timestamps (ET): first line ~23:58 12-15; assembled clean ~00:05; model green ~00:08; |
+| `spdif_rx` | 2026-12-16 | 00:12 | log | - 00:12 ET: RTL module green (00:10 -> 00:12): audio 80.8k clocks, parity_and_bmc 79.2k, |

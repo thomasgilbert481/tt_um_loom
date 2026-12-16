@@ -8,16 +8,18 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 167 programs for protocols Loom was not designed for: 157
+There are 170 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
 EPC Gen2 UHF RFID, IEEE 802.15.4 868 MHz, RDS/RBDS and NFC-A, one pair
 each, rows below), which count by the director's decision of
 2026-11-25 because they were written under the same rules and timed the same way as the others;
-19a5513 also runs the 157 unchanged.
+19a5513 also runs the 157 unchanged. Three more were written the same way
+on 2026-12-15/16 on the RTL of the submitted build (033939f): `crsf_rx`
+and `crsf_tx` (CRSF) and `spdif_rx` (an S/PDIF receiver).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 167.
+judge-style trial, which is not one of the 170.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -201,7 +203,10 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `rds_dec` | 2026-11-26 | about 20:06 | about 20:13 (first version, 294 words, with `--staged-edges`) | 20:29 for the first version (model about 20:20); the shipped 256-word version 20:41 (model 20:39) | about 23 min to the first version, 35 min to the shipped one | 256 | 13c1c11 |
 | `nfca_card` | 2026-11-26 | 23:22 (after the arithmetic, from 23:17) | 23:32 (with `--staged-edges`; 407 words then) | 00:01 on 2026-11-27 for the shipped version (model 23:38; a first RTL pass 23:55, before the card's reply lag was moved from 8 to 11 clocks) | 33 min to the first RTL pass, 39 min to the shipped one | 402 | 0462a35 |
 | `nfca_reader` | 2026-11-26 | 23:40 | 23:44 | 00:01 on 2026-11-27 for the shipped version (model 23:47; a first RTL pass 23:55, with the edge-counting detector the shipped one replaced) | 15 min to the first RTL pass, 21 min to the shipped one | 431 | 0462a35 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 167, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `crsf_rx` | 2026-12-15 | 23:55 | about 23:58 | 00:17 on 2026-12-16 (model about 00:03); reworked to fit beside `crsf_tx` and to report in idle time, green again on the RTL at 00:21 | 22 min to the first RTL pass, 26 min to the shipped one | 254 | 2fcc25d |
+| `crsf_tx` | 2026-12-16 | about 00:05 | about 00:09 | 00:17 (model 00:13); its code moved to fit beside `crsf_rx`, green again on the RTL at 00:21 | about 12 min to the first RTL pass, about 16 min to the shipped one | 206, and a 40-word frame buffer | 2fcc25d |
+| `spdif_rx` | 2026-12-15 | 23:58 | 00:05 on 2026-12-16 | 00:12 (model about 00:08 in the agent's summary; see FLEXIBILITY_SOURCES.md) | 14 min | 202 (2 threads) | f95266d |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 170, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -257,6 +262,13 @@ Programs written in later nights are added here as they are integrated.
   backends. The two slowest are the two-thread AX.25 transmitter (32)
   and the POCSAG encoder (26), whose first version did not fit in its
   words and was rewritten.
+
+- The 2026-12-15/16 night (CRSF and the S/PDIF receiver; two agents
+  started together at 23:41) took 12 to 22 minutes a program from its
+  first line to its first pass on both backends, at the signed-off
+  45.45 MHz clock. The CRSF pair first
+  came to 518 words with the frame buffer; fitting both in one image
+  cost a rework of the receiver's reporting, 4 more minutes.
 
 ## Three time measures
 
@@ -339,15 +351,17 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 167) and
+(ten of the 170) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
 ## After the Ethernet serializer (D-036, 2026-11-13)
 
 Every program in the table above up to `stepper_step_dir` was written
-for the unchanged RTL of fdd16ef; the last eleven rows came later, on
-19a5513. D-036 then added one block, the Ethernet serializer, and changed
+for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
+`nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
+CRSF and S/PDIF receiver rows later still (below). D-036 then added
+one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
 (run 42643952634, 069eea9) and passed again on the merged `main`
@@ -357,6 +371,9 @@ D-037 later added the Ethernet receiver. The 184 earlier programs
 assemble on it to the same images as before, apart from the ISA version
 stamp, and CI's `test` job passed on the receiver branch (erx 61d2da8,
 run 49362924625). The receiver build, main 033939f, is the submission.
+The CRSF and S/PDIF receiver rows (2026-12-15/16, commits 2fcc25d and
+f95266d) were written on that RTL: `src/` at those commits is the same
+as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,
 has no row here: it was written together with the block it drives, so it

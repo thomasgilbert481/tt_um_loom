@@ -149,6 +149,8 @@
 - [IEEE 802.15.4 868 MHz BPSK PHY: zb868_tx.loom and zb868_rx.loom](#ieee-802154-868-mhz-bpsk-phy-zb868_txloom-and-zb868_rxloom)
 - [RDS/RBDS: rds_enc.loom and rds_dec.loom](#rdsrbds-rds_encloom-and-rds_decloom)
 - [ISO/IEC 14443 Type A (NFC-A): nfca_card.loom and nfca_reader.loom](#isoiec-14443-type-a-nfc-a-nfca_cardloom-and-nfca_readerloom)
+- [CRSF: crsf_rx.loom and crsf_tx.loom](#crsf-crsf_rxloom-and-crsf_txloom)
+- [spdif_rx: S/PDIF (IEC 60958 consumer) receiver at 32 kHz](#spdif_rx-spdif-iec-60958-consumer-receiver-at-32-khz)
 
 </details>
 
@@ -378,6 +380,9 @@ own from the bit rate it measures on every sync byte.
 | `rds_dec.loom` | IN0 (the biphase baseband from a demodulator's data slicer) | 256 (0x080-0x17F: 218 code, 38 data; fills thread 2's quarter too, so thread 2 must not be started; no `CALL`) | 64 clocks per tick (1/16 bit) | 128 clocks (2 pairs, 2 `.bounded` PUSHes) | 1187.5 bit/s at 45 MHz (model); 1024 clocks a bit (model and RTL); +-105 ppm and +-1 % rate offset (model); sync from any bit offset, bursts of span 1, 3 and 5 corrected |
 | `nfca_card.loom` | ENV = IN0 (the reader's field as a level, low = a pause), LM = OUT0 (the load switch, the 847.5 kHz subcarrier keyed onto it) | 402 (thread 0 alone, over three quarters; data 0x1C0-0x1FF; 46 words free) | h, half a subcarrier period, while it sends (TICK_INT/TICK_FRAC 29 + 128/256 at 50 MHz, 26 + 140/256 at 45 MHz); 1 clock while it receives | 10 clocks (23 pairs; the E-to-D step at the 26-clock tick); `--staged-edges` clean | REQA -> ATQA, ANTICOLLISION, SELECT -> SAK at 50 MHz (RTL); the same at 45 MHz, prefix splits and silence on a prefix not its own (model); every subcarrier edge within 2 clocks of the fc/16 grid; FDT 8.5 to 10.5 clocks into the 20-clock window at 50 MHz, 5.6 to 7.6 of 18 at 45 MHz |
 | `nfca_reader.loom` | TX = OUT0 (the field, high = carrier, low = a pause), RX = IN0 (the cards' load modulation, ORed) | 431 (thread 0 alone; data 0x1B0-0x1FF; 1 word free) | T/4 while it sends (117 + 253/256 at 50 MHz, 106 + 49/256 at 45 MHz); 1 clock while it receives | 30 clocks (18 pairs); `--staged-edges` clean | no card, one card at 45 MHz, two colliding cards at 50 MHz (RTL); one card at 50 MHz, a split at bit 31, three cards at 50 and 45 MHz, bad BCC, bad CRC_A, cards at both ends of the FDT window (model); every pause 32/fc and on the half-bit grid within 2 clocks |
+| `crsf_rx.loom` | RX = IN0 (from a CRSF receiver's TX, idle high) | 254: code 0x000-0x07E and 0x126-0x17E, data 0x100-0x125 | 27 clocks per tick, 4 ticks a bit (420000 baud at 45.45 MHz) | 4 clocks (two `.bounded` PUSHes) | 420000 baud at 45.45 MHz (TICK 27 + 14/256; RTL and model) and at 50 MHz (29 + 195/256, model); senders at 416666 baud and +-2 %, idle 0 to 4 bits between frames (model) |
+| `crsf_tx.loom` | TX = OUT0 (to a flight controller's CRSF RX) | 206: code 0x080-0x0F6 and 0x1C5-0x1FE, data 0x180-0x19C; and a 40-word frame buffer at 0x19D-0x1C4, not in the image (with `crsf_rx`: 500 of 512 words) | 108 clocks per tick, one tick a bit (420000 baud at 45.45 MHz) | 4 clocks (one `.bounded` POP) | 420000 baud at 45.45 MHz (TICK 108 + 57/256; RTL and model) and at 50 MHz (119 + 12/256, model); PERIOD 1680 ticks (4 ms), 700, 600, and 300 raised to 563 |
+| `spdif_rx.loom` | RX = IN0 (the S/PDIF line as a logic level) | 202 (threads 2 and 3: 62 + 111, and `getbits`, 29, at 0x150 in thread 2's quarter); an 8-word ring at 0x178, not in the image | none: a fixed slot schedule, re-anchored on an edge every 16 UI | no deadline pairs (3 `.bounded` PUSHes); every half-cell's 4-clock capture span at least 1 clock inside the half-cell from -1000 to +1000 ppm | 32 kHz at 45.45 MHz (a UI 11.096 clocks); +-1000 ppm with +-0.25 clock of jitter (RTL and model) and +-0.5 (model); parity errors, BMC violations, lock loss; 44.1 and 48 kHz refused (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -10799,6 +10804,12 @@ attempted); the channel status is fixed in data memory (the host can
 rewrite it before RUN); and the copy, category and word-length codes rest
 on public summaries of IEC 60958-3, not on the standard (QUESTIONS.md).
 
+The receiving end,
+[`spdif_rx`](#spdif_rx-spdif-iec-60958-consumer-receiver-at-32-khz), was
+written later for the 45.45 MHz clock. The two cannot be looped back to
+each other: this transmitter needs a UI of at least 12 clocks, and the
+receiver takes about 11.1.
+
 Wall clock: first line written 2026-11-07 23:37, assembled clean 23:38
 (the draft), green on the model 23:42, green on the RTL 23:47 (three frames,
 55,500 clocks with the image load, 36 s of Icarus).
@@ -11150,7 +11161,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -11668,3 +11679,198 @@ answers at both ends of the FDT window. PHY-GL-SDF:
 `test_nfca_card_reqa_to_sak` passed on the submitted netlist with
 typical-corner cell delays on 2026-11-27 (group f1, 1 of 1, 22 min,
 `docs/VERIFICATION.md` L5).
+
+## CRSF: crsf_rx.loom and crsf_tx.loom
+
+Written on 2026-12-15/16, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). CRSF (Crossfire, also used by
+ExpressLRS) is the serial link between a radio-control receiver and a
+flight controller: a UART (8N1: a low start bit, 8 data bits least
+significant bit first, a high stop bit) at 420000 baud, idle high. A frame
+is an address byte, a length byte N (2 to 62), a type, N - 2 payload
+bytes and a CRC-8 (polynomial 0xD5) over the type and the payload. The
+RC-channels frame (type 0x16, N = 24) packs 16 channels of 11 bits into
+22 bytes. Both programs run at the signed-off 45.45 MHz clock (a bit is
+108.2 clocks). Sources (the TBS specification, Betaflight, the crsf-wg
+wiki and ExpressLRS) are cited item by item in `tools/protomodels/crsf.py`.
+
+Hardware it borrows: the M2 core (pins, deadlines, timed `WAITP`, the
+FIFOs), the bit engine's shift register in manual mode (`SHI`/`SHO`,
+built for the synchronous serial programs), its CRC unit (built for USB's
+CRC5/CRC16 and CAN's CRC15), given CRSF's polynomial, and `LD`/`ST`
+(slice B, 6.11). No hardware knows CRSF or a UART: the 8N1 framing, the
+length rule, the CRC feed, the channel packing and unpacking, the
+counters, the frame sync and the send period are firmware.
+
+**The CRC trick.** A UART byte arrives least significant bit first, but
+the CRC-8 is defined most significant bit first, so `SHI` cannot feed the
+CRC unit in line order. Both programs point `BE_PINS.out` at pin index
+31, which no write reaches (SEMANTICS 6.3), set the shift direction to
+most significant bit first, and feed each type and payload byte to the
+CRC with eight `SHO`s that drive no pin. In `crsf_rx` they run in the
+idle stretch between the next byte's start-bit middle and its first data
+bit, so the CRC is complete when the CRC byte has arrived.
+
+### crsf_rx.loom: the flight-controller side
+
+Thread 0, 254 words (data 0x100-0x125). It samples on a quarter-bit tick
+(TICK 27 + 14/256 at 45.45 MHz), within -15 to +12 clocks of each bit's
+middle. It checks the length and the CRC, unpacks the 16 channels of a
+0xC8 channels frame into the table that is not in use as the bytes
+arrive, and on a good CRC publishes it with one store (a double buffer,
+so the host never reads half a table). Frames may come back to back or
+apart; 50 bit times of idle inside a frame truncate it. After a bad
+length or a framing error it discards bytes until an idle gap.
+
+One word per frame to OUTQ[0]: bits 7:0 the type, bit 8 set for a
+channels frame from 0xC8, bits 15:12 the reason (0 good, 1 CRC, 2
+length, 3 truncated, 4 framing error). Counters for each reason are at
+0x120-0x124.
+
+### crsf_tx.loom: the receiver side
+
+Thread 1, 206 words and a 40-word frame buffer. It sends an RC-channels
+frame every PERIOD ticks (one tick a bit; 1680, 4 ms, by default), and
+after every LSN-th one, back to back, a link-statistics frame (type
+0x14, ten bytes), the telemetry an ExpressLRS receiver sends to the
+flight controller. The next frames are built in the 160 ticks after a
+frame, one byte every 4 ticks; a PERIOD shorter than a frame plus 163
+ticks is raised to that. Host words on INQ[1]: bits 15:11 = k (0 to 15)
+sets channel k + 1 to bits 10:0; 16 sets PERIOD to bits 10:0 x 8 ticks;
+17 sets LSN (0, never, is the default). Every edge is within 4 clocks
+of its place on the bit grid measured from its byte's start edge (3.7 %
+of a bit); against the ideal 420000-baud grid over a frame, -2.9 to
++3.2 clocks.
+
+### Running both together
+
+The two load together (500 of the 512 words, threads 0 and 1). TBS gives
+the receiver-to-flight-controller link as two wires, full duplex, so
+`crsf_tx` only sends and `crsf_rx` only receives;
+`test_crsf_tx_to_rx_on_two_threads_through_a_wire` wires OUT0 to IN0.
+
+Weaker than a hardware UART, stated plainly:
+
+- `crsf_rx` finds a start edge to a quarter bit, not a sixteenth. A start
+  bit that comes while it is reporting a frame is found up to 28 clocks
+  late.
+- An error is reported at the idle gap that ends the discarded bytes, not
+  at once.
+- `crsf_tx`'s edges sit on the 4-clock slot grid; a channel rewritten
+  during a build goes out in that frame or the next; INQ is read only
+  between a build and the next frame.
+- Full duplex is a reading of the TBS specification. Betaflight's source
+  comment says single-wire half duplex; newer sources give that form only
+  between a handset and its TX module, which would be a different program.
+- `crsf_rx` takes channels only from address 0xC8 (as Betaflight does) and
+  reports other frames by type. It cuts a frame at a 50-bit gap (119 us),
+  where Betaflight drops a frame not complete 1748 us after its first
+  byte; for a sender that sends a frame's bytes back to back they agree.
+- 400000 baud (an older revision) needs its own tick (28 + 105/256 at
+  45.45 MHz); 921600 baud and up do not fit 4 ticks a bit at 45.45 MHz.
+- Unchecked: the CRC-8 check value 0xBC (computed) and 4 ms as the
+  default period.
+
+Reference: `tools/protomodels/crsf.py`. Tests:
+`tools/tests/test_fw_crsf.py`, 16 on the model and 3 on the RTL
+(`test_crsf_rx_takes_rc_frames_back_to_back_with_telemetry`,
+`test_crsf_tx_sends_channels_and_link_statistics`, and the loopback; no
+divergence from the model). On the model: every rejection with its
+reason and counter (CRC, length 1 and 63, truncated, a low stop bit,
+address 0xEE, a channels frame with N = 25), an out-of-sync start,
+senders at 416666 baud and +-2 %, the 50 MHz tick, idle of 0 to 4 bits
+in quarter bits and 49 to 51 bits between frames, channels 0, 2047 and
+the crsf-wg worked frame, PERIOD 1680, 700 and 300 (raised to 563), and
+INQ updates. PHY-GL-SDF candidate, not run on the netlist: the loopback
+(about 130 k clocks at 45.45 MHz); a shorter one is
+`test_crsf_rx_takes_rc_frames_back_to_back_with_telemetry` (about 75 k).
+
+## spdif_rx: S/PDIF (IEC 60958 consumer) receiver at 32 kHz
+
+Written on 2026-12-15/16, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). It is the receiving end of
+[`spdif_tx`](#spdif_tx-spdif-iec-60958-consumer-transmitter-at-the-envelopes-edge):
+two-channel PCM in biphase mark code (BMC: every bit cell starts with a
+transition, and a 1 has a second one in its middle), with the B, M and W
+preambles, at 32 kHz on the signed-off 45.45 MHz clock. A unit interval
+(UI) is half a cell, 128 to a frame: 11.096 clocks at 32 kHz.
+
+Hardware it borrows: the bit engine's NRZI decoder (SEMANTICS 6.9.1,
+built for USB: `SHI` gives 1 when the line has not changed since the last
+sample) turns the line into half-cell symbols; `WAITE` (built for
+edge-triggered protocols) is the phase detector; the data memory (6.11)
+is a ring between two threads; the shared flags pace them. Loom has
+nothing for BMC and no clock recovery for it. The clock recovery, the
+cell alignment and preamble lock, the BMC check, the bits, the parity,
+the block bookkeeping and the output words are firmware.
+
+**Clock recovery.** Thread 2 samples IN0 once a UI. A `WAITE ANY` after
+a window's last `SHI` completes in the first slot that sees the next
+cell-boundary edge (BMC has one at every cell boundary); the 16 `SHI`s
+of the next window then sit in fixed slots, the ones nearest the
+half-cell centres, and the next `WAITE` in slot 44. No instruction in the
+window can stall, so the schedule is exact. Each half-cell is sampled
+somewhere in a 4-clock span, set by where the anchoring edge fell in its
+slot; `capture_window` in `tools/protomodels/spdif_rx.py` shows that span
+at least 1 clock inside every half-cell for a UI from 0.1 % short to
+1.3 % long.
+
+**Lock.** Thread 3 asks the sampler for one-half-cell slips until a ring
+word starts with a preamble; a W resets the count and the next B or M
+takes the lock. From a cold start the first frame out was the sixth on
+the line in six runs. Then it checks the code and the parity and pushes
+three words a frame to OUTQ[3]: the left sample, the right sample (the
+16-bit sample in slots 12 to 27), and a status word (bit 0 a BMC
+violation outside a preamble, bit 1 lock lost, bit 2 words dropped for a
+full OUTQ, all three sticky; bit 3 the block start; bits 4 to 7 and 8 to
+11 V, U, C and parity good for each channel). The host assembles the
+192-bit channel status from the C bits.
+
+**Why 32 kHz only.** Every half-cell costs one `SHI`. At 45.45 MHz a UI
+is 2.77 slots at 32 kHz, 2.01 at 44.1 kHz and 1.85 at 48 kHz. At
+44.1 kHz the `SHI`s must be exactly two slots apart: the capture span
+touches a half-cell edge, and no two spare slots are adjacent for the
+two-slot `ST` that hands the symbols on. At 48 kHz some half-cell cannot
+be caught at all. The program refuses both: it never locks and pushes
+nothing (`test_spdif_rx_faster_rates_refused`). The schedule is in slots,
+so it is for 45.45 MHz; a 45.1584 MHz board decodes with no margin.
+
+**No loopback with `spdif_tx`.** The two programs load together (TX on
+threads 0 and 1, RX on 2 and 3), but they cannot talk to each other.
+`spdif_tx` needs 3 slots a half-cell, so a UI of at least 12 clocks;
+this receiver's schedule needs about 11.1 (11.0 to 11.25), and 12 is 8 %
+outside it. Wired OUT0 to IN0 at TICK 12, the line is good (the reference
+decoder reads it) and the receiver never locks
+(`test_spdif_rx_tx_loopback_out_of_range`).
+
+Weaker than a dedicated receiver, stated plainly:
+
+- One sample a UI, so the jitter tolerance is small: on the model, at
+  +-1000 ppm, +-0.5 clock (0.045 UI) of random edge jitter is clean and
+  +-0.75 is not (wrong bits, flagged by the BMC check). A receiver should
+  take 0.25 UI peak to peak at high jitter frequency (EBU Tech 3250-E
+  6.3.6, from a summary, unchecked), far more than this.
+- 32 kHz only, on a 45.45 MHz clock only; no variable-pitch input (the
+  +-1000 ppm accuracy class is from memory, unchecked).
+- A BMC violation exactly on a window boundary is never sampled and shows
+  as a lock loss (bit 1), not as bit 0. Slots 8 to 11 and the auxiliary
+  bits are dropped. A dead input stalls the sampler: no words, no error.
+- IEC 60958-1 and -3 were not read. The coding facts are cited to EBU
+  Tech 3250-E, and the IEC clause numbers in the sources are marked
+  unchecked.
+
+Memory: 202 words: thread 2 at 0x100-0x13D, thread 3 at 0x180-0x1EE and
+its subroutine `getbits` at 0x150-0x16C in thread 2's quarter, the ring at
+0x178-0x17F. Threads 0 and 1 are free. `--strict`: no deadline pairs
+(thread 3's three pushes are `.bounded` behind a `WAITB OUTQ_NF`).
+
+Reference: `tools/protomodels/spdif_rx.py`. Tests:
+`tools/tests/test_fw_spdif_rx.py`, 12 on the model, 4 of them also on
+the RTL (`test_spdif_rx_audio`, `test_spdif_rx_parity_and_bmc`,
+`test_spdif_rx_rate` at -1000 and +1000 ppm with +-0.25 clock of jitter;
+307 k clocks, no divergence from the model). On the model only: a whole
+216-frame block with the channel status assembled, the jitter sweep, a
+lock loss and relock, the refused rates, the loopback finding and the
+schedule margins. PHY-GL-SDF candidate, not run on the netlist:
+`test_spdif_rx_rate[-1000]` (73,600 clocks), the line at its fastest
+legal rate with jitter, where the sampling has least margin.
