@@ -647,8 +647,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
     11.
   - In all, 17 of 17 SDF tests passed (14 that simulate on a netlist),
     none failing; two builds at a
-    time, 23:15 to 02:08 ET. Scripts: `.loom_agent_scratch/director/n13/`
-    (not in the repo).
+    time, 23:15 to 02:08 ET. The scripts were kept in a private working
+    folder and are not in the repository.
   - PHY-GL-SDF, continued on 2026-11-15 (tenth nightly run) on the same
     netlist, which is also main 060094f's (identical SHA-256), with run
     42552064139's typical-corner SDF: 16 more scenarios in 10 groups,
@@ -663,8 +663,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
     scenarios have now passed on the Ethernet netlist; the other 95 have
     passed on fdd16ef's netlist only. Not reached because the laptop
     slept from about 03:50 to 13:30: `n4 n6 n8a n8c n8d d1a-d d2b d2c
-    d3a d3c` and `b3g2`. Scripts: `.loom_agent_scratch/director/n10/`
-    (not in the repo).
+    d3a d3c` and `b3g2`. The scripts were kept in a private working folder
+    and are not in the repository.
   - PHY-GL-SDF, continued on 2026-11-15/16 (eleventh nightly run), same
     netlist and SDF, two builds at a time, 23:12 to 05:01 ET: 21 more
     scenarios in 13 groups, 21 of 21 passed, none failing. HX711 and
@@ -678,8 +678,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
     netlist; the other 74 have passed on fdd16ef's netlist only. AX.25
     (`d1d`, 28.85 ms simulated, 8 h 08 min on fdd16ef's netlist) was
     stopped unfinished after 3 h 25 min: it cannot finish inside one
-    night's window. Scripts: `.loom_agent_scratch/director/n10/` and
-    `n11/` (not in the repo).
+    night's window. The scripts, from two nights' sets, were kept in a
+    private working folder and are not in the repository.
   - PHY-GL-SDF, continued on 2026-11-17/18 (thirteenth nightly run), same
     netlist and SDF, up to three builds at a time, 23:15 to 05:08 ET: 35
     more scenarios in 23 groups, 35 of 35 passed, none failing. The
@@ -692,7 +692,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
     and RDM, LTC and LANC, magstripe and PSK31, WSPR and Feld Hell. With
     the 48 above, 83 of the 122 PHY-GL-SDF scenarios have now passed on
     the Ethernet netlist; the other 39 have passed on fdd16ef's netlist
-    only. Scripts: `.loom_agent_scratch/director/n14/` (not in the repo).
+    only. The scripts were kept in a private working folder and are not in
+    the repository.
   - The three `test_etx` chip tests that return at once on a netlist
     (`skip_gl`, above) were changed on a local branch, `etx-gl` (2c7c428,
     not on `main`, not pushed), to judge the frame from the pads alone
@@ -744,8 +745,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
     Two groups (EnDat with NMEA, SSTV with MS/TP) were stopped
     unfinished at 06:40 for the end of the window, and 46 more groups and
     AX.25, have not run on this netlist yet; all of them passed on
-    earlier netlists. Scripts: `.loom_agent_scratch/director/n15/` (not
-    in the repo).
+    earlier netlists. The scripts were kept in a private working folder and
+    are not in the repository.
   - 2026-11-22/23, same set-up (Hazel still down): Modbus RTU client and
     server on one bus and the quadrature generator's edges, 2 of 2
     passed. 39 of 122 on this netlist in all, none failing. EnDat with

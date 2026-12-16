@@ -17,12 +17,13 @@ source scripts/dev_env.sh
 ```
 
 for X in `ws2812`, `ir_nec_tx` and `lin_slave` (and `morse_rx`, see the
-note in section 5). It was run as
-`MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash /mnt/c/.../W-025/asm.sh`. All
-assembled with exit status 0. The listings were copied to
-`C:\Users\Thoma\asic\.loom_agent_scratch\win\W-025\out\`, outside the
+note in section 5). It was run from Windows as
+`MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash <script>.sh`, where the script
+held the three lines above. All assembled with exit status 0. The
+listings were kept in a private working folder that is not in the
 repository. "`out/X.lst` lines a..b" below means lines of those files;
-rerunning the command above gives the same files. The assembler printed:
+rerunning the command above writes the same files to `/tmp/X.lst`. The
+assembler printed:
 
 | Program | Words | Last line of the listing |
 |---|---|---|

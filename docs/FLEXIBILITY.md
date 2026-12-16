@@ -13,8 +13,8 @@ written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
 EPC Gen2 UHF RFID, IEEE 802.15.4 868 MHz, RDS/RBDS and NFC-A, one pair
-each, rows below), which count by decision W-131 because they were
-written under the same rules and timed the same way as the others;
+each, rows below), which count by the director's decision of
+2026-11-25 because they were written under the same rules and timed the same way as the others;
 19a5513 also runs the 157 unchanged.
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
 judge-style trial, which is not one of the 167.
@@ -23,11 +23,13 @@ This table records how long each took, from the first line of the
 RTL.
 
 Source ([FLEXIBILITY_SOURCES.md](FLEXIBILITY_SOURCES.md) quotes the log
-line behind every time): the agents' `PROGRESS.md` logs (Eastern time) in
-`.loom_agent_scratch/fw6_*` and `fw7_*`, which record the wall-clock
-times as they happened. Each batch was written by AI agents under the
-rules of `fw6_common`/`fw7_common/COMMON.md` (METH-1: the reference model
-is written from the protocol's specification, never from the firmware),
+line behind every time): the agents' own `PROGRESS.md` progress logs
+(Eastern time), which record the wall-clock times as they happened. Those
+logs are in a private working folder and are not in the repository.
+Each batch was written by AI agents under a common rules file given to
+every agent, also not in the repository (its rule METH-1: the reference
+model is written from the protocol's specification, never from the
+firmware),
 then reviewed, integrated and re-verified in `main` by the director.
 
 | Program | Date | First line | `--strict` clean | Green on model and RTL | First line to green | Words | Commit |
@@ -226,7 +228,9 @@ Reading the table:
 - The third batch (2026-11-02 to 11-03, one night, up to six agents at
   once) took 13 to 67 minutes a program; the slower ones ran their RTL
   beside other agents' tools suites, which slowed Icarus about threefold.
-  Times for this batch are from `.loom_agent_scratch/win/W-*/PROGRESS.md`.
+  Times for this batch are from the agents' own progress logs, which are
+  not in the repository; [FLEXIBILITY_SOURCES.md](FLEXIBILITY_SOURCES.md)
+  quotes the line behind each time.
 
 Programs written in later nights are added here as they are integrated.
 
@@ -286,7 +290,7 @@ sessions after the account's session limit cut the agents off.
 A judge's objection (`judge/2026-11-07`, change 3) was that every program
 above came from agents that had read the whole design. One item tested
 the narrower case. The agent that wrote `x10_tx` and `x10_rx` (X10
-powerline, W-067) was allowed to open only what a newcomer would be
+powerline, commit 2197ee7) was allowed to open only what a newcomer would be
 handed:
 
 - `firmware/PORTING.md`, `docs/CAPABILITY.md`, `docs/ISA.md`,
@@ -315,8 +319,8 @@ cost time were these:
 - that a debug read of a running thread's registers is not meaningful;
 - getting the X10 primary sources (about 8 minutes).
 
-Its six suggested additions to PORTING.md are in
-`.loom_agent_scratch/win/W-067/PROGRESS.md`.
+Its six suggested additions to PORTING.md are in its own progress log,
+which is not in the repository.
 
 ## A judge-style trial (2026-11-19, 74HC595)
 
@@ -329,7 +333,7 @@ not in the repository); no log of the trial itself is in that
 directory. Its
 program passed `--strict` with a staged edge 1 to 3 clocks late, which
 led to `loomasm --staged-edges` (`docs/TRY_IT.md`, "The late staged
-edge"). It was integrated on 2026-11-23/24 (W-126, 205ac17) as
+edge"). It was integrated on 2026-11-23/24 (commit 205ac17) as
 `hc595_seg7`: the datasheet figures were checked against the PDF and
 the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test

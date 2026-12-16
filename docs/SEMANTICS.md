@@ -2517,12 +2517,15 @@ between the three are not run. Each row below gives its own count.
 
 [C: gate 5, draft 0.11: Hazel, `CAND=sat+rdc+hmm+rnd+nclp`, finished
 2026-12-03 14:01 ET, logs in `/share/qrc/tlgilbe2/agents/loom-w173/`
-`run_d011_{rand,mix,mir}/results`, summarised in
-`.loom_agent_scratch/win/NIGHTS.md` (2026-12-03 day; the three lost
-frames: `uni` corner 5 run 266 and corner 6 run 1145, mixed payloads;
-`two` corner 20 run 1186, random payloads), diagnosed in W-183
-`RESULT.md`; gate 5, draft 0.12: W-184 `logs/c10_140_mix.log`, `c10_140_rand.log`, W-183
-`logs/g_c1n_rand.log`, `g_c1n_mix.log`. Draft 0.11's local rows: W-173 `logs/s_hmm_c10_rand.log`, `s_hmm_c10_mix.log`,
+`run_d011_{rand,mix,mir}/results` (on the cluster, not in the
+repository), summarised in the director's night log for the day of
+2026-12-03 (the three lost frames: `uni` corner 5 run 266 and corner 6
+run 1145, mixed payloads; `two` corner 20 run 1186, random payloads)
+and diagnosed in an agent's result note; gate 5, draft 0.12: the
+agents' run logs `c10_140_mix.log`, `c10_140_rand.log`,
+`g_c1n_rand.log` and `g_c1n_mix.log`. The night log, the result note
+and these run logs are in a private working folder and are not in the
+repository. Draft 0.11's local rows: W-173 `logs/s_hmm_c10_rand.log`, `s_hmm_c10_mix.log`,
 `s_hmm_hub_rand.log`, `s_hmm_hub_mix.log` (`n 20`, W-162's points and
 phases, seeds per corner); `p_*.log`, `f_*.log`, `m_hmm.log`,
 `c_hmm.log`. Draft 0.10: W-167 `logs/s3_hlk_c10_rand.log`,
