@@ -1,0 +1,336 @@
+; midi_in.loom
+; A MIDI 1.0 receiver (DIN serial, 31,250 baud): frames bytes from the
+; opto-isolator's output on IN0, parses them into messages with running
+; status, System Real-Time and System Exclusive, and gives the host one
+; two-word record per message through OUTQ.
+;
+; Written on 2026-12-16, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses only the M2 core:
+; pins, the deadline timer and the FIFOs (PUSH, WAITB OUTQ_NF), which were
+; built for the UART programs. No hardware knows MIDI: the bit sampling,
+; the running status, the Real-Time pass-through inside a message, the
+; System Exclusive collection and the error counts are all firmware. A
+; dedicated MIDI UART would add hardware buffering; this one has OUTQ's
+; four words, two records, so the host must keep up with the record rate:
+; at worst one record a byte (Real-Time or stray bytes, every 320 us), one
+; per three bytes for a stream of System Exclusive or Note messages; a
+; record that finds no room is dropped and flagged (see "Overrun").
+;
+; Pins: RX = IN0 (movable with --pin RX=<pin>), idle high: the logic side
+; of the opto-isolator of the MIDI 1.0 Electrical Specification (current
+; on = 0 = low).
+;
+; Rate: 8 ticks per bit. The host sets TICK_INT/TICK_FRAC to an eighth of
+; a bit before RUN: at the signed-off 45.45 MHz a bit is 1454.4 clocks, so
+; TICK_INT 181, TICK_FRAC 205 (181.80 clocks, 0.0002 % fast). At 50 MHz:
+; TICK_INT 200, TICK_FRAC 0. The deadline pairs are proved for ticks of
+; 181 clocks or more (.tick below). Framing is uart_rx.loom's, slow-rate
+; entry: WAITP finds the start bit, SETD 0 re-anchors on it, and every
+; sample is the JP right after its WAITD, the start bit's at 4 ticks and
+; each next one 8 ticks on, so all ten samples sit -P+12 .. +12 clocks off
+; the middle of their bits (P = 182: -12 % .. +1 % of a bit). A start bit
+; that is high again at its middle is a glitch and ignored. The sender may
+; be +-1 % off (Detailed Specification, "Hardware"): 9.5 % of a bit of
+; drift by the stop bit, inside the half bit either way (tested at +-1 %
+; and at +-2 %). After the stop-bit sample the parse is back at the
+; start-bit wait within about 70 slots (measured on the model: at most 62
+; slots, 248 clocks, for a status byte that closes a System Exclusive with
+; two bytes pending), well inside the 715 clocks or more before a
+; back-to-back start bit.
+;
+; Records. Every message is two OUTQ words, W0 then W1:
+;     W0  bits 7:0  b0      bits 14:8  b1      bit 15  0
+;     W1  bits 6:0  b2      bit 7      OVR     bits 9:8  N
+;         bits 14:12 kind   bit 15     1       (bits 11:10 zero)
+; Bit 15 tells the words apart, so the host can resynchronise after a lost
+; W1 (see "Overrun"). OVR = 1: at least one record, or the W1 of one, was
+; dropped for want of room since the last record delivered whole.
+;   kind 0  message (channel Voice/Mode, or System Common): b0 the status,
+;           b1, b2 the data bytes (0 when absent), N the number of data bytes
+;   kind 1  System Real-Time: b0 the byte (F8 .. FF), delivered as soon as
+;           its stop bit is sampled, also between the bytes of another
+;           message, which goes on undisturbed (running status kept)
+;   kind 2  System Exclusive data: b0, b1, b2 the next N (1 .. 3) body bytes
+;   kind 3  System Exclusive end: b0 the byte that ended it (F7, or the
+;           status byte that cut it short, which is then parsed as usual),
+;           b1 = 1 if the body was longer than LIMIT and was truncated
+;   kind 4  framing error: b0 the byte as received, b1 the framing-error
+;           count, modulo 128
+;   kind 5  stray data byte (no status in effect): b0 the byte, b1 the
+;           stray-byte count, modulo 128
+; System Exclusive bodies are streamed in kind-2 records as they arrive,
+; three bytes per record, up to LIMIT = 255 bytes; later bytes are dropped
+; and the end record says so. (LIMIT is a multiple of three so that no
+; partial record is pending when it is reached.)
+;
+; Parsing (Detailed Specification "Running Status", "System Real-Time
+; Messages", "System Exclusive"; tools/protomodels/midi.py Parser has the
+; same rules and is the reference the tests use):
+;   - F8 .. FF: delivered at once, no state change.
+;   - 80 .. EF: becomes the running status; 1 data byte for Cn, Dn, else 2.
+;   - F0: opens a System Exclusive and clears running status. Any other
+;     non-Real-Time status closes an open one first (kind 3).
+;   - F1, F3 (1 data byte), F2 (2): System Common, clears running status;
+;     F4, F5, F6 and an F7 with no System Exclusive open complete at once
+;     (N = 0) and clear it too; the F7 that closes one is only its end.
+;   - A data byte completes or extends the message in progress; after a
+;     channel message the next data byte starts another one under running
+;     status, after System Common it is stray.
+;   - A framing error (stop bit low) is reported, the byte is not parsed,
+;     the message in progress is abandoned and running status cleared (an
+;     open System Exclusive stays open), and the receiver waits for the line
+;     to go idle again, so a break is one error.
+;   - A status byte before the message in progress is complete abandons it.
+;
+; Overrun. Before each PUSH a non-blocking WAITB OUTQ_NF, T tests for room
+; (its deadline, the stop-bit sample's, is already reached). No room for
+; W0: the record is dropped. No room for W1 after W0 went: W1 is dropped.
+; Either way OVR is set in the next W1 delivered. The receiver never stalls
+; on the host, so framing is never lost to a slow host.
+;
+; Registers: r0 byte / W0, r1 scratch / W1, r2 status (0 none, F0 inside
+; System Exclusive), r3 data collected (d1, or pending SysEx bytes b0 | b1
+; << 8), r4 data bytes still needed (SysEx: bytes pending 0 .. 2, 3 =
+; truncated), r5 counts (framing 6:0, stray 14:8), r6 OVR (0 or 0x80),
+; r7 data bytes of the current status (SysEx: bytes left before LIMIT).
+;
+; Memory: 199 words, thread 0's quarter (0x000 .. 0x07F) and 71 words of
+; thread 1's (0x080 .. 0x0C6), so thread 1 cannot run beside it; no data
+; memory. midi_out.loom (thread 2's quarter) runs beside it (tested), and
+; thread 3's quarter stays free. The record packing, the System Exclusive
+; streaming and the two error counts are what does not fit in 128 words.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0
+        .tick   181                     ; 45.45 MHz / 31250 / 8, rounded down
+        .equ    OVS = 8                 ; ticks per bit
+        .equ    LIMIT = 255             ; System Exclusive body bytes kept
+        .equ    SYSEX = 0xF0
+
+start:  LDI     r2, 0
+        LDI     r4, 0
+        LDI     r5, 0
+        LDI     r6, 0
+
+; ------------------------------------------------------------- framing
+rearm:  WAITP   RX, 0                   ; start bit (or the line already low)
+        SETD    0                       ; re-anchor on the start edge
+        WAITD   OVS / 2                 ; middle of the start bit
+        JP      RX, 1, rearm            ; high again: a glitch
+        LDI     r0, 0
+        LDI     r1, 8
+bit:    WAITD   OVS                     ; middle of the next data bit
+        JP      RX, 1, one              ; sample
+        SHLI    r0, 1                   ; a 0: the first bit ends in bit 7
+        DJNZ    r1, bit
+        JMP     stop
+one:    SHLI    r0, 1
+        ADDI    r0, 1
+        DJNZ    r1, bit
+stop:   REV     r0, r0                  ; first bit (D0) to bit 8, D7 to bit 15
+        SWAP    r0, r0                  ; D0 .. D7 in bits 0 .. 7
+        WAITD   OVS                     ; middle of the stop bit
+        JP      RX, 1, parse            ; high: a good stop bit
+        JMP     ferr                    ; low: framing error
+
+; --------------------------------------------------------------- parse
+parse:  MOV     r1, r0
+        SHRI    r1, 4                   ; the high nibble
+        CMPI    r1, 8                   ; C = status byte
+        BNC     data
+        CMPI    r1, 15
+        BNZ     chan                    ; 80 .. EF
+        MOV     r1, r0
+        ANDI    r1, 15
+        CMPI    r1, 8                   ; C = F8 .. FF
+        BNC     sys
+
+; System Real-Time: at once, nothing else changes.
+        LDI     r1, 0
+        LDIH    r1, 0x90                ; kind 1
+        CALL    emit
+        JMP     rearm
+
+; Channel Voice/Mode status: the new running status.
+chan:   CALL    sxend                   ; close a System Exclusive first
+        MOV     r2, r0
+        MOV     r1, r0
+        SHRI    r1, 4
+        LDI     r4, 2
+        CMPI    r1, 12                  ; C = Cn or later
+        BNC     cset
+        CMPI    r1, 14                  ; C = En
+        BC      cset
+        LDI     r4, 1                   ; Cn, Dn: one data byte
+cset:   MOV     r7, r4
+        JMP     rearm
+
+; System Common or System Exclusive (F0 .. F7).
+sys:    CALL    sxend                   ; r1 = 0: it closed one
+        TEST    r1, r1
+        BNZ     sysc
+        MOV     r1, r0
+        ANDI    r1, 15
+        CMPI    r1, 7
+        BZ      rearm                   ; EOX: consumed by the end record
+sysc:   MOV     r1, r0
+        ANDI    r1, 15
+        BZ      sxbeg
+        MOV     r2, r0                  ; no running status after this one
+        LDI     r4, 2
+        CMPI    r1, 2                   ; F2: two data bytes
+        BZ      cset
+        LDI     r4, 1
+        CMPI    r1, 1                   ; F1, F3: one
+        BZ      cset
+        CMPI    r1, 3
+        BZ      cset
+        LDI     r1, 0                   ; F4 .. F7: complete now
+        LDIH    r1, 0x80                ; kind 0, N = 0
+        CALL    emit
+        JMP     clear
+
+sxbeg:  LDI     r2, SYSEX
+        LDI     r3, 0
+        LDI     r4, 0                   ; nothing pending
+        LDI     r7, LIMIT
+        JMP     rearm
+
+; Data byte.
+data:   LDI     r1, SYSEX
+        CMP     r2, r1
+        BZ      sxdata
+        TEST    r4, r4
+        BZ      stray                   ; no status in effect
+        CMP     r4, r7
+        BNZ     d2                      ; d1 is held: this is d2
+        CMPI    r7, 1
+        BZ      d1only
+        MOV     r3, r0                  ; d1 of two
+        LDI     r4, 1
+        JMP     rearm
+d1only: SWAP    r0, r0
+        OR      r0, r0, r2              ; W0 = status | d1 << 8
+        LDI     r1, 0
+        LDIH    r1, 0x81                ; kind 0, N = 1
+        JMP     mdone
+d2:     MOV     r1, r0
+        LDIH    r1, 0x82                ; W1 = d2, kind 0, N = 2
+        SWAP    r0, r3
+        OR      r0, r0, r2              ; W0 = status | d1 << 8
+mdone:  CALL    emit
+        MOV     r4, r7                  ; running status: ready for the next
+        MOV     r1, r2
+        SHRI    r1, 4
+        CMPI    r1, 15
+        BNZ     rearm                   ; a channel message keeps its status
+clear:  LDI     r2, 0                   ; System Common: none after it
+        LDI     r4, 0
+        JMP     rearm
+
+; System Exclusive body byte: three to a kind-2 record.
+sxdata: TEST    r7, r7
+        BZ      sxfull                  ; LIMIT reached: drop it
+        DEC     r7
+        TEST    r4, r4
+        BNZ     sx1
+        MOV     r3, r0                  ; b0 pending
+        LDI     r4, 1
+        JMP     rearm
+sx1:    CMPI    r4, 2
+        BZ      sx2
+        SWAP    r1, r0
+        OR      r3, r3, r1              ; b1 pending
+        LDI     r4, 2
+        JMP     rearm
+sx2:    MOV     r1, r0
+        LDIH    r1, 0xA3                ; kind 2, N = 3
+        MOV     r0, r3
+        CALL    emit
+        LDI     r4, 0
+        JMP     rearm
+sxfull: LDI     r4, 3                   ; truncated (nothing is pending)
+        JMP     rearm
+
+; Stray data byte: count it (bits 14:8 of r5, modulo 128) and report it.
+stray:  LDI     r1, 0
+        LDIH    r1, 1
+        ADD     r5, r5, r1
+        LDIH    r1, 0x80                ; r1 = 0x8000
+        AND     r1, r1, r5
+        XOR     r5, r5, r1              ; wrap at 128
+        MOV     r1, r5
+        SHRI    r1, 8
+        SHLI    r1, 8
+        OR      r0, r0, r1              ; W0 = byte | count << 8
+        LDI     r1, 0
+        LDIH    r1, 0xD0                ; kind 5
+        CALL    emit
+        JMP     rearm
+
+; Framing error: count it (bits 6:0 of r5), report it, wait for idle.
+ferr:   LDI     r1, 0x80
+        ADDI    r5, 1
+        AND     r1, r1, r5
+        XOR     r5, r5, r1              ; wrap at 128
+        SWAP    r1, r5
+        SHRI    r1, 8
+        SHLI    r1, 8
+        OR      r0, r0, r1              ; W0 = byte | count << 8
+        LDI     r1, 0
+        LDIH    r1, 0xC0                ; kind 4
+        CALL    emit
+        LDI     r1, SYSEX
+        CMP     r2, r1
+        BZ      brk                     ; a System Exclusive stays open
+        LDI     r2, 0                   ; else abandon the message and
+        LDI     r4, 0                   ; running status
+brk:    WAITP   RX, 1                   ; wait for the line to be idle
+        JMP     rearm
+
+; sxend: if a System Exclusive is open, deliver what is pending and the end
+; record (b0 = r0, the status byte that ends it) and close it, and return
+; r1 = 0; else return r1 = SYSEX. Keeps r0.
+sxend:  LDI     r1, SYSEX
+        CMP     r2, r1
+        BNZ     sxret
+        MOV     r7, r0                  ; the ending byte
+        CMPI    r4, 3
+        BZ      sxtr
+        TEST    r4, r4
+        BZ      sxlast
+        MOV     r0, r3                  ; the pending one or two bytes
+        LDI     r1, 0
+        LDIH    r1, 0xA1                ; kind 2, N = 1
+        CMPI    r4, 1
+        BZ      sxflush
+        LDIH    r1, 0xA2                ; N = 2
+sxflush: CALL   emit
+sxlast: MOV     r0, r7
+        JMP     sxe
+sxtr:   MOV     r0, r7
+        LDIH    r0, 1                   ; b1 = 1: truncated
+sxe:    LDI     r1, 0
+        LDIH    r1, 0xB0                ; kind 3
+        CALL    emit
+        MOV     r0, r7
+        LDI     r2, 0
+        LDI     r4, 0
+        LDI     r1, 0                   ; tell the caller it closed one
+sxret:  RET
+
+; emit: deliver the record W0 = r0, W1 = r1 | OVR. Never blocks: the
+; WAITB tests run after the stop-bit sample, whose deadline is reached, so
+; each completes at once, T = 1 meaning OUTQ is full. Keeps r0.
+emit:   WAITB   OUTQ_NF, T
+        BT      efull                   ; no room: the record is dropped
+        PUSH    r0
+        OR      r1, r1, r6
+        WAITB   OUTQ_NF, T
+        BT      efull                   ; no room for W1: dropped
+        PUSH    r1
+        LDI     r6, 0
+        RET
+efull:  LDI     r6, 0x80
+        RET
