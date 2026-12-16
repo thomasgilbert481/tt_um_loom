@@ -1265,8 +1265,7 @@ main (run 49629084110), with the packaged netlist, GDS and LEF equal to
 the build's by SHA-256; on the merge before the push, `loomasm --strict`
 186 of 186 programs, the ISA check, the lints, and the tools suite 3,726
 passed, 1 skipped (the one failure is a test that fails only in a git
-worktree); CI formal 49629084148 and docs 49629084092 passed on main
-[pending: CI test 49629084090 and lint 49629084119 on main 033939f].
+worktree); CI formal 49629084148 and docs 49629084092 passed on main, and so did CI test 49629084090 (808 of 808) and lint 49629084119.
 Evidence: `docs/VERIFICATION.md` (each layer), `docs/ETHERNET.md`,
 `docs/ETHERNET_BUILD.md`, `hardening/README.md`. Since the receiver is
 in, `docs/ETHERNET.md` no longer says "No receive" (6.13.9 item 7).

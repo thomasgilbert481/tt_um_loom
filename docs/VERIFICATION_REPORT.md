@@ -468,7 +468,7 @@ re-measured since the receiver's programs were added.
 | programs using `.bounded` | 70 | measured, 2026-12-15 |
 | `.staged_late` declarations (one a program) | 19 | measured, 2026-12-15 |
 | rows in `docs/BUGS.md` | 14 | measured, 2026-12-15 |
-| cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); on main 033939f [pending: CI test run 49629084090] | given |
+| cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 99 (10 design targets, 89 post-hardware) | `docs/FAMILIES.md`, by hand |
