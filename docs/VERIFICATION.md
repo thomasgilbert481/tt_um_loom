@@ -355,20 +355,10 @@ property that only reaches bounded depth is listed as bounded, not proven.
 The submission (the hardware of main 033939f, D-037) in one place. Each
 item is below in its check.
 
-Which hash names what. Several commits and cluster jobs name the same
-build, each from a different side:
-
-| Name | What it is |
-|---|---|
-| 1fba210 | the RTL source of the submitted build; its `src/*.v` are identical to 033939f's |
-| erx b406b54 | the build's configuration: `src/config.json` and the sign-off timing file `src/loom.sdc` (one setup false path) |
-| erx 61d2da8 | the last `erx` commit before the gate 6 build files (BUGS row 14; CI `test` 49362924625 and formal 49362924785 passed); the parent of 634bd41, with the same `src/` |
-| erx 634bd41 | the commit that replaced the packaging dry run's GDS and `hardening/` record (Hazel job 2501345, committed in 1f69484 and 63652d1) with Hazel job 2790134's; the LEF and netlist were already byte-identical and did not change; `gds` run 49607293025 (packaging, precheck, viewer) passed |
-| main 033939f | main 0de5295 with `erx` 634bd41 merged (`--no-ff`): the packaged submission. `gds` run 49629084110 (custom GDS packaging, hosted ttihp27a precheck, viewer) passed; `test` 49629084090 808 of 808, `lint` 49629084119, `formal` 49629084148 (re-run after a runner rate limit), `docs` 49629084092 |
-| main 0e25ab5 | the next `main` commit: header comments of `firmware/eth_tx.loom` and `tools/counts.py` only. No packaged file changed, and `gds.yaml` runs only when `gds/`, `lef/`, `verilog/`, `info.yaml` or the workflow change, so run 49629084110 still describes main's packaged files |
-| Hazel 2790134 | the "v16" build on NC State's Hazel cluster: 1fba210 with b406b54's configuration, LibreLane 3.1.0.dev8, 19.7 h on 20 CPUs; it made the submitted GDS, LEF and netlist (`hardening/README.md`) |
-| Hazel 2501345 | the "v2" build: the same placement and routing settings, without the sign-off timing file. Netlist byte-identical to 2790134's (`9dcb8c94...d143`), GDS different (`c7aca57f...70cbc`), LEF identical. Its GDS passed the hosted precheck in the dry run 49160951205 (f0162cb). Gate 7 was staged from its netlist and SDF files, which equal 2790134's apart from the date line |
-| Hazel 2790176 | gate 7: gate-level simulation with typical-corner delays (SDF) on netlist `9dcb8c94...d143`; 74 of 74 groups, 137 of 137 scenarios |
+Several commits and cluster jobs name the same build, each from a
+different side; the one table of which hash names what, starting with
+the submission, is in
+[hardening/README.md](../hardening/README.md#which-hash-names-what).
 
 The netlist is `verilog/tt_um_loom.nl.v` at the build and in the
 repository; Tiny Tapeout's packaging names it `tt_um_loom.v` in its
@@ -839,6 +829,10 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
     passed.
   - main 033939f, gds run 49629084110: packaging, precheck and viewer
     passed. This is the submission run.
+  - main e77f058, gds run 49717847542: the workflow runs when
+    `info.yaml` changes, and 83e361d changed its pin labels. `gds/`,
+    `lef/` and `verilog/` are the same as at 033939f
+    (`git diff 033939f e77f058`). [pending: gds 49717847542]
   - In both runs the packaged `tt_um_loom.v`, `.gds` and `.lef` have the
     same SHA-256 as Hazel 2790134's final files (`9dcb8c94...d143`,
     `18d9a515...718c`, `2589f507...6f79`; `hardening/SHA256SUMS`).

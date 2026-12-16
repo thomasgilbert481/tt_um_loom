@@ -25,7 +25,10 @@ and receive 10 Mbit Ethernet (10BASE-T).
   its 100 ns), finds the frame start and checks the CRC-32 (the frame's
   32-bit check value) in hardware. Firmware moves the frames and talks
   to the host. The board supplies the analog parts: magnetics, two
-  comparators and a short delay line ([docs/ETHERNET.md](docs/ETHERNET.md)).
+  comparators and a short delay line. The board shares the clock
+  recovery: the chip's phase-tracking loop locks to the preamble, and
+  the board supplies three delayed copies of the line for it to sample
+  ([docs/ETHERNET.md](docs/ETHERNET.md)).
 - **It handles protocols nobody planned for.** After the hardware was
   finished, programs for 89 protocols that Loom was not designed for were
   written and tested. None of them needed a change to the hardware.
@@ -234,9 +237,11 @@ scaffold, step by step.
 
 ## The submitted build
 
-The submission is the hardware of `main` 033939f (2026-12-15), the
-merge of the receiver branch (D-037). The `main` tip 0e25ab5 changes
-only firmware comments and `tools/counts.py`, so the chip is the same.
+The submission is the packaged files of `main` 033939f (2026-12-15),
+the merge of the receiver branch (D-037): GDS SHA-256 `18d9a515...718c`
+and netlist SHA-256 `9dcb8c94...d143`, checked by the hosted precheck
+in `gds` run 49629084110. Later `main` commits leave these files
+unchanged; `sha256sum` against `hardening/SHA256SUMS` checks it.
 
 Its GDS was not built on GitHub: the design does not finish routing
 inside the six hours a GitHub job may run. It was hardened with

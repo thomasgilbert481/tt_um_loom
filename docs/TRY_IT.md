@@ -39,9 +39,12 @@ cd tt_um_loom
    one worked-example scenario on the RTL, through the chip's real SPI pads.
    Without Icarus it skips that step and says so. `--no-rtl` skips it too.
 
-Measured on 2026-11-08 from a fresh clone in WSL Ubuntu 24.04 (Python
-3.12.3, Icarus Verilog 12.0 from apt): 26 seconds in all (58 on a busy laptop), including the
-venv, the downloads and the RTL scenario. To get Icarus: `sudo apt install
+Measured on 2026-12-15 from a fresh clone of branch `win` at 57105d7, in
+the WSL Ubuntu home directory (Python 3.12.3, Icarus Verilog 12.0 from
+apt): 18 seconds in all, including the venv, the package installs and the
+RTL scenario. pip's local download cache was not cleared first. The
+earlier figure, from 2026-11-08 before either Ethernet block was in the
+tree, was 26 seconds (58 on a busy laptop). To get Icarus: `sudo apt install
 iverilog` on Debian or Ubuntu, `brew install icarus-verilog` on macOS. The
 tests are known to pass with Icarus 12 (CI) and 14.
 
@@ -67,7 +70,7 @@ the WSL run measured above.
 
 ### Try the Ethernet receiver
 
-`bash scripts/try_eth_rx.sh` sends one 10BASE-T frame into `firmware/eth_rx.loom` on the golden model and prints the bytes received, the length, the status bits by name and the CRC check, in a few seconds. Add `--rtl` to run the same frame on the Verilog (13 to 25 s on a laptop, build included), `--bad-crc` for the error path, `--echo` for `eth_echo.loom`, or `--trace DIR` for a pin trace. [docs/ETHERNET.md, "Try the receiver"](ETHERNET.md#try-the-receiver) shows the output and the trace.
+`bash scripts/try_eth_rx.sh` sends one 10BASE-T frame into `firmware/eth_rx.loom` on the golden model and prints the bytes received, the length, the status bits by name and the CRC check, in 1 to 5 s. Run `./scripts/quickstart.sh` once first; it makes the `.venv` the script uses. Add `--rtl` to run the same frame on the Verilog (13 to 25 s on a laptop, build included), `--bad-crc` for the error path, `--echo` for `eth_echo.loom`, or `--trace DIR` for a pin trace. [docs/ETHERNET.md, "Try the receiver"](ETHERNET.md#try-the-receiver) shows the output and the trace.
 
 ## 2. Write your own protocol in 15 minutes
 

@@ -362,10 +362,10 @@ ERX-12 shows the RTL's clock equals a literal sample-by-sample reference.
 
 ## Try the receiver
 
-One command sends a 10BASE-T frame into `firmware/eth_rx.loom` and prints what the program received:
+Run `scripts/quickstart.sh` once first (it makes `.venv`, the Python environment the script uses). Then one command sends a 10BASE-T frame into `firmware/eth_rx.loom` and prints what the program received:
 
 ```
-bash scripts/try_eth_rx.sh                  # golden model, about 1 to 4 s
+bash scripts/try_eth_rx.sh                  # golden model, 1 to 5 s
 bash scripts/try_eth_rx.sh --bad-crc        # the error path
 bash scripts/try_eth_rx.sh --echo           # eth_echo.loom sends the frame back
 bash scripts/try_eth_rx.sh --rtl            # the same on the Verilog in src/
@@ -505,6 +505,8 @@ Many of the receiver's design choices came from a check that failed:
 - **The build.** A wire-load estimate 1.6 to 2.4 times too low, a
   routing-guide fault, and a debug path that cannot happen in one clock:
   see [`docs/ETHERNET_BUILD.md`](ETHERNET_BUILD.md).
+
+<!-- review links -->
 
 ## Records
 
