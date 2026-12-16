@@ -52,9 +52,9 @@ DESIGN_TARGET = (
     "can_loopback", "usb_ls_device", "manchester_loopback",
 )
 
-#: A ``.bounded`` declaration: the directive first on its line (comments
-#: that mention ``.bounded`` do not count).
-BOUNDED = re.compile(r"^\s*\.bounded\b")
+#: A ``.bounded`` declaration: the directive first on its line, or right after a
+#: label (``cmd: .bounded``); comments that mention ``.bounded`` do not count.
+BOUNDED = re.compile(r"^\s*(?:[A-Za-z_][A-Za-z0-9_]*:\s*)?\.bounded\b")
 
 #: A row of the bug ledger: ``| <number> |`` at the start of the line.
 BUG_ROW = re.compile(r"^\|\s*\d+\s*\|")

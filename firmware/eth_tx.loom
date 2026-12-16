@@ -1,7 +1,9 @@
 ; eth_tx.loom
 ; A 10BASE-T transmitter: Ethernet frames from a buffer in data memory,
 ; sent through the Ethernet serializer on TD+ (OUT0) / TD- (OUT1), with the
-; interframe gap and normal link pulses (NLP) between frames. Transmit only.
+; interframe gap and normal link pulses (NLP) between frames. This program
+; only sends; eth_rx.loom receives (the receiver of D-037, SEMANTICS 6.13)
+; and eth_echo.loom does both.
 ;
 ; Written on 2026-11-08, after the hardware was complete (D-032), as a
 ; protocol Loom was not designed for (D-035). It uses the Ethernet
@@ -13,8 +15,8 @@
 ; What the firmware does that no hardware does: the frame buffer and the host
 ; commands, the padding to the 60-byte minimum, the feed at the serializer's
 ; pace, the 9.6 us interframe gap, the 16 ms NLP schedule restarted by every
-; frame, and the detection and report of an underrun. Not done: receive (no
-; RD path, no collision detection, no link integrity test: half duplex
+; frame, and the detection and report of an underrun. Not done here: receive
+; (see eth_rx.loom), collision detection, the link integrity test (half duplex
 ; carrier sense and the jabber function are the MAU's, and absent here),
 ; and frames above 772 octets (data memory).
 ;
@@ -38,7 +40,7 @@
 ;               after the release: 0x8004 a good frame, 0x800C an underrun
 ;               (the frame was cut: no FCS, a receiver rejects it), 0x8010 bit
 ;               set if a write was refused. L = 0 or L > 768: no frame, result
-;               0xC000 | L.
+;               0x8020 (code at `bad`; test_fw_eth_tx.py checks it).
 ;   0x4000 | P  link pulses every P * 4 us (P <= 0x3FFF; 4000 = 16 ms, the
 ;               reset value). P = 0: none. 1 <= P < 4 is taken as 4. Restarts
 ;               the schedule from now.
@@ -87,8 +89,8 @@
 ;   bit (604 clocks, 15.1 us); where 802.3 measures it from is unchecked.
 ;   The buffer keeps 768 bytes (0x080 to 0x1FF), so eth_tx runs alone; a
 ;   1518-byte frame does not fit in the 512-word memory.
-;   Transmit only: Loom cannot receive 10BASE-T (no clock recovery at 2
-;   samples a half bit, no squelch).
+;   This program only sends. Receiving needs clock recovery and squelch,
+;   which the D-037 receiver does in hardware; eth_rx.loom drives it.
 
         .imem   512                     ; the macro build: quarters of 128 words
         .thread 0
