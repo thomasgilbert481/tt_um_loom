@@ -2,8 +2,8 @@
 
 Long-form "how the chip works" video, about 10 to 12 minutes, landscape. It replaces nothing:
 VIDEO_SCRIPT.md stays the short competition demo script. Built in the shorts-studio Remotion
-pipeline (C:/Users/Thoma/shorts-studio) with 16:9 scenes; Thomas records the narration.
-Not published until Thomas makes the write-up public (submission window).
+pipeline with 16:9 scenes; Thomas records the narration.
+The write-up was made public on 2026-12-16; the video is not recorded yet.
 
 ## Direction (Thomas, 2026-12-12)
 - The chip is the story, not "AI built it every night". That framing would cost us with the judges.

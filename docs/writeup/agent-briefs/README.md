@@ -2,7 +2,9 @@
 
 These are the briefs the background agents worked from, copied unchanged
 on 2026-11-07 from the working scratch directory (`.loom_agent_scratch/`,
-not in the repo). Paths in them are the development laptop's.
+not in the repo). Paths in them are the development laptop's; on 2026-12-16
+the two in `JUDGE.md` that named the home folder were replaced by
+descriptions before publishing.
 
 - `fw6_COMMON.md`, `fw7_COMMON.md`: the shared rules for the D-035 batches
   (2026-10-11 and 2026-10-28) and, from 2026-11-02, for the nightly

@@ -2516,7 +2516,7 @@ between the three are not run. Each row below gives its own count.
 | change to a mirrored sender (W-167's twelve lines) and cold start (five lines), 800 a line | 0 on every line | 0 on every line (W-167) | 120 to 760; 0 to 14 |
 
 [C: gate 5, draft 0.11: Hazel, `CAND=sat+rdc+hmm+rnd+nclp`, finished
-2026-12-03 14:01 ET, logs in `/share/qrc/tlgilbe2/agents/loom-w173/`
+2026-12-03 14:01 ET, logs in the cluster job directory `agents/loom-w173/`
 `run_d011_{rand,mix,mir}/results` (on the cluster, not in the
 repository), summarised in the director's night log for the day of
 2026-12-03 (the three lost frames: `uni` corner 5 run 266 and corner 6

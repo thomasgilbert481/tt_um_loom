@@ -85,7 +85,8 @@ What he did, each with its date and source:
 - **The nightly routine.** On 2026-11-02 he asked to "win the
   competition" and to "keep it hidden for now", which set the rule "push
   firmware only": firmware, models and tests go to `main`, the prose stays
-  on an unpushed branch until he publishes it (handoff notes). He resumed
+  on an unpushed branch until he publishes it (handoff notes); he chose
+  to publish it on 2026-12-16 ("Yes, publish win"). He resumed
   the cut-off fourth night by hand at 16:50 on 2026-11-06, and on
   2026-11-07 asked for a daytime session ("start working now given
   timeline"; both in the night log).

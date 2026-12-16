@@ -29,7 +29,7 @@ The prompt of the 2026-11-08 pass, as sent:
 > (Tiny Tapeout, IHP CMOS5L). Read one entry, "Loom", as a competition
 > judge would, and score it.
 >
-> The entry is the local worktree C:/Users/Thoma/asic/tt_um_loom_win (read
+> The entry is the local worktree of the write-up branch (read
 > only: change nothing in it, make no git state changes, run nothing that
 > writes there). Start with README.md, then open whatever a judge would
 > open from there (docs, firmware, tests, write-up). You may run read-only
@@ -50,7 +50,7 @@ The prompt of the 2026-11-08 pass, as sent:
 > demanding judge: note anything that looks overclaimed, inconsistent,
 > hard to find, or unverified.
 >
-> Write the report to C:/Users/Thoma/asic/.loom_agent_scratch/win/judge/2026-11-08.md
+> Write the report to the scratch directory as judge/2026-11-08.md
 > (the only file you write). Keep each tool call that writes under about
 > 120 lines. Finish with a short summary: the scores and the five changes.
 
