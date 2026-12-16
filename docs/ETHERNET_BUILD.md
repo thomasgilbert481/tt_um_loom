@@ -53,7 +53,10 @@ cancelled at the limit, both in detailed routing, on 2026-12-05 and
 after. Timing those runs against the cluster's logs gave about 16.4 h
 for a whole build on GitHub's 4-core runner (an estimate; the same
 method gives 5.46 h for 19a5513, which measured 5.15 h). Per core the
-two machines were equally fast. The cluster has more cores and lets a
+two machines were about equally fast: over 42 detailed-routing steps
+found in both machines' logs, the CPU time was 55,619 s on the cluster
+and 55,032 s on GitHub (a measurement from those logs, which are not
+committed). The cluster has more cores and lets a
 job run up to 30 h, which is why it was used. The settings that could
 shorten the job safely would have saved about 2.2 h, leaving an estimated 14 h.
 
@@ -62,7 +65,9 @@ The cluster was checked first: it rebuilt the transmit-only submission
 (SHA-256 86f0d222...d80c, as in `docs/AREA.md`).
 
 Thomas asked the organisers whether a design built this way can be
-submitted. They answered on 2026-12-13: yes, if the GDS, LEF and netlist
+submitted. They answered by email on 2026-12-13; the answer below is
+paraphrased from that email, as recorded in `docs/DECISIONS.md` D-037.
+Yes, if the GDS, LEF and netlist
 are committed and packaged with Tiny Tapeout's custom GDS action, the
 repository also holds the build scripts and configuration, the tool and
 PDK versions and the timing and LVS reports, and the hosted precheck
@@ -70,6 +75,25 @@ passes on the packaged files. A gate-level simulation is recommended,
 not required. D-037's amendment of 2026-12-14 records the route.
 `.github/workflows/gds.yaml` now only packages the committed files and
 runs the precheck; it never runs the flow.
+
+### Why LibreLane 3.1.0.dev8, not dev4
+
+LibreLane is the open-source flow that turns the Verilog into a layout.
+In the same email the organisers recommend version 3.1.0.dev4 for
+designs that use the IHP SRAM macro, because dev6 and later have a
+power-grid check that reports false shorts around that macro. They fix
+no version; they ask only that the hosted precheck pass. The submission
+uses dev8, for two reasons:
+
+- the power-grid check is already answered: `src/pdn_cfg.tcl` (merged
+  in 6012bcb) replaces the flow's default power-grid setup for the SRAM
+  macro, and with it the check passes (`docs/DECISIONS.md` D-037). The
+  submitted build's IR-drop report (the supply voltage lost in the
+  power wires; `hardening/reports/misc/irdrop.rpt`, typical corner)
+  shows a worst drop of 0.03 % on both the supply and the ground net;
+- dev4 does not close timing on this design: the dev4 build (v0 below,
+  Hazel job 2501338) routed but missed setup at the slow corner by
+  6.371 ns.
 
 ## How the build was reached
 
@@ -91,7 +115,9 @@ simulation.
 
 **The wire-load estimate was too low.** Before routing, the flow
 estimates each wire's load and repairs paths that look slow. Replaying
-v2's timing at the step after that repair, the worst endpoint showed
+v2's timing at the step after that repair (running the timing tool
+again on v2's saved design as it stood just after the repair, before
+detailed routing, with the estimated wire loads), the worst endpoint showed
 +3.558 ns; after routing, with real wires, the same endpoint showed
 -1.629 ns. On every net of that path the real load was 1.6 to 2.4 times
 the estimate. The repair margins tried (1 to 2 ns) were smaller than
@@ -139,6 +165,19 @@ checks both controls fail; CI formal passes with it (`erx` run
 flops capture, not glitches, which is why hold stays timed. The
 constraint's object lists in the netlist are exactly the 16 memory pins
 and 16 flops.
+
+The three proof terms, one line each:
+
+- **k-induction**: a proof that a property holds in any state at all,
+  reachable or not, by showing that it can never go from true to false
+  in one step (here the property is about one step, so depth 1 is the
+  whole proof).
+- **`abc pdr`**: a proof engine (property-directed reachability, in the
+  ABC tool) that shows the property holds in every state the chip can
+  reach from reset, however many clocks later.
+- **cover**: the opposite question, asked to the same tool: find one
+  run in which a given event happens. If none existed, the assertion
+  could be true only because the case it talks about never occurs.
 
 **Why v2's routing was kept.** v2 was the only receiver build that
 routed clean, and its one fault was on this false path. Four attempts to

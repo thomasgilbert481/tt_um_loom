@@ -134,8 +134,9 @@ and stores them.
 
 The hard part is the middle of each bit. Because the sender's clock is
 not Loom's, the middle drifts, and jitter moves each crossing by up to
-13.5 ns (the figure 802.3 clause 14.3.1.3.1 allows the front end to pass
-on), more than a quarter of a half bit. Two ideas make it work at 40 MHz:
+13.5 ns, more than a quarter of a half bit. (13.5 ns is the jitter the
+receiver was judged at; "Limits" below says where the figure comes from
+and why it is not a conformance claim.) Two ideas make it work at 40 MHz:
 eight samples a clock, and a phase-tracking loop that judges the middle
 from the extremes of many crossings rather than from any single one.
 
@@ -226,17 +227,48 @@ judges **the midpoint of the smallest and largest error over a group of
 crossings** (the midrange), not each crossing and not their mean.
 
 - **Hunt and lock.** In the preamble the receiver counts a chain of bit
-  cells with one crossing each near the expected middle. Crossings 2 to 9
-  pull the phase in with a simple **vote**: each error is added to a
-  running total, and when the total passes a threshold the loop moves the
-  cell one sample and keeps the remainder. For crossings 10 to 33 it only
-  records the smallest and largest error, and also, separately, those of
-  the rising and of the falling crossings (12 of each, since the
-  preamble alternates). It then moves the phase to the midpoint of the
-  smallest and largest error and locks at the 41st crossing. Why the
-  midrange and not the mean: under jitter that sits at one limit or the
-  other at random, a run of crossings at one limit moves a mean as if the
-  phase had moved. The midrange is exact once both limits have appeared.
+  cells with one crossing each near the expected middle. The lock takes
+  41 crossings in a row, in stages (with `OCT = 1`; the rule is
+  SEMANTICS 6.13.5, "Midrange lock" and "Chain rule", and the RTL uses
+  the same counts):
+  - *Crossing 1* starts the chain: the receiver simply places the cell
+    so that this crossing is its middle.
+  - *Crossings 2 to 9* pull the phase in with a simple **vote**: each
+    error is added to a running total, and when the total passes a
+    threshold the loop moves the cell one sample and keeps the
+    remainder. The threshold starts small and grows, so the first
+    crossings move the cell fast and later ones more gently.
+  - *Crossings 10 to 33* (24 crossings) do not move the phase at all.
+    The receiver only records the smallest and largest error, and also,
+    separately, those of the rising and of the falling crossings.
+    Because the 24 are consecutive crossings of an alternating
+    preamble, 12 are rising and 12 falling, so the duty-cycle offset
+    below always has both directions to compare. At the 33rd the
+    receiver works out the midpoint of the smallest and largest error:
+    the **walk**, the number of samples the cell still has to move.
+  - *Crossings 34 to 40* leave the record alone while the walk is made.
+    The cell moves at the cell ends that follow, eight of them before
+    the lock. A walk that lengthens a cell is made all at once at the
+    next cell end; one that shortens cells moves one sample a cell, so
+    up to 8 samples of it are made before the lock and the rest after.
+  - *Crossing 41* locks: the receiver starts looking for the SFD.
+
+  Why 41: SEMANTICS 6.13.7 ("Preamble") counts it against the 56
+  preamble bits. The SFD must be read whole after the lock, so the lock
+  can come at the SFD's first bit at the latest; that leaves 40 preamble
+  bits for the hunt, and the receiver may miss up to 16 of the 56 at the
+  start of a frame. In simulation on an earlier draft (0.6), 16 bits
+  missed lost no frame of 3,600 at 13.5 ns, and 17 missed lost 2,714 of
+  3,600 even at 12.5 ns. How the first 40 crossings are shared out (9
+  to start and pull in, 24 to record, 7 while the walk is made) is the
+  spec's choice: apart from the 24 giving 12 of each direction, it gives
+  no reason for those counts. Without the delay line (`OCT = 0`) there
+  is no record or walk: every crossing after the first votes.
+
+  Why the midrange and not the mean: under jitter that sits at one limit
+  or the other at random, a run of crossings at one limit moves a mean
+  as if the phase had moved. The midrange is exact once both limits have
+  appeared.
 - **Blocks.** After the lock the loop votes once a **block** of crossings
   (8 while searching for the SFD, 16 in the data), with the midpoint of
   the block's extremes, and that vote also teaches a **rate term**
@@ -323,10 +355,12 @@ ERX-12 shows the RTL's clock equals a literal sample-by-sample reference.
 
 | Program | What it does |
 |---|---|
-| `firmware/eth_tx.loom` | sends frames of 60 to 768 bytes through the serializer, with link pulses between them |
-| `firmware/eth_rx.loom` | 59 words. Copies each frame's words into data memory, drops the FCS, records length and status. Spends 7 slots a word, 11 at worst, of the 16 a word takes to arrive (from its listing, not measured). Keeps frames up to 768 bytes; a longer one is reported truncated |
-| `firmware/eth_echo.loom` | receive and send on one chip: one thread receives a frame, another sends it back with the two MAC addresses swapped. One buffer, no address filter |
+| `firmware/eth_tx.loom` | sends frames of up to 768 bytes before the FCS (shorter ones padded to 60), through the serializer, with link pulses between them |
+| `firmware/eth_rx.loom` | 59 words. Copies each frame's words into data memory, drops the FCS, records length and status. Spends 7 slots a word, 11 at worst, of the 16 a word takes to arrive (from its listing, not measured). Keeps frames up to 768 bytes with the FCS; a longer one is reported truncated |
+| `firmware/eth_echo.loom` | receive and send on one chip: one thread receives a frame, another sends it back with the two MAC addresses swapped. Frames of 64 to 512 bytes with the FCS (its buffer is half the memory, since the code of its two threads fills the other half). One buffer, no address filter |
 | `firmware/tenbaset_link.loom`, `firmware/tenbaset_link_rx.loom` | send and check the normal link pulses, and the fast link pulse bursts of auto-negotiation |
+
+<!-- try-it block: added after scripts/try_eth_rx.sh lands on main -->
 
 ## Limits: what it does not do
 
@@ -339,12 +373,18 @@ ERX-12 shows the RTL's clock equals a literal sample-by-sample reference.
   smallest signal 802.3 allows). The skew between the input pads is not
   known.
 - **Nothing has run on silicon.**
-- **Jitter, judged at 13.5 ns.** On the golden model's grid (ten
-  **corners**, each one setting of the board's clock duty, delay-tap error
-  and clock rate; uniform, two-level and
-  duty-cycle jitter; random and mixed payloads) no frame was lost at
-  +-13.5 ns: none of 250,000 a shape from one sender and none of 500,000
-  a shape after a change of sender. At +-14.0 ns, the margin Thomas asked
+- **Jitter, judged at 13.5 ns.** These are the figures for the design
+  that was built (draft 0.12), all in simulation on the golden model.
+  The full record, with earlier drafts' results and the exact words the
+  project allows itself, is SEMANTICS
+  [6.13.7](SEMANTICS.md#6137-consequences-derived-from-6134-to-6136).
+  With the delay line (`OCT = 1`), on the grid (ten **corners**, each
+  one setting of the board's clock duty, delay-tap error and clock rate;
+  uniform, two-level and duty-cycle jitter; random and mixed payloads;
+  64-octet frames, clock rates up to 200 ppm apart, taps within +-1 ns,
+  duty 45 to 55 %; comparator offset and pad skew not modelled) no frame
+  was lost at +-13.5 ns: none of 250,000 a shape from one sender and
+  none of 500,000 a shape after a change of sender. At +-14.0 ns, the margin Thomas asked
   for, 1 frame of 500,000 was lost on one line (two-level jitter, change
   of sender, one corner). That loss is disclosed and not fixed: a run of
   about 18 preamble crossings at the same limit looks like a phase step,
@@ -356,10 +396,13 @@ ERX-12 shows the RTL's clock equals a literal sample-by-sample reference.
   an offset; that should cost about 2 in 100,000 frames of equal octets
   at 6.75 ns of each (an estimate from forced-event lines, not run at a
   count that could show it).
-- **Not a conformance claim.** 13.5 ns is what 802.3 lets the front end
-  pass on. 802.3's own decoder test (7.5.2.2, 18 ns of random jitter) is
-  not met in simulation, so this page does not say "conforms to 802.3",
-  "compliant" or "meets 14.3.1.3.1".
+- **Not a conformance claim.** 13.5 ns is the jitter that 802.3 clause
+  14.3.1.3.1 lets the board's front end pass on to the decoder, which is
+  why the receiver was judged there, but holding it in simulation is not
+  conformance, because 802.3's own decoder test (7.5.2.2, 18 ns of
+  random jitter) is not met: earlier drafts lost 9 to 12 frames of 4,000
+  there. So this page does not say "conforms to 802.3", "compliant" or
+  "meets 14.3.1.3.1".
 - **Two other line shapes** (the preamble and data at opposite limits,
   and the alternating pulse widths of the 802.3d test signal) are decoded
   only to +-9.5 and +-8.5 ns.
@@ -371,58 +414,20 @@ ERX-12 shows the RTL's clock equals a literal sample-by-sample reference.
   modelled as rising flops in the formal proofs (see below).
 - Half duplex only: no collision detection, no jabber function, no
   auto-negotiation in hardware (the link-pulse programs stay).
-- Frames up to 768 bytes in both directions, limited by data memory.
+- Frame length is limited by data memory, and the limit is the
+  program's: `eth_tx` sends up to 768 bytes before the FCS, `eth_rx`
+  keeps up to 768 bytes with the FCS, and `eth_echo` echoes 64 to 512
+  bytes with the FCS.
 
-In short, for the design that was built (draft 0.12), all in simulation
-on the golden model:
-
-- With the delay line (`OCT = 1`), at +-13.5 ns of uniform or two-level
-  jitter, or of pulse-width jitter on random payloads, no frame was lost:
-  none of 250,000 a shape from one sender, none of 500,000 after a change
-  of sender.
-- At +-14.0 ns, 1 frame of 500,000 was lost (two-level jitter, a long run
-  of crossings of one sign in the preamble). It is disclosed, not fixed.
-- Two other line shapes hold only +-9.5 and +-8.5 ns. Without the delay
-  line (`OCT = 0`): +-6.5 ns uniform, +-4 ns for every other shape.
-- 802.3's own decoder test (18 ns of random jitter) is not met: earlier
-  drafts lost 9 to 12 frames of 4,000 there.
-
-The same figures in the only words D-037 allows for them, SEMANTICS
-6.13.7 "What may be claimed" (its source tags left out). It also gives
-the results of earlier drafts; "a change of rate" there means a change of
-sender, and `[...]` marks text left out:
-
-> `OCT = 1`: +-13.5 ns uniform and two-level jitter, pulse-width jitter
-> with random payloads, none lost of 250,000 a shape from one sender
-> (25,000 a corner; 4,000 two-level and pulse-width at 15.5 ns) and of
-> 8,000 after a change of rate (draft 0.8; draft 0.12: none of 250,000 a
-> shape a line from one sender and of 500,000 after a change of rate
-> [...]); pulse-width jitter with runs of equal bits: none lost of 4,000
-> to 8,000 a point at 13.5 and 14.0 ns, and none of 140,000 all-ones or
-> mixed frames on a two-level line with no steady shift (draft 0.11;
-> draft 0.8 lost broadcast frames above +-12 ns; two-level jitter with a
-> steady shift as well loses about 2 in 100,000 such frames at 6.75 +
-> 6.75 ns [E], forced-event lines only); two-level jitter at 14.0 ns
-> loses about 1 frame in 500,000 to a long run of one sign in the
-> preamble [E] (1 of 500,000 after a change of rate; none of 2,000,000 at
-> 13.5 ns, mechanism not excluded there); uniform jitter at 14.0 ns after
-> a change of rate: 2 of 500,000 mixed frames lost with draft 0.11's
-> loop, none of 75,000 a line on three corners with draft 0.12's, and
-> none of 500,000 on its whole grid [...]; +-9.5 and +-8.5 ns
-> preamble-offset and 802.3d shapes; `OCT = 0`: +-6.5 ns uniform, +-4 ns
-> every other shape; simulated, 64-octet frames, 20 to 1,250 clock
-> phases, 200 ppm, taps +-1 ns, duty 45 to 55 %, offset and pad skew not
-> modelled; 802.3 7.5.2.2 tests a decoder with 18 ns of random jitter:
-> random octets, 12 of 4,000 lost there and 1 at 16.5 ns with a seed per
-> corner (drafts 0.10 and 0.11), 9 of 4,000 and none at 16.5 ns with the
-> corners on shared seeds (drafts 0.9 and 0.10).
-
-`[E]` marks an estimate. Draft 0.12 is the design that was built. For a
-hub, where the sender changes: with `OCT = 1` no frame was lost in
-simulation at +-13.5 ns after a change of sender 400 ppm away, and at
-+-14.0 ns only the loss above, so a hub segment is run with `FOFF = 0`;
-`FOFF = 1` remains for segments where that is found not to hold. With
-`OCT = 0` a hub segment sets `ERX_CTRL.FOFF`.
+**On a hub**, where the sender can change from one frame to the next:
+with the delay line (`OCT = 1`) the rate term (`RFRQ`, the loop's
+estimate of how fast the sender's clock runs against Loom's) stays on,
+`FOFF = 0`, because no frame was lost in simulation at +-13.5 ns after a
+change of sender 400 ppm away and at +-14.0 ns only the one loss above.
+Without the delay line (`OCT = 0`) a change of sender was never
+measured, so firmware sets `FOFF = 1`, which holds the rate term at
+zero; `FOFF = 1` is also the fallback for an `OCT = 1` segment where
+the simulation result turns out not to hold.
 
 ## How it was built and checked
 
@@ -451,12 +456,12 @@ that trust neither. Who did what is in `docs/writeup/AI_USE.md`.
 |---|---|
 | Spec | SEMANTICS 6.13, drafts 0.1 to 0.12, ISA 0.6.0 (`ERX_CTRL`, `ERX_STAT`, `ERX_DATA`, `CAPS` bit 11). Seven reviews by a different model (Fable 5.2) found 19 must-fix problems in all; every one was applied. From draft 0.6 on, each draft's closed form was checked against its sample-by-sample rules by code written from the text alone |
 | Golden model and RTL | written by separate agents from 6.13 only, neither allowed to read the other: the model in `tools/loomsim/erx.py` (73 model tests), the RTL in `src/loom_erx.v`. The draft 0.12 change was made the same way by two fresh agents. The RTL agent's own unit tests found and fixed 2 RTL bugs before the merge |
-| Random co-simulation | 200 seeds, RTL against model every clock, with the receive line driven by a line source written from 802.3 (jitter, noise, link pulses, and in a quarter of the seeds unguarded `ERX_CTRL` writes): 0 divergences. 137 of 154 receiver coverage bins hit; the 17 not hit are corners of internal state that ERX-12 covers formally |
+| Random co-simulation | 200 seeds, RTL against model every clock, with the receive line driven by a line source written from 802.3 (jitter, noise, link pulses, and in a quarter of the seeds unguarded `ERX_CTRL` writes): 0 divergences. 137 of 154 receiver coverage bins hit (receiver conditions the random runs were asked to reach; not the same 137 as the gate-level scenarios below); the 17 not hit are corners of internal state that ERX-12 covers formally |
 | Formal | ERX-1 to ERX-14 proved unbounded (`formal/erx012.sby`, `formal/erx12_d012.sby`). ERX-12 proves the RTL's clock equal to a literal reference written from 6.13.5's sample-by-sample text. SCHED-ERX and every older group pass with the receiver in. Thread isolation (ISO-1) is now a split proof (`formal/iso_erx.sby`): a two-copy miter with each receiver cut at its ports, plus a lemma with two real receivers; five broken controls must fail and do. A review by a different model found the split sound. The four falling-edge flops are modelled as rising flops, since the tool takes one clock; no proof covers the half-cycle path. Details in `formal/README.md` |
 | Mutation | 1,363 mutants of `loom_erx.v`: 1,191 killed and 172 equivalent with a written reason each, 0 open, no RTL bug found. The receiver's wiring in the core, decoder, pins and top level: 71 mutants, 65 killed and 6 equivalent |
 | Model grid | the jitter grid under "Limits": 0 lost at 13.5 ns on every line; 1 of 500,000 at 14.0 ns, disclosed. The pass rule, set by Thomas, was zero frames lost at 13.5 ns at every corner and at 14.0 ns at the worst corner of each shape. On 2026-12-07 the gate was ruled passed on the 13.5 ns lines, with the one 14.0 ns loss disclosed rather than met |
 | Firmware | `eth_rx`: 21 of 21 tests on the RTL (`tools/tests/test_fw_eth_rx.py`), with no divergence from the model: frames of 64 to 800 bytes, `eth_tx`'s frames looped back through a 13.5 ns jitter line, link pulses and noise between frames, 1 to 7 dribble bits with good and bad FCS, bad CRC, truncation and overflow. `eth_echo`: 5 of 5 on the RTL. The far end is a reference transmitter written from IEEE 802.3, not from the spec. The test benches drive the falling-edge value a quarter clock off each edge, so there is no race |
-| Gate level | on the submitted netlist (SHA-256 9dcb8c94...d143) with its typical-corner delays, Hazel job 2790176: 74 of 74 PHY-GL-SDF groups, 137 of 137 firmware scenarios. The receiver's groups are e3 (the chip test), e4 (`eth_rx` at the jitter limit, bad FCS, overflow) and e5 (`eth_echo`). The netlist holds the clock inverter and the four falling-edge flops |
+| Gate level | on the submitted netlist (SHA-256 9dcb8c94...d143) with its typical-corner delays, Hazel job 2790176: 74 of 74 PHY-GL-SDF groups, 137 of 137 firmware scenarios (programs run on the gates, for the whole chip, not only the receiver; the match with the 137 coverage bins above is chance). The receiver's groups are e3 (the chip test), e4 (`eth_rx` at the jitter limit, bad FCS, overflow) and e5 (`eth_echo`). The netlist holds the clock inverter and the four falling-edge flops |
 | Timing | the submitted build (Hazel job 2790134) meets setup and hold at every corner at 22 ns: slow corner setup +0.363 ns, hold +0.514 ns; typical +6.679 / +0.229; fast +6.574 / +0.067; 0 violations. The sign-off times every flop-to-flop path from the board clock, the falling-edge samplers included; the full path reports are not committed (`hardening/README.md`), so those paths are not shown one by one. One setup-only exception, on a host debug path outside the receiver, is proved false formally ([`docs/ETHERNET_BUILD.md`](ETHERNET_BUILD.md)) |
 | Size | about +3,290 generic cells and +270 flops before hardening. The submitted chip has 50,136 standard cells at 57.7 % utilisation |
 | Whole suite | on the merge 033939f: `loomasm --strict` 186 of 186 programs clean, Verilator lints 0, tools suite 3,726 passed and 1 skipped (one known worktree-only failure that passes from the main checkout). CI on `main` 033939f: gds 49629084110 (packaging and hosted precheck), docs 49629084092 and formal 49629084148 pass; test 49629084090 (808 of 808 cocotb tests) and lint 49629084119 passed. CI on `erx` 61d2da8: test 49362924625 and lint 49362924474 pass |
