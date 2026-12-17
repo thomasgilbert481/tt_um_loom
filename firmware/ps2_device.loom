@@ -1,0 +1,219 @@
+; ps2_device.loom
+; A PS/2 device, the keyboard side of the port: it owns the clock. It sends
+; the host's INQ bytes to the PS/2 host as device-to-host frames, and it
+; takes host-to-device frames (the host's commands: reset, set LEDs, ...),
+; acknowledges them on the wire and delivers each byte through OUTQ. Both
+; directions, one thread.
+;
+; Written on 2026-12-16, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): PS/2 appears in no design
+; document, and ps2_host.loom only listens. It uses the M2 core (pins,
+; deadlines on a tick, INQ and OUTQ, WAITB as a test), the open-drain pin
+; mode (OD_MASK, SEMANTICS 3 and 6.3, built for I2C) on both lines so the
+; device sees the host pull CLK or DATA low while it drives them, OUT with
+; a one-pin group to put a frame's bit on DATA, and PAR (built for UART
+; parity) for the odd parity. No hardware knows PS/2: the clock, the
+; framing, the inhibit check and the re-send, the request-to-send
+; detection, the 11-pulse receive and the ack are all firmware.
+;
+; Pins: CLK = BIDIR0, DATA = BIDIR1, both open drain (OD_MASK bits 0 and
+; 1, set by a read-modify-write so another thread's bits survive); the
+; board, or the bench, has the pull-ups. The device never drives a line
+; high: a 1 is a release.
+;
+; Timing. One tick is Q = 909 clocks, a quarter of the device's CLK
+; period: 20.0 us at 45.45 MHz (the signed-off clock), so CLK runs at
+; 12.5 kHz with 40 us low and 40 us high; at 50 MHz the same program makes
+; 13.75 kHz (36.4 us halves). Both are inside the standard's band (10 to
+; 16.7 kHz, each half 30 to 50 us; tools/protomodels/ps2_device.py cites
+; the sources). Every edge is an ordinary SETP or OUT after a WAITD, so it
+; lands on the thread's 4-clock slot grid (0 to 3 clocks late, SEMANTICS
+; 2): no PS/2 window is anywhere near that tight, and no edge is staged.
+;
+; Device to host, one bit (t from the rising edge of CLK that ends the
+; previous bit, which for the start bit is an idle tick):
+;     t = Q    DATA takes the bit (OUT: a 0 pulls, a 1 releases);
+;              20 us after the rising edge (the standard: at least 5)
+;     t = 2Q   CLK is read: if the host holds it low, the frame is
+;              aborted (DATA released) unless this is the stop bit; else
+;              CLK is pulled low, 20 us after DATA changed (5 to 25)
+;     t = 4Q   CLK released: the next bit begins
+; A frame is start 0, eight data bits least significant first, odd
+; parity, stop 1. It starts only after CLK has been seen high at four
+; ticks running (60 us; the standard asks 50) with DATA high. An aborted
+; byte is kept and sent again, whole, once the host lets go of CLK for
+; those 60 us. The check before each falling edge covers bits 1 to 10
+; (start to parity); the stop bit is always finished (the
+; sources differ on that edge). A multi-byte "chunk" (a break code) is
+; re-sent from the aborted byte, not from its first byte: chunks are the
+; host side's business here.
+;
+; Host to device. The device polls every tick (20 us; the standard allows
+; up to 10 ms between checks): CLK high with DATA low is a request to
+; send (the host has held CLK low, pulled DATA low and let CLK go). Then
+; ten pulses, one bit each, the host changing DATA while CLK is low:
+;     t = 0    CLK pulled low
+;     t = 2Q   CLK released
+;     t = 3Q   CLK read (low: the host gave up the transfer, a framing
+;              error word); DATA sampled, mid-way through the high half
+;     t = 4Q   the next pulse
+; for eight data bits, the parity bit and the stop bit. A high stop bit is
+; acknowledged: DATA pulled low right after the stop bit's sample (t = 3Q,
+; CLK high), the 11th pulse from 4Q to 6Q, DATA released at 7Q (CLK high
+; again), so the ack's halves are 40 us like every other bit's. A low
+; stop bit (the host has not let DATA
+; go) gets more pulses until DATA is released, then a framing error and no
+; ack, as the standard has it.
+;
+; Command semantics are the host side's: the program does not interpret a
+; received byte (0xFF reset, 0xED LEDs, ...). The Loom host reads it from
+; OUTQ and pushes the replies (0xFA, 0xAA, 0xFE for a parity error) to
+; INQ, which sends them. Any byte still waiting is sent first.
+;
+; Host words. INQ[1]: one byte per word (bits 7:0; the rest ignored), sent
+; in order. OUTQ[1]: one word per host-to-device frame:
+;     bits 7:0   the byte received (0 when the transfer was cut)
+;     bit 8      parity error: the nine bits did not have odd parity
+;                (the frame is still acknowledged: a parity error is
+;                answered by a 0xFE, which is the host side's)
+;     bit 9      framing error: a low stop bit, or the host pulled CLK low
+;                in the middle of the transfer
+; A full OUTQ holds the device (PUSH blocks; the host sees a keyboard that
+; does not clock): drain it.
+;
+; Thread 1: 110 words at 0x080 .. 0x0ED of the 512-word build, so
+; ps2_host.loom on thread 0 can listen to it in the same image (the bench
+; wires BIDIR0 and BIDIR1 to IN0 and IN1). Registers: r0 the frame, r1 the bit count, r2 =
+; 0x0200, r3 the count of CLK-high ticks, r4 the byte being sent, r6 = 1
+; while r4 waits to be sent, r5 and r7 scratch.
+;
+; Weaker than a keyboard controller: the clock rate is fixed by the tick
+; (12.5 kHz at 45.45 MHz); there is no 16-byte buffer beyond INQ's four
+; words; no typematic repeat, no scan matrix and no command handling in
+; the device itself.
+
+        .imem   512
+        .thread 1
+        .pins   CLK = BIDIR0, DATA = BIDIR1
+        .equ    Q = 909                 ; clocks per tick: 20.0 us at 45.45 MHz
+        .equ    NHI = 4                 ; CLK-high ticks before a frame (60 us)
+        .equ    LINES = (1 << pin(CLK)) | (1 << pin(DATA))
+
+start:  .csr    TICK_INT, Q
+        .csr    TICK_FRAC, 0
+        CSRR    r7, OD_MASK
+        ORI     r7, LINES
+        CSRW    OD_MASK, r7             ; both lines open drain
+        SETP    CLK, 1                  ; released (PIN_OE is 0 from reset)
+        SETP    DATA, 1
+        .csr    OUTGRP, (1 << 5) | pin(DATA)    ; OUT drives DATA alone
+        MOV16   r2, 0x0200
+        LDI     r3, 0
+        LDI     r6, 0                   ; nothing to send yet
+
+; Idle: one look at the lines per tick.
+idle:   SETD    1                       ; re-anchor (after PUSH, or at start)
+iloop:  WAITD   1
+        JP      CLK, 0, inh             ; inhibited, or a request coming
+        JP      DATA, 1, nrts
+        JMP     rx                      ; CLK high, DATA low: request to send
+nrts:        CMPI    r3, NHI
+        BC      hi                      ; seen high long enough already
+        INC     r3
+hi:     CMPI    r6, 0
+        BNZ     have                    ; a byte is waiting (maybe aborted)
+        WAITB   INQ_NE, T               ; a test: TD was reached at iloop
+        BT      iloop                   ; nothing to send
+        .bounded "guarded by the WAITB above; only this thread pops INQ[1]"
+        POP     r4
+        LDI     r6, 1
+have:   CMPI    r3, NHI                 ; C: CLK high for NHI ticks running
+        BNC     iloop
+        JMP     send
+inh:    LDI     r3, 0
+        JMP     iloop
+
+; Device to host. r0 = stop 1 at bit 10, parity at 9, data at 8:1, start 0.
+send:   MOV     r0, r4
+        SHLI    r0, 1                   ; the start bit, 0
+        LDI     r5, 0
+        LDIH    r5, 4                   ; 0x0400: the stop bit
+        OR      r0, r0, r5
+        PAR     r5, r4                  ; C = 1: an odd number of ones
+        BC      podd
+        OR      r0, r0, r2              ; even: the parity bit is 1
+podd:   LDI     r1, 11
+tbit:   WAITD   1                       ; t = Q
+        OUT     r0                      ; DATA takes the bit
+        SHRI    r0, 1
+        WAITD   1                       ; t = 2Q
+        JP      CLK, 1, tfall           ; not inhibited
+        CMPI    r1, 1
+        BNZ     abort                   ; inhibited before the stop bit
+tfall:  SETP    CLK, 0                  ; the falling edge: the host samples
+        WAITD   2                       ; t = 4Q
+        SETP    CLK, 1
+        DJNZ    r1, tbit
+        LDI     r6, 0                   ; sent
+        LDI     r3, 0
+        JMP     iloop
+abort:  SETP    DATA, 1                 ; let go; r6 stays 1: sent again
+        LDI     r3, 0
+        JMP     iloop
+
+; The host pulled CLK low in the middle of its own transfer: report it
+; once, with no byte.
+rcut:   MOV     r0, r2
+        PUSH    r0
+        JMP     idle
+
+; Host to device: ten pulses, DATA read in the middle of each high half.
+; A 1 enters r0 at bit 9, so after ten bits r0 = stop 9, parity 8, data 7:0.
+rx:     LDI     r0, 0
+        LDI     r1, 10
+rbit:   SETP    CLK, 0                  ; t = 0
+        WAITD   2
+        SETP    CLK, 1                  ; t = 2Q
+        WAITD   1                       ; t = 3Q
+        JP      CLK, 0, rcut            ; the host holds CLK: transfer cut
+        SHRI    r0, 1
+        JP      DATA, 0, rz
+        OR      r0, r0, r2
+rz:     DJNZ    r1, rnext               ; still at t = 3Q
+        TEST    r0, r2
+        BZ      nost                    ; the stop bit was low
+        SETP    DATA, 0                 ; t = 3Q, CLK high: the ack
+        WAITD   1
+        SETP    CLK, 0                  ; t = 4Q: the 11th pulse
+        WAITD   2
+        SETP    CLK, 1                  ; t = 6Q
+        WAITD   1
+        SETP    DATA, 1                 ; t = 7Q: released, CLK high
+        XOR     r0, r0, r2              ; drop the stop bit
+        PAR     r5, r0                  ; C = 1: odd parity, good
+        LDI     r5, 0
+        BC      pgood
+        LDIH    r5, 1                   ; 0x0100: parity error
+pgood:  SHLI    r0, 8
+        SHRI    r0, 8                   ; the byte alone
+        OR      r0, r0, r5
+        PUSH    r0                      ; blocks while OUTQ[1] is full
+        JMP     idle
+rnext:  WAITD   1                       ; t = 4Q: the next pulse
+        JMP     rbit
+
+; The host has not released DATA for the stop bit: clock on until it does,
+; then report a framing error with the byte, and no ack. Entered at 3Q.
+nost:   WAITD   1
+        SETP    CLK, 0                  ; t = 0
+        WAITD   2
+        SETP    CLK, 1                  ; t = 2Q
+        WAITD   1                       ; t = 3Q
+        JP      CLK, 1, nhold
+        JMP     rcut
+nhold:  JP      DATA, 0, nost
+        SHLI    r0, 8
+        SHRI    r0, 8
+        OR      r0, r0, r2              ; bit 9: framing error
+        PUSH    r0
+        JMP     idle
