@@ -1,0 +1,86 @@
+; amiga_host.loom
+; The computer side of the Amiga keyboard link: it samples KDAT on each
+; rise of the keyboard's KCLK, decodes each byte (invert, rotate right),
+; gives the handshake pulse on KDAT and pushes the key code and its up
+; flag to OUTQ.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names
+; the Amiga keyboard. It uses the M2 core (WAITE on a pin edge, deadlines
+; on a tick, OUTQ) and the open-drain pin mode (OD_MASK, SEMANTICS 3 and
+; 6.3, built for I2C) on KDAT, so the handshake pull and the keyboard's
+; own pulls make a wired-AND. In an Amiga this is the CIA-A serial port
+; (SP in, CNT as the clock) and an interrupt routine; here no hardware
+; knows the link: the sampling, the decode and the handshake are firmware.
+;
+; Pins: KCLK = BIDIR2 (input only), KDAT = BIDIR3 (open drain, OD_MASK
+; bit 3, set by a read-modify-write); the board, or the bench, has the
+; pull-ups. On thread 0 with amiga_kbd.loom on thread 1 (BIDIR0, BIDIR1)
+; the board wires BIDIR0 to BIDIR2 and BIDIR1 to BIDIR3: two Loom threads
+; never share a pin.
+;
+; The source is the Amiga Hardware Reference Manual, 3rd edition,
+; appendix H "Keyboard Interface"; tools/protomodels/amiga_kbd.py cites
+; it figure by figure.
+;
+; Receive. Eight bits, most significant first, each the level of KDAT at
+; a rise of KCLK (through the two-flop synchroniser, SEMANTICS 3), active
+; low (KDAT low = 1). The byte is the wire value inverted and rotated
+; right by one: bit 7 the up flag (1 = released), bits 6:0 the key code.
+; Special codes (0xF9, 0xFD, 0xFE, ...) come out as their own values.
+;
+; Handshake. Right after the eighth rise KDAT is pulled low for 6 ticks of
+; Q = 909 clocks (100 to 120 us at 45.45 MHz, the signed-off clock: a
+; deadline counts whole ticks, so the first may be short), then released.
+; The manual asks software for at least 85 us. Then the byte is pushed.
+;
+; No timeout, as in the Amiga: a byte cut short leaves the bit count where
+; it was, and the keyboard's resync (1 bits every 143 ms until a
+; handshake, then 0xF9 and the byte again) puts the link right. The bits
+; of the cut byte and the resync 1s come out as one garbage byte, then
+; 0xF9: the host side drops the byte before an 0xF9.
+;
+; Host words. OUTQ[0]: one word per byte, bits 7:0 the decoded byte (bit
+; 7 the up flag, 6:0 the key code), bits 15:8 zero. A full OUTQ holds the
+; computer after the handshake: bits that arrive meanwhile are lost and
+; the keyboard resyncs. Drain it.
+;
+; Thread 0: 27 words at 0x000 .. 0x01A of the 512-word build. Registers:
+; r0 the bits received, r1 the bit count, r5 and r7 scratch.
+;
+; Weaker than the CIA: the bit is read through the synchroniser on the
+; thread's slot, not on the edge itself (the keyboard holds KDAT for 20 us
+; after the rise, so this is far inside the window); no reset-warning
+; (0x78) handling, which needs a reply within 250 ms by the host side.
+
+        .imem   512
+        .thread 0
+        .pins   KCLK = BIDIR2, KDAT = BIDIR3
+        .equ    Q = 909                 ; clocks per tick: 20.0 us at 45.45 MHz
+        .equ    HS = 6                  ; handshake ticks: 100 to 120 us
+
+start:  .csr    TICK_INT, Q
+        .csr    TICK_FRAC, 0
+        CSRR    r7, OD_MASK
+        ORI     r7, 1 << pin(KDAT)
+        CSRW    OD_MASK, r7             ; KDAT open drain
+        SETP    KDAT, 1                 ; released
+
+byte:   LDI     r0, 0
+        LDI     r1, 8
+bit:    WAITE   KCLK, RISE
+        SHLI    r0, 1
+        JP      KDAT, 1, b0             ; high: a 0
+        ORI     r0, 1                   ; low: a 1
+b0:     DJNZ    r1, bit
+        SETP    KDAT, 0                 ; the handshake
+        SETD    HS
+        WAITD   0
+        SETP    KDAT, 1
+        MOV     r5, r0                  ; r0: the rotated byte (a low read as 1)
+        ANDI    r5, 1                   ; the up flag, sent last
+        SHLI    r5, 7
+        SHRI    r0, 1                   ; the key code, bits 6:0
+        OR      r0, r0, r5
+        PUSH    r0                      ; blocks while OUTQ[0] is full
+        JMP     byte

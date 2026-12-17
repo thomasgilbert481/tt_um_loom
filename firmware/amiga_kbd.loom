@@ -1,0 +1,158 @@
+; amiga_kbd.loom
+; An Amiga keyboard, the keyboard side of the Amiga keyboard link: it owns
+; the clock. It sends the host's INQ bytes to the computer on KCLK and
+; KDAT, waits for the computer's handshake after each byte, resynchronises
+; when the handshake does not come, and sends the power-up pair 0xFD 0xFE
+; after the first handshake.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names
+; the Amiga keyboard. It uses the M2 core (pins, deadlines on a tick, INQ
+; and OUTQ, WAITP with a timeout), the open-drain pin mode (OD_MASK,
+; SEMANTICS 3 and 6.3, built for I2C) on both lines, OUT with a one-pin
+; group (built for parallel buses) to put a bit on KDAT, and REV (put in
+; for bit order) to turn the byte into its wire order. No hardware knows
+; this link: the rotation, the inversion, the clocking, the handshake
+; watch, the 143 ms timeout, the resync and the lost-sync and power-up
+; codes are firmware.
+;
+; Pins: KCLK = BIDIR0, KDAT = BIDIR1, both open drain (OD_MASK bits 0 and
+; 1, set by a read-modify-write so another thread's bits survive); the
+; board, or the bench, has the pull-ups. The keyboard never drives a line
+; high: a 1 on the wire is a pull, a 0 a release.
+;
+; The source is the Amiga Hardware Reference Manual, 3rd edition,
+; appendix H "Keyboard Interface"; tools/protomodels/amiga_kbd.py cites
+; it figure by figure.
+;
+; Encoding. A byte is the key code in bits 6:0 and the up flag in bit 7
+; (1 = released). It is rotated left by one and sent most significant bit
+; first, so the order on the wire is 6 5 4 3 2 1 0 7, and the line is
+; active low (KDAT low = 1). The special codes (0xF9 lost sync, 0xFD and
+; 0xFE the power-up stream) go through the same rotation.
+;
+; Timing. One tick is Q = 909 clocks, 20.0 us at 45.45 MHz (the signed-off
+; clock); 18.2 us at 50 MHz. One bit, from t = 0:
+;     t = 0    KDAT takes the bit (OUT: a 1 pulls, a 0 releases)
+;     t = Q    KCLK pulled low (KDAT set 20 us before: the manual's figure)
+;     t = 2Q   KCLK released (low 20 us); the computer samples on this rise
+;     t = 3Q   the next bit (high 20 us): 60 us a bit, 16.7 kbit/s
+; 20 us after the eighth rise KDAT is released and the keyboard watches
+; it for the handshake (the computer pulls KDAT low; the manual asks the
+; computer for 85 us and the keyboard to see 1 us). The watch is a level
+; poll every slot (WAITP), so a pulse of a few clocks is seen; a pulse that
+; starts and ends inside the 20 us before the release is not (the
+; manual's 85 us covers it). After the pull the keyboard waits for KDAT to
+; go high again before the next byte.
+;
+; Timeout and resync. No handshake 143 ms after the release (55 polls of
+; 130 ticks, 7150 ticks, 143.0 ms): the keyboard clocks out a 1 (one bit
+; as above, KDAT pulled) and waits 143 ms again, until a handshake comes.
+; Then it sends 0xF9 (lost sync) and the byte it had been sending, again.
+; A timeout during the 0xF9 starts the same again.
+;
+; Power-up. At start the keyboard synchronises the same way (a 1, then
+; 143 ms, until a handshake; the manual: up to eight clocks when the
+; computer is already running) and, without 0xF9, sends 0xFD and 0xFE.
+; Keys held at power-up would go between them: here INQ bytes simply
+; follow the 0xFE.
+;
+; Host words. INQ[1]: one byte per word (bits 7:0: bit 7 the up flag, 6:0
+; the key code; bits 15:8 ignored), sent in order. Nothing is pushed to
+; OUTQ.
+;
+; Thread 1: 73 words at 0x080 .. 0x0C8 of the 512-word build,
+; so amiga_host.loom on thread 0 (BIDIR2, BIDIR3) can listen to it in the
+; same image. Registers: r0 the bits being sent, r1 the bit count, r2 the
+; poll count, r4 the byte being sent, r5 scratch, r6 the sync state (3
+; power-up sync, 1 lost sync, 2 sending 0xF9, 0 normal), r3 and r7 the
+; queued 0xFE of the power-up pair (r7 = 1 while it waits).
+;
+; Weaker than the keyboard's 6500/1: the timing is fixed by the tick; no
+; scan matrix, no reset warning (0x78) or hard reset (KCLK held 500 ms),
+; no self-test code (0xFC) and no output-buffer-overflow code (0xFA):
+; INQ's four words are the buffer and the host side decides what to send.
+
+        .imem   512
+        .thread 1
+        .pins   KCLK = BIDIR0, KDAT = BIDIR1
+        .equ    Q = 909                 ; clocks per tick: 20.0 us at 45.45 MHz
+        .equ    CHUNK = 130             ; ticks per handshake poll (2.6 ms)
+        .equ    NCHUNK = 55             ; 55 * 130 ticks = 143.0 ms
+        .equ    LINES = (1 << pin(KCLK)) | (1 << pin(KDAT))
+
+start:  .csr    TICK_INT, Q
+        .csr    TICK_FRAC, 0
+        CSRR    r7, OD_MASK
+        ORI     r7, LINES
+        CSRW    OD_MASK, r7             ; both lines open drain
+        SETP    KCLK, 1                 ; released (PIN_OE is 0 from reset)
+        SETP    KDAT, 1
+        .csr    OUTGRP, (1 << 5) | pin(KDAT)    ; OUT drives KDAT alone
+        LDI     r6, 3                   ; power-up sync first
+        LDI     r7, 0
+        JMP     one
+
+; Idle: the next byte from the host.
+idle:   POP     r4                      ; blocks while INQ[1] is empty
+
+; One byte: r5 = 0xF9 while the lost-sync code is due, else r4.
+send:   MOV     r5, r4
+        CMPI    r6, 2
+        BNZ     enc
+        LDI     r5, 0xF9
+enc:    MOV     r0, r5
+        SHLI    r0, 9                   ; bits 6:0 to 15:9
+        SHLI    r5, 8
+        SHRI    r5, 15                  ; bit 7 (the up flag) alone
+        SHLI    r5, 8                   ; ... to bit 8
+        OR      r0, r0, r5
+        REV     r0, r0                  ; bit 6 at bit 0 .. bit 0 at 6, bit 7 at 7
+        NOT     r0, r0                  ; levels, active low: a 0 pulls KDAT
+        LDI     r1, 8
+go:     SETD    1
+        WAITD   0                       ; on a tick: t = 0 of the first bit
+tbit:   OUT     r0                      ; t = 0: KDAT takes the bit
+        SHRI    r0, 1
+        WAITD   1                       ; t = Q
+        SETP    KCLK, 0
+        WAITD   1                       ; t = 2Q
+        SETP    KCLK, 1                 ; the computer samples on this rise
+        WAITD   1                       ; t = 3Q
+        DJNZ    r1, tbit
+        SETP    KDAT, 1                 ; released 20 us after the last rise
+
+; The handshake: KDAT pulled low by the computer within 143 ms.
+hwait:  LDI     r2, NCHUNK
+hpoll:  SETD    CHUNK
+        WAITP   KDAT, 0, T
+        BNT     shake
+        DJNZ    r2, hpoll
+        CMPI    r6, 3                   ; timed out: still syncing at power-up?
+        BZ      one
+        LDI     r6, 1                   ; lost sync (again, if during the 0xF9)
+one:    LDI     r0, 0                   ; one 1 bit: KDAT pulled (level 0)
+        LDI     r1, 1
+        JMP     go
+
+shake:  WAITP   KDAT, 1                 ; the computer lets go
+        CMPI    r6, 3
+        BZ      pup
+        CMPI    r6, 1
+        BZ      lost
+        CMPI    r6, 2
+        BZ      again
+        CMPI    r7, 0
+        BZ      idle                    ; the byte is delivered
+        MOV     r4, r3                  ; the queued 0xFE
+        LDI     r7, 0
+        JMP     send
+pup:    LDI     r6, 0                   ; synchronised at power-up
+        LDI     r4, 0xFD
+        LDI     r3, 0xFE
+        LDI     r7, 1
+        JMP     send
+lost:   LDI     r6, 2                   ; 0xF9 first, then r4 again
+        JMP     send
+again:  LDI     r6, 0                   ; the 0xF9 went: now r4 again
+        JMP     send
