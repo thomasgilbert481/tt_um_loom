@@ -1,0 +1,272 @@
+; mbus_master.loom
+; An M-Bus (Meter-Bus, EN 13757-2 link layer) master: it sends the short
+; frame the host asks for (SND_NKE or REQ_UD2, any C and address), waits
+; for the answer within the link layer's time-out, checks it (a single
+; character 0xE5, or a long frame with its doubled L field, start and stop
+; characters, check sum and address) and hands its bytes and a status to
+; the host.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; M-Bus and Loom has no UART: every bit is a SETP or a JP on a deadline,
+; on a half-bit tick from the tick divider, the divider built so the host
+; could pick a rate. Rewriting TICK_INT restarts the tick grid (SEMANTICS
+; 4), which synchronises each received character on its own start edge.
+; PAR (built for parity bits) makes and checks the even parity bit. Data
+; memory (LD/ST, built for tables and buffers) holds the answer. What no
+; hardware does here: the 8E1 character, the short frame and its check
+; sum, the answer time-out, the long frame's checks, the status.
+;
+; Pins (the logic side of an M-Bus master's level converter): TX = OUT0 to
+; its TX input, RX = IN0 from its RX output. 1 is a mark (idle), 0 a
+; space; the start bit is a space. OUT0 is 0 at reset, so the first
+; instruction drives the mark.
+;
+; Host words. INQ[0]: one word per exchange, {C in 15:8, A in 7:0}: 0x40nn
+; is SND_NKE to address nn, 0x5Bnn or 0x7Bnn REQ_UD2 (the host keeps the
+; FCB: the program sends C as given). The program sends 0x10 C A CS 0x16,
+; CS = C + A modulo 256. OUTQ[0], per exchange: the answer's bytes as
+; received, one per word in 7:0 (at most MAXB + 1 of them), then a status
+;     0x8000 | code << 12 | n          (n = the bytes before it)
+; with code
+;     0  good: 0xE5, or a long frame that passed every check
+;     1  no answer: no start bit within TMO x UNIT half bits (330 bit
+;        times + 50 ms at 2400 baud) of the end of the request
+;     2  a character fault: a start bit mark again in its middle, a parity
+;        error or a low stop bit
+;     3  a frame fault: another first character, the two L fields differ,
+;        L < 3, the second start character or the stop character wrong
+;     4  a wrong check sum (the sum of the L bytes from C on)
+;     5  cut: a start bit more than IBG half bits after the last stop bit
+;     6  too long: more than MAXB bytes (the rest are not stored)
+;     7  the frame's A is not the address asked (a test address 254
+;        request gets this from a meter at its own address: the host
+;        reads the address in the bytes)
+; After a fault of code 2 or 3 the program waits until the line has been
+; at mark for IBG half bits. After every exchange it waits 33 bit times
+; (the link layer's idle time after a failed exchange, kept after every
+; one) before it takes the next word.
+;
+; Limits. No retries (the link layer repeats a failed telegram up to
+; twice; that is the host's), no SND_UD or other long frames from the
+; master, no check that the answer came at least 11 bit times after the
+; request (the meter's duty), no check of the answer's C or CI (the
+; host's: it has the bytes).
+;
+; Rates. The half bit is HBI + HBF/256 clocks: 9468 + 192/256 at 45.45 MHz
+; is 2400.0 baud. UNIT is the time-out unit in half bits. The test module
+; assembles a scaled build by changing the .equ lines of HBI, HBF and UNIT
+; (tools/tests/test_fw_mbus.py).
+;
+; Deadline pairs: proved at the smallest half-bit tick any build uses
+; (.tick at the end); the checker rounds TICK_FRAC down.
+;
+; Memory: see the summary at the end of the file.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0
+        .equ    HBI = 9468              ; half a bit at 2400 baud, integer part
+        .equ    HBF = 192               ; and the fraction, in 1/256 clocks
+        .equ    UNIT = 225              ; half bits in a time-out unit
+        .equ    TMO = 4                 ; units: 900 half bits, 450 bit times
+        .equ    IBG = 23                ; half bits from mid stop bit to the next start
+        .equ    IDLE = 66               ; half bits after an exchange (33 bit times)
+        .equ    MAXB = 32               ; the most answer bytes kept
+        .equ    BUF = 0x0DF             ; the answer: MAXB + 1 words
+        .equ    OK = 0
+        .equ    NOREP = 1
+        .equ    CHAR = 2
+        .equ    FRAME = 3
+        .equ    CKSUM = 4
+        .equ    CUT = 5
+        .equ    LONG = 6
+        .equ    ADDR = 7
+
+; ------------------------------------------------------------- set-up
+start:  SETP    TX, 1                   ; mark
+        .csr    TICK_FRAC, HBF
+        .csr    TICK_INT, HBI
+
+; ------------------------------------------------------------ a request
+cmd:    POP     r5                      ; {C, A}
+        MOV     r4, r5
+        SHLI    r4, 8
+        SHRI    r4, 8                   ; A
+        SHRI    r5, 8                   ; C
+        LDI     r0, 0x10
+        CALL    txbyte
+        MOV     r0, r5
+        CALL    txbyte
+        MOV     r0, r4
+        CALL    txbyte
+        ADD     r0, r4, r5
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; CS
+        CALL    txbyte
+        LDI     r0, 0x16
+        CALL    txbyte
+
+; ------------------------------------------------------------ the answer
+; r6 is where the next byte goes and r3 the room left (rx stores every
+; byte), r5 the status code, r1 the L count, then the check sum's result.
+        MOV16   r6, BUF
+        LDI     r3, MAXB + 1
+        LDI     r5, NOREP
+        LDI     r2, TMO
+        CALL    rxtmo
+        BT      report                  ; no answer
+        LDI     r5, FRAME
+        LDI     r7, 0xE5
+        CMP     r0, r7
+        BZ      good                    ; the acknowledgement
+        LDI     r7, 0x68
+        CMP     r0, r7
+        BNZ     quiet                   ; no frame this program reads
+        CALL    rxgap
+        BT      cut
+        MOV     r1, r0                  ; L
+        CALL    rxgap
+        BT      cut
+        CMP     r0, r1
+        BNZ     quiet                   ; the two L fields differ
+        CMPI    r1, 3
+        BNC     quiet                   ; L < 3
+        CALL    rxgap
+        BT      cut
+        LDI     r7, 0x68
+        CMP     r0, r7
+        BNZ     quiet                   ; the second start character
+        LDI     r5, 0                   ; the sum of C, A, CI and the data
+lsum:   CALL    rxgap
+        BT      cut
+        ADD     r5, r5, r0
+        DJNZ    r1, lsum
+        CALL    rxgap                   ; CS
+        BT      cut
+        SUB     r5, r5, r0
+        SHLI    r5, 8                   ; zero: a good check sum
+        MOV     r1, r5
+        CALL    rxgap                   ; the stop character
+        BT      cut
+        LDI     r5, FRAME
+        LDI     r7, 0x16
+        CMP     r0, r7
+        BNZ     report
+        LDI     r5, LONG
+        CMPI    r3, 0
+        BZ      report                  ; more than MAXB bytes
+        LDI     r5, CKSUM
+        TEST    r1, r1
+        BNZ     report
+        LDI     r5, ADDR
+        MOV16   r7, BUF
+        LD      r0, r7, 5               ; the frame's A
+        CMP     r0, r4
+        BNZ     report
+good:   LDI     r5, OK
+        JMP     report
+cut:    LDI     r5, CUT
+
+; report: the bytes kept, then the status.
+report: MOV16   r7, BUF
+        SUB     r1, r6, r7              ; n
+        MOV     r6, r7
+        MOV     r2, r1
+        CMPI    r2, 0
+        BZ      rst
+rpush:  LD      r0, r6, 0
+        PUSH    r0
+        INC     r6
+        DJNZ    r2, rpush
+rst:    SHLI    r5, 12
+        OR      r5, r5, r1
+        LDI     r7, 0
+        LDIH    r7, 0x80
+        OR      r5, r5, r7
+        PUSH    r5
+        SETD    IDLE                    ; 33 bit times before the next request
+        WAITD   0
+        JMP     cmd
+
+; quiet: wait until the line has been at mark for IBG half bits, then
+; report with the code in r5.
+quiet:  WAITP   RX, 1
+        SETD    IBG
+        WAITP   RX, 0, T
+        BNT     quiet                   ; a space: start again
+        JMP     report
+
+; ------------------------------------------------------------ subroutines
+; txbyte: as in mbus_meter.loom: r0's low byte (bits 15:8 must be 0) as
+; 8E1 at 2 ticks a bit on a grid started here; returns at the end of the
+; stop bit. r0, r1, r2, r7.
+txbyte: PAR     r1, r0                  ; C = an odd number of ones
+        LDIH    r0, 2                   ; the stop bit (bit 9), parity 0
+        BNC     txe
+        LDIH    r0, 3                   ; parity 1
+txe:    .csr    TICK_INT, HBI, r1       ; the grid restarts here
+        SETD    0
+        LDI     r2, 10
+        SETP    TX, 0                   ; the start bit: a space
+        WAITD   2
+txb:    SHRI    r0, 1                   ; C = the next bit, LSB first
+        BC      tx1
+        SETP    TX, 0
+        JMP     txn
+tx1:    SETP    TX, 1
+txn:    WAITD   2
+        DJNZ    r2, txb
+        RET
+
+; rxtmo: a character whose start bit comes within r2 units; rxgap: within
+; IBG half bits. T = 1 if none came. Otherwise each returns in the middle
+; of the stop bit with T = 0, the byte in r0 and stored at r6 if r3 says
+; there is room. A glitch, a parity error or a low stop bit leaves the
+; call for quiet with code 2 (the return stack is two deep and only
+; overwritten, so the stale entry costs nothing). r0, r2, r3, r6, r7.
+rxtmo:  SETD    UNIT
+        WAITP   RX, 0, T
+        BNT     rxgo
+        DJNZ    r2, rxtmo
+        RET                             ; T = 1
+rxgap:  SETD    IBG
+        WAITP   RX, 0, T
+        BNT     rxgo
+        RET                             ; T = 1
+rxgo:   .csr    TICK_INT, HBI           ; the grid restarts on the edge
+        SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      RX, 1, rxbad            ; mark again: a glitch
+        LDI     r0, 0
+        LDI     r2, 9
+rxb:    WAITD   2                       ; the middle of the next bit
+        SHLI    r0, 1                   ; first bit in bit 8 at the end
+        JP      RX, 0, rx0
+        INC     r0
+rx0:    DJNZ    r2, rxb
+        REV     r0, r0
+        SHRI    r0, 7                   ; {parity, data} in 8:0, LSB first
+        PAR     r0, r0                  ; C = 1: odd, a parity error
+        BC      rxbad
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; the byte
+        WAITD   2                       ; the middle of the stop bit
+        JP      RX, 0, rxbad            ; a framing error
+        SUBI    r3, 1                   ; C = 1: there was room
+        BNC     rxfull
+        ST      r0, r6, 0
+        INC     r6
+        RET
+rxfull: LDI     r3, 0
+        RET
+rxbad:  LDI     r5, CHAR
+        JMP     quiet
+
+        .tick   min(HBI, 100)           ; the deadline proof's tick, clocks
+
+; Memory: 162 words at 0x000..0x0A1: 34 words run into thread 1's
+; quarter, so thread 1 must not be started. The answer buffer, MAXB + 1
+; = 33 words, is 0x0DF..0x0FF. Beside mbus_meter.loom (thread 2,
+; 0x100..0x191, its record 0x1E7..0x1FF) the two take 366 of the 512
+; words and threads 1 and 3 stay stopped.

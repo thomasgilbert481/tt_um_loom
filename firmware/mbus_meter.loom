@@ -1,0 +1,248 @@
+; mbus_meter.loom
+; An M-Bus (Meter-Bus, EN 13757-2 link layer) meter at a primary address
+; the host sets: it answers SND_NKE with the single character 0xE5 and
+; REQ_UD2 with an RSP_UD long frame carrying the host's record, and stays
+; silent for every other frame, address or fault, as the link layer asks.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; M-Bus and Loom has no UART: every bit is a SETP or a JP on a deadline,
+; on a half-bit tick from the tick divider, the divider built so the host
+; could pick a rate. Rewriting TICK_INT restarts the tick grid (SEMANTICS
+; 4), which synchronises each received character on its own start edge.
+; PAR (built for parity bits) makes and checks the even parity bit. Data
+; memory (LD/ST, built for tables and buffers) holds the record. What no
+; hardware does here: the 8E1 character, the short frame's start, stop
+; and checksum checks, the address match, the C field decode, the answer
+; delay, the long frame with its doubled L field and its checksum.
+;
+; Pins (the logic side of an M-Bus slave transceiver such as the TSS721A):
+; TX = OUT1 to the transceiver's TX input, RX = IN1 from its RX output.
+; 1 is a mark (the idle level), 0 a space; the start bit is a space.
+; OUT1 is 0 at reset, so the first instruction drives the mark.
+;
+; Host words. INQ[2], once at start: the primary address (1 .. 250), then
+; n (0 .. MAXD) and n words with a byte in 7:0: the user data of every
+; RSP_UD, sent as given. The tests use 18 bytes: the 12-byte fixed header
+; of a variable data structure (identification number 4 BCD bytes,
+; manufacturer 2, version, medium, access number, status, signature 2)
+; and one record, DIF 0x04 VIF 0x13 (volume in litres, 32-bit integer)
+; and its 4 value bytes. The program does not check or change the bytes:
+; the access number and the value are the host's. OUTQ[2]: nothing.
+;
+; Receiving. A character is a start bit, 8 data bits LSB first, an even
+; parity bit and a stop bit (8E1). It is sampled in the middle of each
+; bit, timed from its own start edge. A start bit high again in its
+; middle, a parity error or a low stop bit is a fault. A frame starting
+; 0x10 is read as C, A, CS, 0x16; each next start bit must come within
+; IBG half bits of the middle of the last stop bit (a pause of up to 11
+; bit times; the link layer allows none). It is acted on only when the
+; check sum C + A (mod 256) is CS, the stop character is 0x16, and A is
+; the address or 254 (the test address, to which every slave answers).
+; 255 (broadcast, no reply), 253 (network layer) and every other address
+; are ignored. C = 0x40 is SND_NKE; C = 0x5B or 0x7B (REQ_UD2, FCV = 1,
+; either FCB) is a data request; every other C is ignored. Anything else
+; (a fault, another start character such as a long frame's 0x68 or
+; another slave's 0xE5, a cut frame) makes the meter wait until the line
+; has been at mark for IBG half bits, the rest of any frame being sent.
+;
+; Answering. The answer's start bit comes DLY half bits (12 bit times)
+; plus a few clocks after the end of the request's last stop bit: inside
+; the link layer's window, at least 11 bit times and at most 330 bit
+; times + 50 ms. RSP_UD is 0x68 L L 0x68 0x08 A 0x72 data CS 0x16 with
+; L = n + 3, A the meter's address (also when asked at 254) and CS the
+; sum of C, A, CI and the data; the characters go back to back.
+;
+; Limits. The FCB is not tracked: every REQ_UD2 gets the record the host
+; gave, so a repeated request after a lost answer gets the same data, as
+; the link layer wants, but so does a new one. No SND_UD (a long frame
+; addressed to the meter is ignored, not acknowledged), no REQ_UD1, no
+; secondary addressing, no baud rate switch, one record for the session.
+;
+; Rates. The half bit is HBI + HBF/256 clocks: 9468 + 192/256 at 45.45 MHz
+; is 2400.0 baud. The test module assembles a scaled build by changing
+; the .equ lines of HBI and HBF (tools/tests/test_fw_mbus.py).
+;
+; Deadline pairs: proved at the smallest half-bit tick any build uses
+; (.tick at the end); the checker rounds TICK_FRAC down.
+;
+; Memory: see the summary at the end of the file.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 2
+        .pins   TX = OUT1, RX = IN1
+        .equ    HBI = 9468              ; half a bit at 2400 baud, integer part
+        .equ    HBF = 192               ; and the fraction, in 1/256 clocks
+        .equ    IBG = 23                ; half bits from mid stop bit to the next start
+        .equ    DLY = 24                ; half bits from the request's end to the answer
+        .equ    MAXD = 24               ; the most user data bytes
+        .equ    NV = 0x1E7              ; n, then the data: MAXD + 1 words
+        .equ    TESTA = 254             ; the test address
+
+; ------------------------------------------------------------- set-up
+start:  SETP    TX, 1                   ; mark
+        .csr    TICK_FRAC, HBF
+        .csr    TICK_INT, HBI
+        POP     r4                      ; the address
+        POP     r5                      ; n
+        MOV16   r6, NV
+        ST      r5, r6, 0
+        CMPI    r5, 0
+        BZ      hunt
+ldrec:  POP     r0
+        ST      r0, r6, 1
+        INC     r6
+        DJNZ    r5, ldrec
+
+; ------------------------------------------------------------ a request
+; r1 = C, r3 = A, r6 = CS. rxany and rxgap return in the middle of the
+; character's stop bit; a fault leaves the call for quiet.
+hunt:   CALL    rxany
+        LDI     r7, 0x10
+        CMP     r0, r7
+        BNZ     quiet                   ; not a short frame: let it pass
+        CALL    rxgap
+        BT      hunt                    ; cut: the line is already quiet
+        MOV     r1, r0                  ; C
+        CALL    rxgap
+        BT      hunt
+        MOV     r3, r0                  ; A
+        CALL    rxgap
+        BT      hunt
+        MOV     r6, r0                  ; CS
+        CALL    rxgap
+        BT      hunt
+        LDI     r7, 0x16
+        CMP     r0, r7
+        BNZ     quiet                   ; no stop character
+        ADD     r2, r1, r3
+        SUB     r2, r2, r6
+        SHLI    r2, 8                   ; Z: C + A = CS modulo 256
+        BNZ     hunt                    ; a bad check sum: ignored
+        CMP     r3, r4
+        BZ      mine
+        LDI     r7, TESTA
+        CMP     r3, r7
+        BNZ     hunt                    ; another address
+mine:   WAITD   1                       ; the end of the last stop bit
+        LDI     r7, 0x40
+        CMP     r1, r7
+        BZ      nke
+        LDI     r7, 0xDF
+        AND     r2, r1, r7              ; the FCB does not matter
+        LDI     r7, 0x5B
+        CMP     r2, r7
+        BNZ     hunt                    ; not REQ_UD2: ignored
+        WAITD   DLY
+
+; rsp: RSP_UD. r3 sums C, A, CI and the data; r5 counts the data; r6
+; points into it.
+        LDI     r0, 0x68
+        CALL    txbyte
+        MOV16   r6, NV
+        LD      r5, r6, 0               ; n
+        MOV     r3, r5
+        ADDI    r3, 3                   ; L
+        MOV     r0, r3
+        CALL    txbyte
+        MOV     r0, r3
+        CALL    txbyte
+        LDI     r0, 0x68
+        CALL    txbyte
+        LDI     r0, 0x08                ; C: RSP_UD
+        MOV     r3, r0
+        CALL    txbyte
+        MOV     r0, r4                  ; A: this meter
+        ADD     r3, r3, r4
+        CALL    txbyte
+        LDI     r0, 0x72                ; CI: variable data, LSB first
+        ADD     r3, r3, r0
+        CALL    txbyte
+        CMPI    r5, 0
+        BZ      rcs
+rdat:   LD      r0, r6, 1
+        ADD     r3, r3, r0
+        CALL    txbyte
+        INC     r6
+        DJNZ    r5, rdat
+rcs:    MOV     r0, r3
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; CS
+        CALL    txbyte
+        LDI     r0, 0x16
+        CALL    txbyte
+        JMP     hunt
+
+nke:    WAITD   DLY
+        LDI     r0, 0xE5                ; the acknowledgement
+        CALL    txbyte
+        JMP     hunt
+
+; quiet: wait until the line has been at mark for IBG half bits.
+quiet:  WAITP   RX, 1
+        SETD    IBG
+        WAITP   RX, 0, T
+        BNT     quiet                   ; a space: start again
+        JMP     hunt
+
+; ------------------------------------------------------------ subroutines
+; txbyte: r0's low byte (bits 15:8 must be 0) as 8E1 at 2 ticks a bit on
+; a grid started here; returns at the end of the stop bit. r0, r1, r2, r7.
+txbyte: PAR     r1, r0                  ; C = an odd number of ones
+        LDIH    r0, 2                   ; the stop bit (bit 9), parity 0
+        BNC     txe
+        LDIH    r0, 3                   ; parity 1
+txe:    .csr    TICK_INT, HBI, r1       ; the grid restarts here
+        SETD    0
+        LDI     r2, 10
+        SETP    TX, 0                   ; the start bit: a space
+        WAITD   2
+txb:    SHRI    r0, 1                   ; C = the next bit, LSB first
+        BC      tx1
+        SETP    TX, 0
+        JMP     txn
+tx1:    SETP    TX, 1
+txn:    WAITD   2
+        DJNZ    r2, txb
+        RET
+
+; rxgap: a character whose start bit comes within IBG half bits; T = 1 if
+; none came. rxany: a character whenever it comes. Either returns in the
+; middle of the stop bit with T = 0 and the byte in r0; a glitch, a parity
+; error or a low stop bit leaves the call for quiet (the return stack is
+; two deep and only overwritten, so the stale entry costs nothing).
+; r0, r2, r7.
+rxgap:  SETD    IBG
+        WAITP   RX, 0, T
+        BNT     rxgo
+        RET                             ; T = 1
+rxany:  WAITP   RX, 0
+rxgo:   .csr    TICK_INT, HBI           ; the grid restarts on the edge
+        SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      RX, 1, rxbad            ; mark again: a glitch
+        LDI     r0, 0
+        LDI     r2, 9
+rxb:    WAITD   2                       ; the middle of the next bit
+        SHLI    r0, 1                   ; first bit in bit 8 at the end
+        JP      RX, 0, rx0
+        INC     r0
+rx0:    DJNZ    r2, rxb
+        REV     r0, r0
+        SHRI    r0, 7                   ; {parity, data} in 8:0, LSB first
+        PAR     r0, r0                  ; C = 1: odd, a parity error
+        BC      rxbad
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; the byte
+        WAITD   2                       ; the middle of the stop bit
+        JP      RX, 0, rxbad            ; a framing error
+        RET
+rxbad:  JMP     quiet
+
+        .tick   min(HBI, 100)           ; the deadline proof's tick, clocks
+
+; Memory: 146 words at 0x100..0x191: 18 words run into thread 3's
+; quarter, so thread 3 must not be started. n and the record, MAXD + 1 =
+; 25 words, are 0x1E7..0x1FF. Beside mbus_master.loom (thread 0,
+; 0x000..0x0A1, its buffer 0x0DF..0x0FF) the two take 366 of the 512
+; words and threads 1 and 3 stay stopped.
