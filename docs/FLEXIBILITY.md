@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 177 programs for protocols Loom was not designed for: 157
+There are 181 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -24,9 +24,12 @@ written the same way on 2026-12-16 on the same RTL: `midi_in` and
 2026-12-16 on the same RTL: `sport_sensor` and `sport_poller` (FrSky
 S.Port) and `ps2_device`, the device side of PS/2. PS/2 is a design
 target only from the host side (`ps2_host`, which only listens), so
-`ps2_device` adds a program, not a protocol.
+`ps2_device` adds a program, not a protocol. Four more were written the
+same way on 2026-12-17 on the same RTL: `cctalk_host` and
+`cctalk_device` (ccTalk, the coin and note acceptor bus) and
+`sio_device` and `sio_computer` (the Atari 8-bit SIO bus).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 177.
+judge-style trial, which is not one of the 181.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -220,7 +223,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `ps2_device` | 2026-12-16 | 23:16 | 23:20 | 23:32 (model 23:28) | 16 min | 110 | 03fb11f |
 | `sport_sensor` | 2026-12-16 | 23:25 | 23:27 (again at 23:37 after the update-path fix) | 23:52 (model 23:48) | 27 min | 119 | 232f508 |
 | `sport_poller` | 2026-12-16 | 23:28 | 23:32 | 23:52 (model 23:48) | 24 min | 159 | 232f508 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 177, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `cctalk_device` | 2026-12-17 | 01:06 | 01:08 | 01:32 (model 01:25), the RTL on a scaled build with a 300-clock bit; the RTL set trimmed to 11 scenarios and green again at 01:47 | 26 min | 157 | abfb6fa |
+| `cctalk_host` | 2026-12-17 | 01:08 | 01:09 | 01:32 (model 01:25), the RTL on the scaled build; green again at 01:47 | 24 min | 160 | abfb6fa |
+| `sio_device` | 2026-12-17 | 01:08 | 01:12 | 02:09 (model 01:44 for the whole module; its own first 8 tests at 01:20) | 61 min | 182 | 82db5ed |
+| `sio_computer` | 2026-12-17 | 01:16 | 01:18 | 02:09 (model 01:44) | 53 min | 173 | 82db5ed |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 181, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -303,6 +310,22 @@ Programs written in later nights are added here as they are integrated.
   alone never updated; it was fixed and assembled again at 23:37. The
   poller came to 159 words and spills into thread 2's quarter.
 
+- The 2026-12-17 night (ccTalk and Atari SIO; two agents started
+  together at 01:02) took 24 to 61 minutes a program from its first
+  line to green on both backends. The ccTalk pair took 24 and 26
+  minutes, but its RTL scenarios run a scaled build with a 300-clock
+  bit, not 9600 baud; the model ran the 9600-baud build. Its first TX
+  polarity was wrong (the line sat low from reset) and was changed to
+  drive an NPN transistor before the model went green. The first RTL
+  run (14 scenarios, 1.26 M clocks) was over the time budget, so three
+  scenarios were made model-only and the remaining 11 passed again at
+  01:47. The SIO pair took 53 and 61 minutes, at the signed-off
+  45.45 MHz clock and 19,040 baud: a model bench in which several model
+  devices drove one pad hung for about 15 minutes until a wired DATA IN
+  bus was added, and the first RTL run was stopped by the agent because
+  a scenario with a 20 ms time-out was not yet model-only. Both RTL runs
+  shared the machine with eight shards of the tools suite.
+
 ## Three time measures
 
 The README gives one time measure, the one in this page's table: from a
@@ -384,7 +407,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 177) and
+(ten of the 181) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -393,7 +416,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device and S.Port rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk and SIO rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -406,8 +429,9 @@ stamp, and CI's `test` job passed on the receiver branch (erx 61d2da8,
 run 49362924625). The receiver build, main 033939f, is the submission.
 The CRSF and S/PDIF receiver rows (2026-12-15/16, commits 2fcc25d and
 f95266d), the MIDI and ISO 7816-3 rows (2026-12-16, commits ff0fcdf
-and 33d8d47) and the PS/2 device and S.Port rows (2026-12-16, commits
-03fb11f and 232f508) were written on that RTL: `src/` at those commits
+and 33d8d47), the PS/2 device and S.Port rows (2026-12-16, commits
+03fb11f and 232f508) and the ccTalk and SIO rows (2026-12-17, commits
+abfb6fa and 82db5ed) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

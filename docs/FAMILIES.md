@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 196 programs: the 192 counted on this page, and
+`firmware/` holds 200 programs: the 196 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -28,7 +28,8 @@ program that needed a new idiom and what the later members reused.
   two IEEE 802.15.4 and two RDS programs on 2026-11-26, the two
   NFC-A programs on 2026-11-27, the two CRSF, one S/PDIF receiver,
   two MIDI and two ISO/IEC 7816-3 programs on 2026-12-16, and the PS/2
-  device and two FrSky S.Port programs on 2026-12-17.
+  device, two FrSky S.Port, two ccTalk and two Atari SIO programs on
+  2026-12-17.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -41,7 +42,7 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 35 (4 / 31) | 17 (1 / 16) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 39 (4 / 35) | 19 (1 / 18) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 10 (3 / 7) | 5 (2 / 3) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
@@ -53,9 +54,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 9 (1 / 8) | 7 (1 / 6) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **192 (15 / 177)** | **103 (10 / 93)** | | |
+| | **Total** | **196 (15 / 181)** | **105 (10 / 95)** | | |
 
-In one line: **12 families, 103 protocols (93 of them post-hardware), 192
+In one line: **12 families, 105 protocols (95 of them post-hardware), 196
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -85,6 +86,8 @@ receiver times every bit from that edge. No clock line.
 | MIDI 1.0, 31,250 baud | `midi_in`, `midi_out` | 2026-12-16 |
 | ISO/IEC 7816-3 T=0 smart card | `iso7816_card`, `iso7816_reader` | 2026-12-16 |
 | FrSky S.Port, 57600 baud inverted | `sport_sensor`, `sport_poller` | 2026-12-17 |
+| ccTalk, 9600 baud on one open-collector line | `cctalk_host`, `cctalk_device` | 2026-12-17 |
+| Atari 8-bit SIO, 19,040 baud | `sio_device`, `sio_computer` | 2026-12-17 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -112,7 +115,17 @@ receiver times every bit from that edge. No clock line.
   a poller and its sensors, with byte stuffing (FrSky S.Port: the pads
   have no inversion, so the bit engine's `INV` bit and wire-level
   `WAITP`/`JP` invert it, and the bits are taken with `SHO`/`SHI` in
-  place of `uart_rx`'s loop).
+  place of `uart_rx`'s loop), a half-duplex open-collector line on which
+  every bit sent is read back in its middle (ccTalk: an echo check that
+  sees a collision in the byte it happens in; the same job as MDB/ICP,
+  a vending machine's bus to its payment devices, with another frame),
+  and bytes on separate DATA OUT and DATA IN lines framed by a COMMAND
+  line (Atari 8-bit SIO: the device releases DATA IN with `OEP` so
+  devices can share it). SIO does the same job as the Commodore serial
+  bus (F3), a home computer's bus to its disk drives and printers, and
+  `cbm_iec_host` and `cbm_iec_device` are its nearest relatives by
+  application; it is here and not in F3 because its bits are
+  asynchronous 8N1 bytes, not clocked by a second line.
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -588,7 +601,7 @@ carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
 `hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
 `bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
 design targets, `uart_hello` is the M1 acceptance program and repeats
-`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port)
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO)
 is the same UART bit timing with a different frame and link layer above
 it: real protocols with their own timing rules (silences, breaks, a
 ninth bit), but not a new line discipline.
@@ -701,3 +714,13 @@ on the RTL of the submission, 033939f (`src/` unchanged at both
 commits), under the same rules as the 157, so they count: 177
 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and ten
 on 033939f's. 196 files, 192 of them in exactly one row.
+
+Added 2026-12-17 at main abfb6fa and 82db5ed (four programs, two new
+protocols, in the count): `cctalk_host` and `cctalk_device` (F1:
+ccTalk, the bus between a gaming or vending machine and its coin and
+note acceptors) and `sio_device` and `sio_computer` (F1: the Atari 8-bit
+SIO bus). Written on 2026-12-17 on the RTL of the submission, 033939f
+(`src/` unchanged at both commits), under the same rules as the 157, so
+they count: 181 post-hardware programs, 157 on fdd16ef's RTL, ten on
+19a5513's and fourteen on 033939f's. 200 files, 196 of them in exactly
+one row.

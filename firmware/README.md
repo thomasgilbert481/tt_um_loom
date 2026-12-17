@@ -155,6 +155,8 @@
 - [ISO/IEC 7816-3 T=0: iso7816_card.loom and iso7816_reader.loom](#isoiec-7816-3-t0-iso7816_cardloom-and-iso7816_readerloom)
 - [ps2_device.loom: a PS/2 device (the keyboard side), both directions](#ps2_deviceloom-a-ps2-device-the-keyboard-side-both-directions)
 - [FrSky S.Port: sport_sensor.loom and sport_poller.loom](#frsky-sport-sport_sensorloom-and-sport_pollerloom)
+- [ccTalk: cctalk_host.loom and cctalk_device.loom](#cctalk-cctalk_hostloom-and-cctalk_deviceloom)
+- [Atari 8-bit SIO: sio_device.loom and sio_computer.loom](#atari-8-bit-sio-sio_deviceloom-and-sio_computerloom)
 
 </details>
 
@@ -394,6 +396,10 @@ own from the bit rate it measures on every sync byte.
 | `ps2_device.loom` | CLK = BIDIR0, DATA = BIDIR1 (both open drain, `OD_MASK` bits 0 and 1 by read-modify-write; board pull-ups) | 110: thread 1, 0x080-0x0ED | 909 clocks (set by the program: a quarter CLK period, 20.0 us at 45.45 MHz) | 813 clocks (19 pairs, one `.bounded` POP) | device CLK 12.5 kHz at 45.45 MHz (13.75 kHz at 50 MHz), both directions; two bytes, an inhibit mid-frame, a command and its ack, a parity error, `ps2_device` to `ps2_host` on two threads (RTL and model); eight bit patterns, an inhibit at the stop bit, a reset, a host that holds DATA or cuts its own transfer, a request to send while a byte waits (model) |
 | `sport_sensor.loom` | SPORT = BIDIR0 (the S.Port wire; push-pull while answering, released by `OEP` otherwise; the wire idles low) | 119: 0x000-0x076 | half a bit from the host (394 + 146/256 at 45.45 MHz); proved down to 80 clocks | 16 clocks at the 80-clock floor (8 pairs); no `.bounded` | 57600 baud at 45.45 MHz (RTL and model); polls for other IDs, bad check bits, an ID byte not after 0x7E, a value update, pollers +-2 % (model) |
 | `sport_poller.loom` | SPORT = BIDIR1 (the S.Port wire; push-pull while polling) | 159: code 0x080-0x11E (spills into thread 2's quarter), 11 data words at 0x130-0x13F not in the image (with `sport_sensor`: 278 words; threads 2 and 3 must not be started) | an eighth of a bit from the host (98 + 164/256 at 45.45 MHz); proved down to 48 clocks | 16 clocks at the 48-clock floor (18 pairs); no `.bounded` | 57600 baud at 45.45 MHz: a good answer and a timeout, the interval (RTL and model); bad checksum, broken answer, sensors +-2 %, the mask scan with wrap, an interval shorter than the answer (model); with `sport_sensor` on two threads through a wire (RTL and model) |
+| `cctalk_host.loom` | TX = OUT0 (to the base of an NPN transistor whose collector is on the ccTalk line: 1 pulls the line low), RX = IN0 (the line, through a divider or a 5 V tolerant buffer) | 160: 0x000-0x09F (32 words into thread 1's quarter), a 29-word frame buffer at 0x0E3-0x0FF (with `cctalk_device`: 375 words; threads 1 and 3 must not be started) | half a bit, set by the program (2367 + 48/256 at 45.45 MHz: 9600.0 baud); proved down to 100 clocks | 76 clocks at the 100-clock floor (8 pairs); no `.bounded` | 9600 baud at 45.45 MHz: a simple poll, buffered credit, the equipment category, a bad reply (model); a scaled build with a 300-clock bit and time-outs scaled with it: a poll, a time-out, a collision, a device +-2 % (RTL and model); with `cctalk_device` on two threads (RTL and model, scaled build) |
+| `cctalk_device.loom` | TX = OUT1, RX = IN1 (as `cctalk_host`'s, beside it) | 157: 0x100-0x19C (thread 2; 29 words into thread 3's quarter), a 29-word frame buffer at 0x1E3-0x1FF | as `cctalk_host` | 24 clocks at the 100-clock floor (11 pairs); no `.bounded` | as `cctalk_host`: a simple poll answered on its own, a command with data both ways through the host, a bad checksum and another address ignored (RTL and model, scaled build); a message cut by a 50 ms gap, a host +-2 %, a glitch (model) |
+| `sio_device.loom` | DATA OUT = IN0, COMMAND = IN1 (from the computer), DATA IN = BIDIR0 (push-pull from the ACK to the end of the command, released by `OEP` otherwise; the bus pull-up holds it high); the bus is 5 V TTL, so a board needs level shifting | 182: code 0x000-0x0B5 (into thread 1's quarter), the command frame at 0x0D8-0x0DB and a 32-word write buffer at 0x0E0-0x0FF (thread 1 must not be started) | half a bit from the host (1193 + 169/256 at 45.45 MHz: 19,040 baud); proved down to 100 clocks | 12 clocks at the 100-clock floor (33 pairs, one `.bounded` POP) | 19,040 baud at 45.45 MHz: Status answered to a model computer (RTL and model); a sector read and write, a bad write frame NAKed, other IDs and bad checksums ignored, an unknown command NAKed, a computer +-2 % (model); with `sio_computer` on two threads (RTL and model) |
+| `sio_computer.loom` | DATA OUT = OUT2, COMMAND = OUT3 (push-pull, idle high), DATA IN = IN2 | 173: code 0x100-0x1AC (into thread 3's quarter), the completion time-out at 0x1DF and a 32-word read buffer at 0x1E0-0x1FF (with `sio_device`, the two spread over all four quarters; threads 1 and 3 must not be started) | as `sio_device` | 40 clocks at the 100-clock floor (18 pairs, one `.bounded` POP) | 19,040 baud at 45.45 MHz: Status and a time-out, a sector read and a bad data frame, a sector write, a NAK, a device +-2 % (model); with `sio_device` on two threads through the board wires (RTL and model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -401,8 +407,8 @@ own from the bit rate it measures on every sync byte.
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
 none is unbounded (the M2 five in `tools/tests/test_fw_build.py`, every
-later program in its own test module). Across all programs there are 121
-`.bounded` declarations in 76 programs at 464102e (`python -m tools.counts`
+later program in its own test module). Across all programs there are 123
+`.bounded` declarations in 78 programs at 181d99d (`python -m tools.counts`
 measures them); each one states its argument in the program, and the
 table above gives each program's. Of the programs written with the
 hardware, each fits in thread 0's quarter of the 512-word memory of D-020,
@@ -11175,7 +11181,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -12391,3 +12397,269 @@ than the answer. PHY-GL-SDF candidate, not run on the netlist:
 answer with two stuffed bytes, every edge measured against the
 57600-baud grid and the answer delay against its window; about 0.12 M
 clocks after the load).
+
+## ccTalk: cctalk_host.loom and cctalk_device.loom
+
+Written on 2026-12-17, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). ccTalk (Money Controls, now
+Crane Payment Innovations) connects a gaming or vending machine to its
+coin acceptors, note validators and hoppers. It is one open-collector
+data line with a pull-up at the host, 9600 baud 8N1, half duplex, so
+every node hears its own bytes. A message is destination, data length
+n, source, header (the command), n data bytes and a checksum that makes
+the byte sum zero modulo 256 (the "simple" checksum). The device answers
+the message's source with header 0 (ACK) and its data. The host's
+address is 1; a simple poll is header 254 with no data (02 00 01 FE FF
+to a coin acceptor at address 2).
+
+The ccTalk specification itself was not read. The Generic Specification
+(issue 4.7, Part 1) is public, but its download answered 404 and no copy
+could be read, so every protocol figure here is from secondary sources:
+Wikipedia's ccTalk article (8N1, 9600 baud, open collector with the
+pull-up at the host), the README of libcctalk 0.1.0 (the 50 ms limit
+between bytes, a 1000 ms answer time-out, the echo check) and Hackaday.io
+project 194826 with the `cc_talk_core` crate (the simple checksum and
+the poll above). The reference, `tools/protomodels/cctalk.py`, cites
+each, and marks as unchecked the baud-rate tolerance, the reply delay
+and the reply shapes of headers 254, 245 and 229.
+
+Hardware it borrows: the M2 core (pins, `WAITD` deadlines, `INQ` and
+`OUTQ`); the tick divider, built so the host could pick a rate, on a
+half-bit tick the program sets (2367 + 48/256 clocks, exactly 9600.0
+baud at 45.45 MHz); the restart of the tick grid on a `TICK_INT` write
+(SEMANTICS 4, built so that a receiver can lock to a start bit), which
+puts each received byte on its own start edge and each sent byte's start
+edge on the grid; and data memory (`LD`/`ST`) for the frame, so a
+command or a reply of up to 24 data bytes goes out back to back whatever
+the host interface does. Nothing in Loom was built for ccTalk, and Loom
+has no UART: every bit is a `SETP` or a `JP` on a deadline. The framing
+by the length byte, the checksum, the address match, the 50 ms limit
+between bytes, the reply time-out, the simple poll's ACK and the echo
+check are firmware. The echo check reads each bit sent back from the
+line in its middle, so a collision is seen in the byte it happens in.
+
+The TX pins drive an NPN transistor (1 pulls the line low), the driver
+ccTalk describes. Loom's pads reset to 0, so the line stays free while
+Loom is reset or loaded; a non-inverting open-drain buffer would hold
+the whole bus low then (the test bench's line decoder found this). The
+3.3 V pads read the 5 V line through a divider or a 5 V tolerant buffer.
+
+### cctalk_host.loom: the host
+
+Thread 0, 160 words at 0x000-0x09F (32 of them in thread 1's quarter),
+and a 29-word frame buffer at 0x0E3-0x0FF. INQ[0] takes
+{destination, header}, {reply time-out in 12.5 ms units, n} and then n
+data words. The program reads the whole command before the first bit
+goes out. OUTQ[0] gets the reply's bytes, one a word, then a status word,
+the only one with bit 15 set: bits 14:12 say good, a collision (an echo
+differed; nothing more is sent and no reply awaited), no reply in time,
+a reply cut by a gap over 50 ms, a bad checksum, a framing error, the
+wrong address or source, or too long; bits 7:0 count the bytes reported.
+The reply time-out counts from the end of the checksum's stop bit.
+
+### cctalk_device.loom: the device
+
+Thread 2, 157 words at 0x100-0x19C (29 of them in thread 3's quarter),
+and a 29-word frame buffer at 0x1E3-0x1FF. INQ[2] takes the device's
+address once. A simple poll to that address is answered with an ACK at
+once and not reported. Every other good request to the address goes to
+OUTQ[2] ({header, n} and the data), and the host's reply ({header, n}
+and the data; n above 24 means "no reply") goes out to the request's
+source with the checksum. Every frame on the line is followed to its
+end by its length byte, whatever its address, so the device stays in
+step with other devices' replies.
+
+Measured on the line (model, the 9600-baud build, at 45.45 MHz, where a
+bit is 4734.375 clocks): every edge either program sends lies within 4.9
+clocks (0.10 % of a bit) of its byte's nominal grid; the host's command
+bytes follow each other after 64 to 72 clocks (1.5 us) of idle; the
+device's ACK starts 220 clocks (4.8 us) after the end of the poll's stop
+bit (no source read gives a required delay). The host program reads a
+device 2 % fast or slow, and the device program a host 2 % off.
+
+Together the two programs take 375 of the 512 words, so threads 1 and 3
+must not be started beside them. The test bench joins OUT0 and OUT1
+into one line that both RX pins see.
+
+Weaker than a dedicated ccTalk interface, stated plainly:
+
+- The specification was not read (above). The ACK and the reply shapes
+  of headers 254, 245 and 229 come from common usage and are unchecked.
+- The simple checksum only: no CRC-16 mode, no encryption.
+- Broadcast messages and the address poll (header 253, with its random
+  reply delay) are ignored.
+- One address per device thread, and at most 24 data bytes a message
+  (a longer one is followed to its end and ignored).
+- While the device thread waits for the host's reply it does not listen
+  to the line. A ccTalk host sends nothing before the reply, so a
+  correct exchange loses nothing.
+- The host does not wait for a quiet line after a collision.
+- The 50 ms limit is timed from the middle of the last stop bit, so it
+  fires half a bit (52 us) before 50 ms after that bit's end.
+- The RTL scenarios run a scaled build, not 9600 baud (below).
+
+`--strict` (proved at a `.tick` of 100 clocks, far below the 2367-clock
+half bit): `cctalk_host` 8 deadline pairs, worst slack 76 clocks;
+`cctalk_device` 11 pairs, worst slack 24. No `.bounded`, no
+`.staged_late`.
+
+Reference: `tools/protomodels/cctalk.py` (bus, host, device, line
+decoder). Tests: `tools/tests/test_fw_cctalk.py`, 22 on the model (20
+scenarios and the `--strict` check of each program), 11 of them also on
+the RTL. Two builds, made by changing three rate lines of each program
+(`.equ HBI`, `HBF` and `UNIT`): `real` (9600 baud, a 12.5 ms unit) and
+`rtl`, a scaled bit time of 300 clocks (151.5 kbaud at 45.45 MHz) with
+the time-outs scaled with it, so the "50 ms" limit is 48 bits. The
+deadline checker proves both. On the model the timing scenarios run the
+9600-baud build and the time-out paths the scaled one. On the RTL every
+scenario runs the scaled build: the RTL has not run either program at
+9600 baud. On the RTL (scaled build), 11 of 11 passed, 790 k clocks in
+all, no divergence from the model: the host's simple poll, its command
+with data that nobody answers (the time-out), a collision and a device
+2 % fast and slow; the device's simple poll, a command with data both
+ways, a bad checksum and another address ignored; and the two programs
+together (a poll, and a command with data both ways through both host
+interfaces). On the model only, with the reason in each mark: the
+equipment category (18 bytes back) and buffered credit at 9600 baud, a
+bad reply (checksum, cut short, wrong source), a message cut by a gap
+over 50 ms, a host 2 % fast and slow, and the device's recovery from a
+glitch. PHY-GL-SDF candidate, not run on the netlist:
+`test_cctalk_host_and_device_together_poll` (scaled build: both
+programs, ten bytes on the line, the ACK reported; about 83 k clocks
+with the image load).
+
+## Atari 8-bit SIO: sio_device.loom and sio_computer.loom
+
+Written on 2026-12-17, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035): the serial bus of the Atari
+400/800 and XL/XE computers and their disk drives, printers and
+interfaces. The computer sends on DATA OUT and receives on DATA IN, both
+asynchronous 8N1, and pulls COMMAND low while it sends a five-byte
+command frame: device ID, command, aux1, aux2 and a checksum, the 8-bit
+sum with every carry added back in. The rate is about 19,200 baud:
+19,040 from an NTSC POKEY (the Atari's sound and serial chip) at divisor
+$28. The addressed device answers ACK ('A') or NAK ('N') once COMMAND
+rises, then Complete ('C') or Error ('E'), and for a read a data frame
+with its checksum; a write's data frame goes from the computer after the
+ACK and is ACKed itself.
+
+Sources: the Altirra Hardware Reference Manual (2026-01-02 edition),
+chapter 9.1 (pp. 217-226) and its Figure 18, which follows the Atari OS
+manual's XL addendum, section 9, and its chapter 5 for the POKEY rate.
+The Atari OS manual itself was not read. The windows are COMMAND low to
+the first byte 750 us to 1.6 ms, the frame's end to COMMAND's rise 650
+to 950 us, the rise to the ACK 0 to 16 ms, the ACK to a write's data
+1.0 to 1.8 ms, the data to its ACK 850 us to 16 ms, and at least 250 us
+before Complete. Altirra contradicts itself on the ACK to a write's
+data: 10 to 18 ms in its steps, 1.0 to 1.8 ms in Figure 18. The
+programs take 1.0 to 1.8 ms (the FujiNet wiki agrees); that is
+unchecked. A command frame with a bad checksum gets silence (p. 223).
+The reference is `tools/protomodels/atari_sio.py`, with a wired DATA IN
+bus model.
+
+Hardware it borrows: the M2 core (pins, deadlines, FIFOs); the bit
+engine's manual mode (`SHO`/`SHI`, SEMANTICS 6.9, built for the
+synchronous serial programs) for the bits of each byte; `OEP` to release
+DATA IN between commands, so devices can share it; `LD`/`ST` (6.11,
+built for device emulation such as the EEPROM) for the write and read
+buffers; and the tick divider's restart on a `TICK_INT` write
+(SEMANTICS 4), which locks a receiver's half-bit grid to every start
+edge. No hardware knows SIO or a UART: the framing, the COMMAND
+handshake, the checksum, the ACK/NAK decision, every delay and every
+time-out are firmware. Both programs run at the signed-off 45.45 MHz
+clock on a half-bit tick T the host sets (1193 + 169/256 clocks, 26.26
+us; a bit is 2387.3 clocks). The SIO bus is 5 V TTL and Loom's pads are
+3.3 V, so a board needs level shifting.
+
+### sio_device.loom: a peripheral
+
+Thread 0. Pins: DATA OUT in on IN0, COMMAND on IN1, DATA IN on BIDIR0
+(push-pull from the ACK to the end of the command, released otherwise;
+the bus pull-up holds it high). 182 words of code at 0x000-0x0B5, the
+command frame at 0x0D8-0x0DB and a 32-word write buffer at 0x0E0-0x0FF,
+all past thread 0's quarter, so thread 1 must not be started. The host
+gives the device ID ($31 for D1:) and a sector length L of 1 to 32
+bytes. Status ($53) is a read of 4 bytes, Read ($52) a read of L, Write
+($57) and Put ($50) writes of L; anything else is NAKed. A frame for
+another ID, with a bad checksum or with a broken byte is ignored, never
+NAKed: a NAK there would collide with the addressed device. After an
+accepted frame the program pushes a record, (answer << 8) | command and
+(aux2 << 8) | aux1. For a read the host then pushes 'C' or 'E' and the
+data, and the program sends them with the checksum, Complete 10 T (263
+us) or more after the ACK and the data back to back after it. For a
+write it reads the frame into the buffer, ACKs it 35 T (919 us) after
+its end or NAKs a bad one, pushes the bytes and ('A' << 8) | 'C', and
+sends Complete.
+
+### sio_computer.loom: the computer's side
+
+Thread 2. Pins: DATA OUT on OUT2, COMMAND on OUT3 (both push-pull, idle
+high), DATA IN on IN2. 173 words of code at 0x100-0x1AC, the completion
+time-out at 0x1DF and a 32-word read buffer at 0x1E0-0x1FF, all past
+thread 2's quarter, so thread 3 must not be started. The host gives four
+words per command (device ID and command, the aux bytes, the data length
+with a write bit, a completion time-out in 6.7 ms windows) and, for a
+write, the data. The program drops COMMAND, sends the frame 38 T (998
+us) later, raises COMMAND 30 T (788 us) after its end, waits 20 ms for
+the ACK, sends a write's data 45 T (1.18 ms) after the ACK or receives a
+read's after C or E, checks the checksum, and pushes the data and a
+status word (ACKed, NAKed, time-out, bad data frame, data frame NAKed,
+and the last answer byte). What the POKEY and the OS's SIO routine do
+together on the real machine, it does on one thread.
+
+Measured (model, at 45.45 MHz and 19,040 baud; the RTL scenarios assert
+the same windows): every edge of a byte, and of bytes sent back to back,
+within 3.4 clocks of its bit grid (the tests allow 5); the bit time
+within 0.1 % of 19,040 baud. Device: the ACK 41.0 us after COMMAND's
+rise (window 0 to 16 ms), Complete 262.6 us after the ACK's end (at
+least 250 us), the data frame back to back after Complete, a write's
+data ACK 919.7 us after the frame's end (850 us to 16 ms). Computer:
+COMMAND low to the first byte 991.7 us (750 us to 1.6 ms), the frame's
+end to COMMAND's rise 787.8 us (650 to 950 us), the ACK's end to the
+write data 1182.3 us (1.0 to 1.8 ms). The device reads a computer 2 %
+slow or fast, and the computer a device 2 % off.
+
+Weaker than the real thing, stated plainly:
+
+- The device has no command logic of its own: the host supplies every
+  status and sector byte and must answer a read within the computer's
+  operation time-out.
+- A host that keeps OUTQ full stalls the device into a write's data
+  frame (it pushes the record after the ACK).
+- The device does not check that COMMAND stays low through the frame,
+  only that it rose after it.
+- The computer makes no retries (the OS makes up to 28 attempts; here
+  the host sees the status and decides), has one byte format, and does
+  not switch to a high-speed rate after the command frame as US
+  Doubler-style drives do.
+- Each program needs more than a quarter of the 512-word memory, so the
+  pair, on threads 0 and 2, spreads over all four quarters.
+- The checksum add is written out three times in each program instead
+  of as a subroutine. The deadline checker treats every `RET` as
+  returning after every `CALL`, so a receive call and a checksum call in
+  turn would have made a loop with no deadline on it. The checker was
+  not changed.
+- The ACK-to-write-data window rests on Figure 18 against Altirra's own
+  steps (above).
+
+`--strict` (proved at a `.tick` of 100 clocks): `sio_device` 33
+deadline pairs, worst slack 12 clocks; `sio_computer` 18 pairs, worst
+slack 40. Each has one `.bounded` `POP`, guarded by a `WAITB` that
+completed by condition. No `.staged_late`.
+
+Reference: `tools/protomodels/atari_sio.py`. Tests:
+`tools/tests/test_fw_atari_sio.py`, every scenario at 45.45 MHz and
+19,040 baud: 16 on the model (14 scenarios, the checksum and frame check
+and the `--strict` check), 2 of them also on the RTL, 847 k clocks in
+all, both passed, no divergence from the model:
+`test_device_answers_status` (the device answering Status to a model
+computer, every bit and window measured; 404 k clocks) and
+`test_computer_to_device_on_two_threads` (the two programs on two
+threads through the board wires, the computer's own windows measured;
+443 k). On the model only, with the reason in each mark: a sector read
+and a sector write on each side, a bad write frame NAKed, other IDs,
+bad checksums and a short frame ignored, an unknown command NAKed, each
+side with the other 2 % off, a bad read frame, a NAK, an Error answer,
+and the computer's time-out (20 ms). PHY-GL-SDF candidate, not run on the netlist:
+`test_device_answers_status` (seven bytes, every edge against its bit
+grid, and the ACK and Complete windows; about 400 k clocks).

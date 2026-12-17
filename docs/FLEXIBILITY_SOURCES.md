@@ -114,9 +114,27 @@ The table uses the list. The shipped programs were checked by the
 director before each commit (`--strict` clean at 110 words, and at 119
 and 159; 12 PS/2 device and 14 S.Port model tests passed).
 
+The ccTalk and SIO rows (2026-12-17, inside the 181) were added by hand
+on 2026-12-17 the same way. The ccTalk file keeps a "Timestamps" list
+with each program's first line and clean assembly; its log has the
+model green (01:25, 22 of 22), the first RTL green (01:32, 14 of 14)
+and the trimmed RTL set's green (11 of 11), logged at 01:50, which the
+step list above the log dates 01:47. The table uses 01:32 for green on
+both backends and gives 01:47 as the rerun. The agent's draft write-up
+gives the device's model green as 01:21; the log has no line at 01:21,
+so the table uses the log's 01:25. The ccTalk RTL runs use a scaled
+build with a 300-clock bit, not 9600 baud. The SIO times are all from
+its log: the device's first line is in the 01:08 line (its continuation
+says "Device first line written"), the computer's first line and clean
+assembly in the 01:16 line, the first model tests (the device's 8) at
+01:20, the whole module green on the model at 01:44 and the RTL green
+at 02:09. The shipped programs were checked by the director before each
+commit (`--strict` clean at 160 and 157 words, and at 182 and 173; 22
+ccTalk and 16 SIO model tests passed).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device and S.Port) from the timestamps list in the same file; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in the same file, or (ccTalk) from the step list above its log; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -692,3 +710,27 @@ file, or (MIDI, the PS/2 device and S.Port) from the timestamps list in the same
 | `sport_poller` | 2026-12-16 | 23:48 | timestamps list, not log | - sport_poller: 23:28 / 23:32 / 23:52 (RTL), model 23:48 |
 | `sport_poller` | 2026-12-16 | 23:52 | timestamps list, not log | - sport_poller: 23:28 / 23:32 / 23:52 (RTL), model 23:48 |
 | `sport_poller` | 2026-12-16 | 23:53 | log | - 23:53 ET: RTL module 3/3 PASS (poller 234 k clocks, two threads 180 k, |
+| `cctalk_device` | 2026-12-17 | 01:06 | timestamps list, not log | - cctalk_device: first line 01:06 ET, assembled clean 01:08 ET |
+| `cctalk_device` | 2026-12-17 | 01:08 | timestamps list, not log | - cctalk_device: first line 01:06 ET, assembled clean 01:08 ET |
+| `cctalk_device` | 2026-12-17 | 01:09 | log | - 01:09 ET: device (thread 2, 157 words 0x100..0x19C, buffer 0x1E3..0x1FF) and host (thread 0, 160 words 0x000..0x09F, buffer 0x0E3..0x0FF) written, --strict clean at tick 100. Next: C4 model tools/pr |
+| `cctalk_device` | 2026-12-17 | 01:25 | log | - 01:25 ET: model 22/22 green. Fixes on the way: TX polarity inverted (NPN driver; reset 0 leaves line free, found by the decoder seeing the line low from reset); start-edge placement (LDI moved, edge |
+| `cctalk_device` | 2026-12-17 | 01:32 | log | - 01:32 ET: RTL first run 14/14 PASS (25.29 ms sim at the bench's 20 ns period = 1.264 M clocks, 618 s wall with 8 pytest shards running). Over the 770 k budget: category read and device-side 2 % made |
+| `cctalk_device` | 2026-12-17 | 01:47 | steps list, not log | - [x] C5 tools/tests/test_fw_cctalk.py: model 22/22 (230 s with shards running), RTL 11/11 (trimmed set, 01:47 ET); MODULES edited |
+| `cctalk_device` | 2026-12-17 | 01:50 | log | - 01:50 ET: RTL trimmed run 11/11 PASS: 15.81 ms sim at 20 ns = 790 k clocks, 591 s wall (contended). check_all quick: ISA/gen/lints green; pytest step = 8 shards still running (started 01:22). Host h |
+| `cctalk_host` | 2026-12-17 | 01:08 | timestamps list, not log | - cctalk_host: first line 01:08 ET, assembled clean 01:09 ET |
+| `cctalk_host` | 2026-12-17 | 01:09 | timestamps list, not log | - cctalk_host: first line 01:08 ET, assembled clean 01:09 ET |
+| `cctalk_host` | 2026-12-17 | 01:09 | log | - 01:09 ET: device (thread 2, 157 words 0x100..0x19C, buffer 0x1E3..0x1FF) and host (thread 0, 160 words 0x000..0x09F, buffer 0x0E3..0x0FF) written, --strict clean at tick 100. Next: C4 model tools/pr |
+| `cctalk_host` | 2026-12-17 | 01:25 | log | - 01:25 ET: model 22/22 green. Fixes on the way: TX polarity inverted (NPN driver; reset 0 leaves line free, found by the decoder seeing the line low from reset); start-edge placement (LDI moved, edge |
+| `cctalk_host` | 2026-12-17 | 01:32 | log | - 01:32 ET: RTL first run 14/14 PASS (25.29 ms sim at the bench's 20 ns period = 1.264 M clocks, 618 s wall with 8 pytest shards running). Over the 770 k budget: category read and device-side 2 % made |
+| `cctalk_host` | 2026-12-17 | 01:47 | steps list, not log | - [x] C5 tools/tests/test_fw_cctalk.py: model 22/22 (230 s with shards running), RTL 11/11 (trimmed set, 01:47 ET); MODULES edited |
+| `cctalk_host` | 2026-12-17 | 01:50 | log | - 01:50 ET: RTL trimmed run 11/11 PASS: 15.81 ms sim at 20 ns = 790 k clocks, 591 s wall (contended). check_all quick: ISA/gen/lints green; pytest step = 8 shards still running (started 01:22). Host h |
+| `sio_device` | 2026-12-17 | 01:08 | log | - 01:08 ET: sources found: Altirra Hardware Reference Manual 2026-01-02 ed., ch. 9.1 pp. 217-226, |
+| `sio_device` | 2026-12-17 | 01:12 | log | - 01:12 ET: sio_device assembled --strict clean (0 diagnostics, 33 pairs, worst slack 12 clocks at |
+| `sio_device` | 2026-12-17 | 01:20 | log | - 01:20 ET: atari_sio.py model and test module written; device tests 8/8 green on the model |
+| `sio_device` | 2026-12-17 | 01:44 | log | - 01:44 ET: all 16 model tests green (in 5 parallel jobs; serial ~10 min). Test bug fixed: several |
+| `sio_device` | 2026-12-17 | 02:09 | log | - 02:09 ET: RTL: TESTS=2 PASS=2 (18.63 ms simulated, 847 k clocks, 932 s wall under the 8 shards' |
+| `sio_computer` | 2026-12-17 | 01:16 | log | - 01:16 ET: sio_computer first line written; assembled clean 01:18 (18 pairs, worst slack 40). |
+| `sio_computer` | 2026-12-17 | 01:18 | log | - 01:16 ET: sio_computer first line written; assembled clean 01:18 (18 pairs, worst slack 40). |
+| `sio_computer` | 2026-12-17 | 01:20 | log | - 01:20 ET: atari_sio.py model and test module written; device tests 8/8 green on the model |
+| `sio_computer` | 2026-12-17 | 01:44 | log | - 01:44 ET: all 16 model tests green (in 5 parallel jobs; serial ~10 min). Test bug fixed: several |
+| `sio_computer` | 2026-12-17 | 02:09 | log | - 02:09 ET: RTL: TESTS=2 PASS=2 (18.63 ms simulated, 847 k clocks, 932 s wall under the 8 shards' |
