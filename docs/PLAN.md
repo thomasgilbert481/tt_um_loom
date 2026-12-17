@@ -1631,9 +1631,9 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   netlist. Counts on every page were recounted: 193 programs, 174 after
   the hardware, 102 protocols.
 - 2026-12-16/17 night: the chip was not touched; the packaged netlist,
-  GDS and LEF on main still hash to the submitted values. Eight
-  post-hardware programs went to main for five protocols: the device
-  side of PS/2 (03fb11f), FrSky S.Port (232f508), ccTalk (abfb6fa),
+  GDS and LEF on main still hash to the submitted values. Eleven
+  post-hardware programs went to main: the device side of PS/2
+  (03fb11f) and pairs for five new protocols, FrSky S.Port (232f508), ccTalk (abfb6fa),
   Atari SIO (82db5ed), M-Bus (c95914e) and the Amiga keyboard link
   (cdbcb95), each pair assembled with `--strict`, tested on the model
   and on the RTL, and re-run on the RTL after each merge. ccTalk's and
