@@ -394,10 +394,13 @@ own from the bit rate it measures on every sync byte.
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
-deadline pair is proved, apart from the twelve intervals declared `.bounded`
-below, and none is unbounded (the M2 five in
-`tools/tests/test_fw_build.py`, the M3 and M4 programs in their own test
-modules). Each fits in thread 0's quarter of the 512-word memory of D-020,
+deadline pair is proved, apart from the intervals declared `.bounded`, and
+none is unbounded (the M2 five in `tools/tests/test_fw_build.py`, every
+later program in its own test module). Across all programs there are 120
+`.bounded` declarations in 75 programs at 739cf42 (`python -m tools.counts`
+measures them); each one states its argument in the program, and the
+table above gives each program's. Of the programs written with the
+hardware, each fits in thread 0's quarter of the 512-word memory of D-020,
 except three of the M3 programs: `i2c_slave_eeprom`'s data fills thread 3's quarter;
 `can_loopback`'s thread 1 (140 words from 0x080) runs 12 words into thread
 2's quarter, which no thread of that program runs from; and
