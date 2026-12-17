@@ -1,0 +1,276 @@
+; sio_computer.loom
+; The computer's side of the Atari 8-bit SIO bus: for each command the
+; host gives, it asserts COMMAND, sends the five-byte command frame on
+; DATA OUT, releases COMMAND, waits for ACK or NAK on DATA IN, sends a
+; write's data frame or receives a read's, waits for Complete or Error,
+; and hands the host the data and a status word.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): SIO is in no design
+; document. It uses the M2 core (pins, deadlines, FIFOs), the bit
+; engine's manual mode (SHO/SHI, SEMANTICS 6.9, built for the synchronous
+; serial programs) for the bits of each byte, LD/ST (6.11) for the read
+; buffer and the tick divider's restart on a TICK_INT write (SEMANTICS
+; 4) to lock its bit grid to every start edge it receives. No hardware
+; knows SIO or even a UART: the 8N1 framing, the COMMAND timing, the
+; end-around-carry checksum, every timeout and the status are firmware.
+; What it does that POKEY and the OS's SIO routine do together on the
+; real machine, it does on one thread.
+;
+; Sources (tools/protomodels/atari_sio.py cites them by section and page):
+; the Altirra Hardware Reference Manual (Avery Lee, 2026-01-02 edition),
+; chapter 9.1 "Basic SIO protocol" and its Figure 18, which follows the
+; Atari OS manual's XL addendum, section 9; chapter 5 for the POKEY rate
+; (divisor $28 on the 1.79 MHz clock: 19,040 baud, not 19,200).
+;
+; Pins: DO = OUT2, DATA OUT; CMD = OUT3, COMMAND (active low); DI = IN2,
+; DATA IN (the devices drive it; the bus pull-up holds it high). Both
+; outputs are push-pull and idle high. 3.3 V logic: the SIO bus is 5 V
+; TTL, so a board needs level shifting.
+;
+; Host. INQ[2], per command, four words:
+;   0: device ID | (command << 8)        ($31 | ('S' << 8): D1: status)
+;   1: aux1 | (aux2 << 8)
+;   2: data frame length, 0 to 32, in bits 5:0, and bit 15 set for a
+;      write (the computer sends the frame; length 1 to 32)
+;   3: the completion timeout in windows of 255 T (6.7 ms); 0 is 65,536
+; then, for a write, the frame's bytes, one a word, as the program asks
+; for them (INQ holds four words; the program pops them as it sends).
+; OUTQ[2], per command: for a read with a good data frame, its bytes,
+; one a word; then the status word:
+;   7:0  the last answer byte: Complete ('C') or Error ('E'), or the byte
+;        that came instead of an ACK (bits 9 and 12)
+;   8    the command was ACKed
+;   9    the command was answered with something else (a NAK)
+;   10   an answer byte did not come in time, or its stop bit was low
+;   11   the read's data frame was bad (a byte missing or broken, or the
+;        checksum wrong): its bytes are not pushed
+;   12   the write's data frame was answered with something else (a NAK)
+; The pushes wait for room in OUTQ (four words); the host pops as they
+; come, as for sport_poller.
+;
+; Rate: the host sets TICK_INT/TICK_FRAC to half a bit before RUN: at the
+; signed-off 45.45 MHz, 19,040 baud is 2387.3 clocks a bit, a half-bit
+; tick T of 1193 + 169/256 clocks (26.26 us). The deadline pairs are
+; proved for ticks down to the .tick below.
+;
+; Timing (spec windows from Altirra Figure 18):
+; - COMMAND falls, and the frame's first start edge follows 38 T
+;   (998 us; spec 750 us to 1.6 ms) later; the five bytes go back to
+;   back;
+; - COMMAND rises 30 T (788 us; spec 650 to 950 us) after the end of the
+;   checksum byte's stop bit;
+; - the ACK must start within 3 windows (20 ms) of the rise: the devices
+;   have 16 ms, the OS waits one to two video frames;
+; - a write's data frame starts 45 T (1.18 ms; spec 1.0 to 1.8 ms) after
+;   the end of the ACK's stop bit, back to back unless INQ runs dry, and
+;   its ACK must start within 3 windows;
+; - Complete or Error within the host's completion timeout; a read's
+;   data bytes and checksum each within one window of the last.
+; Every received byte restarts the tick on its start edge and is
+; sampled at the middle of each bit.
+;
+; Weaker than the OS: no retries (the host sees the status and sends the
+; command again), one byte format (8N1 at the host's rate) and no
+; high-speed switch after the command frame.
+;
+; Memory: 173 words of code, 0x100 .. 0x1AC, which spills past thread 2's
+; quarter into thread 3's; the completion timeout at 0x1DF and the read
+; buffer at 0x1E0 .. 0x1FF are in thread 3's quarter too. Thread 3 must
+; not run; sio_device (0x000 .. 0x0FF, threads 0 and 1) fits beside it.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 2
+        .tick   100                     ; the shortest tick the pairs are proved for
+        .pins   DO = OUT2, CMD = OUT3, DI = IN2
+        .equ    TMO = 0x1DF             ; the completion timeout
+        .equ    BUF = 0x1E0             ; the read buffer, 32 words
+
+; Registers: r0 the byte, and word 0 while the frame goes out; r1 word 1,
+; then the buffer pointer; r2 word 2; r3 the window count of rxw, and
+; scratch for the checksum; r4 the checksum sum; r5 the status; r6 the
+; byte count; r7 scratch.
+start:  .csr    BE_PINS, pin(DO) | pin(DI) << 5    ; NRZ, LSB first (BE_CFG 0)
+        SETP    DO, 1
+        SETP    CMD, 1
+next:   POP     r0                      ; device ID | command << 8
+        POP     r1                      ; aux1 | aux2 << 8
+        POP     r2                      ; length | write << 15
+        POP     r3                      ; completion timeout
+        MOV16   r7, TMO
+        ST      r3, r7, 0
+        SETD    0
+        SETP    CMD, 0                  ; COMMAND asserted
+        WAITD   36                      ; tx adds 2: the first start edge 38 T on
+        LDI     r4, 0
+        LDI     r6, 4
+fsend:  MOV     r7, r0                  ; the next frame byte in 7:0
+        SHLI    r7, 8                   ; the checksum, inline (no CALL: the
+        SHRI    r7, 8                   ; checker's context-free RET would close
+        ADD     r4, r4, r7              ; a loop with no deadline on it)
+        MOV     r3, r4
+        SHRI    r3, 8
+        ADD     r4, r4, r3              ; the carry added back in
+        SHLI    r4, 8
+        SHRI    r4, 8
+        CALL    tx
+        SHRI    r0, 8                   ; {r1, r0} >>= 8
+        MOV     r7, r1
+        SHLI    r7, 8
+        OR      r0, r0, r7
+        SHRI    r1, 8
+        DJNZ    r6, fsend
+        MOV     r7, r4
+        CALL    tx                      ; the checksum
+        WAITD   2                       ; the end of its stop bit
+        WAITD   30                      ; 788 us
+        SETP    CMD, 1                  ; COMMAND released
+        LDI     r5, 0
+        LDI     r3, 3                   ; 3 windows for the ACK
+        CALL    rxw
+        BT      tmo
+        LDI     r7, 'A'
+        CMP     r0, r7
+        BNZ     nak
+        LDIH    r5, 1                   ; bit 8: ACKed
+        MOV     r7, r2
+        SHRI    r7, 15
+        BNZ     wr
+
+; ------------------------------------------------- reads (and no data)
+        MOV16   r7, TMO
+        LD      r3, r7, 0
+        CALL    rxw                     ; Complete or Error
+        BT      tmo
+        OR      r5, r5, r0
+        MOV     r6, r2
+        ANDI    r6, 63
+        BZ      fin                     ; no data frame
+        MOV16   r1, BUF
+        LDI     r4, 0
+rloop:  LDI     r3, 1
+        CALL    rxw
+        BT      rbad
+        ST      r0, r1, 0
+        INC     r1
+        MOV     r7, r0
+        SHLI    r7, 8                   ; the checksum, inline
+        SHRI    r7, 8
+        ADD     r4, r4, r7
+        MOV     r3, r4
+        SHRI    r3, 8
+        ADD     r4, r4, r3
+        SHLI    r4, 8
+        SHRI    r4, 8
+        DJNZ    r6, rloop
+        LDI     r3, 1
+        CALL    rxw                     ; the checksum byte
+        BT      rbad
+        CMP     r0, r4
+        BNZ     rbad
+        MOV     r6, r2
+        ANDI    r6, 63
+        MOV16   r1, BUF
+ploop:  LD      r0, r1, 0
+        INC     r1
+        PUSH    r0
+        DJNZ    r6, ploop
+fin:    PUSH    r5
+        JMP     next
+rbad:   LDI     r7, 0
+        LDIH    r7, 0x08                ; bit 11: bad data frame
+        OR      r5, r5, r7
+        JMP     fin
+tmo:    LDI     r7, 0
+        LDIH    r7, 0x04                ; bit 10: no answer in time
+        OR      r5, r5, r7
+        JMP     fin
+nak:    LDIH    r5, 0x02                ; bit 9: not ACKed (r5 was 0)
+        OR      r5, r5, r0
+        JMP     fin
+
+; --------------------------------------------------------------- writes
+; The data frame from INQ 45 T after the end of the ACK, back to back,
+; then its checksum; its ACK, then Complete or Error.
+wr:     WAITD   44                      ; tx adds 2: 46 T from the ACK's stop middle
+        MOV     r6, r2
+        ANDI    r6, 63
+        LDI     r4, 0
+wnext:  WAITB   INQ_NE, T               ; a test: TD (the last stop bit) has come
+        BT      wslow
+        .bounded "guarded by the WAITB above, which completed by condition; only this thread pops INQ[2]"
+        POP     r7
+wsend:  SHLI    r7, 8                   ; the checksum, inline
+        SHRI    r7, 8
+        ADD     r4, r4, r7
+        MOV     r3, r4
+        SHRI    r3, 8
+        ADD     r4, r4, r3
+        SHLI    r4, 8
+        SHRI    r4, 8
+        CALL    tx                      ; back to back after the last byte
+        DJNZ    r6, wnext
+        MOV     r7, r4
+        CALL    tx                      ; the checksum
+        LDI     r3, 3                   ; 3 windows for the data frame's ACK
+        CALL    rxw
+        BT      tmo
+        LDI     r7, 'A'
+        CMP     r0, r7
+        BNZ     dnak
+        MOV16   r7, TMO
+        LD      r3, r7, 0
+        CALL    rxw                     ; Complete or Error
+        BT      tmo
+        OR      r5, r5, r0
+        JMP     fin
+dnak:   LDI     r7, 0
+        LDIH    r7, 0x10                ; bit 12: data frame not ACKed
+        OR      r5, r5, r7
+        OR      r5, r5, r0
+        JMP     fin
+wslow:  POP     r7                      ; the host is late: wait for it
+        SETD    0                       ; then start 2 T on
+        JMP     wsend
+
+; ------------------------------------------------------------ subroutines
+; tx: one 8N1 byte from r7 7:0 on DO, its start edge 2 T after the last
+; deadline, a bit every 2 T; returns just after the stop bit's edge, so
+; a second call sends the next byte back to back. SR holds {stop 1, the
+; byte, start 0}.
+tx:     LDIH    r7, 1                   ; bit 8: the stop bit
+        SHLI    r7, 1                   ; bit 0: the start bit
+        LDSR    r7
+        LDI     r7, 10
+        CSRW    CNT, r7
+txb:    WAITD   2
+        SHO
+        BNZ     txb
+        RET
+
+; rxw: the next byte on DI into r0 7:0, waiting up to r3 windows of
+; 255 T for its start bit. T set if none came or the stop bit was low.
+; The tick restarts on the start edge, every bit is sampled at its
+; middle; returns at the middle of the stop bit. r3, r7 clobbered.
+rxw:    SETD    255
+        WAITP   DI, 0, T                ; the start bit
+        BNT     rxs
+        DJNZ    r3, rxw
+        RET                             ; T: nothing came
+rxs:    CSRR    r7, TICK_INT
+        CSRW    TICK_INT, r7            ; the tick restarts on the edge
+        SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      DI, 1, rxw              ; high again: a glitch
+        LDI     r0, 8
+        CSRW    CNT, r0
+rbit:   WAITD   2
+        SHI
+        BNZ     rbit
+        WAITD   2                       ; the middle of the stop bit
+        STSR    r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        JP      DI, 1, rxo              ; a good stop bit (T is 0)
+        LDI     r7, 4
+        CSRW    FLAGS, r7               ; framing error: T
+rxo:    RET
