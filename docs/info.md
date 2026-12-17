@@ -71,8 +71,8 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-193 programs come with the design (the `.loom` files in `firmware/` at
-main 33d8d47, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
+196 programs come with the design (the `.loom` files in `firmware/` at
+main 464102e, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -80,15 +80,16 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-174 more were written after the hardware was complete, for protocols
+177 more were written after the hardware was complete, for protocols
 Loom was not designed for: 157 with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
 decoder, and an NFC-A card and reader) later, on the RTL of 19a5513 (with
-the serializer, before the receiver), and seven (a CRSF receiver and
-transmitter, an S/PDIF receiver, a MIDI receiver and sender, and an
-ISO/IEC 7816-3 smart card and reader) on the submitted RTL, on
-2026-12-15/16. One more program,
+the serializer, before the receiver), and ten (a CRSF receiver and
+transmitter, an S/PDIF receiver, a MIDI receiver and sender, an
+ISO/IEC 7816-3 smart card and reader, a FrSky S.Port sensor and poller,
+and a PS/2 device, the keyboard side of the PS/2 host above) on the
+submitted RTL, on 2026-12-15/16. One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
@@ -96,7 +97,7 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 174 (the repository's
+serializer and with the receiver and still pass. Among the 177 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -109,9 +110,10 @@ serializer and with the receiver and still pass. Among the 174 (the repository's
   `eth_rx`).
 - Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, CRSF,
-  NMRA DCC, CPPM.
+  FrSky S.Port telemetry, NMRA DCC, CPPM.
 - Consumer and retro computers: HDMI-CEC, Apple Desktop Bus, the N64 and
-  GameCube controller bus.
+  GameCube controller bus, and a PS/2 device (the keyboard side, both
+  directions).
 - Sensors, displays and power: 1-Wire (with the ROM search), DHT22,
   HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge, DS1302
   real-time clock, Microwire 93C46 EEPROM, MIPI I3C Basic (controller

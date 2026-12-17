@@ -101,9 +101,22 @@ The table gives both. The shipped programs were checked by the director
 before each commit (`--strict` clean at 199 and 124 words, and at 239
 and 253; 16 MIDI and 20 ISO 7816 model tests passed).
 
+The PS/2 device and S.Port rows (2026-12-16, inside the 177) were added
+by hand on 2026-12-17 the same way. Both files keep a "Timestamps" list
+below the log. The PS/2 device's list has every time in its row; its log
+has the clean assembly (23:20, at 109 words, before the ack fix; the
+list gives 110 after it), the model green (23:28) and the RTL green at
+23:33, a minute after the list's 23:32. The table uses the list. The
+S.Port list gives each program's first line, clean assembly, model green
+(23:48) and RTL green (23:52); the log's 23:44 line already says the
+tests were all green on the model, and its RTL line is stamped 23:53.
+The table uses the list. The shipped programs were checked by the
+director before each commit (`--strict` clean at 110 words, and at 119
+and 159; 12 PS/2 device and 14 S.Port model tests passed).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI only) from the timestamps list above the log; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device and S.Port) from the timestamps list in the same file; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -659,3 +672,23 @@ file, or (MIDI only) from the timestamps list above the log; each program's line
 | `iso7816_reader` | 2026-12-16 | 02:41 | log | - 02:41 reader green on the model (after fixing its first CLK period: SETD 0, not 1; the |
 | `iso7816_reader` | 2026-12-16 | 03:05 | log | - 03:05 RTL at test etu 16: TESTS=4 PASS=4 FAIL=0, but 24.0 ms simulated (1.2 M clocks at |
 | `iso7816_reader` | 2026-12-16 | 03:40 | log | - 03:40 RTL at etu 8: TESTS=3 PASS=3 FAIL=0, 13.64 ms simulated at 20 ns a cycle = 682 k |
+| `ps2_device` | 2026-12-16 | 23:16 | timestamps list, not log | - first line written: 2026-12-16 23:16 ET |
+| `ps2_device` | 2026-12-16 | 23:20 | timestamps list, not log | - assembled clean: 2026-12-16 23:20 ET (110 words after the ack fix, 19 pairs, worst slack 813 of 909 clocks) |
+| `ps2_device` | 2026-12-16 | 23:20 | log | - 23:20 ET: P2 done, firmware/ps2_device.loom assembles --strict clean (thread 1, 0x080..0x0EC, 109 words). Next: P3 model tools/protomodels/ps2_device.py. |
+| `ps2_device` | 2026-12-16 | 23:28 | timestamps list, not log | - green on model: 2026-12-16 23:28 ET (12 passed) |
+| `ps2_device` | 2026-12-16 | 23:28 | log | - 23:28 ET: P3 model written; P4 tests 12/12 green on the model (ack pulse fixed: high half was 60 us). Next: RTL run of test_fw_ps2dev. |
+| `ps2_device` | 2026-12-16 | 23:32 | timestamps list, not log | - green on RTL: 2026-12-16 23:32 ET (TESTS=5 PASS=5, 579 k clocks, 225 s wall with the shards running) |
+| `ps2_device` | 2026-12-16 | 23:33 | log | - 23:33 ET: RTL 5/5 PASS. Waiting on the tools shards. |
+| `sport_sensor` | 2026-12-16 | 23:25 | timestamps list, not log | - sport_sensor: 23:25 / 23:27 (strict clean; reassembled 23:37 after the update-path fix) / 23:52 (RTL), model 23:48 |
+| `sport_sensor` | 2026-12-16 | 23:27 | timestamps list, not log | - sport_sensor: 23:25 / 23:27 (strict clean; reassembled 23:37 after the update-path fix) / 23:52 (RTL), model 23:48 |
+| `sport_sensor` | 2026-12-16 | 23:37 | timestamps list, not log | - sport_sensor: 23:25 / 23:27 (strict clean; reassembled 23:37 after the update-path fix) / 23:52 (RTL), model 23:48 |
+| `sport_sensor` | 2026-12-16 | 23:44 | log | - 23:44 ET: model (sport.py: check bits, packet, stuffing, SportWire decoder, |
+| `sport_sensor` | 2026-12-16 | 23:48 | timestamps list, not log | - sport_sensor: 23:25 / 23:27 (strict clean; reassembled 23:37 after the update-path fix) / 23:52 (RTL), model 23:48 |
+| `sport_sensor` | 2026-12-16 | 23:52 | timestamps list, not log | - sport_sensor: 23:25 / 23:27 (strict clean; reassembled 23:37 after the update-path fix) / 23:52 (RTL), model 23:48 |
+| `sport_sensor` | 2026-12-16 | 23:53 | log | - 23:53 ET: RTL module 3/3 PASS (poller 234 k clocks, two threads 180 k, |
+| `sport_poller` | 2026-12-16 | 23:28 | timestamps list, not log | - sport_poller: 23:28 / 23:32 / 23:52 (RTL), model 23:48 |
+| `sport_poller` | 2026-12-16 | 23:32 | timestamps list, not log | - sport_poller: 23:28 / 23:32 / 23:52 (RTL), model 23:48 |
+| `sport_poller` | 2026-12-16 | 23:44 | log | - 23:44 ET: model (sport.py: check bits, packet, stuffing, SportWire decoder, |
+| `sport_poller` | 2026-12-16 | 23:48 | timestamps list, not log | - sport_poller: 23:28 / 23:32 / 23:52 (RTL), model 23:48 |
+| `sport_poller` | 2026-12-16 | 23:52 | timestamps list, not log | - sport_poller: 23:28 / 23:32 / 23:52 (RTL), model 23:48 |
+| `sport_poller` | 2026-12-16 | 23:53 | log | - 23:53 ET: RTL module 3/3 PASS (poller 234 k clocks, two threads 180 k, |

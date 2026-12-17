@@ -5,9 +5,10 @@
 ; acknowledges them on the wire and delivers each byte through OUTQ. Both
 ; directions, one thread.
 ;
-; Written on 2026-12-16, after the hardware was complete (D-032), as a
-; protocol Loom was not designed for (D-035): PS/2 appears in no design
-; document, and ps2_host.loom only listens. It uses the M2 core (pins,
+; Written on 2026-12-16, after the hardware was complete (D-032), as the
+; device side of PS/2 (D-035): the design targets cover only the host
+; side, ps2_host.loom, which only listens; the device side, which owns
+; the clock, is in no design document. It uses the M2 core (pins,
 ; deadlines on a tick, INQ and OUTQ, WAITB as a test), the open-drain pin
 ; mode (OD_MASK, SEMANTICS 3 and 6.3, built for I2C) on both lines so the
 ; device sees the host pull CLK or DATA low while it drives them, OUT with

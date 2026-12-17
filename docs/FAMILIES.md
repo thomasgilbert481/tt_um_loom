@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 193 programs: the 189 counted on this page, and
+`firmware/` holds 196 programs: the 192 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -26,8 +26,9 @@ program that needed a new idiom and what the later members reused.
   the 157 written on fdd16ef's RTL were added between 2026-10-12 and
   2026-11-08, the two MFM and two EPC Gen2 programs on 2026-11-25, the
   two IEEE 802.15.4 and two RDS programs on 2026-11-26, the two
-  NFC-A programs on 2026-11-27, and the two CRSF, one S/PDIF receiver,
-  two MIDI and two ISO/IEC 7816-3 programs on 2026-12-16.
+  NFC-A programs on 2026-11-27, the two CRSF, one S/PDIF receiver,
+  two MIDI and two ISO/IEC 7816-3 programs on 2026-12-16, and the PS/2
+  device and two FrSky S.Port programs on 2026-12-17.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -40,9 +41,9 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 33 (4 / 29) | 16 (1 / 15) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 35 (4 / 31) | 17 (1 / 16) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
-| F3 | Open-drain two-wire clocked bus | 9 (3 / 6) | 5 (2 / 3) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
+| F3 | Open-drain two-wire clocked bus | 10 (3 / 7) | 5 (2 / 3) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 29 (2 / 27) | 16 (2 / 14) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 29 (1 / 28) | 15 (1 / 14) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
@@ -52,9 +53,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 9 (1 / 8) | 7 (1 / 6) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **189 (15 / 174)** | **102 (10 / 92)** | | |
+| | **Total** | **192 (15 / 177)** | **103 (10 / 93)** | | |
 
-In one line: **12 families, 102 protocols (92 of them post-hardware), 189
+In one line: **12 families, 103 protocols (93 of them post-hardware), 192
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -83,6 +84,7 @@ receiver times every bit from that edge. No clock line.
 | CRSF (Crossfire), 420000 baud | `crsf_rx`, `crsf_tx` | 2026-12-16 |
 | MIDI 1.0, 31,250 baud | `midi_in`, `midi_out` | 2026-12-16 |
 | ISO/IEC 7816-3 T=0 smart card | `iso7816_card`, `iso7816_reader` | 2026-12-16 |
+| FrSky S.Port, 57600 baud inverted | `sport_sensor`, `sport_poller` | 2026-12-17 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -106,7 +108,11 @@ receiver times every bit from that edge. No clock line.
   `uart_rx`'s framing), and an etu counted in the reader's clock with an
   error signal and repetition on one open-drain line (ISO/IEC 7816-3
   T=0: it has a clock line, but no data bit is clocked by its edges, so
-  it is here and not in F2).
+  it is here and not in F2), and one inverted wire turned round between
+  a poller and its sensors, with byte stuffing (FrSky S.Port: the pads
+  have no inversion, so the bit engine's `INV` bit and wire-level
+  `WAITP`/`JP` invert it, and the bits are taken with `SHO`/`SHI` in
+  place of `uart_rx`'s loop).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -153,7 +159,7 @@ order in which the two lines change.
 | Protocol | Programs | Added |
 |---|---|---|
 | I2C (design target) | `i2c_master`, `i2c_slave_eeprom` | 2026-09-18, 09-24 |
-| PS/2 (design target) | `ps2_host` | 2026-09-22 |
+| PS/2 (design target) | `ps2_host`, `ps2_device` | 2026-09-22, 12-17 |
 | TM1637 | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | Commodore serial bus | `cbm_iec_host`, `cbm_iec_device` | 2026-11-07 |
 | MIPI I3C Basic, SDR | `i3c_controller`, `i3c_target` | 2026-11-08 |
@@ -172,7 +178,12 @@ order in which the two lines change.
   and `i3c_target` (2026-11-08) go the other way: they leave the shared
   `OD_MASK` alone and switch SDA between open drain and push-pull inside a
   frame with per-pin `OEP` and `SETP`, a new idiom (header of
-  `i3c_controller.loom`).
+  `i3c_controller.loom`). `ps2_device` (2026-12-17) is the other end of
+  the design-target PS/2 row: `ps2_host` only listens, and the device
+  makes the clock, checks for the host's inhibit before each falling
+  edge and clocks in the host's commands. It sets its two `OD_MASK` bits
+  by a read-modify-write so another thread's bits survive (header of
+  `ps2_device.loom`). It adds a program to the row, not a protocol.
 
 ## F4. Single-wire open-drain time slots
 
@@ -577,7 +588,7 @@ carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
 `hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
 `bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
 design targets, `uart_hello` is the M1 acceptance program and repeats
-`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI)
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port)
 is the same UART bit timing with a different frame and link layer above
 it: real protocols with their own timing rules (silences, breaks, a
 ninth bit), but not a new line discipline.
@@ -680,3 +691,13 @@ submission, 033939f (`src/` unchanged at all four commits), under the
 same rules as the 157, so they count: 174 post-hardware programs, 157 on
 fdd16ef's RTL, ten on 19a5513's and seven on 033939f's. 193 files, 189 of
 them in exactly one row.
+
+Added 2026-12-17 at main 03fb11f and 232f508 (three programs, one new
+protocol, in the count): `ps2_device` (F3: the device side of the PS/2
+row, whose `ps2_host` is a design target; a program, not a new
+protocol) and `sport_sensor` and `sport_poller` (F1: FrSky S.Port, the
+telemetry wire of FrSky radio-control receivers). Written on 2026-12-16
+on the RTL of the submission, 033939f (`src/` unchanged at both
+commits), under the same rules as the 157, so they count: 177
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and ten
+on 033939f's. 196 files, 192 of them in exactly one row.

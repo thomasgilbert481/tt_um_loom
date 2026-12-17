@@ -3,7 +3,7 @@
 ; wire of an RC receiver, recognises a poll for its physical ID and
 ; answers with one data packet, the value the host last gave it.
 ;
-; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; Written on 2026-12-16, after the hardware was complete (D-032), as a
 ; protocol Loom was not designed for (D-035): S.Port is in no design
 ; document. It uses the M2 core (pins, deadlines, FIFOs), the bit
 ; engine's manual mode (SHO/SHI, SEMANTICS 6.9, built for the synchronous

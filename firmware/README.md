@@ -153,6 +153,8 @@
 - [spdif_rx: S/PDIF (IEC 60958 consumer) receiver at 32 kHz](#spdif_rx-spdif-iec-60958-consumer-receiver-at-32-khz)
 - [MIDI: midi_in.loom and midi_out.loom](#midi-midi_inloom-and-midi_outloom)
 - [ISO/IEC 7816-3 T=0: iso7816_card.loom and iso7816_reader.loom](#isoiec-7816-3-t0-iso7816_cardloom-and-iso7816_readerloom)
+- [ps2_device.loom: a PS/2 device (the keyboard side), both directions](#ps2_deviceloom-a-ps2-device-the-keyboard-side-both-directions)
+- [FrSky S.Port: sport_sensor.loom and sport_poller.loom](#frsky-sport-sport_sensorloom-and-sport_pollerloom)
 
 </details>
 
@@ -389,6 +391,9 @@ own from the bit rate it measures on every sync byte.
 | `midi_out.loom` | TX = OUT0 (to the MIDI OUT current-loop driver, idle high) | 124 (thread 2's quarter) | 1454 clocks per tick, one tick per bit | 1250 clocks (8 pairs, two `.bounded` POPs) | 31,250 baud at 45.45 MHz (TICK 1454 + 102/256; RTL and model) and at 50 MHz (1600, proved); every edge within 1 clock of the 31,250-baud grid, messages back to back; running status, System Exclusive as raw bytes, a Timing Clock every 30 bits between messages (model); `midi_out` to `midi_in` on two threads |
 | `iso7816_card.loom` | CLK = IN0, RST = IN1 (from the reader), I/O = BIDIR1 (open drain by `OEP`; board pull-up) | 239: code 0x000-0x0D9 (into thread 1's quarter, skipping 0x080-0x087), 29 data words at 0x0DE | none: it counts the reader's CLK rises, so no deadline pairs | no deadline pairs; every edge a fixed 5 slots after its CLK rise (0.000 etu measured); needs CLK at most the chip clock / 32 (good at / 30, lost at / 28 on the model) | CLK = chip clock / 40 (1.136 MHz at 45.45 MHz) at a test etu of 8 CLK (RTL and model) and the initial etu of 372 CLK (model); CLK / 32, / 48, / 64, / 100, direct and inverse convention (model) |
 | `iso7816_reader.loom` | CLK = OUT0, RST = OUT1, I/O = BIDIR0 (open drain, `OD_MASK` bit 0; board pull-up) | 253: thread 1's CLK loop 0x080-0x087 (8), thread 2 0x100-0x1F2 (243), data from 0x1F5 | thread 1: 20 clocks (set by the program); thread 2: half an etu, proved down to 160 clocks (an etu of 8 CLK; 7440 at the initial etu) | thread 1: 8 clocks (3 pairs); thread 2: 157 clocks (13 pairs, one `.bounded` PUSH) | CLK 1.136 MHz at 45.45 MHz; etu 8 CLK (RTL and model) and 372 (model); ATRs direct and inverse, with and without TCK, 3B 00, a bad TS; NULL and INS xor FF procedure bytes (model) |
+| `ps2_device.loom` | CLK = BIDIR0, DATA = BIDIR1 (both open drain, `OD_MASK` bits 0 and 1 by read-modify-write; board pull-ups) | 110: thread 1, 0x080-0x0ED | 909 clocks (set by the program: a quarter CLK period, 20.0 us at 45.45 MHz) | 813 clocks (19 pairs, one `.bounded` POP) | device CLK 12.5 kHz at 45.45 MHz (13.75 kHz at 50 MHz), both directions; two bytes, an inhibit mid-frame, a command and its ack, a parity error, `ps2_device` to `ps2_host` on two threads (RTL and model); eight bit patterns, an inhibit at the stop bit, a reset, a host that holds DATA or cuts its own transfer, a request to send while a byte waits (model) |
+| `sport_sensor.loom` | SPORT = BIDIR0 (the S.Port wire; push-pull while answering, released by `OEP` otherwise; the wire idles low) | 119: 0x000-0x076 | half a bit from the host (394 + 146/256 at 45.45 MHz); proved down to 80 clocks | 16 clocks at the 80-clock floor (8 pairs); no `.bounded` | 57600 baud at 45.45 MHz (RTL and model); polls for other IDs, bad check bits, an ID byte not after 0x7E, a value update, pollers +-2 % (model) |
+| `sport_poller.loom` | SPORT = BIDIR1 (the S.Port wire; push-pull while polling) | 159: code 0x080-0x11E (spills into thread 2's quarter), 11 data words at 0x130-0x13F not in the image (with `sport_sensor`: 278 words; threads 2 and 3 must not be started) | an eighth of a bit from the host (98 + 164/256 at 45.45 MHz); proved down to 48 clocks | 16 clocks at the 48-clock floor (18 pairs); no `.bounded` | 57600 baud at 45.45 MHz: a good answer and a timeout, the interval (RTL and model); bad checksum, broken answer, sensors +-2 %, the mask scan with wrap, an interval shorter than the answer (model); with `sport_sensor` on two threads through a wire (RTL and model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -396,8 +401,8 @@ own from the bit rate it measures on every sync byte.
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
 none is unbounded (the M2 five in `tools/tests/test_fw_build.py`, every
-later program in its own test module). Across all programs there are 120
-`.bounded` declarations in 75 programs at 739cf42 (`python -m tools.counts`
+later program in its own test module). Across all programs there are 121
+`.bounded` declarations in 76 programs at 464102e (`python -m tools.counts`
 measures them); each one states its argument in the program, and the
 table above gives each program's. Of the programs written with the
 hardware, each fits in thread 0's quarter of the 512-word memory of D-020,
@@ -11170,7 +11175,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -12146,3 +12151,243 @@ PHY-GL-SDF candidate, not run on the netlist:
 the ATR, a header with a parity error and its repetition, the error
 signal the card drives and a data byte sent twice, with the ATR window,
 every edge and the spacing checked.
+
+## ps2_device.loom: a PS/2 device (the keyboard side), both directions
+
+Written on 2026-12-16, after the hardware was complete (D-032). PS/2 is
+the keyboard and mouse port of the IBM PS/2 and of every PC after it:
+two open-collector lines, CLK and DATA, with pull-ups, and the device,
+not the host, makes the clock (10 to 16.7 kHz). Device to host, the
+device puts each bit of an 11-bit frame (start 0, eight data bits least
+significant first, odd parity, stop 1) on DATA while CLK is high, and
+the host samples at the falling edge. The host may inhibit at any time
+by holding CLK low for 100 us, and a device interrupted mid-frame must
+abort and send again. Host to device, the host requests to send (CLK low
+at least 100 us, DATA low, CLK released) and the device clocks the bits
+in, reading DATA while CLK is high, then acknowledges by pulling DATA low
+across an 11th pulse. PS/2 is a design-target protocol, but only from
+the host side: `ps2_host.loom` only listens. This program is the other
+end, and it speaks both ways. It adds a program to the PS/2 protocol,
+not a new protocol. The reference is `tools/protomodels/ps2_device.py`
+(`Ps2HostModel`, a PS/2 host that checks every window). It takes its
+windows from Chapweske's PS/2 notes, and one IBM figure in it is marked
+unchecked.
+
+Hardware it borrows: the M2 core (pins, `WAITD` deadlines on a tick the
+program sets, `WAITB INQ_NE, T` as a test, `INQ` and `OUTQ`); the
+open-drain pin mode (`OD_MASK`, SEMANTICS 3 and 6.3, built for I2C) on
+both lines, which lets one thread drive a line and still read the host
+pulling it low; `OUT` through a one-pin group (`OUTGRP`) to put a
+frame's bit on DATA in one slot; and `PAR` (built for UART parity) for
+the odd parity both ways. No hardware knows PS/2: the clock itself, the
+framing, the check for an inhibit before each falling edge and the abort
+and re-send, the 50 us idle rule before a frame, the request-to-send
+detection, the 10-pulse receive with a sample in the middle of each high
+half, the ack pulse, a host that does not let DATA go for the stop bit
+(the device clocks on until it does, then reports a framing error, as
+the standard has it), and a host that cuts its own transfer are
+firmware.
+
+**One quarter-period tick.** Everything runs on a tick of 909 clocks, a
+quarter of a CLK period: 20.0 us at 45.45 MHz, so CLK is 12.5 kHz with
+40 us halves. At 50 MHz the same image gives 13.75 kHz with 36.4 us
+halves, also inside the band. DATA changes one tick after the rising
+edge (the standard: at least 5 us) and one tick before the falling edge
+(5 to 25 us). Edges are ordinary `SETP` or `OUT` writes after a `WAITD`,
+so they sit on the 4-clock slot grid, 0 to 3 clocks late. No PS/2 window
+is within a hundred times of that, so no edge is staged and the program
+needs no `.staged_late`. The tick is proved down to about 100 clocks
+(813 of 909 clocks spare); it is fixed by the protocol's microsecond
+windows, not by the program's speed.
+
+**Command semantics are the host side's.** The program does not
+interpret what the host sends (0xFF reset, 0xED LEDs, 0xF3 typematic
+rate and so on). Each byte goes to OUTQ[1] with a parity-error bit (8)
+and a framing-error bit (9), and the Loom host pushes the replies (0xFA,
+0xAA, 0xFE for a parity error) to INQ[1]. The tests do exactly that for
+a reset. A keyboard's command handling is policy, not physical layer,
+and would not fit beside the protocol in the thread's quarter.
+
+With `ps2_host.loom` (thread 0, 45 words) in one image: 155 words, on
+threads 0 and 1. The bench wires BIDIR0 and BIDIR1 to IN0 and IN1.
+
+Measured on the pins (model, at 45.45 MHz; the RTL runs the same checks
+through `Ps2HostModel` and asserts no violation): CLK period 79.65 to
+80.00 us (window 59.9 to 100); CLK low 39.52 to 40.04 us and CLK high
+39.96 to 40.13 us (30 to 50); DATA changes 19.98 us after the rising
+edge (at least 5) and 20.15 us before the falling edge (5 to 25); CLK
+high at least 99.98 us before a frame (at least 50); a re-sent frame's
+start at least 50 us after the inhibit ends; the device's first pulse
+130 to 139 us after the host pulled CLK low for its request (15 ms
+allowed; 120 us of that is the host's own request); the host-to-device
+packet 860 us (2 ms allowed); the ack's DATA edge while CLK is high. The
+model caught the first ack pulse's high half at 60 us, outside the
+window; it was fixed before the RTL run.
+
+Weaker than a keyboard controller, stated plainly:
+
+- The CLK rate is fixed by the tick (12.5 kHz at 45.45 MHz); to change
+  it, edit `Q`.
+- An aborted byte is re-sent alone. The standard re-sends the whole
+  chunk (a two-byte break code), which INQ cannot know.
+- The inhibit check covers bits 1 to 10, and the stop bit is always
+  finished (the IBM reading). Chapweske aborts through the 11th pulse,
+  so the two sources differ on that edge.
+- No output buffer beyond INQ's four words, no typematic repeat, no scan
+  matrix, no command handling.
+- A full OUTQ[1] holds the device: the `PUSH` blocks, and the host sees
+  a device that does not clock. The standard allows that for up to
+  15 ms; a real host then reports an error.
+
+`--strict`: 110 words, 19 deadline pairs, worst slack 813 of 909 clocks,
+one `POP` `.bounded` behind a `WAITB INQ_NE, T`.
+
+Reference: `tools/protomodels/ps2_device.py`. Tests:
+`tools/tests/test_fw_ps2dev.py`, every scenario at the signed-off
+45.45 MHz clock (the host model converts its microsecond windows at that
+rate). 12 on the model (11 scenarios and the `--strict` check), 5 of
+them also on the RTL, 579 k clocks in all, no divergence from the model:
+`test_ps2dev_sends_bytes_every_bit_in_its_windows` (two bytes, every bit
+and edge checked), `test_ps2dev_inhibit_mid_frame_aborts_and_resends`
+(an inhibit after the fourth falling edge and the re-send),
+`test_ps2dev_receives_a_command_and_acks`,
+`test_ps2dev_reports_a_parity_error_and_still_acks` (bit 8 set, answered
+by a 0xFE from the host side) and
+`test_ps2dev_talks_to_ps2_host_on_two_threads` (`ps2_device` on thread 1
+to `ps2_host` on thread 0 in one image, through the bench's wire). On
+the model only, with the reason in each mark: eight bit patterns, an
+inhibit at the stop bit (finished, not re-sent), a reset answered 0xFA
+0xAA by the host side, a host that holds DATA past the stop bit (two
+extra pulses, a framing error, no ack), a host that cuts its own
+transfer, and a request to send while a byte waits (the command first,
+then the byte). PHY-GL-SDF candidate, not run on the netlist:
+`test_ps2dev_receives_a_command_and_acks` (one request to send, ten
+pulses, the ack, every CLK half, the 15 ms and 2 ms limits checked;
+about 50 k clocks).
+
+## FrSky S.Port: sport_sensor.loom and sport_poller.loom
+
+Written on 2026-12-16, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). S.Port (SmartPort) is the
+single-wire telemetry bus of FrSky radio-control receivers. The receiver
+polls with 0x7E and an ID byte (a 5-bit physical ID and three check
+bits); the polled sensor answers with 8 bytes: frame type 0x10, a 16-bit
+data ID, a 32-bit value low byte first, and a checksum, 0xFF minus the
+byte sum with its carries folded in. In the answer, 0x7E and 0x7D are
+sent as 0x7D and the byte xor 0x20. The line is UART 8N1 at 57600 baud,
+inverted: idle low, a start bit high. Both programs run at the
+signed-off 45.45 MHz clock (a bit is 789.14 clocks). There is no formal
+standard. The reference, `tools/protomodels/sport.py`, cites Betaflight
+(`smartport.c`, `smartport.h`, `frsky_crc.c`), EdgeTX
+(`frsky_sport.cpp`, `frsky.h`) and the FrSky S-Port telemetry library by
+file and line, and marks as unchecked the check bits of IDs 28 to 31,
+the poll interval and the answer window.
+
+Hardware it borrows: the bit engine's manual mode (`SHO`/`SHI`,
+SEMANTICS 6.9, built for the synchronous serial programs) with its `INV`
+bit, which is how the inversion is done (Loom's pads have no per-pin
+inversion, so the `WAITP` and `JP` that find a start bit and test a stop
+bit are written for the wire's levels); `OEP` for the direction
+turn-around (built for open-drain and bidirectional pins); `PAR` for the
+check bits. The sensor also uses the tick divider's restart on a
+`TICK_INT` write (SEMANTICS 4, built so that a receiver can lock to a
+start bit), on every start edge, as `lin_slave` does. The poller also
+uses `LD`/`ST` (6.11, built for the device emulators' register files)
+for the ID mask and the answer buffer. No hardware knows S.Port or even
+a UART: the 8N1 framing, the poll recognition, the check bits, the
+stuffing and un-stuffing, the checksum, the schedule and the turn-around
+are firmware. Each side drives the wire push-pull while it sends and
+releases it otherwise; a released wire reads low, which is idle.
+
+### sport_sensor.loom: the sensor
+
+Thread 0, 119 words, 0x000-0x076. The host sets the tick to half a bit
+(394 + 146/256 at 45.45 MHz); the program restarts it on every start
+edge it hears. INQ[0] takes the physical ID, the data ID and the value's
+two halves before the first poll. Three-word updates (data ID, value
+15:0, value 31:16, in one host transaction) are taken after every byte
+the sensor hears except the ID byte that polls it. The answer's start
+edge comes half a bit after the end of the poll's stop bit, so the
+poller has released the wire; the sensor drives the wire for its answer
+and releases it at the end of the last stop bit. OUTQ is not used.
+
+Measured (45.45 MHz, 57600 baud, model; the RTL scenario checks the same
+windows): the answer starts 0.5 bit + 16.6 clocks after the poll's stop
+bit (window 0.5 bit + 0 to 23 clocks, from the synchroniser, the slot
+grid and the tick restart); its 54 edges sit 0 to 3.6 clocks off the
+57600-baud grid from its first edge (window 4), a rate of 57599 baud.
+Polls from a poller 2 % slow or fast are answered (model).
+
+### sport_poller.loom: the poller
+
+The receiver's side of the same bus, on BIDIR1, 159 words from thread
+1's reset vector (0x080-0x11E), with 11 data words at 0x130-0x13F that
+are not in the image. INQ[1] takes a 32-bit mask of the IDs to poll (two
+words) and the interval between poll starts in eighth-bit ticks (5530
+is 12 ms, the library's period); the IDs are polled in increasing order,
+round and round. Each poll gives one record on OUTQ[1]: a status word
+(the ID, timeout, checksum error, broken answer, the frame type) and,
+for a complete answer, the data ID and the value's two halves.
+
+The whole schedule is one chain of `WAITD`s on an eighth-bit tick (98 +
+164/256 at 45.45 MHz) that is never restarted, so poll starts are
+exactly the interval apart (measured: 118,368 clocks for 1200 ticks,
+nominal 118,368.75) and every poll edge is -1 to +3 clocks off its
+8-tick grid (2.9 off the ideal 57600-baud grid). The answer is sampled
+by testing the wire once a tick, which puts each sample up to an eighth
+of a bit before the middle of its bit; a sensor 2 % fast or slow is read
+correctly (model). The answer window (40 bits for the first start bit,
+10 bits for each later one) is the program's choice: no source gives
+one.
+
+### Running both together
+
+`sport_sensor` on thread 0 and `sport_poller` on thread 1 load together:
+278 words. The poller's code spills into thread 2's quarter and its data
+sits there too, so threads 2 and 3 must not be started.
+`test_poller_to_sensor_on_two_threads_through_a_wire` runs them in one
+image with the wire between their pads: one poll, the stuffed answer,
+the poller's record, and no contention at either turn-around.
+
+Weaker than a dedicated part, stated plainly:
+
+- No source states the formula for the ID check bits. The model's
+  formula reproduces all 28 IDs in the FrSky S-Port library's table and
+  Betaflight's four; the check bits of IDs 28 to 31 are its
+  extrapolation.
+- The 12 ms poll interval and the answer windows are not checked
+  against any receiver.
+- The sensor's answer delay is fixed at half a bit, not configurable.
+  It sends only data frames (0x10), one data ID per sensor (a real
+  multi-value sensor rotates data IDs), and an update is taken between
+  bytes: its second and third words must already be in INQ.
+- The poller spills out of its quarter (above).
+- One record waits for OUTQ room, so a host that does not pop delays the
+  next poll (the schedule then restarts at the late poll; nothing is
+  lost).
+- A scan of the mask takes up to 32 x 9 slots (1.5 bits), so an interval
+  shorter than a poll and its answer polls as soon as the record is out,
+  not on the grid.
+- The poller does not answer for itself (a real receiver also sends its
+  own RSSI and battery as ID 25).
+
+`--strict`: `sport_sensor` 8 deadline pairs, worst slack 16 clocks at
+its `.tick` floor of 80 clocks (it runs at 394.57); `sport_poller` 18
+pairs, worst slack 16 clocks at its floor of 48 (it runs at 98.64). No
+`.bounded`, no `.staged_late`.
+
+Reference: `tools/protomodels/sport.py`. Tests:
+`tools/tests/test_fw_sport.py`, at 45.45 MHz and 57600 baud: 14 on the
+model (12 scenarios, the check-bit table and the `--strict` check), 3 of
+them also on the RTL, 548 k clocks in all, no divergence from the model:
+`test_poller_polls_records_and_times_out` (a good answer and a timeout,
+234 k clocks), `test_poller_to_sensor_on_two_threads_through_a_wire`
+(180 k) and `test_sensor_answers_a_poll_with_stuffing` (134 k). On the
+model only: a wrong ID, bad check bits and an ID byte not after 0x7E, a
+value update, rate errors both ways for each program, a bad checksum and
+a broken answer, the ID-mask scan with wrap, and an interval shorter
+than the answer. PHY-GL-SDF candidate, not run on the netlist:
+`test_sensor_answers_a_poll_with_stuffing` (one poll and a 12-byte
+answer with two stuffed bytes, every edge measured against the
+57600-baud grid and the answer delay against its window; about 0.12 M
+clocks after the load).
