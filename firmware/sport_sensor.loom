@@ -1,0 +1,219 @@
+; sport_sensor.loom
+; A FrSky S.Port (SmartPort) sensor: it listens on the single telemetry
+; wire of an RC receiver, recognises a poll for its physical ID and
+; answers with one data packet, the value the host last gave it.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): S.Port is in no design
+; document. It uses the M2 core (pins, deadlines, FIFOs), the bit
+; engine's manual mode (SHO/SHI, SEMANTICS 6.9, built for the synchronous
+; serial programs) with its INV bit for the inverted line, PAR (6.1) for
+; the ID check bits, OEP for the direction turn-around and the tick
+; divider's restart on a TICK_INT write (SEMANTICS 4) to lock its bit grid
+; to every start edge. No hardware knows S.Port or even a UART: the 8N1
+; framing, the poll recognition, the check bits, the byte stuffing, the
+; checksum and the turn-around are firmware.
+;
+; S.Port has no public formal standard; tools/protomodels/sport.py cites
+; the open sources (Betaflight smartport.c, EdgeTX frsky_sport.cpp, the
+; FrSky S-Port telemetry library) by file and line. The line is UART 8N1
+; at 57600 baud, inverted (idle low, a start bit high). The receiver
+; polls with 0x7E and an ID byte, a 5-bit physical ID with three check
+; bits (b5 = i0^i1^i2, b6 = i2^i3^i4, b7 = i0^i2^i4); the polled sensor
+; answers with 8 bytes: frame type 0x10, the data ID and the 32-bit value
+; low byte first, and a checksum, 0xFF minus the byte sum with its
+; carries folded in. 0x7E and 0x7D in the answer go out as 0x7D and the
+; byte xor 0x20.
+;
+; Pin: SPORT = BIDIR0, the wire itself (3.3 V logic; a 5 V receiver needs
+; a level shifter). Push-pull while answering (PIN_OE set by OEP), else
+; released: the wire idles low, held by the receiver (the bench has no
+; pull-up on it). Loom's pads have no inversion: SHO and SHI invert
+; through BE_CFG.INV, and the WAITP and JP that find a start bit and test
+; a stop bit are written for the wire's levels (start: SPORT = 1; a good
+; stop bit is SPORT = 0).
+;
+; Host (INQ[0]): before the first poll, four words: the physical ID
+; (0 .. 31; the program works out its check bits), the data ID, the value
+; bits 15:0, the value bits 31:16. Then any number of updates of three
+; words, the data ID and the value's two halves, pushed in one host
+; transaction: they are taken after every byte the sensor hears except
+; the ID byte that polls it (so after every 0x7E), so an update pushed
+; before a poll's ID byte is in its answer. OUTQ is not used.
+;
+; Rate: the host sets TICK_INT/TICK_FRAC to half a bit before RUN: at the
+; signed-off 45.45 MHz, 57600 baud is 789.14 clocks a bit, a half-bit of
+; 394 + 146/256 clocks. The program reads TICK_INT once and writes it back
+; on every start edge it hears, which restarts the tick there (6 to 12
+; clocks after the edge: the synchroniser, the WAITP and the CSRW); each
+; bit is then sampled 6 to 20 clocks after its middle by the sensor's own
+; grid, so a poller 2 % off is still read within 0.2 bit of mid-bit by
+; the stop bit. The deadline pairs are proved for ticks of
+; 80 clocks or more (.tick below).
+;
+; The answer. After the middle of the ID byte's stop bit the sensor waits
+; two half-bits, so its start edge comes half a bit after the end of
+; that stop bit, by which time the poller has released the line; it
+; drives the line low (OEP), sends the 8 bytes back to back on the same
+; half-bit grid and releases the line at the end of the last stop bit.
+; The answer window is not in any source (sport.py marks it unchecked);
+; the library's sensors answer as soon as they have read the ID byte.
+;
+; Ignored: polls for other IDs, an ID byte whose check bits are wrong
+; (it is compared whole with the program's own ID byte), a byte with a
+; high stop bit, and every byte up to the next 0x7E. A start edge that
+; is low again at the middle of the start bit is a glitch.
+;
+; Memory: 119 words, 0x000 .. 0x076 in thread 0's quarter; registers hold
+; everything (no data memory).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .tick   80                      ; the shortest tick the pairs are proved for
+        .pins   SPORT = BIDIR0
+
+; Registers: r0 the byte; r1 the ID byte; r2 the data ID; r3, r4 the
+; value's low and high halves; r5 the checksum sum; r6 the half-bit tick
+; (TICK_INT); r7 scratch.
+start:  .csr    BE_PINS, pin(SPORT) | pin(SPORT) << 5
+        .csr    BE_CFG, 0x80            ; INV: the wire is inverted; NRZ, LSB first
+        SETP    SPORT, 0
+        OEP     SPORT, 0                ; released: listen
+        CSRR    r6, TICK_INT            ; the host's half-bit
+        POP     r1                      ; the physical ID
+        CALL    mkid
+        POP     r2                      ; data ID
+        POP     r3                      ; value 15:0
+        POP     r4                      ; value 31:16
+        JMP     listen
+
+; ------------------------------------------------------------- the bus
+; An update is taken between bytes: each WAITB is a test (TD, the middle
+; of the last stop bit, has passed), and the two POPs after the first
+; find the words the same host transaction pushed.
+hunt:   WAITB   INQ_NE, T
+        BT      listen
+        POP     r2                      ; data ID
+        POP     r3                      ; value 15:0
+        POP     r4                      ; value 31:16
+listen: CALL    rxb
+        LDI     r7, 0x7E
+        CMP     r0, r7
+        BNZ     hunt                    ; not a frame start
+        WAITB   INQ_NE, T               ; an update before the ID byte too
+        BT      idbyte
+        POP     r2
+        POP     r3
+        POP     r4
+idbyte: CALL    rxb
+        LDI     r7, 0x7E
+        CMP     r0, r7
+        BZ      idbyte                  ; another 0x7E: this one starts the poll
+        CMP     r0, r1
+        BNZ     hunt                    ; another sensor's poll, or bad check bits
+
+; ------------------------------------------------------------ the answer
+; From the middle of the ID byte's stop bit: the first start edge two
+; half-bits on, eight bytes back to back, the line released at the end
+; of the last stop bit. r5 sums the bytes (folded) for the checksum.
+        LDI     r5, 0
+        OEP     SPORT, 1                ; drive: low, the idle level
+        LDI     r0, 0x10                ; frame type: data
+        CALL    sb
+        MOV     r0, r2                  ; data ID, low byte first
+        CALL    sb
+        SWAP    r0, r2
+        CALL    sb
+        MOV     r0, r3                  ; value, low byte first
+        CALL    sb
+        SWAP    r0, r3
+        CALL    sb
+        MOV     r0, r4
+        CALL    sb
+        SWAP    r0, r4
+        CALL    sb
+        LDI     r0, 255
+        SUB     r0, r0, r5              ; the checksum
+        CALL    sb
+        WAITD   2                       ; the end of the last stop bit
+        OEP     SPORT, 0                ; released
+        JMP     hunt
+
+; ------------------------------------------------------------ subroutines
+; sb: send the byte in r0 7:0 and add it to r5, folding the carry back
+; (r5 below 256 before and after); 0x7D and 0x7E go out as 0x7D and the
+; byte xor 0x20. r0, r7 clobbered.
+sb:     SHLI    r0, 8
+        SHRI    r0, 8                   ; the byte alone
+        ADD     r5, r5, r0
+        MOV     r7, r5
+        SHRI    r7, 8
+        ADD     r5, r5, r7
+        SHLI    r5, 8
+        SHRI    r5, 8
+        LDI     r7, 0x7D
+        CMP     r0, r7
+        BZ      sesc
+        LDI     r7, 0x7E
+        CMP     r0, r7
+        BNZ     sraw
+sesc:   LDI     r7, 0x7D                ; stuffed: 0x7D first
+        CALL    tx
+        XORI    r0, 0x20
+sraw:   MOV     r7, r0
+; tx: one 8N1 byte from r7 7:0 on the half-bit grid: the start bit's edge
+; two ticks after the last deadline, then a bit every two ticks. SR holds
+; {stop 1, the byte, start 0}; INV puts them on the wire inverted.
+tx:     LDIH    r7, 1                   ; bit 8: the stop bit
+        SHLI    r7, 1                   ; bit 0: the start bit
+        LDSR    r7
+        LDI     r7, 10
+        CSRW    CNT, r7
+txb:    WAITD   2
+        SHO
+        BNZ     txb                     ; Z after the stop bit
+        RET
+
+; rxb: the next byte on the wire into r0 7:0, with bit 8 set if its stop
+; bit was high. The tick restarts on the start edge (TICK_INT written
+; back), the start bit is checked at its middle and each bit sampled at
+; its middle; returns at the middle of the stop bit.
+rxb:    WAITP   SPORT, 1                ; a start bit: the wire goes high
+        CSRW    TICK_INT, r6            ; the tick restarts on the edge
+        SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      SPORT, 0, rxb           ; low again: a glitch
+        LDI     r0, 8
+        CSRW    CNT, r0
+rbit:   WAITD   2
+        SHI
+        BNZ     rbit
+        WAITD   2                       ; the middle of the stop bit
+        STSR    r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        JP      SPORT, 0, rok           ; a good stop bit is low on the wire
+        LDIH    r0, 1                   ; a high stop bit: bit 8
+rok:    RET
+
+; mkid: r1 = the ID byte of the physical ID in r1 4:0, with its check
+; bits b5 = i0^i1^i2, b6 = i2^i3^i4, b7 = i0^i2^i4. r0, r7 clobbered.
+mkid:   ANDI    r1, 31
+        LDI     r7, 0x20
+        MOV     r0, r1
+        ANDI    r0, 0x07
+        PAR     r0, r0                  ; C = i0^i1^i2
+        BNC     mk6
+        OR      r1, r1, r7
+mk6:    SHLI    r7, 1
+        MOV     r0, r1
+        ANDI    r0, 0x1C
+        PAR     r0, r0                  ; C = i2^i3^i4
+        BNC     mk7
+        OR      r1, r1, r7
+mk7:    SHLI    r7, 1
+        MOV     r0, r1
+        ANDI    r0, 0x15
+        PAR     r0, r0                  ; C = i0^i2^i4
+        BNC     mk8
+        OR      r1, r1, r7
+mk8:    RET

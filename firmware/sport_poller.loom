@@ -1,0 +1,255 @@
+; sport_poller.loom
+; A FrSky S.Port (SmartPort) poller, the RC receiver's side of the
+; telemetry wire: it polls a host-set set of physical IDs in turn at a
+; host-set interval, collects each sensor's answer, removes the byte
+; stuffing, checks the checksum and gives the host one record per poll.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): S.Port is in no design
+; document. It uses the M2 core (pins, deadlines, FIFOs), the bit
+; engine's manual mode (SHO/SHI, SEMANTICS 6.9, built for the synchronous
+; serial programs) with its INV bit for the inverted line, PAR (6.1) for
+; the ID check bits, OEP for the direction turn-around, and LD/ST (6.11,
+; built so device emulators can keep a register file) for the ID set and
+; the answer buffer. No hardware knows S.Port or a UART: the 8N1 framing,
+; the schedule, the check bits, the un-stuffing, the checksum and the
+; turn-around are firmware.
+;
+; S.Port has no public formal standard; tools/protomodels/sport.py cites
+; the open sources (Betaflight smartport.c, EdgeTX frsky_sport.cpp, the
+; FrSky S-Port telemetry library) by file and line. Line, poll and answer
+; as in sport_sensor.loom: inverted 8N1 at 57600 baud; a poll is 0x7E and
+; the ID byte (the ID and its check bits b5 = i0^i1^i2, b6 = i2^i3^i4,
+; b7 = i0^i2^i4); an answer is 8 bytes after un-stuffing (0x7D, b ^ 0x20
+; is b): frame type, data ID and value low byte first, and a checksum
+; that makes the folded byte sum of all 8 equal 0xFF.
+;
+; Pin: SPORT = BIDIR1, the wire (3.3 V logic). Push-pull while polling,
+; released from the end of the ID byte's stop bit: the wire idles low
+; (the bench has no pull-up on it). The inversion is BE_CFG.INV for SHO
+; and SHI, and wire-level WAITP/JP elsewhere (a start bit is SPORT = 1).
+;
+; Host (INQ[1]), three words before RUN or right after it: the ID set as
+; a mask, IDs 0 .. 15 in the first word (bit i, ID i), IDs 16 .. 31 in
+; the second (receivers poll IDs 0 .. 27, the library's 28; the check
+; bits of 28 .. 31 are unchecked, sport.py), then the interval between
+; poll starts in ticks (1 .. 0x7FFF; 5530 is 12 ms at 57600 baud, the
+; library's period, unchecked). An empty set halts the thread. The IDs
+; are polled in increasing order, round and round.
+;
+; Records (OUTQ[1]), one per poll, in the poll's order:
+;     word 1, status: bits 4:0 the ID polled; bit 5 timeout (no start bit
+;             in the answer window); bit 6 checksum error; bit 7 broken
+;             answer (a high stop bit, a raw 0x7E, or a gap of more than
+;             GAPW ticks before the eighth byte); bits 15:8 the frame
+;             type (only with bits 5 and 7 clear)
+;     then, only when bits 5 and 7 are clear: the data ID, the value
+;     bits 15:0, the value bits 31:16.
+; The pushes wait for room, after the answer: pop each record before the
+; next poll is due, or the polls slip (the schedule then restarts at the
+; late poll; nothing is lost).
+;
+; Rate: the host sets TICK_INT/TICK_FRAC to an eighth of a bit before
+; RUN: at the signed-off 45.45 MHz, 57600 baud is 789.14 clocks a bit, a
+; tick of 98 + 164/256 clocks. Every deadline from one poll to the next
+; is a WAITD on that grid (the tick is never restarted), so poll starts
+; are exactly the interval apart and every bit of a poll is 8 ticks. The
+; deadline pairs are proved for ticks of 48 clocks or more (.tick).
+;
+; Receiving. The line is tested once a tick; a start bit seen at tick t
+; began in the tick before it, so its middle is 3 to 4 ticks after t and
+; it is checked at t + 3, then every bit 8 ticks on: each sample sits 0
+; to an eighth of a bit before the bit's middle, plus the slot delay. A
+; sensor 2 % off drifts 0.19 bit by the stop bit, within the half bit.
+; The answer window: the first start bit within ANSW ticks (40 bits) of
+; the end of the poll, each later one within GAPW (10 bits) after the
+; middle of the previous stop bit plus 3 ticks. Neither figure is in any
+; source (sport.py marks them unchecked); a library sensor answers at
+; once, the sport_sensor program half a bit after the poll.
+;
+; Memory: 159 words from thread 1's reset vector, 0x080 .. 0x11E, so 31
+; of them run into thread 2's quarter (that thread must not be started),
+; and 11 data words at 0x130 .. 0x13F, which the image does not load (the
+; program writes them before reading any). Beside sport_sensor (119 words
+; on thread 0, 0x000 .. 0x076); threads 2 and 3 must not be started.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .tick   48                      ; the shortest tick the pairs are proved for
+        .pins   SPORT = BIDIR1
+        .equ    MASKW = 0x130           ; the ID mask, two words
+        .equ    INTW = 0x132            ; the interval, ticks
+        .equ    BUF = 0x138             ; the answer, eight bytes
+        .equ    ANSW = 320              ; ticks for the first start bit
+        .equ    GAPW = 80               ; ticks for each later one
+
+; Registers: r0 the byte; r1 bytes stored; r2 the folded sum; r3 the ID
+; polled; r4 the ID byte, then the stuffing flag; r5 the poll's anchor
+; (TD); r6 the search count; r7 scratch.
+start:  .csr    BE_PINS, pin(SPORT) | pin(SPORT) << 5
+        .csr    BE_CFG, 0x80            ; INV: the wire is inverted; NRZ, LSB first
+        SETP    SPORT, 0
+        OEP     SPORT, 0                ; released
+        MOV16   r6, MASKW
+        POP     r0                      ; IDs 0 .. 15
+        ST      r0, r6, 0
+        POP     r1                      ; IDs 16 .. 31
+        ST      r1, r6, 1
+        POP     r2                      ; the interval
+        ST      r2, r6, 2
+        OR      r0, r0, r1
+        BNZ     go
+        HALT                            ; nothing to poll
+go:     SETD    0
+        CSRR    r5, TD
+        SUB     r5, r5, r2              ; a poll one interval ago: the first is due now
+        LDI     r3, 31                  ; the scan starts at ID 0
+
+; ------------------------------------------------------ the next poll
+; The next ID in the mask after r3, then the wait for this poll's anchor,
+; one interval after the last one (at once if that has passed).
+next:   MOV16   r6, MASKW
+scan:   INC     r3
+        ANDI    r3, 31
+        MOV     r0, r3
+        SHRI    r0, 4                   ; which mask word
+        ADD     r0, r0, r6
+        LD      r0, r0, 0
+        SHR     r0, r0, r3              ; by r3 3:0
+        ANDI    r0, 1
+        BZ      scan
+        MOV     r4, r3                  ; the ID byte: r4 4:0 and its check bits
+        LDI     r7, 0x20
+        MOV     r0, r4
+        ANDI    r0, 0x07
+        PAR     r0, r0                  ; C = i0^i1^i2
+        BNC     mk6
+        OR      r4, r4, r7
+mk6:    SHLI    r7, 1
+        MOV     r0, r4
+        ANDI    r0, 0x1C
+        PAR     r0, r0                  ; C = i2^i3^i4
+        BNC     mk7
+        OR      r4, r4, r7
+mk7:    SHLI    r7, 1
+        MOV     r0, r4
+        ANDI    r0, 0x15
+        PAR     r0, r0                  ; C = i0^i2^i4
+        BNC     mk8
+        OR      r4, r4, r7
+mk8:    SETD    2                       ; re-anchor after the pushes
+        CSRR    r7, TD
+        MOV16   r6, INTW
+        LD      r0, r6, 0
+        ADD     r0, r0, r5
+        SUB     r0, r0, r7              ; ticks from TD to the anchor
+        BZ      poll
+        MOV     r6, r0
+        SHRI    r6, 15
+        BNZ     poll                    ; already past it: poll now
+idle:   WAITD   1
+        DJNZ    r0, idle
+
+; ------------------------------------------------------------ the poll
+; The start edge of 0x7E is 8 ticks after the anchor; the ID byte follows
+; back to back; the line is released at the end of its stop bit.
+poll:   CSRR    r5, TD                  ; this poll's anchor
+        OEP     SPORT, 1                ; drive: low, the idle level
+        LDI     r7, 0x7E
+        CALL    tx
+        MOV     r7, r4
+        CALL    tx
+        WAITD   8                       ; the end of the ID byte's stop bit
+        OEP     SPORT, 0                ; released: the sensor's turn
+        LDI     r1, 0
+        LDI     r2, 0
+        LDI     r4, 0
+        MOV16   r6, ANSW
+
+; ---------------------------------------------------------- the answer
+srch:   JP      SPORT, 1, sgot          ; a start bit: the wire is high
+        WAITD   1
+        DJNZ    r6, srch
+        LDI     r0, 0x20                ; timeout: nothing came
+        OR      r7, r1, r4
+        BZ      rep1
+broken: LDI     r0, 0x80                ; a broken answer
+rep1:   OR      r0, r0, r3
+        PUSH    r0
+        JMP     next
+sgot:   WAITD   3                       ; the middle of the start bit
+        JP      SPORT, 0, srch          ; low again: a glitch
+        LDI     r0, 8
+        CSRW    CNT, r0
+rbit:   WAITD   8
+        SHI
+        BNZ     rbit
+        WAITD   8                       ; the middle of the stop bit
+        JP      SPORT, 1, broken        ; a high stop bit
+        STSR    r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        LDI     r7, 0x7E
+        CMP     r0, r7
+        BZ      broken                  ; a frame start inside the answer
+        LDI     r7, 0x7D
+        CMP     r0, r7
+        BNZ     pnesc
+        LDI     r4, 1                   ; stuffed: the next byte is xor 0x20
+        JMP     pnext
+pnesc:  TEST    r4, r4
+        BZ      pplain
+        XORI    r0, 0x20
+        LDI     r4, 0
+pplain: MOV16   r7, BUF
+        ADD     r7, r7, r1
+        ST      r0, r7, 0
+        ADD     r2, r2, r0              ; the sum, carries folded back
+        MOV     r7, r2
+        SHRI    r7, 8
+        ADD     r2, r2, r7
+        SHLI    r2, 8
+        SHRI    r2, 8
+        INC     r1
+        CMPI    r1, 8
+        BZ      done
+pnext:  LDI     r6, GAPW
+        WAITD   3                       ; the stop bit's second half
+        JMP     srch
+
+; ------------------------------------------------------------ a record
+done:   LDI     r6, 0
+        LDI     r7, 255
+        CMP     r2, r7
+        BZ      dok                     ; the folded sum of all eight is 0xFF
+        LDI     r6, 0x40                ; checksum error
+dok:    MOV16   r7, BUF
+        LD      r0, r7, 0               ; the frame type
+        SWAP    r0, r0
+        OR      r0, r0, r6
+        OR      r0, r0, r3
+        PUSH    r0
+        LDI     r4, 1
+rword:  LD      r0, r7, 1               ; a little-endian pair
+        LD      r6, r7, 2
+        SWAP    r6, r6
+        OR      r0, r0, r6
+        PUSH    r0
+        ADDI    r7, 2
+        INC     r4
+        CMPI    r4, 4
+        BNZ     rword
+        JMP     next
+
+; ------------------------------------------------------------ subroutines
+; tx: one 8N1 byte from r7 7:0, a bit every 8 ticks from the last
+; deadline; SR holds {stop 1, the byte, start 0}, INV puts it on the wire
+; inverted. r7 clobbered.
+tx:     LDIH    r7, 1                   ; bit 8: the stop bit
+        SHLI    r7, 1                   ; bit 0: the start bit
+        LDSR    r7
+        LDI     r7, 10
+        CSRW    CNT, r7
+txb:    WAITD   8
+        SHO
+        BNZ     txb                     ; Z after the stop bit
+        RET
