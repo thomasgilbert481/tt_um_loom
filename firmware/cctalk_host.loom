@@ -1,0 +1,263 @@
+; cctalk_host.loom
+; A ccTalk host (the master of the coin and note acceptor bus): sends one
+; command frame from the host interface, reads every byte back as it goes
+; out, waits for the reply with a time-out, checks it and hands it over.
+; ccTalk is a multi-drop bus on one open-collector data line with a
+; pull-up at the host, 9600 baud 8N1, half duplex, so the host hears its
+; own bytes (the echo). A message is destination, data length n, source,
+; header, n data bytes and a checksum that makes the sum of all n + 5
+; bytes zero modulo 256 (the simple checksum); the host's address is 1.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; ccTalk and Loom has no UART: every bit is a SETP or a JP on a deadline,
+; on a half-bit tick from the tick divider, the divider built so the host
+; could pick a rate. Rewriting TICK_INT restarts the tick grid (SEMANTICS
+; 4), which synchronises each received byte on its own start edge. Data
+; memory (LD/ST, built for tables and buffers) holds the frame. What no
+; hardware does here: the frame and its checksum, the echo check (each
+; bit is read back in its middle; a byte whose echo differs ends the
+; frame), the reply time-out, the 50 ms inter-byte limit, the framing of
+; the reply by its length byte and its checks.
+;
+; Pins: TX = OUT0 to the base of an NPN transistor whose collector is on
+; the data line, the open-collector driver ccTalk describes: 1 pulls the
+; line low, 0 releases it, so OUT0's reset value leaves the line free
+; while Loom is reset or loaded. RX = IN0 from the line (through a
+; divider or a 5 V tolerant buffer: Loom's pads are 3.3 V). The pull-up
+; is on the host's board.
+;
+; Host command (INQ[0]):
+;     {destination in 15:8, header in 7:0},
+;     {reply time-out in 15:8, in units of UNIT half bits (12.5 ms at
+;      9600 baud; 0 waits 65536 units), n in 7:0},
+;     then n words with a data byte in 7:0 (n <= MAXD).
+; The host reads the whole command before the first bit goes out, so the
+; bytes leave back to back whatever the host interface does.
+;
+; Result (OUTQ[0]): the reply's bytes as received (at most MAXD + 5: the
+; destination, n, the source, the header, the data, the checksum), one
+; per word in 7:0, then the status word, the only word with bit 15 set:
+;     bits 14:12 0 good; 1 a collision (an echo differed; nothing more
+;                was sent and no reply is awaited); 2 no reply within the
+;                time-out; 3 the reply stopped for more than 50 ms
+;                (GAP units) between bytes; 4 a bad checksum; 5 a framing
+;                error (a glitch start bit or a low stop bit); 6 the reply
+;                is not to the host (1) or not from the destination;
+;                7 n above MAXD (the command: nothing sent, its data words
+;                are not read; or the reply: the bytes past MAXD + 5 not kept)
+;     bits 7:0   the reply bytes reported before it.
+; The reply time-out counts from the end of the checksum's stop bit; the
+; 50 ms limit between reply bytes from the middle of the last stop bit
+; (the receiver must listen from there), so it fires half a bit (52 us)
+; before 50 ms after that stop bit's end. Each unit re-anchors its
+; deadline (SETD), which adds a few clocks a unit.
+; The result words wait for room in OUTQ: the bus is idle by then.
+;
+; Rates. The half bit is HBI + HBF/256 clocks: 2367 + 48/256 at 45.45 MHz
+; is 9600.0 baud. The test module assembles scaled builds by changing the
+; three .equ lines of HBI, HBF and UNIT (tools/tests/test_fw_cctalk.py).
+;
+; Deadline pairs: proved at the smallest half-bit tick any build uses
+; (.tick at the end); the checker rounds TICK_FRAC down.
+;
+; Memory: see the summary at the end of the file.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0
+        .equ    HBI = 2367              ; half a bit at 9600 baud, integer part
+        .equ    HBF = 48                ; and the fraction, in 1/256 clocks
+        .equ    UNIT = 240              ; half bits in a time-out unit (12.5 ms)
+        .equ    GAP = 4                 ; units in the inter-byte limit (50 ms)
+        .equ    MAXD = 24               ; the most data bytes a frame may carry
+        .equ    BUF = 0x0E3             ; the frame buffer, MAXD + 5 words
+        .equ    HOST = 1                ; the host's address
+
+start:  SETP    TX, 0                   ; released
+        .csr    TICK_FRAC, HBF
+        .csr    TICK_INT, HBI
+
+; ------------------------------------------------------------ the command
+; The frame goes into BUF; r4 keeps {time-out, destination} for the reply.
+cmd:    POP     r4                      ; {destination, header}
+        POP     r5                      ; {time-out, n}
+        MOV16   r6, BUF
+        ST      r4, r6, 3               ; the header (bits 7:0 are sent)
+        SHRI    r4, 8
+        ST      r4, r6, 0               ; the destination
+        LDI     r0, HOST
+        ST      r0, r6, 2               ; the source
+        MOV     r1, r5
+        SHLI    r1, 8
+        SHRI    r1, 8                   ; n
+        ST      r1, r6, 1
+        SHRI    r5, 8
+        SHLI    r5, 8
+        OR      r4, r4, r5              ; {time-out, destination}
+        CMPI    r1, MAXD + 1
+        BC      toolong
+        MOV     r5, r1
+        ADDI    r5, 4                   ; the bytes before the checksum
+        CMPI    r1, 0
+        BZ      send
+cpop:   POP     r0
+        ST      r0, r6, 4
+        INC     r6
+        DJNZ    r1, cpop
+send:   MOV16   r6, BUF
+        LDI     r3, 0
+sloop:  LD      r0, r6, 0
+        ADD     r3, r3, r0
+        CALL    txbyte
+        BNZ     coll
+        INC     r6
+        DJNZ    r5, sloop
+        NEG     r0, r3                  ; the checksum
+        CALL    txbyte
+        BNZ     coll
+
+; ------------------------------------------------------------- the reply
+; r6 is where the next byte goes, r1 the room left in BUF, r3 the sum,
+; r5 the bytes still to come: 2 until the length byte, then n + 3.
+        MOV16   r6, BUF
+        LDI     r1, MAXD + 5
+        LDI     r3, 0
+        LDI     r5, 2
+        MOV     r2, r4
+        SHRI    r2, 8                   ; the time-out
+        CALL    rxtmo
+        BT      noresp
+        JMP     got
+nextb:  LDI     r2, GAP
+        CALL    rxtmo
+        BT      cut
+got:    ADD     r3, r3, r0
+        SUBI    r1, 1                   ; C = 1: there was room
+        BNC     full
+        ST      r0, r6, 0
+        INC     r6
+        JMP     cnt
+full:   LDI     r1, 0
+cnt:    DJNZ    r5, nextb
+        MOV16   r7, BUF + 2
+        CMP     r6, r7
+        BNZ     efr                     ; the reply's last byte
+        MOV     r5, r0                  ; the length byte just came
+        ADDI    r5, 3
+        JMP     nextb
+
+; efr: the checks, in the order the status codes give them priority.
+efr:    LDI     r2, 4
+        SHLI    r3, 8                   ; Z: the sum is 0 modulo 256
+        BNZ     fin
+        MOV16   r7, BUF
+        LD      r0, r7, 1               ; n
+        LDI     r2, 7
+        CMPI    r0, MAXD + 1
+        BC      fin
+        LDI     r2, 6
+        LD      r0, r7, 0
+        CMPI    r0, HOST
+        BNZ     fin                     ; not to the host
+        LD      r0, r7, 2
+        MOV     r5, r4
+        SHLI    r5, 8
+        SHRI    r5, 8
+        CMP     r0, r5
+        BNZ     fin                     ; not from the destination
+        LDI     r2, 0
+; fin: the bytes kept (BUF up to r6), then the status, code r2.
+fin:    MOV16   r7, BUF
+        SUB     r1, r6, r7
+        MOV     r5, r1
+        BZ      stat
+fp:     LD      r0, r7, 0
+        PUSH    r0
+        INC     r7
+        DJNZ    r1, fp
+stat:   ORI     r2, 8                   ; bit 15 once shifted
+        SHLI    r2, 12
+        OR      r2, r2, r5
+        PUSH    r2
+        JMP     cmd
+coll:   LDI     r2, 1
+        JMP     none
+noresp: LDI     r2, 2
+        JMP     fin                     ; (r6 = BUF)
+cut:    LDI     r2, 3
+        JMP     fin
+ferr:   LDI     r2, 5
+        JMP     fin
+toolong: LDI    r2, 7
+none:   MOV16   r6, BUF
+        JMP     fin
+
+; ------------------------------------------------------------ subroutines
+; txbyte: r0's low byte, 8N1 at 2 ticks a bit on a grid started here,
+; each bit read back in its middle. Returns at the end of the stop bit
+; with Z = 1 if the echo was the byte sent. r0, r1, r2, r7 clobbered.
+txbyte: LDIH    r0, 1                   ; bit 8: the stop bit
+        MOV     r7, r0                  ; what the echo must read
+        .csr    TICK_INT, HBI, r1       ; the grid restarts here
+        SETD    0
+        LDI     r1, 0
+        LDI     r2, 9                   ; (here, to place the start edge)
+        SETP    TX, 1                   ; the start bit: pulled low
+        WAITD   2
+txb:    SHRI    r0, 1                   ; C = the next bit, LSB first
+        BC      tx1
+        SETP    TX, 1                   ; a 0: pulled low
+        JMP     txn
+tx1:    SETP    TX, 0                   ; a 1: released
+txn:    WAITD   1                       ; the middle of the bit
+        SHLI    r1, 1
+        JP      RX, 0, tx0
+        INC     r1
+tx0:    WAITD   1
+        DJNZ    r2, txb
+        REV     r1, r1                  ; first bit read in bit 15 ..
+        SHRI    r1, 7                   ; .. now in bit 0
+        CMP     r1, r7
+        RET
+
+; rxtmo: a byte whose start bit comes within r2 units; T = 1 if none came.
+; rxany: a byte whenever it comes (T must be 0). Either returns in the
+; middle of the stop bit with T = 0 and the byte in r0; a glitch or a low
+; stop bit leaves the call for sync (the return stack is two deep and
+; only overwritten, so the stale entry costs nothing). r0, r2, r7.
+; rxtmo: a byte whose start bit comes within r2 units; T = 1 if none came.
+; Else it returns in the middle of the stop bit with T = 0 and the byte
+; in r0; a glitch or a low stop bit leaves the call for ferr (the return
+; stack is two deep and only overwritten, so the stale entry costs
+; nothing). r0, r2, r7 clobbered.
+rxtmo:  SETD    UNIT
+        WAITP   RX, 0, T
+        BNT     rxgo
+        DJNZ    r2, rxtmo
+        RET                             ; T = 1
+rxgo:   .csr    TICK_INT, HBI           ; the grid restarts on the edge
+        SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      RX, 1, rxbad            ; high again: a glitch
+        LDI     r0, 0
+        LDI     r2, 8
+rxb:    WAITD   2                       ; the middle of the next bit
+        SHLI    r0, 1                   ; MSB first here, reversed below
+        JP      RX, 0, rx0
+        INC     r0
+rx0:    DJNZ    r2, rxb
+        REV     r0, r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        WAITD   2                       ; the middle of the stop bit
+        JP      RX, 0, rxbad            ; a framing error
+        RET
+rxbad:  JMP     ferr
+
+        .tick   min(HBI, 100)           ; the deadline proof's tick, clocks
+
+; Memory: 160 words at 0x000..0x09F: 32 words run into thread 1's
+; quarter, so thread 1 must not be started. The frame buffer, MAXD + 5 =
+; 29 words, is 0x0E3..0x0FF. Beside cctalk_device.loom (thread 2,
+; 0x100..0x19C, its buffer 0x1E3..0x1FF) the two take 375 of the 512
+; words and threads 1 and 3 stay stopped.
