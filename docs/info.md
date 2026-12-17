@@ -71,8 +71,8 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-200 programs come with the design (the `.loom` files in `firmware/` at
-main 181d99d, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
+204 programs come with the design (the `.loom` files in `firmware/` at
+main f3eb607, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -80,7 +80,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-181 more were written after the hardware was complete, for protocols
+185 more were written after the hardware was complete, for protocols
 Loom was not designed for: 157 with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
@@ -89,9 +89,10 @@ the serializer, before the receiver), and ten (a CRSF receiver and
 transmitter, an S/PDIF receiver, a MIDI receiver and sender, an
 ISO/IEC 7816-3 smart card and reader, a FrSky S.Port sensor and poller,
 and a PS/2 device, the keyboard side of the PS/2 host above) on the
-submitted RTL, on 2026-12-15/16, and four more on the same RTL on
-2026-12-17 (a ccTalk host and device, and an Atari 8-bit SIO
-peripheral and computer side). One more program,
+submitted RTL, on 2026-12-15/16, and eight more on the same RTL on
+2026-12-17 (a ccTalk host and device, an Atari 8-bit SIO peripheral
+and computer side, an Amiga keyboard and the computer's side of its
+link, and an M-Bus master and meter). One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
@@ -99,24 +100,28 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 181 (the repository's
+serializer and with the receiver and still pass. Among the 185 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
   remote terminal), LIN, SENT, PSI5.
 - Building, industrial and motion: DALI, KNX TP1, DMX512, Modbus RTU,
   IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a
-  STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), and the
+  STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), the
   10BASE-T link pulses (normal link pulses and auto-negotiation bursts;
   the frames themselves need the Ethernet blocks, `eth_tx` and
-  `eth_rx`).
+  `eth_rx`), and M-Bus, a meter-reading master and a meter (from open
+  documentation: EN 13757-2 itself was not read; the RTL runs a scaled
+  bit time, the model 2400 baud).
 - Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, CRSF,
   FrSky S.Port telemetry, NMRA DCC, CPPM.
 - Consumer and retro computers: HDMI-CEC, Apple Desktop Bus, the N64 and
   GameCube controller bus, a PS/2 device (the keyboard side, both
-  directions), and the Atari 8-bit SIO bus (a peripheral and the
-  computer's side, at 19,040 baud with the COMMAND line).
+  directions), the Atari 8-bit SIO bus (a peripheral and the
+  computer's side, at 19,040 baud with the COMMAND line), and the Amiga
+  keyboard link (the keyboard and the computer's side, with the
+  handshake and the resync).
 - Sensors, displays and power: 1-Wire (with the ROM search), DHT22,
   HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge, DS1302
   real-time clock, Microwire 93C46 EEPROM, MIPI I3C Basic (controller

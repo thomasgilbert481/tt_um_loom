@@ -132,9 +132,29 @@ at 02:09. The shipped programs were checked by the director before each
 commit (`--strict` clean at 160 and 157 words, and at 182 and 173; 22
 ccTalk and 16 SIO model tests passed).
 
+The Amiga keyboard and M-Bus rows (2026-12-17, inside the 185) were
+added by hand on 2026-12-17 the same way. The Amiga times are all from
+its log, whose lines carry several times each: the keyboard's first
+line and clean assembly in the line stamped 03:06, the computer side's
+in the 03:14 line, and the model green (10 of 10) at 03:38 and the RTL
+green (3 of 3) at 03:40 in one line. The M-Bus times are from its log
+apart from the 2400-baud model green: the meter's first line at 03:08
+and its clean assembly "~03:12", the master's first line "~03:13" and
+clean assembly "~03:15" (the table says "about" for these), the model
+green on the scaled build at 03:20 (17 of 17 then), the first RTL green
+at 03:35 (8 of 8) and the trimmed set's at 03:46 (3 of 3). The
+2400-baud model scenarios' green at 04:27 is in the agent's draft
+write-up and in its summary, not in a log line of its own; the log's
+03:51 line has those scenarios failing on the 9-clock edge tolerance.
+The M-Bus RTL runs use a scaled build with a 300-clock bit, not 2400
+baud. The Amiga programs were checked by the director before their
+commit (`--strict` clean at 73 and 27 words; 10 model tests passed);
+and the M-Bus programs before theirs (`--strict` clean at 162 and 146
+words; 21 model tests passed).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in the same file, or (ccTalk) from the step list above its log; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -734,3 +754,23 @@ file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in 
 | `sio_computer` | 2026-12-17 | 01:20 | log | - 01:20 ET: atari_sio.py model and test module written; device tests 8/8 green on the model |
 | `sio_computer` | 2026-12-17 | 01:44 | log | - 01:44 ET: all 16 model tests green (in 5 parallel jobs; serial ~10 min). Test bug fixed: several |
 | `sio_computer` | 2026-12-17 | 02:09 | log | - 02:09 ET: RTL: TESTS=2 PASS=2 (18.63 ms simulated, 847 k clocks, 932 s wall under the 8 shards' |
+| `amiga_kbd` | 2026-12-17 | 03:10 | log | - 03:06 start; 03:10 amiga_kbd first line; 03:14 clean --strict |
+| `amiga_kbd` | 2026-12-17 | 03:14 | log | - 03:06 start; 03:10 amiga_kbd first line; 03:14 clean --strict |
+| `amiga_kbd` | 2026-12-17 | 03:38 | log | - 03:38 model 10/10; 03:40 RTL 3/3; ~03:30 tools shards started (8 by file) |
+| `amiga_kbd` | 2026-12-17 | 03:40 | log | - 03:38 model 10/10; 03:40 RTL 3/3; ~03:30 tools shards started (8 by file) |
+| `amiga_host` | 2026-12-17 | 03:14 | log | - 03:14 amiga_host first line; 03:16 clean --strict |
+| `amiga_host` | 2026-12-17 | 03:16 | log | - 03:14 amiga_host first line; 03:16 clean --strict |
+| `amiga_host` | 2026-12-17 | 03:38 | log | - 03:38 model 10/10; 03:40 RTL 3/3; ~03:30 tools shards started (8 by file) |
+| `amiga_host` | 2026-12-17 | 03:40 | log | - 03:38 model 10/10; 03:40 RTL 3/3; ~03:30 tools shards started (8 by file) |
+| `mbus_meter` | 2026-12-17 | 03:08 | log | - 03:08 meter first line; ~03:12 meter assembled clean. |
+| `mbus_meter` | 2026-12-17 | about 03:12 | log | - 03:08 meter first line; ~03:12 meter assembled clean. |
+| `mbus_meter` | 2026-12-17 | 03:20 | log | - 03:20 rtl-build model tests 17/17 pass (after fixing test spacing and an edge tolerance of 9 clocks: |
+| `mbus_meter` | 2026-12-17 | 03:35 | log | - 03:35 RTL first full run (8 shared scenarios, rtl build): 8/8 PASS, 16.31 ms sim at the harness's |
+| `mbus_meter` | 2026-12-17 | 03:46 | log | - 03:46 RTL rerun, 3 scenarios (meter SND_NKE, master time-out, together): 3/3 PASS, 7.05 ms sim |
+| `mbus_meter` | 2026-12-17 | 04:27 | draft write-up, not log | and on the RTL 03:35; the 2400-baud model scenarios green 04:27 (after |
+| `mbus_master` | 2026-12-17 | about 03:13 | log | - ~03:13 master first line; ~03:15 master assembled clean. |
+| `mbus_master` | 2026-12-17 | about 03:15 | log | - ~03:13 master first line; ~03:15 master assembled clean. |
+| `mbus_master` | 2026-12-17 | 03:20 | log | - 03:20 rtl-build model tests 17/17 pass (after fixing test spacing and an edge tolerance of 9 clocks: |
+| `mbus_master` | 2026-12-17 | 03:35 | log | - 03:35 RTL first full run (8 shared scenarios, rtl build): 8/8 PASS, 16.31 ms sim at the harness's |
+| `mbus_master` | 2026-12-17 | 03:46 | log | - 03:46 RTL rerun, 3 scenarios (meter SND_NKE, master time-out, together): 3/3 PASS, 7.05 ms sim |
+| `mbus_master` | 2026-12-17 | 04:27 | draft write-up, not log | and on the RTL 03:35; the 2400-baud model scenarios green 04:27 (after |

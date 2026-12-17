@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 181 programs for protocols Loom was not designed for: 157
+There are 185 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -27,9 +27,13 @@ target only from the host side (`ps2_host`, which only listens), so
 `ps2_device` adds a program, not a protocol. Four more were written the
 same way on 2026-12-17 on the same RTL: `cctalk_host` and
 `cctalk_device` (ccTalk, the coin and note acceptor bus) and
-`sio_device` and `sio_computer` (the Atari 8-bit SIO bus).
+`sio_device` and `sio_computer` (the Atari 8-bit SIO bus). Four more
+were written the same way later on 2026-12-17 on the same RTL:
+`amiga_kbd` and `amiga_host` (the Amiga keyboard link) and
+`mbus_master` and `mbus_meter` (M-Bus, the meter-reading bus of
+EN 13757-2).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 181.
+judge-style trial, which is not one of the 185.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -227,7 +231,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `cctalk_host` | 2026-12-17 | 01:08 | 01:09 | 01:32 (model 01:25), the RTL on the scaled build; green again at 01:47 | 24 min | 160 | abfb6fa |
 | `sio_device` | 2026-12-17 | 01:08 | 01:12 | 02:09 (model 01:44 for the whole module; its own first 8 tests at 01:20) | 61 min | 182 | 82db5ed |
 | `sio_computer` | 2026-12-17 | 01:16 | 01:18 | 02:09 (model 01:44) | 53 min | 173 | 82db5ed |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 181, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `amiga_kbd` | 2026-12-17 | 03:10 | 03:14 | 03:40 (model 03:38) | 30 min | 73 | cdbcb95 |
+| `amiga_host` | 2026-12-17 | 03:14 | 03:16 | 03:40 (model 03:38) | 26 min | 27 | cdbcb95 |
+| `mbus_meter` | 2026-12-17 | 03:08 | about 03:12 | 03:35 (model 03:20), both on a scaled build with a 300-clock bit; the RTL set trimmed to 3 scenarios and green again at 03:46; the 2400-baud model scenarios green at 04:27 | 27 min | 146 | c95914e |
+| `mbus_master` | 2026-12-17 | about 03:13 | about 03:15 | 03:35 (model 03:20), on the scaled build; green again at 03:46; 2400 baud on the model at 04:27 | about 22 min | 162 | c95914e |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 185, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -326,6 +334,24 @@ Programs written in later nights are added here as they are integrated.
   a scenario with a 20 ms time-out was not yet model-only. Both RTL runs
   shared the machine with eight shards of the tools suite.
 
+- Later the same night (the Amiga keyboard link and M-Bus; two agents
+  started together at 03:06) took 22 to 30 minutes a program from its
+  first line to green on both backends. The Amiga pair took 30 and 26
+  minutes at the signed-off 45.45 MHz clock. The first RTL run passed 2
+  of 3: the two-thread scenario failed on bookkeeping in the reference
+  model. The two such errors found that night (a resync 1 counted as a
+  data change, a passive probe that missed a handshake hidden under a 1
+  bit) were fixed in the model, not in the programs. The M-Bus pair took
+  about 22 and 27 minutes, but only on a scaled build with a 300-clock
+  bit, not 2400 baud: its RTL scenarios run that build. The first RTL
+  run (8 scenarios, 815 k clocks) passed, five were then made model-only
+  to keep the RTL set to three, and the three passed again at 03:46. The
+  2400-baud model scenarios first failed on an edge tolerance of 9
+  clocks (a bit is 18,937.5 clocks, so an edge can be half a clock off
+  whole clocks); with 10 clocks they passed at 04:27, 74 and 79 minutes
+  after each program's first line. Both agents' RTL runs shared the
+  machine with eight shards of the tools suite each.
+
 ## Three time measures
 
 The README gives one time measure, the one in this page's table: from a
@@ -407,7 +433,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 181) and
+(ten of the 185) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -416,7 +442,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk and SIO rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard and M-Bus rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -430,8 +456,9 @@ run 49362924625). The receiver build, main 033939f, is the submission.
 The CRSF and S/PDIF receiver rows (2026-12-15/16, commits 2fcc25d and
 f95266d), the MIDI and ISO 7816-3 rows (2026-12-16, commits ff0fcdf
 and 33d8d47), the PS/2 device and S.Port rows (2026-12-16, commits
-03fb11f and 232f508) and the ccTalk and SIO rows (2026-12-17, commits
-abfb6fa and 82db5ed) were written on that RTL: `src/` at those commits
+03fb11f and 232f508), the ccTalk and SIO rows (2026-12-17, commits
+abfb6fa and 82db5ed) and the Amiga keyboard and M-Bus rows (2026-12-17,
+commits cdbcb95 and c95914e) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

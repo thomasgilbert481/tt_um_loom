@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 200 programs: the 196 counted on this page, and
+`firmware/` holds 204 programs: the 200 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -28,8 +28,8 @@ program that needed a new idiom and what the later members reused.
   two IEEE 802.15.4 and two RDS programs on 2026-11-26, the two
   NFC-A programs on 2026-11-27, the two CRSF, one S/PDIF receiver,
   two MIDI and two ISO/IEC 7816-3 programs on 2026-12-16, and the PS/2
-  device, two FrSky S.Port, two ccTalk and two Atari SIO programs on
-  2026-12-17.
+  device, two FrSky S.Port, two ccTalk, two Atari SIO, two Amiga
+  keyboard link and two M-Bus programs on 2026-12-17.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -42,9 +42,9 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 39 (4 / 35) | 19 (1 / 18) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 41 (4 / 37) | 20 (1 / 19) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
-| F3 | Open-drain two-wire clocked bus | 10 (3 / 7) | 5 (2 / 3) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
+| F3 | Open-drain two-wire clocked bus | 12 (3 / 9) | 6 (2 / 4) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 29 (2 / 27) | 16 (2 / 14) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 29 (1 / 28) | 15 (1 / 14) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
@@ -54,9 +54,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 9 (1 / 8) | 7 (1 / 6) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **196 (15 / 181)** | **105 (10 / 95)** | | |
+| | **Total** | **200 (15 / 185)** | **107 (10 / 97)** | | |
 
-In one line: **12 families, 105 protocols (95 of them post-hardware), 196
+In one line: **12 families, 107 protocols (97 of them post-hardware), 200
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -88,6 +88,7 @@ receiver times every bit from that edge. No clock line.
 | FrSky S.Port, 57600 baud inverted | `sport_sensor`, `sport_poller` | 2026-12-17 |
 | ccTalk, 9600 baud on one open-collector line | `cctalk_host`, `cctalk_device` | 2026-12-17 |
 | Atari 8-bit SIO, 19,040 baud | `sio_device`, `sio_computer` | 2026-12-17 |
+| M-Bus (EN 13757-2 link layer), 2400 baud 8E1 | `mbus_master`, `mbus_meter` | 2026-12-17 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -125,7 +126,15 @@ receiver times every bit from that edge. No clock line.
   bus (F3), a home computer's bus to its disk drives and printers, and
   `cbm_iec_host` and `cbm_iec_device` are its nearest relatives by
   application; it is here and not in F3 because its bits are
-  asynchronous 8N1 bytes, not clocked by a second line.
+  asynchronous 8N1 bytes, not clocked by a second line. M-Bus is 8E1
+  characters on the logic side of a level converter, with the link
+  layer's answer window (11 to 330 bit times + 50 ms) and a master's
+  time-out. Its nearest relative is IEC 62056-21 (`iec62056_client`,
+  `iec62056_meter`), the other meter-reading protocol here: both read a
+  utility meter in characters with even parity, sent and checked with
+  `PAR`, but IEC 62056-21 reads one meter's optical port in 7E1 ASCII,
+  and M-Bus addresses meters on a two-wire bus with 8E1 binary frames
+  and a check sum.
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -176,6 +185,7 @@ order in which the two lines change.
 | TM1637 | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | Commodore serial bus | `cbm_iec_host`, `cbm_iec_device` | 2026-11-07 |
 | MIPI I3C Basic, SDR | `i3c_controller`, `i3c_target` | 2026-11-08 |
+| Amiga keyboard link | `amiga_kbd`, `amiga_host` | 2026-12-17 |
 
 - **First post-hardware:** `tm1637_controller` and `tm1637_device`
   (2026-11-05).
@@ -197,6 +207,14 @@ order in which the two lines change.
   edge and clocks in the host's commands. It sets its two `OD_MASK` bits
   by a read-modify-write so another thread's bits survive (header of
   `ps2_device.loom`). It adds a program to the row, not a protocol.
+  `amiga_kbd` and `amiga_host` (2026-12-17) are the nearest thing to
+  PS/2 by job, a keyboard's link to its computer, and set their
+  `OD_MASK` bits the same read-modify-write way. The line discipline
+  differs: the keyboard owns the clock and sends only, each bit three
+  phases of about 20 us, and the computer answers each byte with a
+  handshake pulse on the data line; a missed handshake is put right by
+  a resync on a 143 ms time-out (headers of `amiga_kbd.loom` and
+  `amiga_host.loom`).
 
 ## F4. Single-wire open-drain time slots
 
@@ -580,8 +598,9 @@ and one thread replacing its own program while the others run.
 F10 (multi-phase motion) has two protocols and three programs, and
 `bldc_6step` is the only motor-drive program. F8 (video and display) has
 three protocols, and `tlc5940_host` is there for its grey-scale schedule
-rather than a raster. F3 has only two post-hardware protocols (TM1637 and
-the Commodore serial bus) beside the two design targets, and in F9 GPIB
+rather than a raster. F3 has four post-hardware protocols (TM1637, the
+Commodore serial bus, MIPI I3C Basic and the Amiga keyboard link) beside
+the two design targets, and in F9 GPIB
 has only the device side. These families show that the discipline is in
 reach, not that it has been explored in depth. Five transmitters in F7
 (`dtmf_gen`, `wspr_tx`, `psk31_tx`, `feldhell_tx`, `sstv_m1`) have no
@@ -601,7 +620,7 @@ carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
 `hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
 `bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
 design targets, `uart_hello` is the M1 acceptance program and repeats
-`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO)
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus)
 is the same UART bit timing with a different frame and link layer above
 it: real protocols with their own timing rules (silences, breaks, a
 ninth bit), but not a new line discipline.
@@ -724,3 +743,13 @@ SIO bus). Written on 2026-12-17 on the RTL of the submission, 033939f
 they count: 181 post-hardware programs, 157 on fdd16ef's RTL, ten on
 19a5513's and fourteen on 033939f's. 200 files, 196 of them in exactly
 one row.
+
+Added 2026-12-17 at main cdbcb95 and c95914e (four programs, two new
+protocols, in the count): `amiga_kbd` and `amiga_host` (F3: the Amiga
+keyboard link, a keyboard and the computer's side) and `mbus_master`
+and `mbus_meter` (F1: M-Bus, the bus between a meter-reading master and
+heat, water, gas and electricity meters). Written on 2026-12-17 on the
+RTL of the submission, 033939f (`src/` unchanged at cdbcb95 and
+c95914e), under the same rules as the 157, so they count: 185
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and
+eighteen on 033939f's. 204 files, 200 of them in exactly one row.

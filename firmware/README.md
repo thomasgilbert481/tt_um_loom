@@ -157,6 +157,8 @@
 - [FrSky S.Port: sport_sensor.loom and sport_poller.loom](#frsky-sport-sport_sensorloom-and-sport_pollerloom)
 - [ccTalk: cctalk_host.loom and cctalk_device.loom](#cctalk-cctalk_hostloom-and-cctalk_deviceloom)
 - [Atari 8-bit SIO: sio_device.loom and sio_computer.loom](#atari-8-bit-sio-sio_deviceloom-and-sio_computerloom)
+- [Amiga keyboard link: amiga_kbd.loom and amiga_host.loom](#amiga-keyboard-link-amiga_kbdloom-and-amiga_hostloom)
+- [M-Bus: mbus_master.loom and mbus_meter.loom](#m-bus-mbus_masterloom-and-mbus_meterloom)
 
 </details>
 
@@ -400,6 +402,10 @@ own from the bit rate it measures on every sync byte.
 | `cctalk_device.loom` | TX = OUT1, RX = IN1 (as `cctalk_host`'s, beside it) | 157: 0x100-0x19C (thread 2; 29 words into thread 3's quarter), a 29-word frame buffer at 0x1E3-0x1FF | as `cctalk_host` | 24 clocks at the 100-clock floor (11 pairs); no `.bounded` | as `cctalk_host`: a simple poll answered on its own, a command with data both ways through the host, a bad checksum and another address ignored (RTL and model, scaled build); a message cut by a 50 ms gap, a host +-2 %, a glitch (model) |
 | `sio_device.loom` | DATA OUT = IN0, COMMAND = IN1 (from the computer), DATA IN = BIDIR0 (push-pull from the ACK to the end of the command, released by `OEP` otherwise; the bus pull-up holds it high); the bus is 5 V TTL, so a board needs level shifting | 182: code 0x000-0x0B5 (into thread 1's quarter), the command frame at 0x0D8-0x0DB and a 32-word write buffer at 0x0E0-0x0FF (thread 1 must not be started) | half a bit from the host (1193 + 169/256 at 45.45 MHz: 19,040 baud); proved down to 100 clocks | 12 clocks at the 100-clock floor (33 pairs, one `.bounded` POP) | 19,040 baud at 45.45 MHz: Status answered to a model computer (RTL and model); a sector read and write, a bad write frame NAKed, other IDs and bad checksums ignored, an unknown command NAKed, a computer +-2 % (model); with `sio_computer` on two threads (RTL and model) |
 | `sio_computer.loom` | DATA OUT = OUT2, COMMAND = OUT3 (push-pull, idle high), DATA IN = IN2 | 173: code 0x100-0x1AC (into thread 3's quarter), the completion time-out at 0x1DF and a 32-word read buffer at 0x1E0-0x1FF (with `sio_device`, the two spread over all four quarters; threads 1 and 3 must not be started) | as `sio_device` | 40 clocks at the 100-clock floor (18 pairs, one `.bounded` POP) | 19,040 baud at 45.45 MHz: Status and a time-out, a sector read and a bad data frame, a sector write, a NAK, a device +-2 % (model); with `sio_device` on two threads through the board wires (RTL and model) |
+| `amiga_kbd.loom` | KCLK = BIDIR0, KDAT = BIDIR1 (both open drain, `OD_MASK` bits 0 and 1 by read-modify-write; board pull-ups) | 73: thread 1, 0x080-0x0C8 | 909 clocks (set by the program: 20.0 us at 45.45 MHz, one third of a bit) | 893 clocks (4 pairs) | 16.7 kbit/s at 45.45 MHz: power-up sync, 0xFD 0xFE, "B" down and up with every phase measured (RTL and model); eight bit patterns, a 1 us handshake, a 500 us handshake, a lost bit, the 143 ms timeout, the resync, 0xF9 and the byte again (model); with `amiga_host` on two threads through the board wires (RTL and model) |
+| `amiga_host.loom` | KCLK = BIDIR2 (input), KDAT = BIDIR3 (open drain, `OD_MASK` bit 3 by read-modify-write; board pull-ups) | 27: thread 0, 0x000-0x01A | 909 clocks (the handshake's unit: 6 ticks, 100 to 120 us) | no pairs (it follows KCLK) | "B" down, up and 0xFD from a model keyboard, every handshake 100 to 120 us (RTL and model); sixteen bit patterns, a lost bit and the keyboard's resync (model); with `amiga_kbd` on two threads (RTL and model) |
+| `mbus_master.loom` | TX = OUT0 (to the TX input of an M-Bus master's level converter; 1 = mark), RX = IN0 (from its RX output) | 162: 0x000-0x0A1 (34 words into thread 1's quarter), a 33-word answer buffer at 0x0DF-0x0FF (with `mbus_meter`: 366 words; threads 1 and 3 must not be started) | half a bit, set by the program (9468 + 192/256 at 45.45 MHz: 2400.0 baud); proved down to 100 clocks | 97 clocks at the 100-clock floor (7 pairs); no `.bounded` | 2400 baud at 45.45 MHz: SND_NKE and the ACK, the time-out (model); a scaled build with a 300-clock bit and a 90-bit time-out: the time-out (RTL and model); SND_NKE and the ACK, REQ_UD2 and a 27-byte RSP_UD, a bad parity, check sum or address, a late answer, a meter +-2 % (model); with `mbus_meter` on two threads (RTL and model, scaled build) |
+| `mbus_meter.loom` | TX = OUT1 (to the TX input of an M-Bus slave transceiver such as the TSS721A), RX = IN1 (from its RX output) | 146: 0x100-0x191 (thread 2; 18 words into thread 3's quarter), n and the record (25 words) at 0x1E7-0x1FF | as `mbus_master` | 36 clocks at the 100-clock floor (12 pairs); no `.bounded` | 2400 baud: SND_NKE answered with 0xE5 inside the answer window, REQ_UD2 with a 27-byte RSP_UD (model); scaled build: SND_NKE (RTL and model); REQ_UD2, a bad check sum, a bad parity bit, another address and broadcast ignored, FCB set, the test address 254, a long frame let pass, a master +-2 % (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -408,7 +414,7 @@ Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
 none is unbounded (the M2 five in `tools/tests/test_fw_build.py`, every
 later program in its own test module). Across all programs there are 123
-`.bounded` declarations in 78 programs at 181d99d (`python -m tools.counts`
+`.bounded` declarations in 78 programs at f3eb607 (`python -m tools.counts`
 measures them); each one states its argument in the program, and the
 table above gives each program's. Of the programs written with the
 hardware, each fits in thread 0's quarter of the 512-word memory of D-020,
@@ -11181,7 +11187,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -12663,3 +12669,276 @@ side with the other 2 % off, a bad read frame, a NAK, an Error answer,
 and the computer's time-out (20 ms). PHY-GL-SDF candidate, not run on the netlist:
 `test_device_answers_status` (seven bytes, every edge against its bit
 grid, and the ACK and Complete windows; about 400 k clocks).
+
+## Amiga keyboard link: amiga_kbd.loom and amiga_host.loom
+
+Written on 2026-12-17, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035): no design document names the
+Amiga keyboard. The link is two open-collector lines with pull-ups. The
+keyboard owns KCLK and sends one byte at a time on KDAT: the key code in
+bits 6:0 and the up flag in bit 7, rotated left by one so the flag goes
+last, most significant bit first, active low. Each bit is three phases
+of about 20 us (KDAT set, KCLK low, KCLK high). After the eighth bit the
+computer pulls KDAT low as a handshake (at least 85 us from software).
+With no handshake in 143 ms the keyboard is out of sync: it clocks out a
+1 every 143 ms until the handshake comes, then sends 0xF9 (lost sync)
+and the byte again. At power-up it syncs the same way and sends 0xFD and
+0xFE.
+
+The source is the Amiga Hardware Reference Manual, 3rd edition,
+appendix H "Keyboard Interface", read from an online mirror. No
+keyboard converter or FPGA core was used as a second source.
+`tools/protomodels/amiga_kbd.py` cites the manual figure by figure and
+marks the one band that is its own reading (15 to 25 us for each
+"about 20 us").
+
+Hardware it borrows: the M2 core (pins, deadlines on a tick, `INQ` and
+`OUTQ`, `WAITP` and `WAITE` with a time-out), the open-drain pin mode
+(`OD_MASK`, built for I2C) on both lines, `OUT` with a one-pin group
+(built for parallel buses) to put a bit on KDAT, and `REV` (put in for
+bit order) to turn the byte into wire order in one instruction. In an
+Amiga the computer side is the CIA-A serial port and an interrupt
+routine, and the keyboard side a 6500/1 microcontroller. No hardware in
+Loom knows this link: on the keyboard the rotation and inversion, the
+three-phase clocking, the handshake watch (a level poll every slot
+through 55 deadline-bounded `WAITP`s of 130 ticks, 143.0 ms in all), the
+resync, the 0xF9 retransmit and the power-up sync and pair; on the
+computer the sampling on the KCLK rise, the decode (rotate right) and
+the handshake pulse. All of it is firmware.
+
+### amiga_kbd.loom: the keyboard
+
+Thread 1. Pins: KCLK on BIDIR0, KDAT on BIDIR1, both open drain
+(`OD_MASK` bits 0 and 1, set by a read-modify-write so another thread's
+bits survive); the board has the pull-ups. 73 words at 0x080-0x0C8.
+Tick Q = 909 clocks, set by the program: 20.0 us at 45.45 MHz (18.2 us
+at 50 MHz, still "about 20"). A bit: KDAT at t = 0, KCLK low at Q, high
+at 2Q, next bit at 3Q (60 us, 16.7 kbit/s). KDAT is released 20 us
+after the eighth rise, then watched for the handshake; after the pull
+the keyboard waits for KDAT to go high before the next byte. Host words:
+`INQ[1]`, one byte per word (bit 7 the up flag); nothing to `OUTQ`.
+
+### amiga_host.loom: the computer
+
+Thread 0. Pins: KCLK on BIDIR2 (input), KDAT on BIDIR3 (open drain,
+`OD_MASK` bit 3 by read-modify-write). 27 words at 0x000-0x01A. Eight
+`WAITE KCLK, RISE`, each followed by a read of KDAT (a low is a 1);
+then KDAT pulled for 6 ticks (100 to 120 us at 45.45 MHz: a deadline
+counts whole ticks), released, and the byte rotated right and pushed to
+`OUTQ[0]` (bit 7 the up flag, bits 6:0 the code; 0xF9, 0xFD and 0xFE
+come out as themselves). No time-out, as in the Amiga: a lost bit is
+put right by the keyboard's resync, and the host side drops the garbage
+byte that comes just before an 0xF9.
+
+**Together.** Two Loom threads never share a pin, so the keyboard is on
+BIDIR0/1 and the computer on BIDIR2/3 and the board wires them (the
+test's `Board` model: a pad the chip pulls low pulls its partner one
+clock later). 100 words in all, in quarters 0 and 1.
+
+Measured against the manual (45.45 MHz, the signed-off clock, model and
+RTL): KCLK low 19.98 to 20.07 us, KDAT set-up before the fall 19.89 to
+20.07 us, the KCLK rise to the next KDAT change 20.07 to 20.15 us
+("about 20 us"); fall to fall 59.93 to 60.02 us ("about 60 us"); the
+computer's handshake 100 to 120 us (at least 85), starting under 1 us
+after the eighth rise; the keyboard's time-out 143.0 ms after the last
+clock (143 ms; model only). The keyboard sees a 1 us handshake that
+starts 25 us after the rise (model).
+
+Weaker than a real keyboard and computer, stated plainly:
+
+- The keyboard holds KDAT for 20 us after the eighth rise before it
+  watches, so a handshake that starts and ends in those 20 us is missed.
+  The manual asks a keyboard to see 1 us; software must give 85 us,
+  which always reaches past the release.
+- No scan matrix (keys held at power-up are not sent between 0xFD and
+  0xFE; `INQ` bytes follow the 0xFE), no reset warning (0x78) or hard
+  reset (KCLK held 500 ms), no self-test code (0xFC), no buffer-overflow
+  code (0xFA): `INQ`'s four words are the buffer.
+- A computer that never releases KDAT holds the keyboard.
+- The computer program has no time-out (nor has the Amiga). It reads
+  KDAT on its slot after the rise, through the synchroniser, not on the
+  edge itself; the keyboard holds KDAT 20 us after the rise, so this is
+  far inside the window. A full `OUTQ` stops it after the handshake:
+  bits that arrive meanwhile are lost and the keyboard's resync puts the
+  link right.
+- A power-up sync against a computer that has no bits counted takes
+  eight 1s, 143 ms apart (about 1 s, as the manual says); the tests
+  start the computer seven bits in.
+
+`--strict`: `amiga_kbd` 4 deadline pairs, worst slack 893 clocks;
+`amiga_host` has no deadline pairs (it follows KCLK). No `.bounded`, no
+`.staged_late`.
+
+Reference: `tools/protomodels/amiga_kbd.py` (the encoding, a computer
+model and a keyboard model, each checking every edge against the
+manual's figures). Tests: `tools/tests/test_fw_amiga_kbd.py`,
+L3-AMIGA-KBD, every scenario at 45.45 MHz: 10 on the model (9 scenarios
+and the `--strict` and fit check of both programs), 3 of them also on
+the RTL, 380 k clocks in all, all passed, no divergence from the model:
+the keyboard's power-up and "B" down and up (123 k clocks), the computer
+receiving three bytes from a model keyboard (86 k), and the two programs
+on two threads through the board wires (168 k). On the model only, with
+the reason in each mark: every bit position both ways, a 1 us and a
+500 us handshake, the 143 ms time-out with the resync and 0xF9 (6.5 M
+clocks), and the computer through a resync (the keyboard model's
+time-out shortened to 2 ms). PHY-GL-SDF candidate, not run on the
+netlist: `test_amiga_host_key_down_and_up` (one thread, three bytes, a
+KCLK-rise sample and an open-drain handshake on every byte; about 89 k
+clocks).
+
+## M-Bus: mbus_master.loom and mbus_meter.loom
+
+Written on 2026-12-17, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). M-Bus (Meter-Bus, EN 13757-2
+for the physical and link layer, EN 13757-3 for the application layer)
+connects a master to heat, water, gas and electricity meters on a
+two-wire bus: the master signals by switching the bus voltage, a meter by
+switching its current. On the logic side, after the level converter, it
+is asynchronous serial with separate TX and RX lines, 300 to 9600 baud
+(2400 is the usual default), 8 data bits, even parity, 1 stop bit. The
+link layer has three telegrams: the single character 0xE5 (an
+acknowledgement), the short frame 0x10 C A CS 0x16 and the long frame
+0x68 L L 0x68 C A CI data CS 0x16, where CS is the byte sum of C to the
+data modulo 256 and L counts C, A, CI and the data. SND_NKE (C = 0x40)
+resets a meter, which acknowledges it with 0xE5; REQ_UD2 (C = 0x5B, or
+0x7B with the frame count bit set) asks for its data, which it sends as
+RSP_UD (C = 0x08, CI = 0x72 for variable data). A slave answers no
+sooner than 11 bit times and no later than 330 bit times + 50 ms after
+the request; the master takes no answer within 330 bit times + 50 ms as
+a fault; a slave sends nothing at all to a telegram with a fault.
+
+EN 13757-2 itself (a paid standard) was not read. Every protocol figure
+is from the open m-bus.com documentation, chapter 5 "Data Link Layer"
+(rev. 4.8, which says it follows the late-1990s specification), and the
+constants in libmbus's `mbus/mbus-protocol.h` (the frame characters, the
+C fields, the addresses, CI 0x72 and the variable data header). The
+reference, `tools/protomodels/mbus.py`, cites each by section or line,
+and marks as unchecked the libmbus line numbers, the bit-rate tolerance,
+the pause inside a telegram a receiver should take as its end (the
+documentation says only that there must be none) and the record's EN
+13757-3 coding.
+
+Hardware it borrows: the M2 core (pins, `WAITD` deadlines, `INQ` and
+`OUTQ`); the tick divider, built so the host could pick a rate, on a
+half-bit tick the program sets (9468 + 192/256 clocks, exactly 2400.0
+baud at 45.45 MHz); the restart of the tick grid on a `TICK_INT` write
+(SEMANTICS 4), which puts each received character on its own start edge
+and each sent character's start edge on the grid; `PAR` (built for
+parity bits) for the even parity, sent and checked, one instruction
+each way; and data memory (`LD`/`ST`) for the meter's record and the
+master's answer, so a 27-byte RSP_UD goes out and comes in back to back
+whatever the host interface does. Nothing in Loom was built for M-Bus,
+and Loom has no UART: every bit is a `SETP` or a `JP` on a deadline.
+The 8E1 character, the frame checks (start, stop, doubled L, check sum),
+the address match, the C field decode, the answer delay, the time-out
+and the status are firmware. The bus's voltage and current signalling is
+not: each program drives a level converter (a TSS721A-class transceiver
+at the meter, a master power stage at the master), as any M-Bus
+microcontroller does.
+
+### mbus_master.loom: the master
+
+Thread 0. Pins: TX on OUT0 (to the TX input of the master's level
+converter; 1 = mark), RX on IN0 (from its RX output). 162 words at
+0x000-0x0A1, 34 of them in thread 1's quarter, and a 33-word answer
+buffer at 0x0DF-0x0FF. The host pushes one word per exchange, {C, A}: 0x4005 sends
+SND_NKE to address 5, 0x5B05 or 0x7B05 REQ_UD2 (the host keeps the frame
+count bit). The program sends 0x10 C A CS 0x16 and waits for the
+answer's start bit for 4 x 225 half bits, 450 bit times, which is 330
+bit times + 50 ms at 2400 baud, timed from the end of the request's last
+stop bit. It reads 0xE5, or a long frame: both L fields equal and at
+least 3, the second 0x68, L bytes, the check sum and 0x16, with A the
+address asked. Every byte received goes to the host, then a status
+`0x8000 | code << 12 | n`: 0 good, 1 no answer, 2 a character fault
+(parity, framing or a glitch), 3 a frame fault, 4 a wrong check sum, 5 a
+pause of more than 11 bit times inside the answer, 6 more than 32
+bytes, 7 another address. After a fault of code 2 or 3 it waits for the
+line to be at mark for 11.5 bit times, and after every exchange it
+waits 33 bit times (the link layer's idle time after a failure) before
+the next request.
+
+### mbus_meter.loom: the meter
+
+Thread 2. Pins: TX on OUT1 (to the TX input of a slave transceiver
+such as the TSS721A), RX on IN1 (from its RX output). 146 words at
+0x100-0x191, 18 of them in thread 3's quarter, and n and the record (25
+words) at 0x1E7-0x1FF. With `mbus_master` that is 366 of the 512 words,
+so threads 1 and 3 must not be started. The host pushes the primary
+address, then n (at most 24) and
+the n bytes of user data: the record every RSP_UD carries. The tests use
+18 bytes, the variable data structure's 12-byte fixed header
+(identification number 12345678 in BCD, a manufacturer code, version,
+medium water, access number, status, signature) and one record, DIF
+0x04 VIF 0x13 (volume in litres, a 32-bit integer) and its value. The
+meter reads every short frame, checks parity, framing, the stop
+character and the check sum, and acts only on its own address or the
+test address 254: SND_NKE gets 0xE5, REQ_UD2 (either frame count bit)
+gets 0x68 0x15 0x15 0x68 0x08 A 0x72, the record, CS, 0x16, with A its
+own address. Its answer's start bit comes 12 bit times and a few clocks
+after the end of the request's last stop bit, inside the 11 to 330 bit
+times + 50 ms window. Any other first character (another slave's 0xE5,
+a long frame) and any fault make it wait until the line has been at
+mark for 11.5 bit times, so it never reads a frame from the middle of
+another one; a telegram has no pauses, so that skips it whole.
+
+### Weaknesses
+
+- The meter does not track the frame count bit: every REQ_UD2 gets the
+  host's record. A repeated request after a lost answer gets the same
+  data, as the link layer wants, but so does a new request. The record
+  is set once at start; changing the value means restarting the thread.
+- The meter does not answer SND_UD (a long frame to it is let pass, not
+  acknowledged), REQ_UD1, secondary addressing (253) or a baud rate
+  change; the master sends only short frames and does no retries (the
+  link layer repeats a telegram up to twice: that is the host's).
+- The master does not check that the answer came at least 11 bit times
+  after the request, nor the answer's C and CI fields (the host has the
+  bytes).
+- A pause of up to 11 bit times inside a telegram is taken; the link
+  layer allows none, and no source gives a figure for what a receiver
+  must reject.
+- One rate per build. The rate is three `.equ` lines; a different baud
+  rate is a rebuild (the 330 bit times + 50 ms time-out is 450 bit times
+  only at 2400 baud: at 300 baud it would be 345 bit times).
+- The RTL scenarios run a scaled build, not 2400 baud (below).
+
+`--strict` (proved at a `.tick` of 100 clocks, far below the 9468-clock
+half bit): `mbus_master` 7 deadline pairs, worst slack 97 clocks;
+`mbus_meter` 12 pairs, worst slack 36. No `.bounded`, no `.staged_late`.
+
+Timings measured on the pins (model, 2400 baud at 45.45 MHz, 18,937.5
+clocks a bit): every edge of every character either program sends lies
+within 10 clocks of its start edge's nominal grid (two slots of the
+4-clock grid, the divider's fractional step, and the half clock of a
+18,937.5-clock bit on whole clocks); the characters of a frame follow
+back to back; the meter's 0xE5 starts 12.004 bit times (227,324 clocks,
+5.0 ms) after the end of SND_NKE's last stop bit (window: 11 to 450 bit
+times at 2400 baud); the master's no-answer status reaches `OUTQ`
+between 450.0 and 450.05 bit times (187.5 ms; the 330 bit times + 50 ms
+are 8,521,875 clocks) after the end of its request's last stop bit.
+
+Reference: `tools/protomodels/mbus.py` (the two lines, master, meter,
+character decoder). Tests: `tools/tests/test_fw_mbus.py`, 21 on the
+model (19 scenarios and the `--strict` check of each program), all
+passing, 3 of them also on the RTL. The 2400-baud scenarios are slow
+on the model (the time-out alone is 8.5 M clocks, about 4 to 13
+minutes).
+Two builds, made by changing each program's rate lines (`.equ HBI`,
+`HBF`, and the master's `UNIT`): `real` (2400 baud) and `rtl`, a scaled
+bit time of 300 clocks (151.5 kbaud at 45.45 MHz) with a time-out unit
+of 45 half bits, so the master's time-out is 90 bit times instead of
+450; every other time in the programs is in bits and the same in both.
+The deadline checker proves both. On the RTL every scenario runs the
+scaled build: the RTL has not run either program at 2400 baud.
+On the RTL (scaled build), 3 of 3 passed, 352 k clocks in all (the
+harness drives a 20 ns clock; every check counts clocks), no divergence
+from the model: the meter's SND_NKE and 0xE5, the master's time-out,
+and the two programs together (SND_NKE, then REQ_UD2 and the 27-byte
+RSP_UD). A first full RTL run of all eight shared scenarios passed 8 of
+8 (815 k clocks); five were then marked model only to keep the RTL set
+to three: the master's SND_NKE and a meter 2 % fast and slow, the
+meter's REQ_UD2, and its ignores (bad check sum, bad parity, another
+address, broadcast). PHY-GL-SDF candidate, not run on the netlist:
+`test_mbus_meter_acks_snd_nke` (scaled build: the meter program alone,
+SND_NKE in, 0xE5 out, parity, grid and the answer window checked; about
+63 k clocks with the image load).
