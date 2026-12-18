@@ -1,0 +1,394 @@
+; profibus_slave.loom
+; A PROFIBUS DP slave's data link layer (FDL, IEC 61158 type 3, EN 50170)
+; at a station address the host sets: it answers the FDL Status request
+; (SD1, FC 0x49) with an SD1 status response, and the DP Data_Exchange
+; request (SRD without SAPs, SD2 or SD1) with an SD2 response carrying two
+; input bytes the host supplies, or with the short acknowledgement SC when
+; the host has supplied none. Every other telegram, address or fault gets
+; no answer.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; PROFIBUS and Loom has no UART: every bit is a pin write or a JP on a
+; quarter-bit tick from the tick divider, the divider built so the host could
+; pick a rate. Rewriting TICK_INT restarts the tick grid (SEMANTICS 4),
+; which synchronises each received character on its own start edge. The
+; characters sent are staged pin writes (SETP ... D, built for clock-exact
+; edges, SEMANTICS 6.10) on one grid for the whole telegram, so they go
+; back to back with every edge on the tick, as the FDL asks (no idle bit
+; between the characters of a telegram). PAR (built for parity bits) makes
+; and checks the even parity bit. WAITB with a time-out (built to wait on
+; the FIFOs) tests INQ and OUTQ without waiting. Data memory (LD/ST, built
+; for tables and buffers) holds the telegram received and the answer.
+; What no hardware does here: the 11-bit character, the sync time, the
+; start delimiters, SD2's repeated length and repeated delimiter, the frame
+; check sequence, the end delimiter, the address and function code
+; decode, the station delay, the driver enable, the answer.
+;
+; Shared with mbus_meter.loom (M-Bus, also 8E1 with a byte-sum check): the
+; character format, the per-character resynchronisation, PAR, the byte
+; sum. Added for PROFIBUS: the sync time before a request (TSYN, the line
+; idle 33 bit times; M-Bus has none), SD2's length sent twice and its
+; delimiter sent twice, the SD1/SD2/SD3/SD4/SC start delimiters (SD3, SD4,
+; the token frame, and SC are let pass), the request/response function
+; code with its frame count bits, the address extension bit that announces
+; SAPs, back-to-back staged characters, and an RS-485 driver enable.
+;
+; Pins (the logic side of an RS-485 transceiver such as the ADM2486 or
+; SN65HVD1176): TX = OUT1 to its D input, DE = OUT3 to its DE (high while
+; the slave sends), RX = IN1 from its R output (with the receiver always
+; enabled the slave hears its own answer, which does no harm: it is past).
+; 1 is idle (the bus's rest state), 0 the start bit. OUT1 is 0 at reset,
+; so the first instruction drives idle.
+;
+; Host words. INQ[2]: first, once, the station address (0 .. 125). Then,
+; at any time, one word per answer: the two input bytes {byte 1 in 15:8,
+; byte 0 in 7:0} of the next Data_Exchange response. A Data_Exchange that
+; finds INQ empty is answered with SC (0xE5). OUTQ[2], per Data_Exchange
+; answered: the output bytes the master sent, packed two to a word (byte 0
+; in 7:0, byte 1 in 15:8, then bytes 2 and 3 likewise; only the words
+; needed), then a status 0x8000 | d << 8 | n, d = 1 if the answer carried
+; data (0 for SC), n the output bytes (0 .. MAXO). A word that finds OUTQ
+; full is dropped (the slave never waits on the host). FDL Status
+; requests put nothing in OUTQ.
+;
+; Receiving. A character is a start bit, 8 data bits LSB first, an even
+; parity bit and a stop bit, sampled in the middle of each bit (the stop
+; bit a quarter in), timed from its own start edge. Sampling the stop bit
+; early leaves three quarters of a bit for the work between characters
+; and the wait for the next start edge, which is what lets a peer 0.3 %
+; (and 2 %) fast keep its characters back to back. A start bit high again
+; in its middle, a parity error or a low stop bit is a fault. A telegram
+; is taken only after the line has been at idle level SYN quarter bits
+; (33 bit times, TSYN), counted from the rise, which can come up to 3 bits
+; before the last stop bit ends (a last data bit and parity bit of 1): so
+; the slave takes a request after 30 to 33 idle bit times, lenient by up
+; to 3 bits towards the master; each next start bit must come within IBG
+; quarter bits of the stop bit's sample (an idle of up to 1.5 bit times;
+; the FDL allows none). SD1 is read as DA SA FC FCS ED; SD2 as LE
+; LEr SD2 DA SA FC data FCS ED with LE = LEr, 3 <= LE <= MAXO + 3, the
+; repeated SD2, FCS = DA + SA + FC + data modulo 256 and ED = 0x16. DA
+; must be the station address (so broadcast 127 and a DA with the address
+; extension bit set, a telegram to a SAP, get nothing); SA must have its
+; extension bit clear. FC with its frame count bits (FCB 0x20, FCV 0x10)
+; masked off: 0x49 in SD1 is FDL Status, 0x4C or 0x4D (SRD low or high) in
+; SD1 or SD2 is Data_Exchange; any other FC is ignored. Anything else (a
+; fault, a cut, SD3, SD4, SC, another slave's answer) makes the slave wait
+; for the next sync time.
+;
+; Answering. The answer's start bit comes DLY quarter bits (11.5 bit times)
+; plus a few clocks after the end of the request's last stop bit: above
+; the station delay min TSDR, whose default and lowest setting is 11 bit
+; times, and far below any max TSDR. DE rises one bit time before the
+; start bit and falls at the end of the last stop bit. FDL Status gets
+; 10 SA TS 00 FCS 16 (FC 0x00: a slave, OK); Data_Exchange gets
+; 68 05 05 68 SA TS 08 b0 b1 FCS 16 (FC 0x08, DL: response data low) or E5,
+; with TS this station's address and SA the master's.
+;
+; Not done. The DP services through SAPs: Set_Prm (SAP 61), Chk_Cfg (62),
+; Slave_Diag (60), Get_Cfg (59), Global_Control (58) and the rest are
+; ignored, not answered, so a real DP master would never bring this slave
+; to the data exchange state; the state machine (Wait_Prm, Wait_Cfg,
+; Data_Exch), the watchdog, the frame count bit (a repeated request gets a
+; new answer, not the last one again), SD3, the min TSDR the master sets
+; with Set_Prm (the answer always comes at 11.5 bit times), and the
+; automatic baud rate search are not done either. Outputs are 0 .. MAXO
+; bytes; a longer Data_Exchange is ignored.
+;
+; Rates. The quarter bit is QBI + QBF/256 clocks: 22 + 186/256 at 45.45
+; MHz is 500 kbit/s (90.9 clocks a bit). The lower rates (9.6 k to
+; 187.5 k) are .equ changes, not run here (SYN, DLY and IBG are in quarter
+; bits and fit their fields at every rate). 1.5 Mbit/s (7.575 clocks a
+; quarter bit) is not met: the deadline checker finds four pairs it
+; cannot prove, the worst the step from one character to the next while
+; sending (18 slots, 72 clocks, against a bit's 30) and the work between
+; the parity bit's and the stop bit's samples (15 slots, 60 clocks,
+; against 23). Deadline pairs are proved at the 22-clock tick (.tick at
+; the end); the checker rounds TICK_FRAC down.
+;
+; Memory: see the summary at the end of the file.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 2
+        .pins   TX = OUT1, RX = IN1, DE = OUT3
+        .equ    QBI = 22                ; a quarter bit at 500 kbit/s, integer part
+        .equ    QBF = 186               ; and the fraction, in 1/256 clocks
+        .equ    SYN = 132               ; quarter bits of idle before a request (TSYN)
+        .equ    IBG = 9                 ; quarter bits from the stop sample to the next start
+        .equ    DLY = 46                ; quarter bits from the request's end to the answer
+        .equ    MAXO = 4                ; the most output bytes in a Data_Exchange
+        .equ    BUF = 0x1E0             ; the telegram, SD .. ED: MAXO + 9 words
+        .equ    TDX = BUF + MAXO + 9    ; the answers, held as templates
+        .equ    TST = TDX + 11
+        .equ    TSC = TST + 6           ; 0x1FF
+        .equ    SD1 = 0x10              ; no data unit
+        .equ    SD2 = 0x68              ; variable data unit
+        .equ    SC = 0xE5               ; short acknowledgement
+        .equ    ED = 0x16               ; end delimiter
+
+; ------------------------------------------------------------- set-up
+start:  SETP    TX, 1                   ; idle
+        SETP    DE, 0                   ; the driver off
+        .csr    TICK_FRAC, QBF, r0
+        .csr    TICK_INT, QBI, r0
+        MOV16   r7, QBI                 ; kept for the receiver's CSRW
+        POP     r4                      ; this station's address
+        MOV16   r6, TDX
+        ST      r4, r6, 5               ; SA of the Data_Exchange answer
+        ST      r4, r6, 11 + 2          ; and of the FDL Status answer
+
+; ------------------------------------------------------------ a request
+; sync: the line idle for SYN quarter bits. Then the telegram: rxany and
+; rxgap store every character from BUF on (r6) and add it to r5 (cleared
+; at DA); a fault leaves the call for sync.
+sync:   WAITP   RX, 1
+        SETD    SYN
+        WAITP   RX, 0, T
+        BNT     sync                    ; activity: start again
+        MOV16   r6, BUF
+        CALL    rxany                   ; SD
+        CMPI    r0, SD1
+        BZ      s1
+        LDI     r2, SD2
+        CMP     r0, r2
+        BNZ     sync                    ; SD3, SD4, SC or noise: let it pass
+        CALL    rxgap                   ; LE
+        BT      sync
+        MOV     r1, r0
+        SUBI    r1, 3                   ; r1 = n, the data bytes
+        BNC     sync                    ; LE < 3
+        CALL    rxgap                   ; LEr
+        BT      sync
+        SUBI    r0, 3
+        CMP     r0, r1
+        BNZ     sync                    ; the two lengths differ
+        CALL    rxgap                   ; SD2 again
+        BT      sync
+        LDI     r2, SD2
+        CMP     r0, r2
+        BNZ     sync
+        LDI     r5, 0
+        CALL    rxgap                   ; DA
+        BT      sync
+        CMP     r0, r4
+        BNZ     sync                    ; another station, 127, or a SAP
+        CMPI    r1, MAXO + 1
+        BC      sync                    ; more output bytes than MAXO
+        CALL    rxgap                   ; SA
+        BT      sync
+        CALL    rxgap                   ; FC
+        BT      sync
+        MOV     r3, r1
+        CMPI    r1, 0
+        BZ      tail
+s2d:    CALL    rxgap                   ; the data
+        BT      sync
+        DJNZ    r1, s2d
+        JMP     tail
+
+s1:     ADDI    r6, 3                   ; DA at BUF + 4, as in SD2
+        LDI     r5, 0
+        CALL    rxgap                   ; DA
+        BT      sync
+        CMP     r0, r4
+        BNZ     sync
+        CALL    rxgap                   ; SA
+        BT      sync
+        CALL    rxgap                   ; FC
+        BT      sync
+        LDI     r3, 0                   ; n
+
+tail:   CALL    rxgap                   ; FCS
+        BT      sync
+        MOV     r1, r0
+        CALL    rxgap                   ; ED
+        BT      sync
+
+; ------------------------------------------------- the checks and the answer
+; A quarter into ED's stop bit, with TD there; DLY - 1 quarter bits to the
+; answer. r5 = DA + .. + data + FCS + ED, r1 = FCS, r3 = n.
+        LDI     r2, ED
+        CMP     r0, r2
+        BNZ     sync                    ; no end delimiter
+        SUB     r5, r5, r1
+        SUB     r5, r5, r1
+        SUBI    r5, ED
+        SHLI    r5, 8                   ; Z: DA + .. + data = FCS modulo 256
+        BNZ     sync                    ; a bad FCS
+        MOV16   r6, BUF
+        LD      r1, r6, 5               ; SA
+        MOV     r0, r1
+        SHRI    r0, 7
+        BNZ     sync                    ; SA with its extension bit: a SAP
+        LD      r0, r6, 6               ; FC
+        LDI     r2, 0xCF
+        AND     r2, r0, r2              ; FCB and FCV off
+        LDI     r5, 0x49
+        CMP     r2, r5
+        BZ      fstat
+        LDI     r2, 0xCE
+        AND     r2, r0, r2
+        LDI     r5, 0x4C
+        CMP     r2, r5
+        BNZ     resync                  ; not SRD low or high: ignored
+
+; Data_Exchange. r5 = the status for OUTQ. Input bytes from INQ go into
+; the SD2 template, or the answer is SC.
+        MOV     r5, r3
+        LDIH    r5, 0x80                ; 0x8000 | n, d = 0
+        MOV16   r6, TSC
+        LDI     r3, 1
+        WAITB   INQ_NE, T               ; input bytes? (a test: TD is reached)
+        BT      send                    ; none: SC
+        .bounded "the WAITB INQ_NE, T just before completed by its condition, so INQ holds a word; only this thread pops INQ[2] (SEMANTICS 6.7)"
+        POP     r0                      ; {b1, b0}
+        LDIH    r5, 0x81                ; d = 1
+        MOV16   r6, TDX                 ; 68 05 05 68 DA SA 08 b0 b1 FCS 16
+        ST      r1, r6, 4               ; DA: the master
+        LDI     r2, 0x08                ; FC: DL, response data low
+        ADD     r2, r2, r1
+        ADD     r2, r2, r4
+        MOV     r3, r0
+        SHLI    r3, 8
+        SHRI    r3, 8                   ; b0
+        ST      r3, r6, 7
+        ADD     r2, r2, r3
+        SHRI    r0, 8                   ; b1
+        ST      r0, r6, 8
+        ADD     r2, r2, r0
+        SHLI    r2, 8
+        SHRI    r2, 8
+        ST      r2, r6, 9               ; FCS
+        LDI     r3, 11
+        JMP     send
+
+; FDL Status (SD1 only): 10 DA SA 00 FCS 16, nothing for OUTQ.
+fstat:  LD      r2, r6, 0
+        CMPI    r2, SD1
+        BNZ     resync
+        LDI     r5, 0
+        MOV16   r6, TST
+        ST      r1, r6, 1               ; DA: the master
+        ADD     r2, r1, r4
+        SHLI    r2, 8
+        SHRI    r2, 8
+        ST      r2, r6, 4               ; FCS (FC is 0)
+        LDI     r3, 6
+
+; send: r3 characters from r6 on, back to back; DE one bit before.
+send:   WAITD   DLY - 1
+        SETP    DE, 1
+sl:     LD      r0, r6, 0
+        INC     r6
+        CALL    txbyte
+        DJNZ    r3, sl
+        WAITD   4                       ; the end of the last stop bit
+        SETP    DE, 0
+
+; The output bytes, two to a word, then the status; each word only if
+; OUTQ has room (TD is reached, so each WAITB is a test).
+        TEST    r5, r5
+        BZ      resync                  ; FDL Status: nothing to report
+        MOV     r3, r5
+        SHLI    r3, 8
+        SHRI    r3, 8                   ; n
+        BZ      pst
+        MOV16   r6, BUF + 7
+pk:     LD      r0, r6, 0
+        LDI     r1, 0
+        CMPI    r3, 2
+        BNC     pk1                     ; one byte left
+        LD      r1, r6, 1
+        SHLI    r1, 8
+pk1:    OR      r0, r0, r1
+        WAITB   OUTQ_NF, T
+        BT      pk2                     ; OUTQ full: dropped
+        .bounded "the WAITB OUTQ_NF, T just before completed by its condition, so OUTQ has room; only this thread pushes OUTQ[2] (SEMANTICS 6.7)"
+        PUSH    r0
+pk2:    ADDI    r6, 2
+        SUBI    r3, 2
+        BNC     pst
+        BNZ     pk
+pst:    WAITB   OUTQ_NF, T
+        BT      resync
+        .bounded "the WAITB OUTQ_NF, T just before completed by its condition, so OUTQ has room; only this thread pushes OUTQ[2] (SEMANTICS 6.7)"
+        PUSH    r5
+        JMP     sync
+
+; ------------------------------------------------------------ subroutines
+; txbyte: r0's low byte (bits 15:8 must be 0) as start, 8 data bits LSB
+; first, even parity, stop, each bit a staged write that lands on the
+; next WAITD 4: the start bit four ticks after TD on entry, so a call made
+; while TD is the start of the last stop bit sends back to back. Returns
+; with TD at the start of this character's stop bit. r0, r1, r2.
+txbyte: PAR     r1, r0                  ; C = an odd number of ones
+        LDIH    r0, 2                   ; the stop bit (bit 9), parity 0
+        BNC     txe
+        LDIH    r0, 3                   ; parity 1
+txe:    SHLI    r0, 1                   ; the start bit, 0, in bit 0
+        LDI     r2, 11
+txb:    SHRI    r0, 1                   ; C = the next bit
+        BC      tx1
+        SETP    TX, 0, D
+        JMP     txn
+tx1:    SETP    TX, 1, D
+txn:    WAITD   4                       ; the bit lands here
+        DJNZ    r2, txb
+        RET
+
+; rxgap: a character whose start bit comes within IBG quarter bits; T = 1 if
+; none came. rxany: a character whenever it comes. Either restarts the
+; tick grid on the start edge (r7 = QBI), returns a quarter into the
+; stop bit with T = 0 and TD there, the byte in r0, stored at r6 (then
+; r6 + 1) and added to r5. A glitch, a parity error or a low stop bit
+; leaves the call for sync (the return stack is two deep and only
+; overwritten, so the stale entry costs nothing). r0, r2, r5, r6.
+rxgap:  SETD    IBG
+        WAITP   RX, 0, T
+        CSRW    TICK_INT, r7            ; the grid restarts on the edge
+        BNT     rxgo
+        RET                             ; T = 1
+rxany:  WAITP   RX, 0
+        CSRW    TICK_INT, r7
+rxgo:   SETD    0
+        WAITD   2                       ; the middle of the start bit
+        JP      RX, 1, rxbad            ; idle again: a glitch
+        LDI     r0, 0
+        LDI     r2, 9
+rxb:    WAITD   4                       ; the middle of the next bit
+        SHLI    r0, 1                   ; first bit in bit 8 at the end
+        JP      RX, 0, rx0
+        INC     r0
+rx0:    DJNZ    r2, rxb
+        REV     r0, r0
+        SHRI    r0, 7                   ; {parity, data} in 8:0, LSB first
+        PAR     r0, r0                  ; C = 1: odd, a parity error
+        BC      rxbad
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; the byte
+        ADD     r5, r5, r0
+        ST      r0, r6, 0
+        INC     r6
+        WAITD   3                       ; a quarter into the stop bit
+        JP      RX, 0, rxbad            ; a framing error
+        RET
+rxbad:
+resync: JMP     sync                    ; (also the far branch to sync)
+
+
+
+        .tick   min(QBI, 22)            ; the deadline proof's tick, clocks
+
+; The answers' templates, loaded with the image; the set-up puts the
+; station address in, each answer its own bytes.
+        .org    TDX
+        .word   SD2, 5, 5, SD2, 0, 0, 0x08, 0, 0, 0, ED
+        .word   SD1, 0, 0, 0x00, 0, ED
+        .word   SC
+
+; Memory: 216 words of code at 0x100..0x1D7: 88 words run into thread 3's
+; quarter, so thread 3 must not be started. The telegram buffer, MAXO + 9
+; = 13 words, is 0x1E0..0x1EC; the three answer templates, 18 words loaded
+; with the image, are 0x1ED..0x1FF. Beside profibus_master.loom (thread 0,
+; code 0x000..0x0DB, its buffers 0x0DE..0x0FF) the two take 502 of the
+; 512 words and threads 1 and 3 stay stopped.
