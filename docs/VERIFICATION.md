@@ -374,6 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
+| PHY-GL-SDF (programs added after gate 7) | 12 of 12 groups (q1 to q12), 12 scenarios, run locally on 2026-12-18 | below |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main run 49629084110; packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -825,6 +826,35 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   one line that holds the file's creation date. So the typical-corner
   delays gate 7 used are the submitted build's delays. The GDS bytes
   differ between the two builds; the LEF is identical.
+- Gate level for the programs added after gate 7 (2026-12-18, run on this
+  laptop, not on Hazel). Same netlist (SHA-256 `9dcb8c94...d143`); the
+  delays are the submitted build 2790134's typical-corner SDF reduced to
+  cell delays with `scripts/gl/sdf_filter.py --cells-only` (SHA-256
+  `b61efeec84465bd5f7f88262c312e28db20cbcdc7275ed61451c9b8949d4d53c`, the
+  2790134 file listed in [`reviews/d037-gate7.md`](reviews/d037-gate7.md));
+  the same three IHP cell-model files as gate 7. Twelve new groups in
+  `scripts/gl/sdf_groups.txt`, each the PHY-GL-SDF candidate the
+  program's author named, run with `scripts/gl/sdf_groups.sh`, five at a
+  time. **12 of 12 passed, none failing.**
+
+| Group | Program (scenario) | Simulated | Wall |
+|---|---|---|---|
+| q1 | CRSF receiver (`test_crsf_rx_takes_rc_frames_back_to_back_with_telemetry`) | 3.27 ms | 88 min |
+| q2 | MIDI out (`test_out_running_status_rules_and_every_edge_in_its_window`) | 4.00 ms | 109 min |
+| q3 | ISO/IEC 7816-3 card (`test_card_parity_errors_both_ways`) | 3.70 ms | 90 min |
+| q4 | FrSky S.Port sensor (`test_sensor_answers_a_poll_with_stuffing`) | 2.68 ms | 75 min |
+| q5 | ccTalk host and device (`test_cctalk_host_and_device_together_poll`) | 1.67 ms | 46 min |
+| q6 | Atari SIO device (`test_device_answers_status`) | 8.89 ms | 151 min |
+| q7 | M-Bus meter (`test_mbus_meter_acks_snd_nke`) | 1.25 ms | 49 min |
+| q8 | Amiga keyboard link (`test_amiga_host_key_down_and_up`) | 1.95 ms | 49 min |
+| q9 | PS/2 device (`test_ps2dev_receives_a_command_and_acks`) | 1.84 ms | 46 min |
+| q10 | S/PDIF receiver (`test_spdif_rx_audio`) | 1.62 ms | 33 min |
+| q11 | PROFIBUS DP slave (`test_profibus_slave_answers_fdl_status`) | 1.07 ms | 18 min |
+| q12 | LocoNet node (`test_loconet_sends_gpon_and_speed_fast`) | 2.94 ms | 34 min |
+
+  The ccTalk, M-Bus and LocoNet scenarios run their scaled bit times, as
+  on the RTL. With gate 7 that is 86 groups and 149 scenarios on the
+  submitted netlist, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

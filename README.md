@@ -210,7 +210,7 @@ receiver for S/PDIF, whose transmitter is one of the 157.
 | 2026-12-16 | MIDI 1.0, 31,250 baud | `midi_in`, `midi_out` | 22, and 24 to the sender's shipped version (17 to its first RTL pass) |
 | 2026-12-16 | ISO/IEC 7816-3 T=0 smart card and reader | `iso7816_card`, `iso7816_reader` | 38 and 46 to the first RTL pass at a test etu of 16 reader clocks, 88 and 81 to the final one at 8 |
 
-None of the seven has run on the gate-level netlist yet. That makes 174
+A scenario for each row above has since passed on the gate-level netlist with typical-corner cell delays ([docs/VERIFICATION.md](docs/VERIFICATION.md) L5). That makes 174
 programs for 92 protocols.
 
 Three more were written the same way late on 2026-12-16 on the same
@@ -223,7 +223,7 @@ only listens), so `ps2_device` adds a program, not a protocol.
 | 2026-12-16 | PS/2 device (the keyboard side), both directions | `ps2_device` | 16 |
 | 2026-12-16 | FrSky S.Port, 57600 baud inverted | `sport_sensor`, `sport_poller` | 27 and 24 |
 
-None of the three has run on the gate-level netlist yet. That makes 177
+A scenario for each row above has since passed on the gate-level netlist with typical-corner cell delays ([docs/VERIFICATION.md](docs/VERIFICATION.md) L5). That makes 177
 programs for 93 protocols.
 
 Four more were written the same way on 2026-12-17 on the same RTL:
@@ -236,8 +236,7 @@ pairs for two more protocols.
 
 The ccTalk specification itself was not read: its figures come from
 secondary sources, and the programs' RTL scenarios run a bit time scaled
-down to 300 clocks; only the model ran them at 9600 baud. None of the
-four has run on the gate-level netlist yet. That makes 181 programs for
+down to 300 clocks; only the model ran them at 9600 baud. A scenario for each row above has since passed on the gate-level netlist with typical-corner cell delays ([docs/VERIFICATION.md](docs/VERIFICATION.md) L5). That makes 181 programs for
 95 protocols.
 
 Four more were written later the same night on the same RTL: pairs for
@@ -252,8 +251,7 @@ EN 13757-2 itself was not read: the M-Bus figures come from open
 documentation (m-bus.com) and the libmbus library's constants. The
 M-Bus programs' RTL scenarios run a bit time scaled down to 300 clocks;
 only the model ran them at 2400 baud. The Amiga pair ran at the
-signed-off 45.45 MHz clock on both backends. None of the four has run
-on the gate-level netlist yet. That makes 185 programs for 97
+signed-off 45.45 MHz clock on both backends. A scenario for each row above has since passed on the gate-level netlist with typical-corner cell delays ([docs/VERIFICATION.md](docs/VERIFICATION.md) L5). That makes 185 programs for 97
 protocols.
 
 Three more were written the next night on the same RTL: a pair for
@@ -273,8 +271,7 @@ would not bring it into data exchange: the programs show the layer DP
 sits on, not a DP slave. The LocoNet program's RTL scenarios run a bit
 scaled down to 640 clocks; only the model ran it at 60 us. It fills
 nearly two quarters of the memory (the next thread must stay stopped),
-and no collision between two Loom nodes was tested. None of the three
-has run on the gate-level netlist yet. That makes 188 programs for 99
+and no collision between two Loom nodes was tested. A scenario for each row above has since passed on the gate-level netlist with typical-corner cell delays ([docs/VERIFICATION.md](docs/VERIFICATION.md) L5). That makes 188 programs for 99
 protocols.
 
 Two trials looked at a newcomer's speed. One gave the author only the
@@ -349,7 +346,7 @@ build it.
 | What | Result | Where |
 |---|---|---|
 | Hardened, 8x4 tiles | the hardware of `main` 033939f, Hazel job 2790134 (LibreLane 3.1.0.dev8, the IHP cmos5l PDK with Tiny Tapeout's configuration, a 22 ns clock, 19.7 h on 20 CPUs): 50,136 standard cells and the SRAM macro, 57.7 % utilisation; LVS 0 errors, routing DRC 0, antenna 0; setup and hold met at all three corners with no violation (sign-off also lists 4 max-slew and 1 max-fanout design-rule violations, not fixed; `docs/VERIFICATION.md` L5); the hosted precheck on the packaged GDS passed (`gds` run 49629084110) | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
-| Firmware scenarios with cell delays | every protocol up to 2026-12-15 has a scenario run on the gate-level netlist with typical-corner cell delays; the eight added on 2026-12-16 and 2026-12-17 (CRSF, MIDI, ISO/IEC 7816-3, FrSky S.Port, ccTalk, Atari SIO, M-Bus, the Amiga keyboard link) have not run there yet. Submitted netlist (SHA-256 9dcb8c94...d143): PHY-GL-SDF: 137 firmware scenarios in 74 groups with typical-corner cell delays, all passed, the receiver's included (Hazel job 2790176). This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
+| Firmware scenarios with cell delays | every protocol has a scenario run on the gate-level netlist with typical-corner cell delays. Up to 2026-12-15 in gate 7; the twelve groups added since (CRSF, the S/PDIF receiver, MIDI, ISO/IEC 7816-3, the PS/2 device, FrSky S.Port, ccTalk, Atari SIO, M-Bus, the Amiga keyboard link, PROFIBUS DP, LocoNet) on 2026-12-18, run on this laptop with the same netlist and the submitted build's typical-corner SDF (cells only): 12 of 12 passed. Submitted netlist (SHA-256 9dcb8c94...d143): PHY-GL-SDF: 137 firmware scenarios in 74 groups with typical-corner cell delays, all passed, the receiver's included (Hazel job 2790176). This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
 | Earlier hardenings | 19a5513 (the serializer, no receiver, built in CI), 060094f and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): setup at the slow corner (1.08 V, 125 C) has +0.363 ns; typical +6.679 ns, fast +6.574 ns. The sign-off timing file `src/loom.sdc` declares one path false for setup, from the instruction memory's output to the host's debug-read register (16 flops), and a formal proof on the whole chip shows that path cannot carry a value in one cycle (`formal/dbgfp.sby`, explained in `docs/AREA.md`). 50 MHz (`info.yaml`) holds at the typical corner with about 4.7 ns to spare. Ethernet's 40 MHz is slower than the signed-off clock | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
 | Protocols | 207 programs in `firmware/`. 15 were written with the hardware. 188 were written after it, for protocols Loom was not designed for: 157 on fdd16ef's RTL, 10 on 19a5513's (two each for MFM floppy, EPC Gen2 RFID, IEEE 802.15.4, RDS and NFC-A), and 21 on the submitted RTL (two each for CRSF, MIDI, ISO 7816-3, FrSky S.Port, ccTalk, Atari SIO, the Amiga keyboard link, M-Bus and PROFIBUS DP, the S/PDIF receiver, the LocoNet node, and the PS/2 device, whose host side is a design target). 3 drive the Ethernet blocks and were written with them (`eth_tx`, `eth_rx`, `eth_echo`), and 1 is the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
