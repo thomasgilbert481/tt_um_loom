@@ -161,6 +161,8 @@
 - [M-Bus: mbus_master.loom and mbus_meter.loom](#m-bus-mbus_masterloom-and-mbus_meterloom)
 - [PROFIBUS DP: profibus_master.loom and profibus_slave.loom](#profibus-dp-profibus_masterloom-and-profibus_slaveloom)
 - [LocoNet: loconet_node.loom](#loconet-loconet_nodeloom)
+- [IBM PC/XT keyboard link: xt_kbd.loom and xt_host.loom](#ibm-pcxt-keyboard-link-xt_kbdloom-and-xt_hostloom)
+- [Maerklin-Motorola: mm_central.loom and mm_decoder.loom](#maerklin-motorola-mm_centralloom-and-mm_decoderloom)
 
 </details>
 
@@ -411,6 +413,10 @@ own from the bit rate it measures on every sync byte.
 | `profibus_master.loom` | TX = OUT0 (to the D input of an RS-485 transceiver), DE = OUT2 (to its DE, high while sending), RX = IN0 (from its R output; 1 = idle) | 220: 0x000-0x0DB (92 words into thread 1's quarter), the request (17 words) at 0x0DE-0x0EE and the answer (17 words) at 0x0EF-0x0FF (with `profibus_slave`: 502 words; threads 1 and 3 must not be started) | a quarter bit, set by the program (22 + 186/256 at 45.45 MHz: 500 kbit/s); proved down to 22 clocks | 6 clocks at the 22-clock floor (13 pairs); no `.bounded`; every staged edge exact | 500 kbit/s at 45.45 MHz, every scenario: the slot-time time-out (RTL and model); FDL Status and Data_Exchange (SD1 and SD2 answers), SC, a bad parity bit, FCS or source address, a late answer, a too-long answer, the sync time behind another station's token frames, a slave at +-0.3 % and +-2 % (model); with `profibus_slave` on two threads, FDL Status then Data_Exchange with SD2 both ways (RTL and model); 1.5 Mbit/s refused by the deadline checker |
 | `profibus_slave.loom` | TX = OUT1, DE = OUT3, RX = IN1 (the same transceiver connections) | 234: code 0x100-0x1D7 (216 words, thread 2; 88 words into thread 3's quarter), the telegram buffer (13 words) at 0x1E0-0x1EC and three answer templates (18 words, loaded with the image) at 0x1ED-0x1FF | as `profibus_master` | 6 clocks at the 22-clock floor (14 pairs); 3 `.bounded` (each guarded by a `WAITB ..., T` that completed by its condition) | 500 kbit/s: FDL Status answered with SD1 inside the station delay window, every edge on its grid (RTL and model); Data_Exchange with SD2 both ways, SC with no inputs (SD2 and SD1 requests), nine bad or foreign telegrams ignored (FCS, parity, another address, broadcast, a SAP either way, a token frame, an unknown FC, too many outputs), the sync time honoured, a master at +-0.3 % and +-2 % (model); 1.5 Mbit/s refused by the deadline checker |
 | `loconet_node.loom` | TX = OUT0 (into the open-collector line driver; 1 = released; the host sets it high before the driver is enabled), RX = IN0 (the line, from its receiver, so every bit sent comes back) | 253: 0x000-0x0FC (238 code words and a 15-word message buffer; thread 0's quarter and 125 words of thread 1's, so thread 1 must not be started) | half a bit, from the host (1363 + 128/256 at 45.45 MHz: 60 us bits); proved down to 320 clocks | 8 clocks at the 320-clock floor (19 pairs, 5 `.bounded`: two INQ pops and three OUTQ pushes, each after a `WAITB`) | 60 us bits at 45.45 MHz: OPC_GPON and OPC_LOCO_SPD sent, reception from a sender 1.5 % fast and 1.5 % slow (model); a scaled build with a 640-clock bit: two messages sent with every edge and access wait timed, good and bad messages received, a collision forced on one bit with the break and the resend timed (RTL and model); 25 jammed attempts and the give-up, the wait for another node's 16-byte message, a refused count of 17 (model) |
+| `xt_kbd.loom` | CLK = BIDIR0, DATA = BIDIR1 (both open drain, `OD_MASK` bits 0 and 1 by read-modify-write; board pull-ups) | 52: thread 1, 0x080-0x0B3 (with `xt_host`: 103 words, each in its own quarter) | 909 clocks (set by the program: 20.0 us at 45.45 MHz, one fifth of a bit) | 893 clocks (4 pairs); 1 `.bounded` (the `POP` after `WAITB INQ_NE`) | 10 kbit/s at 45.45 MHz: "A" make and break (0x1E, 0x9E) with every edge measured (RTL and model); eight bit patterns, a 2 ms busy hold, a 1 ms CLK pull ignored, the 20 ms reset and 0xAA (model); with `xt_host` on two threads through the board wires (RTL and model) |
+| `xt_host.loom` | CLK = BIDIR2, DATA = BIDIR3 (both open drain, `OD_MASK` bits 2 and 3 by read-modify-write; board pull-ups) | 51: thread 0, 0x000-0x032 | 909 clocks (the frame time-out and the reset hold) | no pairs (it follows CLK); 2 `.bounded` (the `POP` after `WAITB INQ_NE`, the `PUSH` after `WAITB OUTQ_NF`) | "A" make and break from an IBM-form model keyboard (RTL and model); one start bit (a clone), keyboards at -10 % and +10 % timing, DATA held while `OUTQ` is full, the 20 ms reset command and 0xAA (model); with `xt_kbd` on two threads (RTL and model) |
+| `mm_central.loom` | MM = OUT0 (the logic input of a booster; high = the positive phase) | 53: thread 0, 0x000-0x034 (with `mm_decoder`: 149 words, each in its own quarter) | 2 us, from the host (90 + 230/256 at 45.45 MHz); proved down to 8 clocks | 20 clocks at the 8-clock floor (24 pairs); no `.bounded` (each `POP` is followed by a `SETD`) | 45.45 MHz at the real rate (model): an MM1 and an MM2 packet, each sent twice, every high part 26 or 182 us and every bit 208 us to one clock; a scaled build (16-clock tick, the line 5.68 times faster than a track): one packet twice with every pulse, the gap and the pause checked (RTL and model); an empty INQ holds the line low (model) |
+| `mm_decoder.loom` | RX = IN0 (the track signal through an optocoupler or comparator; high = the positive phase) | 96: thread 1, 0x080-0x0DF | none: no `WAITD`; 2 us ticks as the central's, `.tick 8` | no deadline pairs; at most 22 slots of work between a fall and the next edge wait; 1 `.bounded` (the `PUSH` after `WAITB OUTQ_NF`) | 45.45 MHz at the real rate: a central 5 % fast and 5 % slow, MM1 and MM2 (model); the scaled build: a single copy, a pair and a pair for another address (RTL and model), the central and the decoder on two threads (RTL and model); bad high parts, a missing gap, mismatched copies, a full OUTQ, MM2 and another address on two threads (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -418,8 +424,8 @@ own from the bit rate it measures on every sync byte.
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
 none is unbounded (the M2 five in `tools/tests/test_fw_build.py`, every
-later program in its own test module). Across all programs there are 131
-`.bounded` declarations in 80 programs at ed3b814 (`python -m tools.counts`
+later program in its own test module). Across all programs there are 135
+`.bounded` declarations in 83 programs at 06293e2 (`python -m tools.counts`
 measures them); each one states its argument in the program, and the
 table above gives each program's. Of the programs written with the
 hardware, each fits in thread 0's quarter of the 512-word memory of D-020,
@@ -11192,7 +11198,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_profibus.py`, `test_fw_loconet.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_profibus.py`, `test_fw_loconet.py`, `test_fw_xtkbd.py`, `test_fw_mm.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -11812,7 +11818,7 @@ address 0xEE, a channels frame with N = 25), an out-of-sync start,
 senders at 416666 baud and +-2 %, the 50 MHz tick, idle of 0 to 4 bits
 in quarter bits and 49 to 51 bits between frames, channels 0, 2047 and
 the crsf-wg worked frame, PERIOD 1680, 700 and 300 (raised to 563), and
-INQ updates. PHY-GL-SDF candidate, not run on the netlist: the loopback
+INQ updates. PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5): the loopback
 (about 130 k clocks at 45.45 MHz); a shorter one is
 `test_crsf_rx_takes_rc_frames_back_to_back_with_telemetry` (about 75 k).
 
@@ -11902,7 +11908,7 @@ the RTL (`test_spdif_rx_audio`, `test_spdif_rx_parity_and_bmc`,
 307 k clocks, no divergence from the model). On the model only: a whole
 216-frame block with the channel status assembled, the jitter sweep, a
 lock loss and relock, the refused rates, the loopback finding and the
-schedule margins. PHY-GL-SDF candidate, not run on the netlist:
+schedule margins. PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_spdif_rx_rate[-1000]` (73,600 clocks), the line at its fastest
 legal rate with jitter, where the sampling has least margin.
 
@@ -12032,7 +12038,7 @@ guideline, no divergence from the model). On the model only: a framing
 error and a break, overrun, a System Exclusive over a lowered limit of 6
 and one of 258 bytes at the real limit, System Common lengths, senders at
 +-2 %, a random 18-byte stream, System Exclusive sent as raw bytes and
-the clock every 30 bits. PHY-GL-SDF candidate, not run on the netlist:
+the clock every 30 bits. PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_out_running_status_rules_and_every_edge_in_its_window` (11 bytes,
 about 165 k clocks), whose every edge is a deadline-latched write checked
 to 2 clocks; for the receiver,
@@ -12163,7 +12169,7 @@ convention, the error status words, the initial etu of 372 CLK for both
 programs, CLK / 32, / 48, / 64 and / 100 for the card, four ATR variants
 for the reader, NULL and one-byte procedure bytes, a bad TS, and the
 reader's ATR and READ (the RTL loop runs it against the card program).
-PHY-GL-SDF candidate, not run on the netlist:
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_card_parity_errors_both_ways` (about 185 k clocks at the test etu):
 the ATR, a header with a parity error and its repetition, the error
 signal the card drives and a data byte sent twice, with the ATR window,
@@ -12277,7 +12283,7 @@ inhibit at the stop bit (finished, not re-sent), a reset answered 0xFA
 0xAA by the host side, a host that holds DATA past the stop bit (two
 extra pulses, a framing error, no ack), a host that cuts its own
 transfer, and a request to send while a byte waits (the command first,
-then the byte). PHY-GL-SDF candidate, not run on the netlist:
+then the byte). PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_ps2dev_receives_a_command_and_acks` (one request to send, ten
 pulses, the ack, every CLK half, the 15 ms and 2 ms limits checked;
 about 50 k clocks).
@@ -12403,7 +12409,7 @@ them also on the RTL, 548 k clocks in all, no divergence from the model:
 model only: a wrong ID, bad check bits and an ID byte not after 0x7E, a
 value update, rate errors both ways for each program, a bad checksum and
 a broken answer, the ID-mask scan with wrap, and an interval shorter
-than the answer. PHY-GL-SDF candidate, not run on the netlist:
+than the answer. PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_sensor_answers_a_poll_with_stuffing` (one poll and a 12-byte
 answer with two stuffed bytes, every edge measured against the
 57600-baud grid and the answer delay against its window; about 0.12 M
@@ -12534,7 +12540,7 @@ interfaces). On the model only, with the reason in each mark: the
 equipment category (18 bytes back) and buffered credit at 9600 baud, a
 bad reply (checksum, cut short, wrong source), a message cut by a gap
 over 50 ms, a host 2 % fast and slow, and the device's recovery from a
-glitch. PHY-GL-SDF candidate, not run on the netlist:
+glitch. PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_cctalk_host_and_device_together_poll` (scaled build: both
 programs, ten bytes on the line, the ACK reported; about 83 k clocks
 with the image load).
@@ -12671,7 +12677,7 @@ threads through the board wires, the computer's own windows measured;
 and a sector write on each side, a bad write frame NAKed, other IDs,
 bad checksums and a short frame ignored, an unknown command NAKed, each
 side with the other 2 % off, a bad read frame, a NAK, an Error answer,
-and the computer's time-out (20 ms). PHY-GL-SDF candidate, not run on the netlist:
+and the computer's time-out (20 ms). PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_device_answers_status` (seven bytes, every edge against its bit
 grid, and the ACK and Complete windows; about 400 k clocks).
 
@@ -12786,8 +12792,8 @@ on two threads through the board wires (168 k). On the model only, with
 the reason in each mark: every bit position both ways, a 1 us and a
 500 us handshake, the 143 ms time-out with the resync and 0xF9 (6.5 M
 clocks), and the computer through a resync (the keyboard model's
-time-out shortened to 2 ms). PHY-GL-SDF candidate, not run on the
-netlist: `test_amiga_host_key_down_and_up` (one thread, three bytes, a
+time-out shortened to 2 ms). PHY-GL-SDF candidate (passed on the gate-level
+netlist on 2026-12-18, docs/VERIFICATION.md L5): `test_amiga_host_key_down_and_up` (one thread, three bytes, a
 KCLK-rise sample and an open-drain handshake on every byte; about 89 k
 clocks).
 
@@ -12943,7 +12949,7 @@ RSP_UD). A first full RTL run of all eight shared scenarios passed 8 of
 8 (815 k clocks); five were then marked model only to keep the RTL set
 to three: the master's SND_NKE and a meter 2 % fast and slow, the
 meter's REQ_UD2, and its ignores (bad check sum, bad parity, another
-address, broadcast). PHY-GL-SDF candidate, not run on the netlist:
+address, broadcast). PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_mbus_meter_acks_snd_nke` (scaled build: the meter program alone,
 SND_NKE in, 0xE5 out, parity, grid and the answer window checked; about
 63 k clocks with the image load).
@@ -13146,7 +13152,7 @@ build. On the RTL, 3 of 3 passed, 232 k clocks in all (the harness
 drives a 20 ns clock; every check counts clocks), no divergence from the
 model: the slave's FDL Status, the master's time-out, and the two
 programs together (FDL Status, then Data_Exchange with SD2 both ways).
-PHY-GL-SDF candidate, not run on the netlist:
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_profibus_slave_answers_fdl_status` (the slave program alone, an
 SD1 request in, the SD1 answer out, parity, every edge on its grid, back
 to back, the station delay and DE checked; about 54 k clocks with the
@@ -13299,6 +13305,306 @@ harness drives a 20 ns clock; every check counts clocks), no divergence
 from the model: the send (147,178 clocks), the receive with the rejects
 (307,706) and the collision (152,314). The 60 us scenarios, the give-up,
 the wait for another node and the refused count are model only; the RTL
-has not run the program at 60 us. PHY-GL-SDF candidate, not run on the
-netlist: `test_loconet_sends_gpon_and_speed_fast` (two messages out with
+has not run the program at 60 us. PHY-GL-SDF candidate (passed on the gate-level
+netlist on 2026-12-18, docs/VERIFICATION.md L5): `test_loconet_sends_gpon_and_speed_fast` (two messages out with
 every edge and both access waits timed, 147,178 clocks on the RTL).
+
+## IBM PC/XT keyboard link: xt_kbd.loom and xt_host.loom
+
+Written on 2026-12-18, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035): no design document names
+the XT keyboard. The IBM PC and PC/XT keyboard (model F, scan code set
+1) talks to the computer on two open-collector lines with pull-ups, CLK
+and DATA, both driven by the keyboard. It sends only: a frame is
+start(0) (DATA low), start(1) (DATA high), then the scan code, least
+significant bit first, with no parity and no stop bit. Many clones send
+start(1) only. DATA is valid while CLK is low. A break code is the make
+code with bit 7 set. The computer can do two things: hold DATA low
+while it is busy (the keyboard waits), and hold CLK low for about 20 ms
+to ask for a reset (the keyboard answers 0xAA).
+
+Why it is its own protocol and not PS/2 (`ps2_host.loom`,
+`ps2_device.loom`): the XT link is one way, so there are no
+host-to-device frames, no request-to-send and no acknowledge bit; a
+frame has no parity and no stop bit; it starts with two start bits, a 0
+and a 1, where PS/2 has one 0; the computer stops the keyboard by
+holding DATA low, where PS/2 inhibits with CLK; and a reset is CLK held
+low for 20 ms, where PS/2 sends the command byte 0xFF.
+
+Sources: the IBM PC XT Technical Reference (March 1986, p. 4-33 for the
+clock and data timing; the BIOS listing, p. 5-98 KBD_RESET and p. 5-32
+for 0xAA), not read in the original but as quoted on the TMK wiki page
+"IBM PC XT Keyboard Protocol"; TMK's `tmk_core/protocol/xt_interrupt.c`
+(lines 59 to 67 the reset, 91 to 97 the frame and start bits, 112 to 114
+start(0) ignored, 125 the busy hold) and `converter/xt_usb/matrix.c`
+(lines 105 to 108, break = make with bit 7). `tools/protomodels/xt_kbd.py`
+cites them figure by figure. Unchecked, and marked so in the model: the
+CLK high time (about 60 us, no source found), the keyboard's reset
+threshold, its delay to 0xAA, and the +-10 % of the off-nominal
+keyboards, which are chosen figures. Every manual figure is second-hand.
+
+Hardware it borrows: the M2 core (pins, deadlines on a tick, `INQ` and
+`OUTQ`, `WAITP` and `WAITE` with a time-out, `WAITB INQ_NE` and
+`WAITB OUTQ_NF` as tests on a reached deadline), the open-drain pin mode
+(`OD_MASK`, built for I2C) on all four lines, and `OUT` with a one-pin
+group (built for parallel buses) to put a bit on DATA. In an IBM PC the
+computer side is a shift register, a flip-flop that holds DATA low until
+the BIOS reads the byte and 8255 port B bit 6 for the clock hold; the
+keyboard side is an 8048 microcontroller. No hardware in Loom knows this
+link: on the keyboard the ten-bit framing, the two-phase clocking, the
+busy wait and the reset detection (a 10 ms count of a CLK low it did not
+make); on the computer the start-bit forms, the sampling, the frame
+time-out, the busy hold and the 20 ms reset pull. All of it is firmware.
+
+### xt_kbd.loom: the keyboard
+
+Thread 1. Pins: CLK on BIDIR0, DATA on BIDIR1, both open drain
+(`OD_MASK` bits 0 and 1, set by a read-modify-write so another thread's
+bits survive); the board has the pull-ups. 52 words at 0x080-0x0B3.
+Tick Q = 909 clocks, set by the program: 20.0 us at 45.45 MHz. A bit:
+DATA at t = 0, CLK low at Q, high at 3Q, next bit at 5Q (CLK low 40 us,
+high 60 us, 100 us a bit, a ten-bit frame 1.0 ms). DATA is steady from
+20 us before the fall to 40 us after the rise, so a computer may read it
+at the fall or at the rise. Before each frame the keyboard waits for
+DATA high (a busy computer), keeping the byte. In idle and while it
+waits it watches CLK: a low it did not make that lasts 500 ticks
+(10.0 ms) is a reset, and 50 ticks (1.0 ms) after the release it sends
+0xAA; a shorter low is ignored, and a byte waiting on a busy computer is
+dropped by a reset. Host words: `INQ[1]`, one scan code per word; nothing
+to `OUTQ`.
+
+### xt_host.loom: the computer
+
+Thread 0. Pins: CLK on BIDIR2, DATA on BIDIR3, both open drain
+(`OD_MASK` bits 2 and 3 by read-modify-write). 51 words at 0x000-0x032.
+In idle it polls CLK low (a frame) and `INQ[0]` (a reset command) once a
+tick. A frame starts at a CLK fall: DATA low there is the IBM start(0),
+and the next fall must read start(1); DATA high is a clone's single
+start(1). Eight `WAITE CLK, FALL` with a 10-tick (200 us) time-out
+follow, each with a read of DATA right after the fall (through the
+synchroniser, well under a microsecond): reading at the fall, as TMK
+does, also catches the original keyboard's start(0), which that keyboard
+lets go about 5 us after the fall. After the eighth bit's rise the code
+goes to `OUTQ[0]`; if `OUTQ` is full, DATA is pulled low until the push
+goes through. A word in `INQ[0]` pulls CLK low for 1000 ticks (four
+deadlines of 250 ticks: 19.98 to 20.0 ms, a deadline counting whole
+ticks) and lets go; the 0xAA comes in as an ordinary byte.
+
+**Together.** The keyboard on BIDIR0/1 and the computer on BIDIR2/3,
+wired by the board (the test's `Board` model). 103 words in all, in
+quarters 0 and 1. The test starts the computer's thread first and the
+keyboard's a few ticks later, because both set `OD_MASK` by a
+read-modify-write.
+
+Measured against the sources (45.45 MHz, the signed-off clock; measured
+on the model, and the RTL scenarios check the same bands): CLK low 39.96
+to 40.04 us (25 to 50 us); CLK high 59.93 to 60.02 us (about 60,
+unchecked); fall to fall 99.98 to 100.07 us; DATA set-up before the fall
+19.89 to 19.98 us and held after the rise 40.04 to 40.13 us (at least
+2.5 us each); the computer's reset hold 19.98 to 20.0 ms (20 ms; model);
+the keyboard's 0xAA 1.00 to 1.04 ms after the release (a chosen figure;
+model). The computer program reads keyboards at -10 % and +10 % timing
+and a clone with one start bit (model).
+
+### Weaknesses
+
+- The IBM Technical Reference itself was not read: every figure from it
+  is the TMK wiki's quotation. The CLK high time, about 60 us, has no
+  source at all (unchecked).
+- Which CLK edge the computer reads DATA on is not settled by a source
+  read. The computer program reads it at the fall, as TMK does, because
+  the original keyboard lets go of start(0) about 5 us after the fall,
+  and a computer reading at the rise would see that bit as a 1. The
+  keyboard program holds DATA from 20 us before the fall to 40 us after
+  the rise, so a computer that reads at the rise also works with it.
+- The keyboard holds start(0) for the whole bit, like any other bit;
+  the original lets it go about 5 us after the fall. Both are read by a
+  computer that reads at the fall.
+- The keyboard's reset threshold (10 ms) and its delay to 0xAA (1 ms)
+  are this program's choices: the sources give only the BIOS's 20 ms.
+  The -10 % and +10 % of the off-nominal keyboard tests are chosen too.
+  No self-test is run, no scan matrix, no typematic repeat; `INQ`'s four
+  words are the buffer.
+- The computer holds DATA only while `OUTQ` is full, not after every
+  byte as the PC's flip-flop does; a keyboard is not slowed by a drained
+  queue. It sends a reset only between frames, does not check the
+  keyboard's timing (the reference model does), and drops a frame that
+  stops for 200 us or whose start(0) is not followed by start(1).
+- An XT keyboard is said to idle with DATA low (clones high); the
+  computer program does not depend on DATA's idle level, but no
+  scenario has a keyboard that idles low.
+- The keyboard's candidate scenario passed on the gate-level netlist on
+  2026-12-18; the computer program has not run there.
+
+`--strict`: `xt_kbd` 4 deadline pairs, worst slack 893 clocks, one
+`.bounded` (the `POP` after `WAITB INQ_NE`); `xt_host` no deadline
+pairs (it follows CLK; its reset hold is `SETD 250` and `WAITD 0`), two
+`.bounded` (the `POP` after `WAITB INQ_NE`, the `PUSH` after
+`WAITB OUTQ_NF`). No `.staged_late`.
+
+Reference: `tools/protomodels/xt_kbd.py` (the framing, a computer model
+that reads at both edges and checks every edge the keyboard makes, and a
+keyboard model in the IBM or the clone form, at any timing scale, that
+checks the computer's pulls). Tests: `tools/tests/test_fw_xtkbd.py`,
+every scenario at 45.45 MHz: 14 on the model (13 scenarios and the
+`--strict` and fit check of both programs), all passing, 3 of them also
+on the RTL, 339 k clocks in all, all passed, no divergence from the
+model: the keyboard's "A" make and break with every edge in its window
+(104 k clocks), the computer receiving the same from an IBM-form model
+keyboard (113 k), and the two programs on two threads through the board
+wires (121 k). Every scenario runs at the real 10 kbit/s: no scaled
+build. On the model only, with the reason in each mark: every bit
+position, a 2 ms busy hold, a 1 ms CLK pull ignored and the 20 ms reset
+with 0xAA (keyboard); a clone and keyboards at -10 % and +10 % timing,
+DATA held while `OUTQ` is full, the reset command (computer); the reset
+across two threads. PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
+`test_xt_kbd_make_and_break` (one thread, two frames, every CLK and DATA
+edge measured against the windows; about 104 k clocks).
+
+## Maerklin-Motorola: mm_central.loom and mm_decoder.loom
+
+Written on 2026-12-18, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). Nothing in Loom was built for
+Maerklin-Motorola (MM), the older of the two digital model-railway track
+formats.
+
+How MM differs from NMRA DCC (`dcc_station`, `dcc_decoder`): DCC codes a
+bit as two equal half-bits of opposite polarity, 58 us for a 1 and 100
+us for a 0, frames bytes with a preamble of 1s and start bits, and
+checks them with an error-detection byte. MM codes a bit as one high
+pulse in a fixed 208 us period, short (26 us) for a 0 and long (182 us)
+for a 1, as the Motorola MC145026 remote-control encoder did; two bits
+make a trit (00 = 0, 11 = 1, 10 = open), and a packet is always 9
+trits, 18 bits: four address trits, one function trit, four speed
+trits. There is no preamble, no start bit and no checksum: a low of more
+than 500 us marks a packet's start, and a decoder trusts a packet only
+when two copies in a row are equal, so the central sends each packet
+twice. MM2 keeps MM1's first bits and puts the direction and functions
+F1-F4 in the second bits of the speed trits.
+
+Sources. No primary source could be read: the MC145026 datasheet and
+the usual open description (Dr. Koenig's "Maerklin-Motorola-Format"
+page) could not be fetched on 2026-12-18. The rules that are checked
+come from an open decoder, Laserlicht's MaerklinMotorola Arduino library
+(`MaerklinMotorola.cpp`, commit 6e7eab1), cited by line in
+`tools/protomodels/mm.py`: the bit rule (lines 49-50), the trits
+(58-95), the address, function and speed fields (102-110), MM2's
+direction and function codes (111-155), the 500 us resynchronising low
+(198, 219) and the two-copy check (177). The 208 us bit and its 26 and
+182 us high parts, the 104 us accessory bit, the 1248 us gap between
+copies and the 4160 us pause after a pair are unchecked: the first three
+are the commonly quoted figures, the last two this pair's choices, each
+over the source's 500 us.
+
+What they use: pins, deadlines and the FIFOs of the M2 core; the
+deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10, built for
+WS2812) for every edge of the central, the timed edge wait (`WAITE`,
+SEMANTICS 6.4, built for PS/2 and the bit-banged receivers) and `NOW` for
+the decoder, and `LD`/`ST` (built for the I2C EEPROM) for the decoder's
+held copy, address and counters. What the firmware does that no hardware
+does: the pulse coding and decoding, the 18-bit framing, the double send
+with its gap and pause, the resynchronisation on the long low, the
+two-copy check an MC145027 decoder makes, and the address filter.
+
+### mm_central.loom: MM central unit
+
+Thread 0, MM = OUT0 (the logic input of a booster). The host pushes a
+packet as two words, together: word 0 bits 9:0 the packet's bits 0..9
+(address and function trits, bit 0 sent first, in bit 9), word 1 bits
+7:0 bits 10..17 (the speed trits). The program does not compose
+packets, so MM1 and MM2 go out alike; `tools/protomodels/mm.py` builds
+both. Each packet is sent twice: 18 bits, 1248 us of extra low, the 18
+bits again, then at least 4160 us of low before the next packet. The
+tick is 2 us, so every figure is whole (13, 91 and 104 ticks); every
+edge is a staged `SETP` landed by its `WAITD`, on the exact clock of its
+tick. At 45.45 MHz (TICK_INT 90, TICK_FRAC 230) the model measured high
+parts of 25.985 to 26.007 us and 181.980 to 182.002 us, bits of 207.987
+to 208.009 us (one clock either way), a gap of 1247.97 us and a pause of
+4167.9 us (the pause runs 8 us long: the two `POP`s and the re-anchoring
+`SETD` after it). 53 words, 24 deadline pairs, worst slack 20 clocks at
+the 8-clock tick floor.
+
+### mm_decoder.loom: MM locomotive decoder
+
+Thread 1, RX = IN0. It hunts for 500 us of quiet line, then takes 18
+bits: a high part of 8 to 103 us is a 0, 104 to 499 us a 1 (half the
+208 us period is the split, as in the source); a high under 8 us (this
+program's noise floor) or of 500 us, a low of 500 us inside the copy, or
+a rise less than 500 us after the 18th bit's fall drops the copy
+(`cbad`) and starts the hunt again. A whole copy is held; the next copy
+either equals it (a pair: `cok`, and the copy after starts a new pair)
+or does not (`cmis`, and it is held in its place). A pair whose bits
+0..7 equal the host-set `addr` is pushed as two words in the central's
+format, so the host sees MM1 and MM2 bits whole; the first word only if
+OUTQ has room (else `clost`).
+
+Timing: each high part is the difference of two `NOW` reads taken the
+same number of slots after their edge waits, good to a tick plus 3
+clocks. The longest work between a fall and the next edge wait is 22
+slots (88 clocks, 93 with the edge seen 5 clocks late); the shortest low
+it must fit in is a 1's 26 us, 1181 clocks at 45.45 MHz, 208 at the
+RTL's scaled tick and 104 at the 8-clock floor. The pairing and the
+report run in the 500 us after the last bit. 96 words, inside thread
+1's quarter: the two programs fit together (149 words).
+
+### Weaknesses
+
+- No primary source was read (above). The 208, 26 and 182 us figures,
+  the gap and the pause are unchecked; only the rules taken from
+  Laserlicht's decoder are checked against a source.
+- No idle packet. With INQ empty the central's line stays low after the
+  pause. No source read names an MM idle packet, so the program sends
+  none; a real central refreshes every locomotive continuously, and a
+  track held at one polarity is DC to a decoder, so the host must keep
+  the refresh going.
+- MM2 direction codes: the source decodes both 4 and 5 (forward) and 10
+  and 11 (backward), which differ only in bit 17; the reference model
+  sends bit 17 equal to bit 16, the MM1 value of that bit. That choice is
+  unchecked. The central sends whatever 18 bits the host gives it.
+- No source gives a decoder tolerance: the +-5 % test is this pair's
+  choice, and the decoder's windows come from the source's half-period
+  rule and its 500 us low.
+- A decoder started while a packet is on the line misses that pair's
+  first copy and so the pair: it needs 500 us of quiet first (the
+  two-thread test lets the decoder hunt before the first push).
+- The decoder does not check the trit patterns (a 01 in the address or
+  function trits cannot match a host address, but a 01 function trit
+  is delivered as it came), does not tell accessory packets from
+  locomotive ones (a 104 us bit's high parts, 13 and 91 us, classify the
+  same way), and pairs copies by order, so a lone copy shifts the
+  pairing by one: after a single copy X and a pair of A, X counts
+  against the first A and A against the second, which still delivers A.
+- No accessory packets on the central (a 104 us bit, unchecked): that
+  would take a second set of routines or a host-set bit time. One
+  booster input only, as for DCC. The gap and the pause are fixed in the
+  program, not set by the host.
+- The RTL scenarios run a scaled build (below), not the real 2 us tick.
+  The central's candidate scenario passed on the gate-level netlist on
+  2026-12-18; the decoder has not run there.
+
+`--strict` (proved at the 8-clock `.tick`): `mm_central` 24 deadline
+pairs, none unbounded or infeasible, worst slack 20 clocks, no
+`.bounded`, no late staged edge; `mm_decoder` no deadline pairs (no
+`WAITD`), one `.bounded` (the `PUSH` after `WAITB OUTQ_NF, T`).
+
+### Tests
+
+`tools/tests/test_fw_mm.py`, every test at the signed-off 45.45 MHz,
+15 on the model, all passing: 3 for the central, 4 scenarios for the
+decoder (5 tests: one runs with the central 5 % fast and 5 % slow), 2 with both programs on two
+threads, the `--strict` check of each program, the fit check and 2
+self-tests of the reference model. The real rate (2 us ticks, TICK 90 +
+230/256) runs on the model only: a packet pair with its pause is about
+590 k clocks. The RTL runs a scaled build, the same words with a
+16-clock tick, so the line runs 5.68 times faster than a real track and
+every width is the same number of ticks; the model runs those scenarios
+too. On the RTL, 3 of 3 passed, 9.85 ms of simulated time in all, no
+divergence from the model: the central sending one packet twice with
+every pulse checked, the decoder pairing a single copy, a pair and a
+pair for another address, and the central and decoder on two threads.
+Model only, with the reason in each mark: the real rate (an MM1 and an
+MM2 packet), the line held low with nothing to send, a central 5 % fast
+and 5 % slow, bad bits and gaps, a full OUTQ, and MM2 with another
+address on two threads. PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
+`test_mm_central_sends_a_packet_twice` (the scaled build, every edge a
+staged `SETP`, checked to 1 %; 1.88 ms of simulated time on the RTL).

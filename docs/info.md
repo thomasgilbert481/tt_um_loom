@@ -71,9 +71,9 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-207 programs come with the design (the `.loom` files in `firmware/` at
-ed3b814, main 7daaee8 with the PROFIBUS DP and LocoNet commits merged,
-whose `src/` is the submitted 033939f's), each with a test whose bodies run both
+211 programs come with the design (the `.loom` files in `firmware/` at
+06293e2, main dbadf41 with the Maerklin-Motorola and IBM PC/XT keyboard
+commits merged, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -81,7 +81,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-188 more were written after the hardware was complete, for protocols
+192 more were written after the hardware was complete, for protocols
 Loom was not designed for: 157 with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
@@ -95,7 +95,9 @@ submitted RTL, on 2026-12-15/16, and eight more on the same RTL on
 and computer side, an Amiga keyboard and the computer's side of its
 link, and an M-Bus master and meter), and three more on the same RTL
 on the night of 2026-12-17/18 (a PROFIBUS DP master and slave, and a
-LocoNet node). One more program,
+LocoNet node), and four more on the same RTL on 2026-12-18 (an IBM
+PC/XT keyboard and the computer's side of its link, and a
+Maerklin-Motorola central and locomotive decoder). One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
@@ -103,7 +105,7 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 188 (the repository's
+serializer and with the receiver and still pass. Among the 192 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -122,17 +124,25 @@ serializer and with the receiver and still pass. Among the 188 (the repository's
   exchange; the standard itself was not read).
 - Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, CRSF,
-  FrSky S.Port telemetry, NMRA DCC, CPPM, and a LocoNet node (the
+  FrSky S.Port telemetry, NMRA DCC, CPPM, a LocoNet node (the
   model-railway bus: CSMA/CD with every bit read back, a break and a
   back-off on a collision; the RTL runs a scaled bit time, the model
   also the real 60 us; no collision between two Loom nodes was
-  tested).
+  tested), and Maerklin-Motorola, the older model-railway track format,
+  a central and a locomotive decoder (no primary source was read: the
+  rules come from an open decoder and the pulse widths are unchecked;
+  no idle packet; the RTL runs a scaled tick, the model also the real
+  one).
 - Consumer and retro computers: HDMI-CEC, Apple Desktop Bus, the N64 and
   GameCube controller bus, a PS/2 device (the keyboard side, both
   directions), the Atari 8-bit SIO bus (a peripheral and the
   computer's side, at 19,040 baud with the COMMAND line), and the Amiga
   keyboard link (the keyboard and the computer's side, with the
-  handshake and the resync).
+  handshake and the resync), and the IBM PC/XT keyboard link (the
+  keyboard and the computer's side, with the busy hold and the 20 ms
+  reset; the IBM Technical Reference was read only as quoted by others,
+  and the keyboard's reset threshold and its delay to 0xAA are chosen
+  figures).
 - Sensors, displays and power: 1-Wire (with the ROM search), DHT22,
   HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge, DS1302
   real-time clock, Microwire 93C46 EEPROM, MIPI I3C Basic (controller

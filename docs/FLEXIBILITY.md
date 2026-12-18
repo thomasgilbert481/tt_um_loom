@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 188 programs for protocols Loom was not designed for: 157
+There are 192 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -35,9 +35,12 @@ EN 13757-2). Three more were written the same way late on 2026-12-17
 (committed on 2026-12-18) on the same RTL: `profibus_master` and
 `profibus_slave` (the data link layer of PROFIBUS DP) and
 `loconet_node` (LocoNet, Digitrax's model-railway bus; one program is
-one node).
+one node). Four more were written the same way on 2026-12-18 on the
+same RTL: `xt_kbd` and `xt_host` (the IBM PC/XT keyboard link) and
+`mm_central` and `mm_decoder` (Maerklin-Motorola, the older digital
+model-railway track format).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 188.
+judge-style trial, which is not one of the 192.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -242,7 +245,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `profibus_slave` | 2026-12-17 | 23:21 | 23:25 | 23:59 (model 23:43); reworked to a quarter-bit tick 23:38 to 23:41 | 38 min | 234 (216 code, 18 answer-template words) | 763f54e |
 | `profibus_master` | 2026-12-17 | 23:26 | 23:30 | 23:59 (model 23:50) | 33 min | 220 | 763f54e |
 | `loconet_node` | 2026-12-17 | 23:27 | 23:32 | 23:45 (model 23:39), the RTL on a scaled build with a 640-clock bit | 18 min | 253 | 1f9cfea |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 188, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `xt_kbd` | 2026-12-18 | 02:18 | 02:21 | 02:34 (model 02:33) | 16 min | 52 | 63939c5 |
+| `xt_host` | 2026-12-18 | 02:19 | 02:21 | 02:34 (model 02:33) | 15 min | 51 | 63939c5 |
+| `mm_central` | 2026-12-18 | about 02:20 | about 02:21 | 02:36 (model 02:27), the RTL on a scaled build with a 16-clock tick | about 16 min | 53 | 1cfe920 |
+| `mm_decoder` | 2026-12-18 | about 02:21 | 02:23 | 02:36 (model 02:27), the RTL on the scaled build | about 15 min | 96 | 1cfe920 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 192, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -378,6 +385,23 @@ Programs written in later nights are added here as they are integrated.
   Both agents' RTL runs shared the machine with eight shards of the
   tools suite each.
 
+- Later the same night (the IBM PC/XT keyboard link and
+  Maerklin-Motorola; two agents started together at 02:16 on
+  2026-12-18) took 15 to 16 minutes a program from its first line to
+  green on both backends, all at the signed-off 45.45 MHz clock. The XT
+  pair ran at its real 100 us bit on both backends; its model module
+  passed (14) at 02:33 and the RTL 3 of 3 at 02:34. The
+  Maerklin-Motorola pair's model module passed (15) at 02:27 and the
+  RTL 3 of 3 at 02:36, but the RTL scenarios run a scaled build with a
+  16-clock tick (the line 5.68 times faster than a track, the same words
+  and tick counts); only the model ran the real 2 us tick. Its first
+  line and clean assembly times are logged with a "~" for the central
+  and the decoder's first line, so the table says "about". After
+  comments were changed to plain ASCII names its model module passed
+  again (15) at 02:56. Both agents' tools-suite shards finished at 03:37
+  and 03:40, with only the one failure that comes from running in a git
+  worktree. The two agents shared the machine.
+
 ## Three time measures
 
 The README gives one time measure, the one in this page's table: from a
@@ -459,7 +483,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 188) and
+(ten of the 192) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -468,7 +492,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP and LocoNet rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola and IBM PC/XT keyboard rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -484,8 +508,10 @@ f95266d), the MIDI and ISO 7816-3 rows (2026-12-16, commits ff0fcdf
 and 33d8d47), the PS/2 device and S.Port rows (2026-12-16, commits
 03fb11f and 232f508), the ccTalk and SIO rows (2026-12-17, commits
 abfb6fa and 82db5ed), the Amiga keyboard and M-Bus rows (2026-12-17,
-commits cdbcb95 and c95914e) and the PROFIBUS DP and LocoNet rows
-(2026-12-17, commits 763f54e and 1f9cfea) were written on that RTL: `src/` at those commits
+commits cdbcb95 and c95914e), the PROFIBUS DP and LocoNet rows
+(2026-12-17, commits 763f54e and 1f9cfea) and the IBM PC/XT keyboard
+and Maerklin-Motorola rows (2026-12-18, commits 63939c5 and 1cfe920)
+were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

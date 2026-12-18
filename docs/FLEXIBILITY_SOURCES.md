@@ -170,6 +170,23 @@ record the checks before each commit: for PROFIBUS (763f54e) 28 model
 tests passed, RTL 3 of 3 and `--strict` clean; for LocoNet (1f9cfea) 10
 model tests passed, RTL 3 of 3 and `--strict` clean.
 
+The IBM PC/XT keyboard and Maerklin-Motorola rows (2026-12-18, inside
+the 192) were added by hand on 2026-12-18 the same way, every time from
+a line of the agent's log. The XT log has each program's first line and
+clean assembly in one line (`xt_kbd` 02:18 and 02:21, `xt_host` 02:19
+and 02:21), the model module green (14 passed) at 02:33 and the RTL
+green (3 of 3) at 02:34. The Maerklin-Motorola log gives the central's
+first line and clean assembly as "~02:20" and "~02:21" and the
+decoder's as "~02:21" and 02:23, in lines with no time stamp of their
+own (the table says "about" for the "~" times); the model module green
+(15 passed) at 02:27 and the RTL green (3 of 3) at 02:36. The
+Maerklin-Motorola RTL runs use a scaled build with a 16-clock tick, not
+the real 2 us tick. The director's commits record the checks before
+each commit: for Maerklin-Motorola (1cfe920) `--strict` clean at 53 and
+96 words, 15 model tests passed and RTL 3 of 3 on the scaled tick; for
+the XT keyboard link (63939c5) `--strict` clean at 52 and 51 words, 14
+model tests passed and RTL 3 of 3.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
@@ -805,3 +822,19 @@ file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in 
 | `loconet_node` | 2026-12-17 | 23:32 | log | - 23:32 ET: loconet_node assembles clean with --strict: 253 words (0x000..0x0FC, thread 0 + most of |
 | `loconet_node` | 2026-12-17 | 23:39 | log | - 23:39 ET: model module green: 10 passed in 139 s (pyt_all.log). 8 tools shards started (shard0..7.log). |
 | `loconet_node` | 2026-12-17 | 23:45 | log | - 23:45 ET: RTL green: TESTS=3 PASS=3 FAIL=0, 12,143,975 ns = 607,199 clocks (20 ns tb clock), 426 s wall. |
+| `xt_kbd` | 2026-12-18 | 02:18 | log | - 02:18 xt_kbd.loom first line; 02:21 assembles --strict clean (52 words, 4 deadline pairs, worst slack 893 clocks, 1 bounded). |
+| `xt_kbd` | 2026-12-18 | 02:21 | log | - 02:18 xt_kbd.loom first line; 02:21 assembles --strict clean (52 words, 4 deadline pairs, worst slack 893 clocks, 1 bounded). |
+| `xt_kbd` | 2026-12-18 | 02:33 | log | - 02:33 model: 14 passed (248 s). xt_kbd and xt_host green on the model 02:33. 02:34 tools shards (8) started. FW_README.md drafted. |
+| `xt_kbd` | 2026-12-18 | 02:34 | log | - 02:34 RTL (test_fw_xtkbd only): TESTS=3 PASS=3 (xt_host_make_and_break 113 k clocks, xt_kbd_make_and_break 104 k, two_threads 121 k; 339 k clocks, 269 s wall). Both programs green on both backends 0 |
+| `xt_host` | 2026-12-18 | 02:19 | log | - 02:19 xt_host.loom first line; 02:21 assembles --strict clean (51 words). |
+| `xt_host` | 2026-12-18 | 02:21 | log | - 02:19 xt_host.loom first line; 02:21 assembles --strict clean (51 words). |
+| `xt_host` | 2026-12-18 | 02:33 | log | - 02:33 model: 14 passed (248 s). xt_kbd and xt_host green on the model 02:33. 02:34 tools shards (8) started. FW_README.md drafted. |
+| `xt_host` | 2026-12-18 | 02:34 | log | - 02:34 RTL (test_fw_xtkbd only): TESTS=3 PASS=3 (xt_host_make_and_break 113 k clocks, xt_kbd_make_and_break 104 k, two_threads 121 k; 339 k clocks, 269 s wall). Both programs green on both backends 0 |
+| `mm_central` | 2026-12-18 | about 02:20 | log | - mm_central.loom: first line ~02:20, assembled --strict clean ~02:21. |
+| `mm_central` | 2026-12-18 | about 02:21 | log | - mm_central.loom: first line ~02:20, assembled --strict clean ~02:21. |
+| `mm_central` | 2026-12-18 | 02:27 | log | - 02:27 all 15 model tests pass (two_threads needed the decoder to hunt for 500 us before the |
+| `mm_central` | 2026-12-18 | 02:36 | log | - 02:36 RTL green: LOOM_FW_ONLY=test_fw_mm, 3/3 PASS. |
+| `mm_decoder` | 2026-12-18 | about 02:21 | log | - mm_decoder.loom: first line ~02:21, assembled --strict clean 02:23. |
+| `mm_decoder` | 2026-12-18 | 02:23 | log | - mm_decoder.loom: first line ~02:21, assembled --strict clean 02:23. |
+| `mm_decoder` | 2026-12-18 | 02:27 | log | - 02:27 all 15 model tests pass (two_threads needed the decoder to hunt for 500 us before the |
+| `mm_decoder` | 2026-12-18 | 02:36 | log | - 02:36 RTL green: LOOM_FW_ONLY=test_fw_mm, 3/3 PASS. |

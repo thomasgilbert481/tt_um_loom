@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 207 programs: the 203 counted on this page, and
+`firmware/` holds 211 programs: the 207 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -30,7 +30,8 @@ program that needed a new idiom and what the later members reused.
   two MIDI and two ISO/IEC 7816-3 programs on 2026-12-16, and the PS/2
   device, two FrSky S.Port, two ccTalk, two Atari SIO, two Amiga
   keyboard link and two M-Bus programs on 2026-12-17, and the two
-  PROFIBUS DP programs and the LocoNet node on 2026-12-18.
+  PROFIBUS DP programs, the LocoNet node, two Maerklin-Motorola and two
+  IBM PC/XT keyboard link programs on 2026-12-18.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -45,19 +46,19 @@ program that needed a new idiom and what the later members reused.
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 43 (4 / 39) | 21 (1 / 20) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
-| F3 | Open-drain two-wire clocked bus | 12 (3 / 9) | 6 (2 / 4) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
+| F3 | Open-drain two-wire clocked bus | 14 (3 / 11) | 7 (2 / 5) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 29 (2 / 27) | 16 (2 / 14) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 29 (1 / 28) | 15 (1 / 14) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F6 | Pulse width, pulse distance and pulse position | 31 (1 / 30) | 16 (1 / 15) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 19 (0 / 19) | 12 (0 / 12) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 10 (1 / 9) | 8 (1 / 7) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **203 (15 / 188)** | **109 (10 / 99)** | | |
+| | **Total** | **207 (15 / 192)** | **111 (10 / 101)** | | |
 
-In one line: **12 families, 109 protocols (99 of them post-hardware), 203
+In one line: **12 families, 111 protocols (101 of them post-hardware), 207
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -203,6 +204,7 @@ order in which the two lines change.
 | Commodore serial bus | `cbm_iec_host`, `cbm_iec_device` | 2026-11-07 |
 | MIPI I3C Basic, SDR | `i3c_controller`, `i3c_target` | 2026-11-08 |
 | Amiga keyboard link | `amiga_kbd`, `amiga_host` | 2026-12-17 |
+| IBM PC/XT keyboard link | `xt_kbd`, `xt_host` | 2026-12-18 |
 
 - **First post-hardware:** `tm1637_controller` and `tm1637_device`
   (2026-11-05).
@@ -231,7 +233,16 @@ order in which the two lines change.
   phases of about 20 us, and the computer answers each byte with a
   handshake pulse on the data line; a missed handshake is put right by
   a resync on a 143 ms time-out (headers of `amiga_kbd.loom` and
-  `amiga_host.loom`).
+  `amiga_host.loom`). `xt_kbd` and `xt_host` (2026-12-18), the IBM
+  PC/XT keyboard link, are the same job again and set their `OD_MASK`
+  bits the same way. The keyboard owns the clock and sends only, as on
+  the Amiga, but each frame is two start bits (a 0, then a 1) and eight
+  data bits with no parity, no stop bit and no handshake; the computer
+  stops the keyboard by holding DATA low and asks for a reset by holding
+  CLK low for 20 ms, where PS/2 inhibits with CLK and resets with a
+  command byte. Apple Desktop Bus (`adb_host`, `adb_device`, F4) is the
+  other keyboard link here, on one wire (headers of `xt_kbd.loom` and
+  `xt_host.loom`).
 
 ## F4. Single-wire open-drain time slots
 
@@ -376,6 +387,7 @@ places edges on exact ticks.
 | IRIG-B | `irig_b_gen`, `irig_b_rx` | 2026-11-07 |
 | DCF77 | `dcf77_gen`, `dcf77_rx` | 2026-11-07 |
 | 10BASE-T link pulses (NLP, auto-negotiation FLP bursts) | `tenbaset_link`, `tenbaset_link_rx` | 2026-11-08 |
+| Maerklin-Motorola (MM1 and MM2), model-railway track signal | `mm_central`, `mm_decoder` | 2026-12-18 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -396,6 +408,17 @@ places edges on exact ticks.
   (DShot, `dshot_bidir`), nibbles as tick counts (SENT), bipolar
   return-to-zero on two pins (ARINC 429), and pulse widths of milliseconds
   to hundreds of milliseconds (IRIG-B, DCF77, Morse).
+  `mm_central` and `mm_decoder` (Maerklin-Motorola, 2026-12-18) are the
+  other model-railway track format beside NMRA DCC (`dcc_station`,
+  `dcc_decoder`). DCC codes a bit as two equal half-bits whose length
+  gives the bit, with a preamble and a check byte; MM codes it as the
+  width of one high pulse in a fixed 208 us period (26 or 182 us), with
+  no preamble and no check: a long low starts a packet, and the decoder
+  trusts one only when two copies in a row are equal. The central places
+  every edge with the deadline-latched write, like the IR transmitters;
+  the decoder times high parts with `WAITE` and `NOW`, the edge time
+  stamps of `sent_rx`, and keeps the first copy in data memory (headers of
+  `mm_central.loom` and `mm_decoder.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -629,8 +652,9 @@ and one thread replacing its own program while the others run.
 F10 (multi-phase motion) has two protocols and three programs, and
 `bldc_6step` is the only motor-drive program. F8 (video and display) has
 three protocols, and `tlc5940_host` is there for its grey-scale schedule
-rather than a raster. F3 has four post-hardware protocols (TM1637, the
-Commodore serial bus, MIPI I3C Basic and the Amiga keyboard link) beside
+rather than a raster. F3 has five post-hardware protocols (TM1637, the
+Commodore serial bus, MIPI I3C Basic, the Amiga keyboard link and the
+IBM PC/XT keyboard link) beside
 the two design targets, and in F9 GPIB
 has only the device side. These families show that the discipline is in
 reach, not that it has been explored in depth. Five transmitters in F7
@@ -794,3 +818,13 @@ submission, 033939f (`src/` unchanged at 763f54e and 1f9cfea), under the
 same rules as the 157, so they count: 188 post-hardware programs, 157 on
 fdd16ef's RTL, ten on 19a5513's and 21 on 033939f's. 207 files, 203 of
 them in exactly one row.
+
+Added 2026-12-18 at 1cfe920 and 63939c5 (four programs, two new
+protocols, in the count): `xt_kbd` and `xt_host` (F3: the IBM PC/XT
+keyboard link, a keyboard and the computer's side) and `mm_central` and
+`mm_decoder` (F6: Maerklin-Motorola, the older digital model-railway
+track format, a central unit and a locomotive decoder). Written on
+2026-12-18 on the RTL of the submission, 033939f (`src/` unchanged at
+1cfe920 and 63939c5), under the same rules as the 157, so they count:
+192 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and
+25 on 033939f's. 211 files, 207 of them in exactly one row.

@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7) | 12 of 12 groups (q1 to q12), 12 scenarios, run locally on 2026-12-18 | below |
+| PHY-GL-SDF (programs added after gate 7) | 14 of 14 groups (q1 to q14), 14 scenarios, run locally on 2026-12-18 | below |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main run 49629084110; packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -832,10 +832,11 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   cell delays with `scripts/gl/sdf_filter.py --cells-only` (SHA-256
   `b61efeec84465bd5f7f88262c312e28db20cbcdc7275ed61451c9b8949d4d53c`, the
   2790134 file listed in [`reviews/d037-gate7.md`](reviews/d037-gate7.md));
-  the same three IHP cell-model files as gate 7. Twelve new groups in
+  the same three IHP cell-model files as gate 7. Fourteen new groups in
   `scripts/gl/sdf_groups.txt`, each the PHY-GL-SDF candidate the
   program's author named, run with `scripts/gl/sdf_groups.sh`, five at a
-  time. **12 of 12 passed, none failing.**
+  time (q13 and q14 two at a time, later the same night). **14 of 14 passed,
+  none failing.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -851,9 +852,11 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q10 | S/PDIF receiver (`test_spdif_rx_audio`) | 1.62 ms | 33 min |
 | q11 | PROFIBUS DP slave (`test_profibus_slave_answers_fdl_status`) | 1.07 ms | 18 min |
 | q12 | LocoNet node (`test_loconet_sends_gpon_and_speed_fast`) | 2.94 ms | 34 min |
+| q13 | IBM PC/XT keyboard (`test_xt_kbd_make_and_break`) | 2.30 ms | 24 min |
+| q14 | Maerklin-Motorola central (`test_mm_central_sends_a_packet_twice`) | 1.88 ms | 22 min |
 
-  The ccTalk, M-Bus and LocoNet scenarios run their scaled bit times, as
-  on the RTL. With gate 7 that is 86 groups and 149 scenarios on the
+  The ccTalk, M-Bus, LocoNet and Maerklin-Motorola scenarios run their
+  scaled bit times, as on the RTL. With gate 7 that is 88 groups and 151 scenarios on the
   submitted netlist, none failing.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
