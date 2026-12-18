@@ -1,0 +1,441 @@
+; loconet_node.loom
+; A LocoNet node (Digitrax's peer-to-peer bus for model railway throttles,
+; command stations and detectors): it sends the host's messages with
+; LocoNet's CSMA/CD rules and gives the host every message it sees on the
+; bus, its own included, with a status that accepts or rejects it.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core (pins,
+; deadlines, the FIFOs), LD/ST of slice B (SEMANTICS 6.11), built for the
+; I2C EEPROM's array and USB's descriptors, here holding the message so
+; that a node that collides can send it again, and the tick restart of
+; SEMANTICS 4 (a write of TICK_INT clears the tick accumulator) to lock the
+; bit grid to every start bit. The bit engine, built for USB, CAN and
+; Manchester, is not used as an engine: four of its registers (SR, CNT,
+; CRC_POLY, CRC_INIT) serve as storage the general registers have no room
+; for. No hardware knows LocoNet: the UART framing, the carrier-detect,
+; master and priority delays, the bit-by-bit read-back, the 15-bit break
+; after a collision, the back-off and retry, the message lengths set by the
+; opcode and the XOR check byte are all firmware; the bits are SETP and JP
+; on the deadline grid, as in uart_tx.loom and uart_rx.loom.
+;
+; LocoNet as "LocoNet Personal Use Edition 1.0" (Digitrax) gives it, with
+; the MRRwA LocoNet library for the figures the text leaves open
+; (tools/protomodels/loconet.py cites both by page and by file and line):
+; 60 us bits (16.66 kbaud +- 1.5 %), 8N1, LSB first, bytes back to back
+; allowed; an open-collector bus pulled high, idle high (MARK). A message
+; is an opcode byte (bit 7 set), data bytes (bit 7 clear) and a check
+; byte, the ones' complement of the XOR of the others, so the XOR of all
+; is 0xFF; opcode bits 6:5 give the length: 2, 4 or 6 bytes, or a count
+; byte (the whole length) next. A node may start once the line has been
+; high for CARRIER (20) + MASTER (6) + its PRIORITY delay (up to 20) bit
+; times, reads every bit back, and on a difference holds the line low for
+; a 15-bit BREAK, which every receiver takes as the end of a bad message;
+; each failed attempt lowers the priority delay by one bit time, and a
+; node makes at least 25 attempts.
+;
+; Pins: TX = OUT0, RX = IN0. TX is the level to send into the
+; open-collector line driver (1 = released); RX is the line from its
+; receiver, so every bit sent comes back. PIN_OUT resets to 0, which would
+; hold the line low: the host sets the TX pin high (PIN_OUT, through the
+; debug space) before the driver is enabled or the thread runs, as
+; tools/tests/test_fw_loconet.py does.
+;
+; Host words (INQ), one byte to a word:
+;     message     the opcode (0x80..0xFF, bits 15:8 zero), then the data
+;                 bytes in bits 6:0 (bit 7 clear: the node sends bits 7:0
+;                 as given), the check byte left out: the node
+;                 appends it. The length follows the opcode: 1, 3 or 5
+;                 data words, or for opcodes 0xE0..0xFF a count byte
+;                 (the whole length with the check byte, 3..16) and
+;                 count - 3 more. A count outside 3..16 is refused: the
+;                 message is dropped without a report (no echo comes).
+;     config      bit 15 set: bits 4:0 are the priority delay in bit times
+;                 for the messages that follow (0 after reset; the
+;                 specification allows up to 20, 31 is accepted).
+;     other       a word with bits 15 and 7 clear where an opcode is due
+;                 is dropped (the rest of a refused message).
+; A message is taken once the one before it is out or given up.
+;
+; Report (OUTQ): every message on the bus, byte by byte as it arrives
+; (bits 7:0, bit 15 clear), then a status word:
+;     bit 15      1
+;     bits 14:8   the number of bad messages so far, mod 128
+;     bit 0  OWN      this node sent it and read every bit back
+;     bit 1  COLL     this node was sending and a bit read back differs:
+;                     it sent the break; the bytes are what the bus carried
+;                     up to the last whole byte, and the message is held
+;                     for another attempt
+;     bit 2  CKERR    the XOR of the message is not 0xFF
+;     bit 3  CUT      cut short: an opcode before its last byte, a count
+;                     under 3, a break, or a data byte outside a message
+;     bit 4  OVERRUN  OUTQ was full and at least one byte was dropped
+;                     (a status that finds OUTQ full is lost: the host
+;                     pops within a byte time, 600 us, to be safe)
+;     bit 5  GAVEUP   with COLL: the 25th attempt collided, the message is
+;                     dropped
+; A status with any of bits 5:1 set is a bad message: the host drops the
+; bytes before it, as LocoNet receivers ignore such a message.
+;
+; Timing, with a tick of half a bit (the host writes TICK_INT and TICK_FRAC
+; before RUN; at 45.45 MHz and 60 us, TICK_INT 1363 and TICK_FRAC 128 for
+; 1363.5 clocks). Sent bits start 2 slots after their tick (SETP after
+; WAITD); each is read back at its middle. A received byte is sampled from
+; its own start edge, locked by rewriting TICK_INT; the idle loop sees the
+; edge within a few slots (WAITP), and every sample sits that much after
+; the middle of its bit. The schedule is proved for ticks of 320 clocks or
+; more (.tick below); the tests run at 45.45 MHz at 60 us bits and, scaled
+; for the RTL, at 640 clocks a bit.
+;
+; Bus access: the line counts as busy until the end of the last stop bit
+; (or the last low level: a glitch, a break, and RUN itself). The count is
+; NOW - r6, unsigned; after 65,536 idle ticks it wraps, which can only
+; delay a start by up to one access time. The idle loop counts ticks
+; from there and starts a ready message once the count reaches
+; 2 (20 + 6 + P), P the priority delay, looking at the line one last time
+; in the slot before its start bit goes out (WAITP ... T); if the line went
+; low first, the other node's message is received and ours waits. The
+; count from the end of the stop bit is never shorter than the
+; specification's count from the last low level.
+;
+; Collision: a bit read back at its middle that differs from the one sent
+; (a 1 forced to 0 by another node, or a 0 read as 1, a fault) stops the
+; byte at once: TX goes low for 15 bit times (31 ticks from the tick
+; before), is released, and the fragment is reported with COLL. The
+; attempt count (CNT) goes up and the priority delay (CRC_POLY) down by
+; one, to 0; at 25 attempts the message is given up (GAVEUP). Otherwise it
+; waits for its access time again, counted from the end of the break or
+; of any later activity.
+;
+; Memory: 253 words, 238 of code and a 15-word message buffer, from thread
+; 0's reset vector: all of thread 0's quarter of the 512-word memory and
+; 125 words of thread 1's (0x000..0x0FC), so thread 1 must not run. Thread 2 may run a second node with .thread and
+; .pins changed.
+;
+; Readings taken on the open specification points (2026-12-17):
+;   The count byte is the whole length, opcode and check byte included
+;   (page 6 says only "7 bit BYTE COUNT").
+;   The idle count runs from the end of the last stop bit, not from the
+;   last low level as page 4 has it: later, so never a shorter wait.
+;   The priority delay goes down one bit time only after a collision, as
+;   the MRRwA library does; page 4 also lowers it when another device
+;   seizes the line first. This node then waits longer, never shorter.
+;   The 25 attempts count collisions only; a busy line is waited out for
+;   as long as it takes (page 4 asks for at least 25 attempts and at least
+;   15 ms of trying per attempt, which this keeps).
+;   Page 4 asks for the start bit within 2 us of the last look at a free
+;   line: here it is 2 slots (176 ns at 45.45 MHz) after the WAITP that
+;   looked.
+;   The node is never the master: it always adds the MASTER delay.
+;
+; Registers: r0 scratch, the byte being sent; r1 a bit count, the idle
+; ticks, and from the stop bit 1 while sending, 0 while receiving; r2 a
+; pointer into buf; r3 the held message's end (buf + length - 1, the check
+; byte's place), 0 when none is held, 255 while its count byte is
+; awaited; r4 the message on the bus: its XOR in 15:8, status bits in 5:0;
+; r5 the bytes of it still to come, 0 between messages, 0x8000 when the
+; count byte is next (an opcode while mend runs); r6 NOW when the bus last
+; went idle; r7 the byte being received. Bits 7:6 of r4 are always 0.
+; Storage: SR the bad-message
+; count, CNT the attempts, CRC_POLY the priority delay of the held
+; message, CRC_INIT the configured one.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0
+        .tick   320                     ; the shortest half bit the schedule is proved for
+        .equ    OWN = 1                 ; status bits, kept in r4's low byte
+        .equ    COLL = 2
+        .equ    CKERR = 4
+        .equ    CUT = 8
+        .equ    OVERRUN = 16
+        .equ    GAVEUP = 32
+        .equ    BAD = 62                ; COLL | CKERR | CUT | OVERRUN | GAVEUP
+        .equ    ACCESS = 26             ; CARRIER 20 + MASTER 6 bit times
+        .equ    BRK = 30                ; the break, 15 bit times in ticks
+        .equ    TRIES = 25              ; attempts before a message is given up
+        .equ    BUFLEN = 15             ; the longest message, 16 bytes, less its check byte
+
+start:  SETP    TX, 1                   ; released
+        CSRR    r6, NOW                 ; the bus counts as busy until now
+
+; ------------------------------------------------------------ the idle loop
+; One pass a tick: the line is watched with WAITP until the tick, then the
+; host and a ready message are looked at. The idle count is NOW - r6 taken
+; as unsigned: after 65,536 ticks of idle it wraps, which can only delay a
+; start, by at most one access time, never make one early.
+poll:   SETD    1
+        WAITP   RX, 0, T                ; low before the tick: a start bit
+        BNT     rxbyte
+        TEST    r3, r3
+        BZ      hdr                     ; no message held: look for one
+        CMP     r2, r3
+        BNC     load                    ; data words still to come
+        CSRR    r0, NOW
+        SUB     r1, r0, r6              ; ticks the bus has been idle
+        CSRR    r0, CRC_POLY            ; the held message's priority delay
+        ADDI    r0, ACCESS
+        SHLI    r0, 1                   ; 2 (20 + 6 + P) ticks
+        CMP     r1, r0
+        BC      tx                      ; idle long enough: send
+        JMP     poll
+
+; ------------------------------------------------------------- the host
+hdr:    WAITB   INQ_NE, T               ; TD is reached: a test, not a wait
+        BT      poll
+        .bounded "INQ_NE was true at the WAITB above; only this thread pops INQ"
+        POP     r0
+        MOV     r7, r0
+        SHRI    r7, 7
+        CMPI    r7, 1
+        BZ      head                    ; 0x80..0xFF: an opcode
+        SHRI    r7, 8
+        BZ      poll                    ; bits 15 and 7 clear: dropped
+        ANDI    r0, 31
+        CSRW    CRC_INIT, r0            ; a configuration word
+        JMP     poll
+head:   LDI     r2, buf
+        ST      r0, r2, 0
+        INC     r2
+        CSRR    r7, CRC_INIT
+        CSRW    CRC_POLY, r7            ; this message's priority delay
+        LDI     r7, 0
+        CSRW    CNT, r7                 ; no attempt yet
+        MOV     r7, r0
+        SHRI    r7, 5
+        ANDI    r7, 3
+        CMPI    r7, 3
+        BZ      hvar
+        SHLI    r7, 1
+        ADD     r3, r2, r7              ; buf + 1, 3 or 5: the check byte's place
+        JMP     poll
+hvar:   LDI     r3, 255                 ; the count byte comes next
+        JMP     poll
+
+load:   WAITB   INQ_NE, T
+        BT      poll
+        .bounded "INQ_NE was true at the WAITB above; only this thread pops INQ"
+        POP     r0
+        ST      r0, r2, 0
+        INC     r2
+        LDI     r7, 255
+        CMP     r3, r7
+        BNZ     poll
+        CMPI    r0, 3                   ; the count byte: 3 .. 16
+        BNC     refuse
+        CMPI    r0, BUFLEN + 2
+        BC      refuse
+        LDI     r3, buf - 1
+        ADD     r3, r3, r0              ; buf + count - 1: the check byte's place
+        JMP     poll
+refuse: LDI     r3, 0                   ; dropped; its other words are dropped as
+        JMP     poll                    ; they come (bits 15 and 7 clear)
+
+; The line went low before our start bit: another node's message.
+yield:  MOV     r2, r3                  ; still held
+        LDI     r1, 0
+        JMP     rxbyte
+
+; ----------------------------------------------------------------- sending
+; The grid restarts here; the start bit goes out on the next tick unless
+; the line goes low before it (then the other node's message is received
+; and ours waits). Every edge is 2 slots after its tick; each bit is read
+; back at its middle.
+tx:     CSRR    r0, TICK_INT
+        CSRW    TICK_INT, r0            ; restart the tick grid
+        SETD    1
+        LDI     r2, buf
+        LD      r0, r2, 0               ; the opcode
+        INC     r2
+        LDI     r1, 1                   ; sending
+        WAITP   RX, 0, T                ; a last look at the line until the tick
+        BNT     yield
+send:   SETP    TX, 0                   ; the start bit
+        WAITD   1                       ; its middle
+        JP      RX, 1, coll             ; read back high: a fault on the line
+        LDI     r1, 8
+txbit:  SHRI    r0, 1                   ; C = the bit, LSB first
+        WAITD   1                       ; the bit starts
+        BC      tx1
+        SETP    TX, 0
+        SHLI    r7, 1
+        WAITD   1                       ; its middle
+        JP      RX, 1, coll             ; sent 0, read 1: a fault on the line
+        JMP     txok
+tx1:    SETP    TX, 1
+        SHLI    r7, 1
+        WAITD   1
+        JP      RX, 0, coll             ; sent 1, read 0: another node is sending
+        INC     r7
+txok:   DJNZ    r1, txbit
+        WAITD   1
+        LDI     r1, 1                   ; sending; keeps the stop edge 2 slots after its tick
+        SETP    TX, 1                   ; the stop bit
+        WAITD   1                       ; its middle
+        JP      RX, 1, bdone
+coll:   SETP    TX, 0                   ; a collision: the break, 15 bit times low
+        SETD    1
+        JMP     coll2
+
+; --------------------------------------------------------------- receiving
+; The grid is locked to the start edge just seen, so the middle of every
+; bit is a whole number of ticks from it.
+rxbyte: CSRR    r1, TICK_INT
+        CSRW    TICK_INT, r1            ; restart the tick grid at this edge
+        SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      RX, 1, glitch
+        LDI     r1, 8
+rxbit:  WAITD   2                       ; the middle of the next bit
+        SHLI    r7, 1                   ; MSB first here, reversed in bdone
+        JP      RX, 0, rx0
+        INC     r7
+rx0:    DJNZ    r1, rxbit
+        WAITD   2                       ; the middle of the stop bit
+        JP      RX, 1, bdone            ; r1 = 0: received
+; A stop bit read low: a break (or a framing error). Wait for the line to
+; come back; a message that was going on is cut short.
+brk:    WAITP   RX, 1
+        SETD    1                       ; re-anchor after the unbounded wait
+        CSRR    r6, NOW
+        TEST    r5, r5
+        BZ      poll
+        ORI     r4, CUT
+        LDI     r5, 0
+        JMP     mend
+glitch: CSRR    r6, NOW                 ; high at its middle: not a start bit, but
+topoll: JMP     poll                    ; the line was low, so the idle count restarts
+
+; ---------------------------------------------------- a byte off the bus
+; A byte is complete (received, or sent and read back) at the middle of its
+; stop bit: check it against the message rules, give it to the host, and
+; end the message when its length is reached.
+bdone:  CSRR    r6, NOW
+        INC     r6                      ; the bus is idle from the end of this stop bit
+        REV     r7, r7
+        SHRI    r7, 8                   ; LSB first: the byte in 7:0
+        MOV     r0, r7
+        SHRI    r0, 7
+        BZ      data
+        TEST    r5, r5                  ; an opcode: was a message going on?
+        BZ      opn
+        MOV     r5, r7                  ; yes: it was cut short; keep the opcode
+        ORI     r4, CUT
+        JMP     mend
+opn:    MOV     r4, r1                  ; a new message, OWN when this node sends it
+        MOV     r5, r7
+        SHRI    r5, 5
+        ANDI    r5, 3                   ; the length code, opcode bits 6:5
+        CMPI    r5, 3
+        BZ      opvar
+        SHLI    r5, 1
+        INC     r5                      ; 1, 3 or 5 bytes to come
+        JMP     opush
+opvar:  LDI     r5, 0
+        LDIH    r5, 0x80                ; the count byte is next
+opush:  SWAP    r0, r7                  ; (its own push: never the last byte)
+        XOR     r4, r4, r0              ; the XOR, in bits 15:8
+        WAITB   OUTQ_NF, T              ; TD is reached: a test, not a wait
+        BT      opovr
+        .bounded "OUTQ_NF was true at the WAITB above; only the host pops OUTQ"
+        PUSH    r7
+        JMP     after
+opovr:  ORI     r4, OVERRUN
+        JMP     after
+data:   TEST    r5, r5
+        BZ      stray
+        ADD     r0, r5, r5              ; C: this is the count byte
+        BNC     dnext
+        CMPI    r7, 3
+        BNC     badcnt
+        MOV     r5, r7
+        DEC     r5                      ; count - 2 to come, after dnext
+dnext:  DEC     r5
+acc:    SWAP    r0, r7
+        XOR     r4, r4, r0              ; the XOR, in bits 15:8
+        WAITB   OUTQ_NF, T              ; TD is reached: a test, not a wait
+        BT      ovr
+        .bounded "OUTQ_NF was true at the WAITB above; only the host pops OUTQ"
+        PUSH    r7
+        JMP     pushed
+ovr:    ORI     r4, OVERRUN
+pushed: TEST    r5, r5
+        BNZ     after                   ; more to come
+        MOV     r0, r4
+        NOT     r0, r0
+        SHRI    r0, 8                   ; 0 when the XOR is 0xFF
+        BZ      mend
+        ORI     r4, CKERR
+        JMP     mend
+stray:  LDI     r4, 0                   ; a data byte outside a message: reported
+badcnt: ORI     r4, CUT                 ; as a one-byte bad message; a count under 3
+        LDI     r5, 1                   ; ends its message
+        JMP     dnext
+
+; ----------------------------------------------------- the end of a message
+; The status word: bit 15, the bad count in 14:8, the status bits in 5:0.
+; r5 holds an opcode that cut the message short (a new message to start),
+; else 0.
+mend:   MOV     r0, r4
+        ANDI    r0, BAD
+        BZ      mok
+        STSR    r0
+        INC     r0
+        LDSR    r0                      ; one more bad message
+mok:    STSR    r0
+        SHLI    r0, 9
+        SHRI    r0, 1                   ; the count, mod 128, in bits 14:8
+        LDIH    r4, 0x80                ; (bits 7:6 of r4 are always 0)
+        OR      r4, r4, r0
+        WAITB   OUTQ_NF, T              ; TD is reached: a test, not a wait
+        BT      mlost                   ; full: the status is lost
+        .bounded "OUTQ_NF was true at the WAITB above; only the host pops OUTQ"
+        PUSH    r4
+mlost:  ANDI    r4, OWN
+        BZ      mnext
+        LDI     r3, 0                   ; ours went out whole: the next one
+mnext:  OR      r7, r5, r5              ; Z: no opcode waiting
+        LDI     r5, 0
+        BNZ     opn                     ; the opcode that cut it starts a message
+after:  TEST    r1, r1
+        BZ      topoll                  ; receiving: back to the idle loop
+        TEST    r3, r3                  ; sending: the next byte, the check byte
+        BZ      topoll                  ; or the end
+        CMP     r2, r3
+        BC      txck
+        LD      r0, r2, 0               ; the next data byte
+        INC     r2
+        JMP     tnext
+txck:   MOV     r0, r4
+        NOT     r0, r0
+        SHRI    r0, 8                   ; the check byte: the complement of the XOR so far
+        INC     r2
+tnext:  WAITD   1                       ; the stop bit ends
+        JMP     send
+
+; A collision (coll above has pulled TX low): report the fragment, lower
+; the priority delay, count the attempt, hold the break, let go.
+coll2:  LDI     r4, COLL
+        LDI     r5, 0
+        LDI     r1, 0                   ; not sending any more
+        CSRR    r0, CRC_POLY
+        TEST    r0, r0
+        BZ      pmin
+        DEC     r0                      ; one bit time less priority delay
+        CSRW    CRC_POLY, r0
+pmin:   CSRR    r0, CNT
+        INC     r0
+        CSRW    CNT, r0                 ; one more attempt
+        MOV     r2, r3                  ; held, and ready again
+        CMPI    r0, TRIES
+        BNC     brkend
+        ORI     r4, GAVEUP              ; the last attempt: give it up
+        LDI     r3, 0
+brkend: WAITD   BRK
+        SETP    TX, 1                   ; released
+        CSRR    r6, NOW                 ; the bus is idle from here (if it is)
+        JMP     mend
+
+; The held message: the opcode and up to 14 data bytes, one to a word.
+buf:    .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0
