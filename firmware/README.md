@@ -13865,7 +13865,8 @@ alone). Model only, with the reason in each mark: command 0 at 45.45 MHz
 with five preamble characters, a long-frame command with data and the
 parity of every character checked, a good answer, an answer with a
 parity error, and a full exchange at 45.45 MHz with both threads
-running. PHY-GL-SDF candidate, not run on the netlist:
+running. PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18,
+docs/VERIFICATION.md L5):
 `test_hart_answer_bad_check_flagged` (thread 1 alone on the 1.90 MHz
 board, about 0.15 M clocks: a whole answer frame through the sampler and
 parser and the bad-check flag).
