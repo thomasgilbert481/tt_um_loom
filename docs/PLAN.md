@@ -1652,5 +1652,5 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   protocols Loom was not designed for, 113 protocols. The programs added
   since gate 7 were run on the submitted netlist with the submitted
   build's typical-corner cell delays, on this laptop: 16 of 16 groups passed, one for each
-  of them (with gate 7, 90 groups and 153 scenarios, none failing;
+  new protocol (with gate 7, 90 groups and 153 scenarios, none failing;
   dbadf41, 6120109, 9206d7c, 4e669cc).
