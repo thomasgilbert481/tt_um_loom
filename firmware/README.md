@@ -163,6 +163,8 @@
 - [LocoNet: loconet_node.loom](#loconet-loconet_nodeloom)
 - [IBM PC/XT keyboard link: xt_kbd.loom and xt_host.loom](#ibm-pcxt-keyboard-link-xt_kbdloom-and-xt_hostloom)
 - [Maerklin-Motorola: mm_central.loom and mm_decoder.loom](#maerklin-motorola-mm_centralloom-and-mm_decoderloom)
+- [PJON SoftwareBitBang: pjon_node.loom](#pjon-softwarebitbang-pjon_nodeloom)
+- [HART over Bell 202 FSK: hart_master.loom](#hart-over-bell-202-fsk-hart_masterloom)
 
 </details>
 
@@ -417,6 +419,8 @@ own from the bit rate it measures on every sync byte.
 | `xt_host.loom` | CLK = BIDIR2, DATA = BIDIR3 (both open drain, `OD_MASK` bits 2 and 3 by read-modify-write; board pull-ups) | 51: thread 0, 0x000-0x032 | 909 clocks (the frame time-out and the reset hold) | no pairs (it follows CLK); 2 `.bounded` (the `POP` after `WAITB INQ_NE`, the `PUSH` after `WAITB OUTQ_NF`) | "A" make and break from an IBM-form model keyboard (RTL and model); one start bit (a clone), keyboards at -10 % and +10 % timing, DATA held while `OUTQ` is full, the 20 ms reset command and 0xAA (model); with `xt_kbd` on two threads (RTL and model) |
 | `mm_central.loom` | MM = OUT0 (the logic input of a booster; high = the positive phase) | 53: thread 0, 0x000-0x034 (with `mm_decoder`: 149 words, each in its own quarter) | 2 us, from the host (90 + 230/256 at 45.45 MHz); proved down to 8 clocks | 20 clocks at the 8-clock floor (24 pairs); no `.bounded` (each `POP` is followed by a `SETD`) | 45.45 MHz at the real rate (model): an MM1 and an MM2 packet, each sent twice, every high part 26 or 182 us and every bit 208 us to one clock; a scaled build (16-clock tick, the line 5.68 times faster than a track): one packet twice with every pulse, the gap and the pause checked (RTL and model); an empty INQ holds the line low (model) |
 | `mm_decoder.loom` | RX = IN0 (the track signal through an optocoupler or comparator; high = the positive phase) | 96: thread 1, 0x080-0x0DF | none: no `WAITD`; 2 us ticks as the central's, `.tick 8` | no deadline pairs; at most 22 slots of work between a fall and the next edge wait; 1 `.bounded` (the `PUSH` after `WAITB OUTQ_NF`) | 45.45 MHz at the real rate: a central 5 % fast and 5 % slow, MM1 and MM2 (model); the scaled build: a single copy, a pair and a pair for another address (RTL and model), the central and the decoder on two threads (RTL and model); bad high parts, a missing gap, mismatched copies, a full OUTQ, MM2 and another address on two threads (model) |
+| `pjon_node.loom` | TX = OUT0 (1 = drive the line high, 0 = let the pull-down have it; the bench ORs the nodes' TX pins onto the line), RX = IN0 (the line) | 295: 0x000-0x126 from thread 0's reset vector (code, a 12-word packet buffer and a 2-word header store; thread 1's quarter and part of thread 2's, so threads 1 and 2 must not be started: one node per chip) | a quarter data bit, from the host (500 clocks at 45.45 MHz: 11.0 us, PJDL mode 1); proved down to 128 clocks | 16 clocks at the 128-clock floor (21 pairs); 3 `.bounded` (`PUSH` and `POP`) | mode 1 at 45.45 MHz with the real 11.0 us tick: a packet sent without acknowledgement, every line run inside the -5/+17 us window (model); a 128-clock tick (mode 1 scaled 3.9 times faster): a packet sent and its acknowledgement read, a packet received with both CRCs checked and the acknowledgement sent (RTL and model); no acknowledgement reported, another id ignored then a broadcast taken, a bad end CRC, the wait while another node sends (model) |
+| `hart_master.loom` | TX = OUT0 (the FSK square wave; an external filter makes it the loop's sine), RXD = IN1 (the answer from an external Bell 202 demodulator; 1 = mark, idles high) | 135: thread 0 74 words at 0x000-0x049, thread 1 61 words at 0x080-0x0BC; threads 2 and 3 free | 66 ticks a bit, from the host (573 + 221/256 at 45.45 MHz, 0.5 ppm slow); thread 0 proved down to 190 clocks, thread 1 to 24 | thread 0: 6 clocks at the 190-clock floor (2 pairs), 1 `.bounded` (the `POP` after `WAITB INQ_NE`); thread 1: worst slack 768 clocks (3 pairs) | 45.45 MHz: command 0 with five preamble characters, a long frame with data, a full exchange on both threads (model); a 15.05 MHz board (tick 190) and a scaled build with one preamble character: command 0 decoded from the tone with every timing check (RTL and model); a 1.90 MHz board (tick 24), thread 1 alone: an answer with a bad check byte flagged (RTL and model); a good answer and one with a parity error (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -424,8 +428,8 @@ own from the bit rate it measures on every sync byte.
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
 none is unbounded (the M2 five in `tools/tests/test_fw_build.py`, every
-later program in its own test module). Across all programs there are 135
-`.bounded` declarations in 83 programs at 06293e2 (`python -m tools.counts`
+later program in its own test module). Across all programs there are 139
+`.bounded` declarations in 85 programs at b7064d4 (`python -m tools.counts`
 measures them); each one states its argument in the program, and the
 table above gives each program's. Of the programs written with the
 hardware, each fits in thread 0's quarter of the 512-word memory of D-020,
@@ -11198,7 +11202,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_profibus.py`, `test_fw_loconet.py`, `test_fw_xtkbd.py`, `test_fw_mm.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_profibus.py`, `test_fw_loconet.py`, `test_fw_xtkbd.py`, `test_fw_mm.py`, `test_fw_pjon.py`, `test_fw_hart.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -13608,3 +13612,260 @@ and 5 % slow, bad bits and gaps, a full OUTQ, and MM2 with another
 address on two threads. PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-18, docs/VERIFICATION.md L5):
 `test_mm_central_sends_a_packet_twice` (the scaled build, every edge a
 staged `SETP`, checked to 1 %; 1.88 ms of simulated time on the RTL).
+
+## PJON SoftwareBitBang: pjon_node.loom
+
+Written on 2026-12-18, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). Nothing in Loom was built for
+PJON. PJON is an open multi-master network protocol; SoftwareBitBang
+(its physical layer, specified as PJDL) runs it on one wire with a
+pull-down, which any node may drive high while it sends. This program is
+one node in PJDL v5.0 mode 1: a data bit of 44 us, a padding bit of
+110 us, a keep-busy bit of 11 us. Every byte is a synchronization pad (a
+padding bit high, then one data bit low) and eight data bits, least
+significant bit first, high = 1. A frame is a frame initializer of three
+pads, then the bytes. A packet in local mode with CRC8 is the recipient
+id, a header, the length of the whole packet, a CRC8 of those three, the
+payload and a CRC8 of everything before it. When the header asks for it,
+the receiver answers at once with a synchronous acknowledgement: two pads
+and the byte 6.
+
+Nearest relatives in this repository: 1-Wire (`onewire_master`,
+`onewire_device`) is also one wire with timed slots, but with a master
+and an open-drain low; LIN (`lin_master`, `lin_slave`) has a single
+master and a sync field to lock to; LocoNet (`loconet_node`) is the other
+multi-master bus here, with collision detection where PJON checks that
+the line is free before it sends.
+
+Sources: the PJON repository, master 309a7fd:
+`PJDL-specification-v5.0.md` (the mode table, the tolerance table, the
+byte, frame and response sections), `SoftwareBitBang.h` (`can_start`,
+`send_frame`, `send_response`, `receive_response`, `pulse`), `Timing.h`
+(SWBB_ACCEPTANCE 56 us, SWBB_RESPONSE_OFFSET 20 us, SWBB_PREAMBLE 1),
+`PJON-protocol-specification-v4.0.md` (the packet, the header bits,
+broadcast id 0) and `PJON_CRC8.h`. `tools/protomodels/pjon.py` cites them
+file by file. Unchecked against the text: the end CRC covering every
+byte before it (the text says only that it is appended; the reading is
+the implementation's, `PJON_CRC8::compute(data, length - 1)`), and the
+acknowledgement value 6, taken from the specification's drawings.
+
+What it uses: the M2 core (pins, the deadline grid, the FIFOs), the tick
+restart of SEMANTICS 4 (a write of TICK_INT clears the tick accumulator,
+built for UART receivers) to lock the bit grid to the falling edge of
+every received padding bit, and `LD`/`ST` (SEMANTICS 6.11, built for the
+I2C EEPROM's array and USB's descriptors) to hold the packet being sent.
+What the firmware does that no hardware does: the synchronization pads,
+the frame initializer, the bus-free check, the keep-busy pulses, the
+two-pad response, the CRC8 (polynomial 0x97, reflected, computed bit by
+bit and unrolled so the deadline checker can bound it), the packet length
+and both CRCs added on send and checked on receive.
+
+### pjon_node.loom: one node
+
+Thread 0, TX = OUT0 (1 drives the line high, 0 lets the pull-down have
+it; the bench ORs the nodes' TX pins onto the line), RX = IN0 (the
+line). 295 words from thread 0's reset vector, 0x000-0x126, with the
+packet buffer (12 words) and the received header (2) inside it so `LDI`
+reaches them. That fills thread 0's quarter and runs into threads 1 and
+2's, so those two threads must stay stopped and a chip holds one node.
+
+The host first writes a config word (bit 15 set, bits 7:0 the node's
+device id; after reset the id is 255, not assigned, and only broadcasts
+are taken). A send is `0x4000 | k` for k = 0 to 10 payload bytes, then
+the recipient id, the header and the k bytes, pushed together; the node
+adds the length (k + 5) and both CRC8s. After a packet that asks for no
+acknowledgement it reports 0xC000; after one that does, 0xC001 when the
+6 came back and 0xC002 when nothing came before the response time-out.
+A packet received for its id or for 0 goes to `OUTQ` byte by byte (id
+first, end CRC last), then a status word: 0x8000 with bit 0 GOOD (both
+CRCs good), bit 1 ACKED (it sent the acknowledgement) and bit 2 BAD (a
+CRC failed, a length under 5, or the synchronization was lost; the bytes
+so far come first).
+
+Timing. The tick is a quarter data bit: the host writes TICK_INT 500 at
+45.45 MHz, 11.0 us. A padding bit is 10 ticks, a data bit 4, a keep-busy
+bit 1. A received pad is accepted when the line is high within 2 ticks
+of where it is due, stays high 5 ticks (55 us; SWBB_ACCEPTANCE is 56) and
+falls within 12 (132 us; the padding bit's tolerance ends at 127 us);
+the grid restarts at that fall, the low data bit is checked at its middle
+and the data bits are read at theirs. Before a frame the line must have
+been low for 50 ticks (550 us), never shorter than `can_start`'s 541 us.
+After a packet that asks for an acknowledgement the sender pulses the
+line high for one tick in every two, for length + 1 cycles, and reads a
+response that starts in that time; the receiver checks both CRCs, waits
+for a keep-busy pulse to rise and fall, then sends two pads and 6. The
+schedule is proved for ticks of 128 clocks or more.
+
+Measured on the model at the real mode 1 rate (45.45 MHz, a sent frame
+to id 12 with the payload 0x40, 0x41, every line run): padding bits 0.09
+to 0.35 us short, single data bits up to 0.18 us long, merged runs of 2
+to 9 bits from 0.26 us short to 0.35 us long, all inside the
+specification's -5/+17 us a bit (the PJDL v5.0 tolerance table);
+keep-busy bits inside 11 us -5/+10 us; a frame starts at least 541 us
+after RUN and after another node's frame.
+
+### Weaknesses
+
+- No random back-off. The bus-free wait has no random part (the
+  reference adds `PJON_RANDOM(SWBB_COLLISION_DELAY)`; there is no random
+  number source in the firmware), so two Loom nodes that become ready
+  together start together and collide. A retry after a missing
+  acknowledgement is left to the host.
+- Only local-mode CRC8 packets with up to 10 payload bytes are sent; a
+  received packet with the CRC32 bit set is checked as CRC8 and reported
+  BAD. Shared mode is not supported.
+- While the node pops the words of a send command it does not watch the
+  line; the host must push them together.
+- A false synchronization inside another node's frame is possible, as in
+  the reference; the id compare and the header CRC reject what follows.
+- The end CRC's coverage is read from the code, not the specification
+  text, and the acknowledgement value 6 from the specification's
+  drawings (unchecked). The low gap between keep-busy bits is loop
+  overhead in the reference, unspecified; the program uses one tick.
+- One node per chip: 295 words, so the two-nodes-on-two-threads scenario
+  does not fit; the second node in every test is the reference model.
+- The RTL scenarios run the 128-clock tick, not mode 1's real 11.0 us
+  tick; only the model ran the real rate.
+
+`--strict`: 21 deadline pairs, none unbounded or infeasible, worst slack
+16 clocks at the 128-clock floor, three `.bounded` (`PUSH` and `POP`), no
+late staged edge.
+
+Reference: `tools/protomodels/pjon.py` (CRC8, the packet, the cells, the
+per-run width checks, a bus and a model node). Tests:
+`tools/tests/test_fw_pjon.py`, every scenario at 45.45 MHz: 7 on the
+model, all passing. One runs at the real mode 1 tick of 500 clocks
+(11.0 us): a packet sent without acknowledgement. The others run a tick
+of 128 clocks (2.8 us, mode 1 scaled 3.9 times faster) so the RTL can
+afford them; every width check scales its microseconds by the same
+factor. On the RTL, 2 of 2 passed, 5.87 ms of simulated time in all, no
+divergence from the model: a packet sent with its acknowledgement read,
+and a packet received with both CRCs checked and the acknowledgement
+sent. Model only, with the reason in each mark: the real rate, no
+acknowledgement, another id then a broadcast, a bad end CRC, and the
+wait while another node sends. PHY-GL-SDF candidate (passed on the gate-level
+netlist on 2026-12-18, docs/VERIFICATION.md L5): `test_pjon_receives_with_ack_fast` (a frame received, both CRCs
+checked, the two-pad acknowledgement sent).
+
+## HART over Bell 202 FSK: hart_master.loom
+
+Written on 2026-12-18, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). Nothing in Loom was built for
+HART or for frequency-shift keying (FSK, a tone that switches between two
+frequencies). HART (Highway Addressable Remote Transducer) puts 1200 baud
+Bell 202 FSK, 1200 Hz for a 1 and 2200 Hz for a 0, on a 4-20 mA
+instrument loop. Its data link layer sends 8-O-1 characters (eight data
+bits, odd parity, one stop bit): a preamble of 0xFF characters, a
+delimiter, a short (1 byte) or long (5 byte) address, a command, a byte
+count, the data and a check byte, the XOR of every byte before it.
+
+Nearest relatives in this repository: Bell 202 itself (`bell202_mod`,
+`bell202_demod`), whose oscillator thread 0 reuses; Modbus (`modbus_client`, `modbus_server`),
+another master-and-field-device request and answer protocol with a check
+on every frame; M-Bus (`mbus_master`, `mbus_meter`), a meter bus with a
+master polling devices by address.
+
+Sources. The HART specifications (HCF_SPEC-081, the data link layer, and
+HCF_SPEC-054, the FSK physical layer) are not public and were not read.
+The frame layout and the check byte follow the yaq-project
+hart-protocol master (`hart_protocol/tools.py`, lines 8-10 and 27-36) and
+Wikipedia's "Highway Addressable Remote Transducer Protocol", section 3
+(a preamble of 5 to 20 bytes, the delimiter's bit 7 for the address
+length, frame types 2 and 6, the XOR check byte). The 8-O-1 character,
+the tones and the 1200 bit/s rate are the sources of
+`tools/protomodels/bell202.py`. Unchecked: the short address byte's
+layout (bit 7 the primary master, bits 3-0 the polling address, so
+command 0 to device 0 is 02 80 00 00 82), the minimum preamble a master
+sends (5 taken), the allowed gap between characters, the +-1 % tone
+tolerance, and every section number of the HCF documents.
+
+What it uses: the per-thread fractional tick (TICK_INT and TICK_FRAC,
+built for UART baud rates), the proved deadline schedule and the
+deadline-latched pin write (`SETP ... D`, SEMANTICS 6.10, built for
+clock-exact UART and WS2812 edges). What the firmware does that no
+hardware does: the tone synthesis and the switch between tones at a bit
+boundary with no phase jump, the 8-O-1 framing, the preamble, the check
+byte on both sides and the frame parse.
+
+### hart_master.loom: a master on two threads
+
+Thread 0 sends. It is `bell202_mod.loom`'s software oscillator with HART
+framing round it: 66 ticks a bit, so a mark half-period is 33 ticks and
+a space half-period 18, and every crossing of the ideal continuous-phase
+wave falls on a tick. TX = OUT0, a square wave; the usual external
+filter makes it the loop's sine. The host queues a frame from the
+delimiter on, one byte a word, with bit 8 set on the last; the firmware
+sends five preamble characters first, odd parity on every character, and
+the check byte after the last. 74 words at 0x000-0x049.
+
+Thread 1 receives. RXD = IN1 is the output of an external Bell 202
+demodulator (1 = mark, idles high): this thread reads bits, not the
+tone. It is a software 8-O-1 receiver (`WAITE` for the start edge,
+`WAITD` to the middle of every bit, `JP` to read) and a frame parser: it
+skips the preamble, takes the address length from the delimiter's bit 7
+and the data length from the byte count, pushes every byte from the
+delimiter to the check byte to `OUTQ`, and ends with a status word: bit
+15 set, bit 8 the check byte is wrong, bit 9 a character had a parity or
+stop-bit error. 61 words at 0x080-0x0BC. Threads 2 and 3 are free.
+
+Clocks. At the signed-off 45.45 MHz the host sets TICK_INT 573 and
+TICK_FRAC 221 on both threads (573.863 clocks, 0.5 ppm slow). At 1200
+baud one character is 0.42 M clocks at 45.45 MHz, so the RTL runs the
+same waveform in microseconds on slower board clocks: the transmitter on
+a 15.05 MHz board (a whole tick of 190 clocks, the thread's proved
+`.tick`) with a scaled build of one preamble character instead of five,
+and the receiver alone on a 1.90 MHz board (a tick of 24 clocks). Every
+45.45 MHz scenario is model only.
+
+Measured on the model, command 0: at 45.45 MHz every mark half-period
+within 11 ns of 416.667 us and every space half-period within 12 ns of
+227.273 us (about half a clock either way), every edge within 60.5 ns
+(2.75 clocks) of the ideal continuous-phase wave over the ten-character
+frame, inside the bound of 2 clocks plus the tick's 0.5 ppm drift;
+characters 11 bits apart. At 15.05 MHz, with a whole tick, every
+half-period is exact.
+
+### Weaknesses
+
+- The HART specifications are not public: every figure that only they
+  fix is unchecked (above), including the short address layout, the
+  minimum preamble, the gap between characters and all section numbers.
+- Receive needs an external demodulator. Loom's own,
+  `bell202_demod.loom` (81 words), does not fit in one quarter beside
+  the 61-word parser, and it hands bytes to `OUTQ` rather than bits to a
+  pin, so it cannot feed this parser except through the host (not
+  tested).
+- The carrier stays on between frames: thread 0 keeps a mark tone on the
+  line, where a real master switches its carrier off (a carrier-enable
+  pin would be about six more words).
+- No answer time-out and no retry: the master does not time the field
+  device's answer; the host does, and resends.
+- The receiver's `PUSH` waits for room in `OUTQ`, so the host must drain
+  `OUTQ` within four bytes (37 ms at 1200 bit/s).
+- The master sends characters back to back while the host keeps `INQ`
+  fed; words that arrive late leave mark bits between characters. The
+  receiver accepts any gap.
+- The RTL ran the transmitter at 15.05 MHz with one preamble character
+  and the receiver at 1.90 MHz; the signed-off 45.45 MHz clock and the
+  full exchange on both threads ran on the model only.
+
+`--strict`: thread 0 (`.tick 190`) 2 deadline pairs, none unbounded or
+infeasible, worst slack 6 clocks, one `.bounded` (the `POP` after
+`WAITB INQ_NE`), no late staged edge; thread 1 (`.tick 24`) 3 pairs,
+worst slack 768 clocks.
+
+Reference: `tools/protomodels/hart.py` (the frame, the check byte and
+the sources, with what could not be checked marked). Tests:
+`tools/tests/test_fw_hart.py`, the board clock named in each: 7 on the
+model, all passing. On the RTL, 2 of 2 passed, no divergence from the
+model: command 0 decoded from the tone with every timing check (15.05
+MHz, the scaled build with one preamble character),
+and an answer with a wrong check byte flagged (1.90 MHz, thread 1
+alone). Model only, with the reason in each mark: command 0 at 45.45 MHz
+with five preamble characters, a long-frame command with data and the
+parity of every character checked, a good answer, an answer with a
+parity error, and a full exchange at 45.45 MHz with both threads
+running. PHY-GL-SDF candidate, not run on the netlist:
+`test_hart_answer_bad_check_flagged` (thread 1 alone on the 1.90 MHz
+board, about 0.15 M clocks: a whole answer frame through the sampler and
+parser and the bad-check flag).

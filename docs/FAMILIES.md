@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 211 programs: the 207 counted on this page, and
+`firmware/` holds 213 programs: the 209 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -31,7 +31,8 @@ program that needed a new idiom and what the later members reused.
   device, two FrSky S.Port, two ccTalk, two Atari SIO, two Amiga
   keyboard link and two M-Bus programs on 2026-12-17, and the two
   PROFIBUS DP programs, the LocoNet node, two Maerklin-Motorola and two
-  IBM PC/XT keyboard link programs on 2026-12-18.
+  IBM PC/XT keyboard link programs, the PJON node and the HART master
+  on 2026-12-18.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -50,15 +51,15 @@ program that needed a new idiom and what the later members reused.
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 29 (2 / 27) | 16 (2 / 14) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 31 (1 / 30) | 16 (1 / 15) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 19 (0 / 19) | 12 (0 / 12) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F7 | Tone, FSK and PSK synthesis and detection | 20 (0 / 20) | 13 (0 / 13) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
-| F11 | Shared bus with arbitration, collision or token | 10 (1 / 9) | 8 (1 / 7) | `knx_device` | 2026-11-05 |
+| F11 | Shared bus with arbitration, collision or token | 11 (1 / 10) | 9 (1 / 8) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **207 (15 / 192)** | **111 (10 / 101)** | | |
+| | **Total** | **209 (15 / 194)** | **113 (10 / 103)** | | |
 
-In one line: **12 families, 111 protocols (101 of them post-hardware), 207
+In one line: **12 families, 113 protocols (103 of them post-hardware), 209
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -440,6 +441,7 @@ Loom has no oscillator, no DAC and no PWM unit.
 | Feld-Hell | `feldhell_tx` | 2026-11-07 |
 | SSTV Martin M1 | `sstv_m1` | 2026-11-07 |
 | IEEE 802.15.4 BPSK PHY, 868 MHz band, at chip level | `zb868_tx`, `zb868_rx` | 2026-11-26 |
+| HART master data link layer on Bell 202 FSK | `hart_master` | 2026-12-18 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -474,6 +476,18 @@ Loom has no oscillator, no DAC and no PWM unit.
   carrier and pulse shaping are off chip), so it is here for its radio
   PHY; its chip clock recovery is `pocsag_rx`'s at 1/15 chip (headers of
   `zb868_tx.loom` and `zb868_rx.loom`).
+- **What `hart_master` reused (2026-12-18):** thread 0 is
+  `bell202_mod`'s oscillator unchanged in kind (66 ticks a bit, so both
+  tones and the bit are whole numbers of ticks) with HART's framing
+  round it: five 0xFF preamble characters, 8-O-1 characters and an XOR
+  check byte it computes. Thread 1 does not use `bell202_demod`, which
+  does not fit beside the parser in one quarter: it reads the bit stream
+  of an external demodulator with a software 8-O-1 receiver and parses
+  the frame. It is the first program in this family with a request and
+  answer layer on top of the tone; its neighbours by that layer are
+  Modbus (F1) and M-Bus (F1). The HART specifications are not public,
+  so its address layout, minimum preamble and character gap are
+  unchecked (header of `hart_master.loom`).
 
 ## F8. Video and display scan timing
 
@@ -564,6 +578,7 @@ waits for a token.
 | BACnet MS/TP | `mstp_master` | 2026-11-07 |
 | ISO/IEC 14443 Type A (NFC-A), 106 kbit/s, cascade level 1, at baseband | `nfca_card`, `nfca_reader` | 2026-11-27 |
 | LocoNet (Digitrax), CSMA/CD on one open-collector wire | `loconet_node` | 2026-12-18 |
+| PJON over SoftwareBitBang (PJDL mode 1), one wire with a pull-down | `pjon_node` | 2026-12-18 |
 
 - **First post-hardware:** `knx_device` (2026-11-05).
 - **Idiom it needed first:** arbitration with no bit engine. KNX's 0 is a
@@ -592,6 +607,18 @@ waits for a token.
   try again. By application LocoNet's neighbour is NMRA DCC
   (`dcc_station`, `dcc_decoder`, F6), the other model-railway protocol
   here (header of `loconet_node.loom`).
+- `pjon_node` (PJON over SoftwareBitBang, 2026-12-18) is here for its
+  bus access too: one wire with a pull-down that any node drives high
+  while it sends, and a node starts only after the line has been low
+  for 550 us. Unlike LocoNet it does not read back its bits or detect a
+  collision, and it has no random back-off, so two Loom nodes ready
+  together collide. Each byte starts with a synchronization pad whose
+  falling edge restarts the receiver's tick (the tick restart built for
+  UART receivers), and a receiver answers a packet at once with a
+  synchronous acknowledgement inside a window the sender keeps busy.
+  Its nearest relatives are 1-Wire (`onewire_master`, F4), one wire
+  with timed slots but a single master, LIN (`lin_master`, F1), and
+  `loconet_node` (header of `pjon_node.loom`).
 - **NFC-A brought a second idiom: a collision seen by the receiver
   inside a bit, and anticollision by splitting.** Two cards that answer
   different bits in Manchester put the subcarrier in both halves of that
@@ -828,3 +855,13 @@ track format, a central unit and a locomotive decoder). Written on
 1cfe920 and 63939c5), under the same rules as the 157, so they count:
 192 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and
 25 on 033939f's. 211 files, 207 of them in exactly one row.
+
+Added 2026-12-18 at 24b9914 and 5f3a91e (two programs, two new
+protocols, in the count): `pjon_node` (F11: a node on PJON's
+SoftwareBitBang one-wire multi-master bus) and `hart_master` (F7: a
+HART master, its command sent as Bell 202 FSK and its answer read from
+an external demodulator). Written on 2026-12-18 on the RTL of the
+submission, 033939f (`src/` unchanged at 24b9914 and 5f3a91e), under
+the same rules as the 157, so they count: 194 post-hardware programs,
+157 on fdd16ef's RTL, ten on 19a5513's and 27 on 033939f's. 213 files,
+209 of them in exactly one row.

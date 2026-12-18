@@ -90,3 +90,4 @@ q11	test_fw	test_fw_profibus	test_profibus_slave_answers_fdl_status$
 q12	test_fw	test_fw_loconet	test_loconet_sends_gpon_and_speed_fast$
 q13	test_fw	test_fw_xtkbd	test_xt_kbd_make_and_break$
 q14	test_fw	test_fw_mm	test_mm_central_sends_a_packet_twice$
+q15	test_fw	test_fw_pjon	test_pjon_receives_with_ack_fast$

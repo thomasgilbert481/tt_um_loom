@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 192 programs for protocols Loom was not designed for: 157
+There are 194 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -38,9 +38,12 @@ EN 13757-2). Three more were written the same way late on 2026-12-17
 one node). Four more were written the same way on 2026-12-18 on the
 same RTL: `xt_kbd` and `xt_host` (the IBM PC/XT keyboard link) and
 `mm_central` and `mm_decoder` (Maerklin-Motorola, the older digital
-model-railway track format).
+model-railway track format). Two more were written the same way later
+on 2026-12-18 on the same RTL: `pjon_node` (a node on PJON's
+SoftwareBitBang one-wire bus) and `hart_master` (a HART master over
+Bell 202 FSK).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 192.
+judge-style trial, which is not one of the 194.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -249,7 +252,9 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `xt_host` | 2026-12-18 | 02:19 | 02:21 | 02:34 (model 02:33) | 15 min | 51 | 63939c5 |
 | `mm_central` | 2026-12-18 | about 02:20 | about 02:21 | 02:36 (model 02:27), the RTL on a scaled build with a 16-clock tick | about 16 min | 53 | 1cfe920 |
 | `mm_decoder` | 2026-12-18 | about 02:21 | 02:23 | 02:36 (model 02:27), the RTL on the scaled build | about 15 min | 96 | 1cfe920 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 192, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `pjon_node` | 2026-12-18 | about 04:32 | about 04:36 | 04:47 (RTL 04:44 to 04:46), the RTL on a 128-clock tick | about 15 min | 295 | 24b9914 |
+| `hart_master` | 2026-12-18 | 04:31 | 04:36 | 04:54 (RTL 04:51), the RTL on 15.05 and 1.90 MHz boards | 23 min | 135 | 5f3a91e |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 194, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -402,6 +407,24 @@ Programs written in later nights are added here as they are integrated.
   and 03:40, with only the one failure that comes from running in a git
   worktree. The two agents shared the machine.
 
+- Later still (PJON SoftwareBitBang and HART; two agents started
+  together at 04:28 on 2026-12-18) took about 15 and 23 minutes from
+  the first line to green on both backends. `pjon_node` passed 2 of 2
+  on the RTL between 04:44 and 04:46 and 7 of 7 on the model at 04:47;
+  its first line and clean assembly are logged with a "~", so the table
+  says "about". Only one of its model scenarios runs mode 1's real
+  11.0 us tick; the others and both RTL scenarios run a 128-clock tick,
+  3.9 times faster. `hart_master` passed 2 of 2 on the RTL at 04:51 and
+  7 of 7 on the model at 04:54. Its RTL scenarios run on slower board
+  clocks, 15.05 MHz (the transmitter, a scaled build with one preamble
+  character instead of five) and 1.90 MHz (the receiver alone); the
+  signed-off 45.45 MHz clock ran on the model only. Its first RTL run
+  failed one scenario because the test started the answer before the
+  program was loaded; the test was fixed, not the program. Each agent
+  ran only the tools-suite files its program touches (30 and 33
+  passed); the rest of the suite was left to the merge. The two agents
+  shared the machine.
+
 ## Three time measures
 
 The README gives one time measure, the one in this page's table: from a
@@ -483,7 +506,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 192) and
+(ten of the 194) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -492,7 +515,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola and IBM PC/XT keyboard rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON and HART rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -509,8 +532,9 @@ and 33d8d47), the PS/2 device and S.Port rows (2026-12-16, commits
 03fb11f and 232f508), the ccTalk and SIO rows (2026-12-17, commits
 abfb6fa and 82db5ed), the Amiga keyboard and M-Bus rows (2026-12-17,
 commits cdbcb95 and c95914e), the PROFIBUS DP and LocoNet rows
-(2026-12-17, commits 763f54e and 1f9cfea) and the IBM PC/XT keyboard
+(2026-12-17, commits 763f54e and 1f9cfea), the IBM PC/XT keyboard
 and Maerklin-Motorola rows (2026-12-18, commits 63939c5 and 1cfe920)
+and the PJON and HART rows (2026-12-18, commits 24b9914 and 5f3a91e)
 were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 

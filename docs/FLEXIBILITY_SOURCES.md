@@ -187,6 +187,20 @@ each commit: for Maerklin-Motorola (1cfe920) `--strict` clean at 53 and
 the XT keyboard link (63939c5) `--strict` clean at 52 and 51 words, 14
 model tests passed and RTL 3 of 3.
 
+The PJON and HART rows (2026-12-18, inside the 194) were added by hand
+on 2026-12-18 the same way. The PJON log gives the first line and clean
+assembly as "~04:32" and "~04:36" (the table says "about"), the RTL
+green (2 of 2) from 04:44 to 04:46 and the model green (7 of 7) at
+04:47; its RTL scenarios and all but one model scenario use a 128-clock
+tick, not mode 1's real 11.0 us. An earlier version of that log had
+05:xx times from a misread clock; the agent corrected them from the
+file times, and the corrected lines are the ones quoted. The HART log
+gives the first line at 04:31 and the clean assembly as "~04:36"; the
+summary at the end of the same file gives 04:31, 04:36, the RTL green
+(2 of 2) at 04:51 and the model green (7 of 7) at 04:54, which the
+table uses. The HART RTL scenarios run on 15.05 MHz and 1.90 MHz board
+clocks, not the signed-off 45.45 MHz.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
@@ -838,3 +852,11 @@ file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in 
 | `mm_decoder` | 2026-12-18 | 02:23 | log | - mm_decoder.loom: first line ~02:21, assembled --strict clean 02:23. |
 | `mm_decoder` | 2026-12-18 | 02:27 | log | - 02:27 all 15 model tests pass (two_threads needed the decoder to hunt for 500 us before the |
 | `mm_decoder` | 2026-12-18 | 02:36 | log | - 02:36 RTL green: LOOM_FW_ONLY=test_fw_mm, 3/3 PASS. |
+| `pjon_node` | 2026-12-18 | about 04:32 | log | - ~04:32 first line of pjon_node.loom. ~04:36 assembled clean under --strict (after unrolling the CRC loops). |
+| `pjon_node` | 2026-12-18 | about 04:36 | log | - ~04:32 first line of pjon_node.loom. ~04:36 assembled clean under --strict (after unrolling the CRC loops). |
+| `pjon_node` | 2026-12-18 | 04:44 to 04:46 | log | - 04:44-04:46 RTL: 2/2 PASS. 04:47 model 7/7, shards green, check_all quick steps green. |
+| `pjon_node` | 2026-12-18 | 04:47 | log | - 04:44-04:46 RTL: 2/2 PASS. 04:47 model 7/7, shards green, check_all quick steps green. |
+| `hart_master` | 2026-12-18 | 04:31 | log | - 04:31 B2 started: firmware/hart_master.loom first line written (program start 04:31 ET). |
+| `hart_master` | 2026-12-18 | 04:36 | summary | Timestamps: first line 04:31, --strict clean 04:36, RTL green 04:51, model green 04:54. |
+| `hart_master` | 2026-12-18 | 04:51 | summary | Timestamps: first line 04:31, --strict clean 04:36, RTL green 04:51, model green 04:54. |
+| `hart_master` | 2026-12-18 | 04:54 | summary | Timestamps: first line 04:31, --strict clean 04:36, RTL green 04:51, model green 04:54. |
