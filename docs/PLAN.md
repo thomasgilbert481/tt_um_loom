@@ -1641,3 +1641,17 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   text was read. None has run on the gate-level netlist. Counts on
   every page were recounted with `tools/counts.py` at f3eb607: 204
   programs, 185 for protocols Loom was not designed for, 107 protocols.
+- 2026-12-17/18 night: the chip was not touched; the packaged netlist,
+  GDS and LEF on main still hash to the submitted values. Six new
+  protocols went to main in firmware: PROFIBUS DP (763f54e), LocoNet
+  (1f9cfea), the IBM PC/XT keyboard link (63939c5), Maerklin-Motorola
+  (1cfe920), PJON SoftwareBitBang (24b9914) and a HART master over Bell
+  202 (5f3a91e), each assembled with `--strict`, tested on the model and
+  the RTL, and re-run on the RTL after each merge. Write-ups and counts
+  went with them (cf7b98f, 6120109, 9206d7c): 213 programs, 194 for
+  protocols Loom was not designed for, 113 protocols. The programs added
+  since gate 7 were run on the submitted netlist with the submitted
+  build's typical-corner cell delays, on this laptop: 15 of 15 groups passed (all but HART, whose run had not
+  finished when the night ended; with gate 7, 89 groups and 152
+  scenarios, none failing)
+  (dbadf41, 6120109, 9206d7c and this entry).
