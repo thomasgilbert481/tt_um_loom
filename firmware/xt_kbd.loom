@@ -1,0 +1,142 @@
+; xt_kbd.loom
+; An IBM PC/XT keyboard (model F, scan code set 1), the keyboard side of
+; the XT keyboard link: it owns the clock and is the only end that sends.
+; It sends the host's INQ bytes to the computer on CLK and DATA, waits
+; while the computer holds DATA low (busy), and answers a reset (the
+; computer holding CLK low) with 0xAA.
+;
+; Written on 2026-12-18, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names
+; the XT keyboard. It uses the M2 core (pins, deadlines on a tick, INQ,
+; WAITP with a timeout, WAITB INQ_NE as a test), the open-drain pin mode
+; (OD_MASK, SEMANTICS 3 and 6.3, built for I2C) on both lines, and OUT
+; with a one-pin group (built for parallel buses) to put a bit on DATA.
+; No hardware knows this link: the framing, the clocking, the busy wait
+; and the reset detection are firmware.
+;
+; Not PS/2 (firmware/ps2_device.loom). The XT link is one way, keyboard
+; to computer only: no host-to-device frames, so no request-to-send and
+; no acknowledge bit. A frame has no parity and no stop bit. It starts
+; with two start bits on the original keyboard (a 0, then a 1; PS/2 has
+; one start bit, a 0). The computer stops the keyboard by holding DATA
+; low (PS/2 inhibits by holding CLK low), and asks for a reset by
+; holding CLK low for about 20 ms (PS/2 sends the 0xFF command). The
+; data levels are true (DATA high = 1), as in PS/2.
+;
+; Pins: CLK = BIDIR0, DATA = BIDIR1, both open drain (OD_MASK bits 0 and
+; 1, set by a read-modify-write so another thread's bits survive); the
+; board, or the bench, has the pull-ups. The keyboard never drives a line
+; high: a 1 on the wire is a release, a 0 a pull.
+;
+; Sources (tools/protomodels/xt_kbd.py cites them figure by figure): the
+; IBM PC XT Technical Reference (March 1986, p. 4-33; and the BIOS
+; listing, p. 5-98 and 5-32) as quoted on the TMK wiki page "IBM PC XT
+; Keyboard Protocol" (the manual itself was not read), and TMK's
+; tmk_core/protocol/xt_interrupt.c, lines 59 to 126.
+;
+; Frame. Ten bits on ten CLK pulses: start(0) (DATA low), start(1)
+; (DATA high), then the scan code, least significant bit first. No
+; parity, no stop bit. A scan code is a make code; its break code is the
+; make code with bit 7 set.
+;
+; Timing. One tick is Q = 909 clocks, 20.0 us at 45.45 MHz (the signed-off
+; clock); 18.2 us at 50 MHz. One bit, from t = 0:
+;     t = 0    DATA takes the bit (OUT: a 0 pulls, a 1 releases)
+;     t = Q    CLK pulled low (DATA set 20 us before)
+;     t = 3Q   CLK released (low 40 us; the manual: 25 to 50 us)
+;     t = 5Q   the next bit (high 60 us): 100 us a bit, 1.0 ms a frame
+; DATA is steady from 20 us before the fall to 40 us after the rise, so a
+; computer may sample it at the fall (TMK does) or at the rise. The
+; original keyboard lets go of start(0) about 5 us after the first fall
+; (TMK wiki); this one holds it for the whole bit like any other. DATA
+; is released at t = 5Q of the last bit.
+;
+; Busy. Before each frame the keyboard waits for DATA high: a computer
+; that holds DATA low is busy, and the keyboard waits as long as it
+; takes (the byte is kept, nothing is lost).
+;
+; Reset. In idle, and while it waits for a busy computer, the keyboard
+; watches CLK. CLK low for RST = 500 ticks (10.0 ms) is a reset request;
+; a shorter low is ignored. The threshold is this program's choice: the
+; BIOS holds CLK for 20 ms (p. 5-98), and nothing in the sources gives
+; the keyboard's own threshold. After the computer lets CLK go the
+; keyboard waits AAD = 50 ticks (1.0 ms, also a choice; the real keyboard
+; runs a self-test first, time not given) and sends 0xAA (p. 5-32). A
+; byte that was waiting on a busy computer is dropped by a reset.
+;
+; Host words. INQ[1]: one scan code per word (bits 7:0; bits 15:8
+; ignored), sent in order. Nothing is pushed to OUTQ.
+;
+; Thread 1: 52 words at 0x080 .. 0x0B3 of the 512-word build, so
+; xt_host.loom on thread 0 (BIDIR2, BIDIR3) can listen in the same image.
+; Registers: r0 the bits being sent, r1 the bit count, r2 the reset
+; count, r4 the byte, r7 scratch.
+;
+; Weaker than the keyboard's 8048: the timing is fixed by the tick; no
+; scan matrix, no typematic repeat, no self-test (0xAA is sent without
+; one), no buffer beyond INQ's four words.
+
+        .imem   512
+        .thread 1
+        .pins   CLK = BIDIR0, DATA = BIDIR1
+        .equ    Q = 909                 ; clocks per tick: 20.0 us at 45.45 MHz
+        .equ    RST = 500               ; CLK low this many ticks: a reset
+        .equ    AAD = 50                ; ticks from the release to 0xAA
+        .equ    LINES = (1 << pin(CLK)) | (1 << pin(DATA))
+
+start:  .csr    TICK_INT, Q
+        .csr    TICK_FRAC, 0
+        CSRR    r7, OD_MASK
+        ORI     r7, LINES
+        CSRW    OD_MASK, r7             ; both lines open drain
+        SETP    CLK, 1                  ; released (PIN_OE is 0 from reset)
+        SETP    DATA, 1
+        .csr    OUTGRP, (1 << 5) | pin(DATA)    ; OUT drives DATA alone
+
+; Idle: a byte from the host, or the computer pulling CLK.
+idle:   SETD    1
+        WAITB   INQ_NE, T               ; up to a tick for a byte
+        BNT     have
+        JP      CLK, 1, idle            ; CLK high: nothing to do
+        JMP     rstq
+
+have:   .bounded "guarded by the WAITB INQ_NE above; only this thread pops INQ"
+        POP     r4
+
+; Busy: wait for DATA high, watching CLK meanwhile.
+busy:   SETD    1
+        WAITP   DATA, 1, T
+        BNT     frame
+        JP      CLK, 1, busy
+        JMP     rstq
+
+; One frame: start(0), start(1), the eight bits of r4, LSB first.
+frame:  MOV     r0, r4
+        SHLI    r0, 8                   ; bits 15:8 of the word dropped
+        SHRI    r0, 6                   ; the byte at bits 9:2
+        ORI     r0, 2                   ; bit 0 start(0) = 0, bit 1 start(1) = 1
+        LDI     r1, 10
+        SETD    1
+        WAITD   0                       ; on a tick: t = 0 of the first bit
+tbit:   OUT     r0                      ; t = 0: DATA takes the bit
+        SHRI    r0, 1
+        WAITD   1                       ; t = Q
+        SETP    CLK, 0
+        WAITD   2                       ; t = 3Q
+        SETP    CLK, 1                  ; low 40 us
+        WAITD   2                       ; t = 5Q
+        DJNZ    r1, tbit
+        SETP    DATA, 1                 ; released
+        JMP     idle
+
+; CLK low while the keyboard does not drive it: count it.
+rstq:   MOV16   r2, RST
+hold:   SETD    1
+        WAITP   CLK, 1, T
+        BNT     idle                    ; let go early: not a reset
+        DJNZ    r2, hold
+        WAITP   CLK, 1                  ; a reset: wait for the release
+        SETD    AAD
+        WAITD   0
+        LDI     r4, 0xAA                ; the reset answer
+        JMP     busy

@@ -1,0 +1,131 @@
+; xt_host.loom
+; The computer side of the IBM PC/XT keyboard link: it reads each frame
+; the keyboard clocks in, pushes the scan code to OUTQ, holds DATA low
+; (busy) while OUTQ is full, and resets the keyboard on a host command by
+; holding CLK low for 20 ms.
+;
+; Written on 2026-12-18, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names
+; the XT keyboard. It uses the M2 core (WAITE and WAITP on pins with a
+; timeout, deadlines on a tick, INQ and OUTQ, WAITB as a test) and the
+; open-drain pin mode (OD_MASK, SEMANTICS 3 and 6.3, built for I2C) on
+; both lines, so the computer's pulls and the keyboard's make a
+; wired-AND. In an IBM PC this is a shift register, a flip-flop that
+; holds DATA low until the BIOS has read the byte, and 8255 port B bit 6
+; for the clock hold; here no hardware knows the link: the framing, the
+; busy hold and the reset are firmware.
+;
+; Not PS/2 (firmware/ps2_host.loom): the link is one way, so the host
+; never sends a frame; no parity and no stop bit to check; two start
+; bits on the original keyboard, one on many clones; busy is DATA held
+; low, not CLK; a reset is CLK held low for 20 ms, not a command byte.
+;
+; Pins: CLK = BIDIR2, DATA = BIDIR3, both open drain (OD_MASK bits 2 and
+; 3, set by a read-modify-write); the board, or the bench, has the
+; pull-ups. On thread 0 with xt_kbd.loom on thread 1 (BIDIR0, BIDIR1)
+; the board wires BIDIR0 to BIDIR2 and BIDIR1 to BIDIR3: two Loom threads
+; never share a pin.
+;
+; Sources (tools/protomodels/xt_kbd.py cites them figure by figure): the
+; IBM PC XT Technical Reference as quoted on the TMK wiki page "IBM PC
+; XT Keyboard Protocol", and TMK's tmk_core/protocol/xt_interrupt.c.
+;
+; Receive. Each bit is DATA as read right after a CLK fall (through the
+; two-flop synchroniser, SEMANTICS 3: well under a microsecond). The
+; manual has each bit valid from 2.5 us before the fall to 2.5 us after
+; the rise, so any point of the low phase reads it; the fall is the point
+; that also reads the original keyboard's start(0), which that keyboard
+; drops about 5 us after the fall (TMK samples at the fall for this
+; reason). A frame starts at a CLK fall: DATA low there is start(0) (the
+; IBM form) and the next bit must be start(1); DATA high is start(1) at
+; once (a clone with one start bit). Eight data bits follow, least
+; significant first. A start(0) followed by a 0, or a frame that stops
+; for TMO = 10 ticks (200 us) between falls, is dropped and the receiver
+; goes back to idle: the next frame is taken normally.
+;
+; Busy. After the eighth bit's rise, if OUTQ is full, DATA is pulled low
+; until the push goes through (the keyboard waits; the original PC holds
+; DATA low after every byte until the BIOS reads it: this one only while
+; it cannot take the byte, so a drained queue never slows the keyboard).
+;
+; Reset. Any word in INQ[0] (its value ignored) is a reset command: when
+; the link is idle, CLK is pulled low for 1000 ticks (20.0 ms, the BIOS's
+; figure, p. 5-98) and released; the keyboard's 0xAA then comes in as an
+; ordinary byte. DATA is left released during the hold.
+;
+; Host words. OUTQ[0]: one word per frame, bits 7:0 the scan code (bit 7
+; set for a break), bits 15:8 zero. INQ[0]: a reset command.
+;
+; Tick Q = 909 clocks, 20.0 us at 45.45 MHz (the signed-off clock). The
+; 20 ms hold is four deadlines of 250 ticks, each counted in whole ticks,
+; so it is 1000 ticks less part of the first (19.98 to 20.0 ms).
+; Thread 0: 51 words at 0x000 .. 0x032 of the 512-word build; with
+; xt_kbd.loom on thread 1 the two take 103 of the 512 words. Registers: r0 the bits
+; received, r1 the bit count, r2 the hold count, r3 = 0x80, r5 and r7
+; scratch.
+;
+; Weaker than the PC's hardware: a bit is read on the thread's slot after
+; the synchroniser, not on the edge; no checking of the keyboard's
+; timing (the reference model does that); the reset is sent only between
+; frames.
+
+        .imem   512
+        .thread 0
+        .pins   CLK = BIDIR2, DATA = BIDIR3
+        .equ    Q = 909                 ; clocks per tick: 20.0 us at 45.45 MHz
+        .equ    TMO = 10                ; ticks between falls: 200 us
+        .equ    LINES = (1 << pin(CLK)) | (1 << pin(DATA))
+
+start:  .csr    TICK_INT, Q
+        .csr    TICK_FRAC, 0
+        CSRR    r7, OD_MASK
+        ORI     r7, LINES
+        CSRW    OD_MASK, r7             ; both lines open drain
+        SETP    CLK, 1                  ; released
+        SETP    DATA, 1
+
+; Idle: a frame's first fall, or a reset command.
+idle:   SETD    1
+        WAITP   CLK, 0, T               ; CLK low: a frame has started
+        BNT     first
+        WAITB   INQ_NE, T               ; TD is reached: a test
+        BT      idle
+        .bounded "guarded by the WAITB INQ_NE above; only this thread pops INQ"
+        POP     r5                      ; a reset command
+        LDI     r2, 4
+        SETP    CLK, 0                  ; hold CLK low ...
+rhold:  SETD    250
+        WAITD   0
+        DJNZ    r2, rhold               ; ... 4 * 250 ticks = 20.0 ms
+        SETP    CLK, 1
+        SETD    1
+        WAITD   0                       ; let the line settle
+        JMP     idle
+
+first:  JP      DATA, 1, data           ; start(1) at once: one start bit
+        SETD    TMO                     ; start(0): start(1) must follow
+        WAITE   CLK, FALL, T
+        BT      idle                    ; stopped: dropped
+        JP      DATA, 0, idle           ; not a start(1): dropped
+data:   LDI     r0, 0
+        LDI     r1, 8
+        LDI     r3, 0x80
+dbit:   SETD    TMO
+        WAITE   CLK, FALL, T
+        BT      idle                    ; stopped part-way: dropped
+        SHRI    r0, 1
+        JP      DATA, 0, b0
+        OR      r0, r0, r3              ; LSB first: a 1 enters at bit 7
+b0:     DJNZ    r1, dbit
+        SETD    TMO
+        WAITE   CLK, RISE, T            ; the end of the eighth bit
+        SETD    0
+        WAITB   OUTQ_NF, T              ; TD is reached: a test
+        BNT     put
+        SETP    DATA, 0                 ; full: busy until it drains
+        PUSH    r0
+        SETP    DATA, 1
+        JMP     idle
+put:    .bounded "guarded by the WAITB OUTQ_NF above; only this thread pushes OUTQ"
+        PUSH    r0
+        JMP     idle
