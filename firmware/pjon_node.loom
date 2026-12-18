@@ -1,0 +1,418 @@
+; pjon_node.loom
+; A PJON node on a SoftwareBitBang (PJDL) bus: the one-wire, multi-master
+; bus of the PJON project. It sends the host's packets in local mode with
+; the padded-jittering byte format, waits for the synchronous
+; acknowledgement when the header asks for one, and receives packets for
+; its own device id (or the broadcast id 0) into OUTQ, answering with the
+; acknowledgement when the header asks for one.
+;
+; Written on 2026-12-18, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core (pins,
+; the deadline grid, the FIFOs), the tick restart of SEMANTICS 4 (a write
+; of TICK_INT clears the tick accumulator), built for UART receivers, to
+; lock the bit grid to every padding bit's falling edge, and LD/ST of
+; slice B (SEMANTICS 6.11), built for the I2C EEPROM's array and USB's
+; descriptors, to hold the packet being sent. No hardware knows PJON: the
+; synchronization pads, the frame initializer, the bus-free check, the
+; keep-busy pulses, the response pads, the CRC8 (polynomial 0x97,
+; reflected, computed bit by bit in software) and the packet rules are all
+; firmware, SETP and WAITD on the deadline grid.
+;
+; PJON as the PJON repository gives it (tools/protomodels/pjon.py cites
+; file and section): PJDL v5.0 mode 1: data bit 44 us, padding bit 110 us,
+; keep-busy bit 11 us, latency 13 us. Every byte is a synchronization pad
+; (padding bit high, one data bit low) and 8 data bits, LSB first, high =
+; 1. A frame is a frame initializer of 3 pads, then the bytes. The line is
+; low when idle (pull-down); a node drives it only while it sends.
+; Packet (PJON v4.0, local mode, CRC8): id, header, length (the whole
+; packet), CRC8 of those three, payload, CRC8 of everything before it.
+;
+; Pins: TX = OUT0 (1 = drive the line high, 0 = let the pull-down have it:
+; the bench ORs the nodes' TX pins onto the line), RX = IN0 (the line).
+;
+; Host words (INQ):
+;     config      bit 15 set: bits 7:0 are this node's device id (255, not
+;                 assigned, after reset: it then receives only broadcasts).
+;     send        0x4000 | k, k = 0..10 payload bytes, then k + 2 words:
+;                 the recipient id, the header, the k payload bytes (bits
+;                 7:0). The node adds the length (k + 5) and both CRC8s.
+;                 Only local-mode CRC8 headers are meant (header bits 0, 1,
+;                 3, 4, 5, 6, 7 clear; bit 2 is ACK); the node sends the
+;                 header as given. The words of one send are pushed
+;                 together: the node pops them as they come.
+;     other       dropped.
+; Report (OUTQ):
+;     received    every byte of a packet for this id or for 0 (id first,
+;                 end CRC last), then 0x8000 | bit 0 GOOD (both CRCs good)
+;                 | bit 1 ACKED (this node sent the acknowledgement)
+;                 | bit 2 BAD (a CRC failed, a length under 5, or the
+;                 synchronization was lost; the bytes so far come first).
+;     sent        0xC000 after a packet that asks for no acknowledgement;
+;                 0xC001 when the acknowledgement (6) came back, 0xC002 when
+;                 none did before the response timeout. A retry is the
+;                 host's: it sends the packet again.
+;
+; Timing, with a tick of a quarter data bit (the host writes TICK_INT
+; before RUN: 500 at 45.45 MHz for 11.0 us): padding bit 10 ticks, data bit
+; 4, keep-busy bit 1. Sent edges are 1 to 5 slots after their tick. Each
+; received pad is accepted when the line is high within 2 ticks of where
+; it is due, stays high 5 ticks (55 us, the SWBB_ACCEPTANCE of Timing.h is
+; 56) and falls within 12 (132 us; the padding bit's tolerance ends at 127
+; us); the grid restarts at that fall, the low data bit is checked at its
+; middle and the data bits are read at theirs.
+;
+; Bus access: before a frame the line must have been low for 50 ticks
+; (550 us), counted from the last time the idle loop saw it high, which is
+; never shorter than SoftwareBitBang's can_start (one padding bit, nine
+; data bits and the latency: 541 us) but has no random part: two nodes
+; that become ready together start together. A frame for another id ends
+; reception at once; the line, high again with its bytes, keeps the node
+; from sending until it is quiet for 550 us.
+;
+; Acknowledgement: after a packet with header bit 2 and a recipient other
+; than 0, the sender pulses the line high for one tick every two ticks for
+; length + 1 cycles (the response timeout is 20 us a byte plus 13 us; this
+; is at least that and at most 2 * length + 9 us longer) and reads a
+; response that starts in it: two pads and the byte 6. The receiver checks
+; both CRCs, waits up to one data bit for a keep-busy pulse to rise and up
+; to a quarter bit for it to fall, then sends two pads and 6.
+;
+; Memory: 295 words from thread 0's reset vector (0x000..0x126), buf (12 words)
+; and hdr (2) next to it so LDI reaches them; threads 1 and 2 must not run (their
+; quarters hold this code). Registers: r0 the byte, r1 counts,
+; r2 the length of the held packet (0 when none), r3 the own id in 7:0 and
+; bit 15 while an acknowledgement is awaited, r4 the running CRC8, r5 the
+; byte index or a cycle count, r6 the pads still due or the polynomial,
+; r7 the received length, or NOW when the line was last seen high.
+
+        .imem   512                     ; quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0
+        .tick   128                     ; the shortest tick the schedule is proved for
+        .equ    PADH = 10               ; padding bit, in ticks
+        .equ    BITW = 4                ; data bit, in ticks
+        .equ    FREE = 50               ; quiet ticks before a frame
+        .equ    ACKB = 6                ; PJON_ACK
+
+start:  JMP     begin
+
+; The held packet: id, header and up to 10 payload bytes, one to a word;
+; then the received packet's id and header (LDI reaches them: below 256).
+buf:    .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+hdr:    .word   0, 0
+
+begin:  SETP    TX, 0                   ; the pull-down has the line
+        LDI     r3, 255                 ; no id assigned
+        LDI     r2, 0                   ; no packet held
+        CSRR    r7, NOW                 ; the line counts as busy until now
+
+; ------------------------------------------------------------ the idle loop
+; One pass a tick: the line is watched with WAITP until the tick, then the
+; host and a held packet are looked at.
+idle:   SETD    1
+        WAITP   RX, 1, T                ; high before the tick: a frame begins
+        BT      quiet
+        JMP     rxgo
+quiet:  WAITB   INQ_NE, T               ; TD is reached: a test, not a wait
+        BT      ready
+        .bounded "INQ_NE was true at the WAITB above; only this thread pops INQ"
+        POP     r0
+        MOV     r1, r0
+        SHLI    r1, 1                   ; C = bit 15
+        BC      cfg
+        SHLI    r1, 1                   ; C = bit 14
+        BNC     idle                    ; dropped
+        ANDI    r0, 15
+        MOV     r2, r0
+        ADDI    r2, 5                   ; the length: k + 5
+        ADDI    r0, 2                   ; id, header, payload
+        LDI     r1, buf
+hload:  POP     r6                      ; the loop top re-anchors after these
+        ST      r6, r1, 0
+        INC     r1
+        DJNZ    r0, hload
+        JMP     idle
+cfg:    SHLI    r0, 8
+        SHRI    r0, 8
+        MOV     r3, r0                  ; the own id
+        JMP     idle
+ready:  TEST    r2, r2
+        BZ      idle
+        CSRR    r0, NOW
+        SUB     r0, r0, r7              ; ticks the line has been low
+        CMPI    r0, FREE
+        BNC     idle
+
+; ----------------------------------------------------------------- sending
+; The frame initializer, then every byte as a pad and 8 bits, LSB first;
+; the byte and its CRC step are prepared while the padding bit is high.
+tx:     CSRR    r0, TICK_INT
+        CSRW    TICK_INT, r0            ; restart the tick grid
+        SETD    0
+        LDI     r1, 3
+        LDI     r4, 0                   ; CRC8 initial value 0
+        LDI     r5, 0
+init:   SETP    TX, 1                   ; padding bit
+        WAITD   PADH
+        SETP    TX, 0                   ; low data bit
+        WAITD   BITW
+        DJNZ    r1, init
+byte:   SETP    TX, 1                   ; this byte's padding bit
+        CMPI    r5, 2
+        BZ      blen
+        CMPI    r5, 3
+        BZ      bcrc                    ; the header CRC
+        MOV     r6, r2
+        DEC     r6
+        CMP     r5, r6
+        BZ      bcrc                    ; the last byte: the end CRC
+        LDI     r1, buf
+        ADD     r1, r1, r5
+        CMPI    r5, 4
+        BNC     bld
+        SUBI    r1, 2                   ; payload byte i is buf[i - 2]
+bld:    LD      r0, r1, 0
+        JMP     bgot
+blen:   MOV     r0, r2
+        JMP     bgot
+bcrc:   MOV     r0, r4
+bgot:   XOR     r4, r4, r0              ; CRC8 0x97, reflected, bit by bit
+        LDI     r6, 0x97
+        SHRI    r4, 1
+        BNC     tc1
+        XOR     r4, r4, r6
+tc1:
+        SHRI    r4, 1
+        BNC     tc2
+        XOR     r4, r4, r6
+tc2:
+        SHRI    r4, 1
+        BNC     tc3
+        XOR     r4, r4, r6
+tc3:
+        SHRI    r4, 1
+        BNC     tc4
+        XOR     r4, r4, r6
+tc4:
+        SHRI    r4, 1
+        BNC     tc5
+        XOR     r4, r4, r6
+tc5:
+        SHRI    r4, 1
+        BNC     tc6
+        XOR     r4, r4, r6
+tc6:
+        SHRI    r4, 1
+        BNC     tc7
+        XOR     r4, r4, r6
+tc7:
+        SHRI    r4, 1
+        BNC     tc8
+        XOR     r4, r4, r6
+tc8:
+        LDI     r1, 8
+        WAITD   PADH
+        SETP    TX, 0                   ; the pad's low data bit
+        WAITD   BITW
+tbit:   SHRI    r0, 1                   ; C = the bit
+        BC      tb1
+        SETP    TX, 0
+        JMP     tbw
+tb1:    SETP    TX, 1
+tbw:    WAITD   BITW
+        DJNZ    r1, tbit
+        INC     r5
+        CMP     r5, r2
+        BNC     byte                    ; more bytes
+        SETP    TX, 0                   ; released
+        LDI     r1, buf
+        LD      r0, r1, 1
+        ANDI    r0, 4
+        BZ      sent                    ; no acknowledgement asked
+        LD      r0, r1, 0
+        TEST    r0, r0
+        BZ      sent                    ; a broadcast is never acknowledged
+        LDI     r0, 0
+        LDIH    r0, 0x80
+        OR      r3, r3, r0              ; awaiting the acknowledgement
+        MOV     r5, r2
+        INC     r5                      ; length + 1 keep-busy cycles
+kb:     SETP    TX, 1                   ; keep-busy bit
+        WAITD   1
+        SETP    TX, 0
+        WAITD   1
+        JP      RX, 1, kbrsp            ; high while released: a response pad
+        DJNZ    r5, kb
+acknone: LDI    r0, 2                   ; no acknowledgement
+        JMP     txend
+kbrsp:  LDI     r6, 2                   ; two pads, then the byte
+        LDI     r7, 255
+        JMP     rsync0
+ackin:  CMPI    r0, ACKB
+        BNZ     acknone
+        LDI     r0, 1
+        JMP     txend
+sent:   LDI     r0, 0
+txend:  LDIH    r0, 0xC0
+        SHLI    r3, 1
+        SHRI    r3, 1                   ; not awaiting
+        LDI     r2, 0                   ; the packet is done
+        JMP     rpst
+
+; --------------------------------------------------------------- receiving
+; A pad: the line high (rsync0 is entered with it high), still high 5
+; ticks on, low by 12; the grid restarts at the fall and the low data bit
+; is checked at its middle. r6 counts the pads still due before 8 bits.
+rxgo:   LDI     r6, 4                   ; 3 initializer pads and the first byte's
+        LDI     r5, 0
+        LDI     r4, 0
+        LDI     r7, 255                 ; the length is not known yet
+rsync0: CSRR    r0, TICK_INT
+        CSRW    TICK_INT, r0            ; the padding bit, from here
+        SETD    5
+        WAITP   RX, 0, T
+        BNT     rfail                   ; low within 55 us: not a padding bit
+        SETD    7
+        WAITP   RX, 0, T
+        BT      rfail                   ; still high at 132 us
+        CSRR    r0, TICK_INT
+        CSRW    TICK_INT, r0            ; lock the grid to the fall
+        SETD    0
+        WAITD   2                       ; the middle of the low data bit
+        JP      RX, 0, rlow
+        JMP     rfail                   ; high: not a pad
+rlow:   DEC     r6
+        BZ      rbits
+rgap:   WAITD   2                       ; where the next pad is due
+        SETD    2
+        WAITP   RX, 1, T
+        BT      rfail                   ; no pad within 22 us
+        JMP     rsync0
+rbits:  LDI     r1, 8
+        LDI     r0, 0
+rbit:   WAITD   BITW                    ; the middle of the next bit
+        SHLI    r0, 1                   ; MSB first here, reversed below
+        JP      RX, 0, rb0
+        INC     r0
+rb0:    DJNZ    r1, rbit
+        REV     r0, r0
+        SHRI    r0, 8                   ; the byte, LSB first, in 7:0
+        MOV     r1, r3
+        SHLI    r1, 1
+        BC      ackin                   ; the response to our packet
+        XOR     r4, r4, r0
+        LDI     r6, 0x97
+        SHRI    r4, 1
+        BNC     rc1
+        XOR     r4, r4, r6
+rc1:
+        SHRI    r4, 1
+        BNC     rc2
+        XOR     r4, r4, r6
+rc2:
+        SHRI    r4, 1
+        BNC     rc3
+        XOR     r4, r4, r6
+rc3:
+        SHRI    r4, 1
+        BNC     rc4
+        XOR     r4, r4, r6
+rc4:
+        SHRI    r4, 1
+        BNC     rc5
+        XOR     r4, r4, r6
+rc5:
+        SHRI    r4, 1
+        BNC     rc6
+        XOR     r4, r4, r6
+rc6:
+        SHRI    r4, 1
+        BNC     rc7
+        XOR     r4, r4, r6
+rc7:
+        SHRI    r4, 1
+        BNC     rc8
+        XOR     r4, r4, r6
+rc8:
+        TEST    r5, r5
+        BNZ     rpush
+        CMP     r0, r3
+        BZ      rpush                   ; our id
+        TEST    r0, r0
+        BNZ     rquit                   ; another node's packet
+rpush:  WAITB   OUTQ_NF, T              ; TD is reached: a test, not a wait
+        BT      rkeep                   ; full: the byte is lost
+        .bounded "OUTQ_NF was true at the WAITB above; only the host pops OUTQ"
+        PUSH    r0
+rkeep:  CMPI    r5, 2
+        BC      rlen
+        LDI     r1, hdr
+        ADD     r1, r1, r5
+        ST      r0, r1, 0               ; id and header, for the ACK rule
+        JMP     rnext
+rlen:   BNZ     rcrc3
+        MOV     r7, r0                  ; the length
+        CMPI    r7, 5
+        BNC     rbad                    ; shorter than any packet
+rcrc3:  CMPI    r5, 3
+        BNZ     rnext
+        TEST    r4, r4
+        BNZ     rbad                    ; the header CRC failed
+rnext:  INC     r5
+        CMP     r5, r7
+        BC      rlast
+        LDI     r6, 1                   ; the next byte's pad
+        JMP     rgap
+rlast:  TEST    r4, r4
+        BNZ     rbad                    ; the end CRC failed
+        LDI     r6, 1                   ; GOOD
+        LDI     r1, hdr
+        LD      r0, r1, 1
+        ANDI    r0, 4
+        BZ      rstat                   ; no acknowledgement asked
+        LD      r0, r1, 0
+        TEST    r0, r0
+        BZ      rstat                   ; a broadcast: none sent
+; The acknowledgement: a keep-busy pulse rises within a data bit and falls
+; within a quarter bit, then two pads and the byte 6.
+        SETD    BITW
+        WAITP   RX, 1, T
+        SETD    1
+        WAITP   RX, 0, T
+        CSRR    r0, TICK_INT
+        CSRW    TICK_INT, r0
+        SETD    0
+        LDI     r1, 2
+apad:   SETP    TX, 1
+        WAITD   PADH
+        SETP    TX, 0
+        WAITD   BITW
+        DJNZ    r1, apad
+        LDI     r0, ACKB
+        LDI     r1, 8
+abit:   SHRI    r0, 1
+        BC      ab1
+        SETP    TX, 0
+        JMP     abw
+ab1:    SETP    TX, 1
+abw:    WAITD   BITW
+        DJNZ    r1, abit
+        SETP    TX, 0                   ; released
+        LDI     r6, 3                   ; GOOD | ACKED
+rstat:  MOV     r0, r6
+        JMP     rend
+rfail:  MOV     r1, r3
+        SHLI    r1, 1
+        BNC     rf2
+        JMP     acknone                 ; the response was not a good byte
+rf2:    TEST    r5, r5
+        BZ      rquit                   ; nothing reported: noise or no frame
+rbad:   LDI     r0, 4                   ; BAD
+rend:   LDIH    r0, 0x80
+rpst:   WAITB   OUTQ_NF, T
+        BT      rquit                   ; full: the status is lost
+        .bounded "OUTQ_NF was true at the WAITB above; only the host pops OUTQ"
+        PUSH    r0
+rquit:  CSRR    r7, NOW                 ; the line was busy until now
+        JMP     idle
+
