@@ -100,18 +100,19 @@ measured, with its date.
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 1,695 scenarios on the model and 692 of them on the RTL in
-  every CI run, in 122 test modules over 204 programs (counted at main
-  f3eb607 on 2026-12-17 by `tools/counts.py`; 204 includes `eth_tx`,
+- L3 protocol: 1,728 scenarios on the model and 698 of them on the RTL in
+  every CI run, in 124 test modules over 207 programs (counted at ed3b814,
+  main 7daaee8 with 763f54e and 1f9cfea merged, on 2026-12-18 by
+  `tools/counts.py`; 207 includes `eth_tx`,
   `eth_rx` and `eth_echo`, the three programs for new hardware, and
   `hc595_seg7`, the 2026-11-19 judge-style trial;
   15 written with the
-  hardware, two of them small UART demos, and 185 after it was complete for protocols Loom was not designed
+  hardware, two of them small UART demos, and 188 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
   with design targets, `test_fw_four_at_once_d035` with post-hardware
-  programs only: ISO-1 on the pins). The 1,003 left out of the routine RTL
+  programs only: ISO-1 on the pins). The 1,030 left out of the routine RTL
   run are slow cases, each marked with the reason: 115200-baud UART reception, most of the SPI mode
   sweep, the longest PS/2 frames, the USB host at +-0.25 per cent of the bit
   rate, the 257-byte EEPROM read, and the long cases of the later programs;
@@ -453,31 +454,33 @@ script, `python -m tools.counts`, which measures the tree; the rows marked
 marked "measured, 2026-12-15" were re-counted on the submission's tree
 (`win` at ab4c70f, which holds main 033939f's `firmware/`, `test/` and
 `docs/BUGS.md`) with `ls` and `grep` using the script's rules; the rows
-marked "f3eb607" were measured on 2026-12-17 with `python -m tools.counts`
-on main f3eb607, after the ten programs of 2026-12-15/16 and the eight of
-2026-12-17 were added (its `src/` is the submission's). The script counts every program that
+marked "ed3b814" were measured on 2026-12-18 with `python -m tools.counts`
+at ed3b814 (main 7daaee8 with the PROFIBUS DP commit 763f54e and the
+LocoNet commit 1f9cfea merged), after the ten programs of 2026-12-15/16,
+the eight of 2026-12-17 and the three of 2026-12-18 were added (its
+`src/` is the submission's). The script counts every program that
 is not one of the fifteen design targets as written after the hardware
-(189); the 185 for protocols Loom was not designed for are those minus
+(192); the 188 for protocols Loom was not designed for are those minus
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, a split made by hand
 from `docs/FLEXIBILITY.md`.
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 204 | f3eb607 |
-| written with the hardware (13 design targets and two M1 UART demos) | 15 | f3eb607 |
-| written after the hardware was complete | 189 in all: 185 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL; `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513; and `crsf_rx`, `crsf_tx`, `spdif_rx`, `midi_in`, `midi_out`, `iso7816_card`, `iso7816_reader`, `sport_sensor`, `sport_poller`, `ps2_device`, `cctalk_host`, `cctalk_device`, `sio_device`, `sio_computer`, `amiga_kbd`, `amiga_host`, `mbus_master` and `mbus_meter` on the submitted RTL; `ps2_device` is the device side of the design-target PS/2 protocol), plus `eth_tx` for the Ethernet serializer, `eth_rx` and `eth_echo` for the receiver, and `hc595_seg7`, the 2026-11-19 judge-style trial | f3eb607 |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 122 | f3eb607 |
-| L3 scenarios on the model | 1,695 | f3eb607 |
-| of them on the RTL in every CI run | 692 | f3eb607 |
-| on the model only (`model_only`, each with its reason) | 1,003 | f3eb607 |
-| `.bounded` declarations | 123 | f3eb607 |
-| programs using `.bounded` | 78 | f3eb607 |
+| `.loom` programs in `firmware/` | 207 | ed3b814 |
+| written with the hardware (13 design targets and two M1 UART demos) | 15 | ed3b814 |
+| written after the hardware was complete | 192 in all: 188 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL; `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513; and `crsf_rx`, `crsf_tx`, `spdif_rx`, `midi_in`, `midi_out`, `iso7816_card`, `iso7816_reader`, `sport_sensor`, `sport_poller`, `ps2_device`, `cctalk_host`, `cctalk_device`, `sio_device`, `sio_computer`, `amiga_kbd`, `amiga_host`, `mbus_master`, `mbus_meter`, `profibus_master`, `profibus_slave` and `loconet_node` on the submitted RTL; `ps2_device` is the device side of the design-target PS/2 protocol), plus `eth_tx` for the Ethernet serializer, `eth_rx` and `eth_echo` for the receiver, and `hc595_seg7`, the 2026-11-19 judge-style trial | ed3b814 |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 124 | ed3b814 |
+| L3 scenarios on the model | 1,728 | ed3b814 |
+| of them on the RTL in every CI run | 698 | ed3b814 |
+| on the model only (`model_only`, each with its reason) | 1,030 | ed3b814 |
+| `.bounded` declarations | 131 | ed3b814 |
+| programs using `.bounded` | 80 | ed3b814 |
 | `.staged_late` declarations (one a program) | 19 | measured, 2026-12-15 |
 | rows in `docs/BUGS.md` | 14 | measured, 2026-12-15 |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
-| protocols (a transmitter and its receiver count once) | 107 (10 design targets, 97 post-hardware) | `docs/FAMILIES.md`, by hand |
+| protocols (a transmitter and its receiver count once) | 109 (10 design targets, 99 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
 ## 10. Changelog

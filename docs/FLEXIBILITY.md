@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 185 programs for protocols Loom was not designed for: 157
+There are 188 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -31,9 +31,13 @@ same way on 2026-12-17 on the same RTL: `cctalk_host` and
 were written the same way later on 2026-12-17 on the same RTL:
 `amiga_kbd` and `amiga_host` (the Amiga keyboard link) and
 `mbus_master` and `mbus_meter` (M-Bus, the meter-reading bus of
-EN 13757-2).
+EN 13757-2). Three more were written the same way late on 2026-12-17
+(committed on 2026-12-18) on the same RTL: `profibus_master` and
+`profibus_slave` (the data link layer of PROFIBUS DP) and
+`loconet_node` (LocoNet, Digitrax's model-railway bus; one program is
+one node).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 185.
+judge-style trial, which is not one of the 188.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -235,7 +239,10 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `amiga_host` | 2026-12-17 | 03:14 | 03:16 | 03:40 (model 03:38) | 26 min | 27 | cdbcb95 |
 | `mbus_meter` | 2026-12-17 | 03:08 | about 03:12 | 03:35 (model 03:20), both on a scaled build with a 300-clock bit; the RTL set trimmed to 3 scenarios and green again at 03:46; the 2400-baud model scenarios green at 04:27 | 27 min | 146 | c95914e |
 | `mbus_master` | 2026-12-17 | about 03:13 | about 03:15 | 03:35 (model 03:20), on the scaled build; green again at 03:46; 2400 baud on the model at 04:27 | about 22 min | 162 | c95914e |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 185, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `profibus_slave` | 2026-12-17 | 23:21 | 23:25 | 23:59 (model 23:43); reworked to a quarter-bit tick 23:38 to 23:41 | 38 min | 234 (216 code, 18 answer-template words) | 763f54e |
+| `profibus_master` | 2026-12-17 | 23:26 | 23:30 | 23:59 (model 23:50) | 33 min | 220 | 763f54e |
+| `loconet_node` | 2026-12-17 | 23:27 | 23:32 | 23:45 (model 23:39), the RTL on a scaled build with a 640-clock bit | 18 min | 253 | 1f9cfea |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 188, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -352,6 +359,25 @@ Programs written in later nights are added here as they are integrated.
   after each program's first line. Both agents' RTL runs shared the
   machine with eight shards of the tools suite each.
 
+- The next night (PROFIBUS DP and LocoNet; two agents started together
+  at 23:14 on 2026-12-17) took 18 to 38 minutes a program from its
+  first line to green on both backends, all at the signed-off 45.45 MHz
+  clock. The PROFIBUS pair took 38 minutes (the slave) and 33 (the
+  master) at the real 500 kbit/s on both backends. Its first version
+  used a half-bit tick and sampled the stop bit in its middle, as the
+  M-Bus programs do; with a master 0.3 % fast the slave lost the second
+  telegram, because half a bit was too little time for the work between
+  characters, and the lateness grew from character to character. Both
+  programs were reworked to a quarter-bit tick with the stop bit sampled
+  a quarter in (23:38 to 23:41). The master's sync time was then
+  lengthened so a request never comes less than 33 idle bit times after
+  the last stop bit. The RTL passed 3 of 3 at 23:59. `loconet_node` took
+  18 minutes, but only on a scaled build with a 640-clock bit, not 60
+  us: its RTL scenarios run that build, and the model ran the 60 us
+  scenarios too (green at 23:39). Its RTL run passed 3 of 3 at 23:45.
+  Both agents' RTL runs shared the machine with eight shards of the
+  tools suite each.
+
 ## Three time measures
 
 The README gives one time measure, the one in this page's table: from a
@@ -433,7 +459,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 185) and
+(ten of the 188) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -442,7 +468,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard and M-Bus rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP and LocoNet rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -457,8 +483,9 @@ The CRSF and S/PDIF receiver rows (2026-12-15/16, commits 2fcc25d and
 f95266d), the MIDI and ISO 7816-3 rows (2026-12-16, commits ff0fcdf
 and 33d8d47), the PS/2 device and S.Port rows (2026-12-16, commits
 03fb11f and 232f508), the ccTalk and SIO rows (2026-12-17, commits
-abfb6fa and 82db5ed) and the Amiga keyboard and M-Bus rows (2026-12-17,
-commits cdbcb95 and c95914e) were written on that RTL: `src/` at those commits
+abfb6fa and 82db5ed), the Amiga keyboard and M-Bus rows (2026-12-17,
+commits cdbcb95 and c95914e) and the PROFIBUS DP and LocoNet rows
+(2026-12-17, commits 763f54e and 1f9cfea) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

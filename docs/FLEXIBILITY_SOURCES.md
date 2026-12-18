@@ -152,6 +152,24 @@ commit (`--strict` clean at 73 and 27 words; 10 model tests passed);
 and the M-Bus programs before theirs (`--strict` clean at 162 and 146
 words; 21 model tests passed).
 
+The PROFIBUS DP and LocoNet rows (2026-12-17, inside the 188) were
+added by hand on 2026-12-18 the same way, every time from a line of the
+agent's log. The PROFIBUS log has the slave's first line and clean
+assembly in the line stamped 23:21, the master's in the 23:26 line, the
+slave's model tests green at 23:43, the master's at 23:50 and the RTL
+green (3 of 3) at 23:59; the rework to a quarter-bit tick is in the
+line stamped "~23:38", and its end, 23:41, only in the timestamps list
+of the summary at the end of the same file. The words assembled at 23:25 and 23:30 (234 and
+222) are those of the first versions; the table gives the shipped
+programs' words, 234 (216 code words and 18 answer-template words) and
+220, from the agent's summary. The LocoNet log has the first line at
+23:27, the clean assembly at 23:32, the model module green (10 passed)
+at 23:39 and the RTL green (3 of 3) at 23:45. The LocoNet RTL runs use
+a scaled build with a 640-clock bit, not 60 us. The director's commits
+record the checks before each commit: for PROFIBUS (763f54e) 28 model
+tests passed, RTL 3 of 3 and `--strict` clean; for LocoNet (1f9cfea) 10
+model tests passed, RTL 3 of 3 and `--strict` clean.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
@@ -774,3 +792,16 @@ file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in 
 | `mbus_master` | 2026-12-17 | 03:35 | log | - 03:35 RTL first full run (8 shared scenarios, rtl build): 8/8 PASS, 16.31 ms sim at the harness's |
 | `mbus_master` | 2026-12-17 | 03:46 | log | - 03:46 RTL rerun, 3 scenarios (meter SND_NKE, master time-out, together): 3/3 PASS, 7.05 ms sim |
 | `mbus_master` | 2026-12-17 | 04:27 | draft write-up, not log | and on the RTL 03:35; the 2400-baud model scenarios green 04:27 (after |
+| `profibus_slave` | 2026-12-17 | 23:21 | log | - 23:21 slave first line; 23:25 slave assembled --strict clean (234 image words: code 0x100..0x1D7, |
+| `profibus_slave` | 2026-12-17 | 23:25 | log | - 23:21 slave first line; 23:25 slave assembled --strict clean (234 image words: code 0x100..0x1D7, |
+| `profibus_slave` | 2026-12-17 | about 23:38 | log | - ~23:38 slave at +-0.3 % failed: half-bit tick left only half a bit after the mid-stop sample |
+| `profibus_slave` | 2026-12-17 | 23:43 | log | - 23:43 slave tests 13/13 on the model incl. +-0.3 % and +-2 %. Next: master tests. |
+| `profibus_slave` | 2026-12-17 | 23:59 | log | - 23:59 RTL 3/3 PASS (together 2.34 ms, master time-out 1.22 ms, slave FDL Status 1.07 ms of sim |
+| `profibus_master` | 2026-12-17 | 23:26 | log | - 23:26 master first line; 23:30 master assembled --strict clean (222 code words 0x000..0x0DD, request 0x0DE..0x0EE, answer 0x0EF..0x0FF; 13 pairs, worst slack 18; no .bounded). Next: model. |
+| `profibus_master` | 2026-12-17 | 23:30 | log | - 23:26 master first line; 23:30 master assembled --strict clean (222 code words 0x000..0x0DD, request 0x0DE..0x0EE, answer 0x0EF..0x0FF; 13 pairs, worst slack 18; no .bounded). Next: model. |
+| `profibus_master` | 2026-12-17 | 23:50 | log | - 23:50 master tests 19/19 (after: master SYN 136 -> 144, the idle level can start 3 bits before |
+| `profibus_master` | 2026-12-17 | 23:59 | log | - 23:59 RTL 3/3 PASS (together 2.34 ms, master time-out 1.22 ms, slave FDL Status 1.07 ms of sim |
+| `loconet_node` | 2026-12-17 | 23:27 | log | - 23:27 ET: firmware/loconet_node.loom first line written (header dated 2026-12-17). |
+| `loconet_node` | 2026-12-17 | 23:32 | log | - 23:32 ET: loconet_node assembles clean with --strict: 253 words (0x000..0x0FC, thread 0 + most of |
+| `loconet_node` | 2026-12-17 | 23:39 | log | - 23:39 ET: model module green: 10 passed in 139 s (pyt_all.log). 8 tools shards started (shard0..7.log). |
+| `loconet_node` | 2026-12-17 | 23:45 | log | - 23:45 ET: RTL green: TESTS=3 PASS=3 FAIL=0, 12,143,975 ns = 607,199 clocks (20 ns tb clock), 426 s wall. |

@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 204 programs: the 200 counted on this page, and
+`firmware/` holds 207 programs: the 203 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -29,7 +29,8 @@ program that needed a new idiom and what the later members reused.
   NFC-A programs on 2026-11-27, the two CRSF, one S/PDIF receiver,
   two MIDI and two ISO/IEC 7816-3 programs on 2026-12-16, and the PS/2
   device, two FrSky S.Port, two ccTalk, two Atari SIO, two Amiga
-  keyboard link and two M-Bus programs on 2026-12-17.
+  keyboard link and two M-Bus programs on 2026-12-17, and the two
+  PROFIBUS DP programs and the LocoNet node on 2026-12-18.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -42,7 +43,7 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 41 (4 / 37) | 20 (1 / 19) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 43 (4 / 39) | 21 (1 / 20) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 12 (3 / 9) | 6 (2 / 4) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
@@ -52,11 +53,11 @@ program that needed a new idiom and what the later members reused.
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
-| F11 | Shared bus with arbitration, collision or token | 9 (1 / 8) | 7 (1 / 6) | `knx_device` | 2026-11-05 |
+| F11 | Shared bus with arbitration, collision or token | 10 (1 / 9) | 8 (1 / 7) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **200 (15 / 185)** | **107 (10 / 97)** | | |
+| | **Total** | **203 (15 / 188)** | **109 (10 / 99)** | | |
 
-In one line: **12 families, 107 protocols (97 of them post-hardware), 200
+In one line: **12 families, 109 protocols (99 of them post-hardware), 203
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -89,6 +90,7 @@ receiver times every bit from that edge. No clock line.
 | ccTalk, 9600 baud on one open-collector line | `cctalk_host`, `cctalk_device` | 2026-12-17 |
 | Atari 8-bit SIO, 19,040 baud | `sio_device`, `sio_computer` | 2026-12-17 |
 | M-Bus (EN 13757-2 link layer), 2400 baud 8E1 | `mbus_master`, `mbus_meter` | 2026-12-17 |
+| PROFIBUS DP data link layer (FDL), 500 kbit/s 8E1 on RS-485 | `profibus_master`, `profibus_slave` | 2026-12-18 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -134,7 +136,22 @@ receiver times every bit from that edge. No clock line.
   utility meter in characters with even parity, sent and checked with
   `PAR`, but IEC 62056-21 reads one meter's optical port in 7E1 ASCII,
   and M-Bus addresses meters on a two-wire bus with 8E1 binary frames
-  and a check sum.
+  and a check sum. PROFIBUS DP's data link layer (FDL) is the closest
+  to M-Bus here: 11-bit characters with even parity (`PAR`), a byte-sum
+  check, short and long telegrams with the length sent twice, a master
+  that asks and slaves that answer. It needed two things M-Bus did not.
+  At 500 kbit/s the characters of a telegram must go back to back with
+  no idle bit, so they are sent as staged pin writes (`SETP ... D`) on
+  one grid for the whole telegram, and the stop bit is sampled a
+  quarter of a bit in, not in its middle, to leave time for the work
+  between characters; and the line must be idle for a sync time of 33
+  bit times before a request, with an RS-485 driver enable around each
+  telegram. Modbus RTU (`modbus_client`, `modbus_server`) is the other
+  master-and-slave fieldbus on RS-485 here; it delimits frames by
+  silence instead. BACnet MS/TP (`mstp_master`, F11) also runs UART
+  characters on RS-485, but passes a token; the PROFIBUS master is the
+  only master on its bus and never passes one (headers of
+  `profibus_master.loom` and `profibus_slave.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -523,6 +540,7 @@ waits for a token.
 | SAE J1850 VPW | `j1850_vpw` | 2026-11-07 |
 | BACnet MS/TP | `mstp_master` | 2026-11-07 |
 | ISO/IEC 14443 Type A (NFC-A), 106 kbit/s, cascade level 1, at baseband | `nfca_card`, `nfca_reader` | 2026-11-27 |
+| LocoNet (Digitrax), CSMA/CD on one open-collector wire | `loconet_node` | 2026-12-18 |
 
 - **First post-hardware:** `knx_device` (2026-11-05).
 - **Idiom it needed first:** arbitration with no bit engine. KNX's 0 is a
@@ -537,7 +555,20 @@ waits for a token.
   read-back of `dht22_host`. `mstp_master` is the one token-passing
   member. By line coding CEC and J1850 VPW are pulse-width codes (F6) and
   J1708 and MS/TP are UART characters (F1); they are here because
-  arbitration or bus access was the new work.
+  arbitration or bus access was the new work. `loconet_node` (LocoNet,
+  2026-12-18) is the same kind: 8N1 characters at 60 us a bit on one
+  open-collector wire, every bit read back in its middle as it is sent.
+  Its nearest relative is `j1708_node`, which also finds a collision
+  bit by bit and waits an idle time that depends on its priority.
+  LocoNet adds a 15-bit break on a collision, which every receiver takes
+  as the end of a bad message, and a priority delay lowered by one bit
+  time after each collision, at least 25 attempts. CAN (`can_loopback`)
+  also reads back every bit, but there the loser stops sending and the
+  winner's frame goes on; on LocoNet the node that sees the difference
+  breaks the line, the other sender then sees a collision too, and both
+  try again. By application LocoNet's neighbour is NMRA DCC
+  (`dcc_station`, `dcc_decoder`, F6), the other model-railway protocol
+  here (header of `loconet_node.loom`).
 - **NFC-A brought a second idiom: a collision seen by the receiver
   inside a bit, and anticollision by splitting.** Two cards that answer
   different bits in Manchester put the subcarrier in both halves of that
@@ -620,7 +651,7 @@ carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
 `hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
 `bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
 design targets, `uart_hello` is the M1 acceptance program and repeats
-`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus)
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus, PROFIBUS DP)
 is the same UART bit timing with a different frame and link layer above
 it: real protocols with their own timing rules (silences, breaks, a
 ninth bit), but not a new line discipline.
@@ -753,3 +784,13 @@ RTL of the submission, 033939f (`src/` unchanged at cdbcb95 and
 c95914e), under the same rules as the 157, so they count: 185
 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and
 eighteen on 033939f's. 204 files, 200 of them in exactly one row.
+
+Added 2026-12-18 at main 763f54e and 1f9cfea (three programs, two new
+protocols, in the count): `profibus_master` and `profibus_slave` (F1:
+the data link layer of PROFIBUS DP, the fieldbus between a PLC and its
+remote I/O) and `loconet_node` (F11: LocoNet, Digitrax's model-railway
+bus; one program is one node). Written on 2026-12-17 on the RTL of the
+submission, 033939f (`src/` unchanged at 763f54e and 1f9cfea), under the
+same rules as the 157, so they count: 188 post-hardware programs, 157 on
+fdd16ef's RTL, ten on 19a5513's and 21 on 033939f's. 207 files, 203 of
+them in exactly one row.

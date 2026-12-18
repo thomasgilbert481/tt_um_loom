@@ -159,6 +159,8 @@
 - [Atari 8-bit SIO: sio_device.loom and sio_computer.loom](#atari-8-bit-sio-sio_deviceloom-and-sio_computerloom)
 - [Amiga keyboard link: amiga_kbd.loom and amiga_host.loom](#amiga-keyboard-link-amiga_kbdloom-and-amiga_hostloom)
 - [M-Bus: mbus_master.loom and mbus_meter.loom](#m-bus-mbus_masterloom-and-mbus_meterloom)
+- [PROFIBUS DP: profibus_master.loom and profibus_slave.loom](#profibus-dp-profibus_masterloom-and-profibus_slaveloom)
+- [LocoNet: loconet_node.loom](#loconet-loconet_nodeloom)
 
 </details>
 
@@ -406,6 +408,9 @@ own from the bit rate it measures on every sync byte.
 | `amiga_host.loom` | KCLK = BIDIR2 (input), KDAT = BIDIR3 (open drain, `OD_MASK` bit 3 by read-modify-write; board pull-ups) | 27: thread 0, 0x000-0x01A | 909 clocks (the handshake's unit: 6 ticks, 100 to 120 us) | no pairs (it follows KCLK) | "B" down, up and 0xFD from a model keyboard, every handshake 100 to 120 us (RTL and model); sixteen bit patterns, a lost bit and the keyboard's resync (model); with `amiga_kbd` on two threads (RTL and model) |
 | `mbus_master.loom` | TX = OUT0 (to the TX input of an M-Bus master's level converter; 1 = mark), RX = IN0 (from its RX output) | 162: 0x000-0x0A1 (34 words into thread 1's quarter), a 33-word answer buffer at 0x0DF-0x0FF (with `mbus_meter`: 366 words; threads 1 and 3 must not be started) | half a bit, set by the program (9468 + 192/256 at 45.45 MHz: 2400.0 baud); proved down to 100 clocks | 97 clocks at the 100-clock floor (7 pairs); no `.bounded` | 2400 baud at 45.45 MHz: SND_NKE and the ACK, the time-out (model); a scaled build with a 300-clock bit and a 90-bit time-out: the time-out (RTL and model); SND_NKE and the ACK, REQ_UD2 and a 27-byte RSP_UD, a bad parity, check sum or address, a late answer, a meter +-2 % (model); with `mbus_meter` on two threads (RTL and model, scaled build) |
 | `mbus_meter.loom` | TX = OUT1 (to the TX input of an M-Bus slave transceiver such as the TSS721A), RX = IN1 (from its RX output) | 146: 0x100-0x191 (thread 2; 18 words into thread 3's quarter), n and the record (25 words) at 0x1E7-0x1FF | as `mbus_master` | 36 clocks at the 100-clock floor (12 pairs); no `.bounded` | 2400 baud: SND_NKE answered with 0xE5 inside the answer window, REQ_UD2 with a 27-byte RSP_UD (model); scaled build: SND_NKE (RTL and model); REQ_UD2, a bad check sum, a bad parity bit, another address and broadcast ignored, FCB set, the test address 254, a long frame let pass, a master +-2 % (model) |
+| `profibus_master.loom` | TX = OUT0 (to the D input of an RS-485 transceiver), DE = OUT2 (to its DE, high while sending), RX = IN0 (from its R output; 1 = idle) | 220: 0x000-0x0DB (92 words into thread 1's quarter), the request (17 words) at 0x0DE-0x0EE and the answer (17 words) at 0x0EF-0x0FF (with `profibus_slave`: 502 words; threads 1 and 3 must not be started) | a quarter bit, set by the program (22 + 186/256 at 45.45 MHz: 500 kbit/s); proved down to 22 clocks | 6 clocks at the 22-clock floor (13 pairs); no `.bounded`; every staged edge exact | 500 kbit/s at 45.45 MHz, every scenario: the slot-time time-out (RTL and model); FDL Status and Data_Exchange (SD1 and SD2 answers), SC, a bad parity bit, FCS or source address, a late answer, a too-long answer, the sync time behind another station's token frames, a slave at +-0.3 % and +-2 % (model); with `profibus_slave` on two threads, FDL Status then Data_Exchange with SD2 both ways (RTL and model); 1.5 Mbit/s refused by the deadline checker |
+| `profibus_slave.loom` | TX = OUT1, DE = OUT3, RX = IN1 (the same transceiver connections) | 234: code 0x100-0x1D7 (216 words, thread 2; 88 words into thread 3's quarter), the telegram buffer (13 words) at 0x1E0-0x1EC and three answer templates (18 words, loaded with the image) at 0x1ED-0x1FF | as `profibus_master` | 6 clocks at the 22-clock floor (14 pairs); 3 `.bounded` (each guarded by a `WAITB ..., T` that completed by its condition) | 500 kbit/s: FDL Status answered with SD1 inside the station delay window, every edge on its grid (RTL and model); Data_Exchange with SD2 both ways, SC with no inputs (SD2 and SD1 requests), nine bad or foreign telegrams ignored (FCS, parity, another address, broadcast, a SAP either way, a token frame, an unknown FC, too many outputs), the sync time honoured, a master at +-0.3 % and +-2 % (model); 1.5 Mbit/s refused by the deadline checker |
+| `loconet_node.loom` | TX = OUT0 (into the open-collector line driver; 1 = released; the host sets it high before the driver is enabled), RX = IN0 (the line, from its receiver, so every bit sent comes back) | 253: 0x000-0x0FC (238 code words and a 15-word message buffer; thread 0's quarter and 125 words of thread 1's, so thread 1 must not be started) | half a bit, from the host (1363 + 128/256 at 45.45 MHz: 60 us bits); proved down to 320 clocks | 8 clocks at the 320-clock floor (19 pairs, 5 `.bounded`: two INQ pops and three OUTQ pushes, each after a `WAITB`) | 60 us bits at 45.45 MHz: OPC_GPON and OPC_LOCO_SPD sent, reception from a sender 1.5 % fast and 1.5 % slow (model); a scaled build with a 640-clock bit: two messages sent with every edge and access wait timed, good and bad messages received, a collision forced on one bit with the break and the resend timed (RTL and model); 25 jammed attempts and the give-up, the wait for another node's 16-byte message, a refused count of 17 (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -413,8 +418,8 @@ own from the bit rate it measures on every sync byte.
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
 none is unbounded (the M2 five in `tools/tests/test_fw_build.py`, every
-later program in its own test module). Across all programs there are 123
-`.bounded` declarations in 78 programs at f3eb607 (`python -m tools.counts`
+later program in its own test module). Across all programs there are 131
+`.bounded` declarations in 80 programs at ed3b814 (`python -m tools.counts`
 measures them); each one states its argument in the program, and the
 table above gives each program's. Of the programs written with the
 hardware, each fits in thread 0's quarter of the 512-word memory of D-020,
@@ -11187,7 +11192,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_profibus.py`, `test_fw_loconet.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -12942,3 +12947,358 @@ address, broadcast). PHY-GL-SDF candidate, not run on the netlist:
 `test_mbus_meter_acks_snd_nke` (scaled build: the meter program alone,
 SND_NKE in, 0xE5 out, parity, grid and the answer window checked; about
 63 k clocks with the image load).
+
+## PROFIBUS DP: profibus_master.loom and profibus_slave.loom
+
+Written on 2026-12-17, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). PROFIBUS DP (IEC 61158 and
+IEC 61784, communication profile family 3; EN 50170) is the fieldbus
+between a PLC and its remote I/O, drives and valves: RS-485 at 9.6 kbit/s
+to 12 Mbit/s, with asynchronous 11-bit characters on the logic side (a
+start bit, 8 data bits LSB first, an even parity bit, a stop bit). Its
+data link layer, the FDL, has five telegrams: SD1 (0x10 DA SA FC FCS
+0x16, no data), SD2 (0x68 LE LEr 0x68 DA SA FC data FCS 0x16, the length
+sent twice), SD3 (8 data bytes), SD4 (the token, 0xDC DA SA) and the short
+acknowledgement SC (0xE5). FCS is the byte sum of DA to the data modulo
+256. The characters of a telegram follow with no idle bit between them;
+before a request the line must have been idle for the sync time TSYN, 33
+bit times; a station answers no sooner than its station delay min TSDR
+(11 bit times at least) after the request, and the master waits for the
+answer's first character for its slot time. The frame control byte FC
+says request or response, the function (0x49 FDL Status, 0x4C or 0x4D
+SRD low or high, the send-and-request that DP's Data_Exchange uses) and
+carries the frame count bit and its valid bit; an address byte with bit 7
+set announces a SAP (service access point) in the data, which is how
+DP's parameter, configuration and diagnosis services are reached.
+
+IEC 61158 and EN 50170 (paid standards) were not read. The telegram
+formats, delimiters, FC codes, address extension bit and the receiver's
+checks are from the open pyprofibus implementation (Michael Buesch,
+`pyprofibus/fdl.py` lines 146-206, 293-327, 343-415 and 469-485, and
+`pyprofibus/dp.py` lines 75-86 and 230-246, master 7b6fa3c, read
+2026-12-17); the character format, the no-pause rule and the 33-bit SYN
+pause from Wikipedia's "Profibus" (data link layer section); the
+11-bit-time floor of min TSDR from the CODESYS PROFIBUS master help
+(Schneider Electric) and Beckhoff's "Bus Parameters (DP)" page. Not
+found in any source read, and marked unchecked in the model and here:
+the bit-rate tolerance (no source read gives a figure; the tests
+run a peer at +-0.3 % and +-2 %), the default slot time (the master
+uses 200 bit times), max TSDR, and how long a pause inside a telegram a
+receiver must reject (the programs take up to 1.5 bit times). The
+reference, `tools/protomodels/profibus.py`, cites each figure by file
+and line or section.
+
+Hardware it borrows: the M2 core (pins, `WAITD` deadlines, `INQ` and
+`OUTQ`); the tick divider, built so the host could pick a rate, on a
+quarter-bit tick the program sets (22 + 186/256 clocks, 500 kbit/s at
+45.45 MHz); the restart of the tick grid on a `TICK_INT` write
+(SEMANTICS 4), which puts each received character on its own start
+edge; staged pin writes (`SETP ... D`, built for clock-exact edges,
+SEMANTICS 6.10), which put every bit of a telegram on one grid, so the
+characters go back to back with each edge on its tick (measured within
+a clock); `PAR` (built for parity bits) for the even parity, sent and
+checked, one instruction each way; `WAITB` with a time-out (built to
+wait on the FIFOs) to test INQ and OUTQ without waiting; and data memory
+(`LD`/`ST`) for the telegram received, the request to send, the answer
+and the slave's answer templates. Nothing in Loom was built for
+PROFIBUS, and Loom has no UART: every bit is a pin write or a `JP` on a
+deadline. The 11-bit character, the sync time, the delimiters and the
+repeated length, the FCS, the address and FC decode, the station delay,
+the slot time, the driver enable and the status are firmware. The
+RS-485 line is not: each program drives a transceiver (TX, DE, RX), as
+any PROFIBUS microcontroller or ASIC does.
+
+What the two programs share with `mbus_master` and `mbus_meter` (M-Bus,
+also 8E1 characters with a byte-sum check): the character format, the
+resynchronisation on every start edge, `PAR`, the byte sum, the time-out
+in units and the answer buffer and status word of the master. What they
+add: the sync time before every request (M-Bus has none), SD2's length
+and delimiter sent twice, SD1 answers, the address extension bit that
+announces SAPs, the token frame recognised and let pass, staged
+back-to-back characters (M-Bus sends each character on a restarted grid
+and leaves a few slots between them, harmless at 2400 baud, not at 500
+kbit/s), an RS-485 driver enable, and a quarter-bit tick with the stop
+bit sampled a quarter in (below).
+
+The quarter-bit tick is a finding. The first version used a half-bit
+tick and sampled the stop bit in its middle, as the M-Bus programs do.
+At 500 kbit/s that leaves half a bit, 45 clocks, from the stop bit's
+sample to the next start edge, for the return, the caller's checks, the
+next call and its `WAITP`: about 10 slots, so the `WAITP` often issued
+after the edge, the restart of the grid came late, and the lateness
+grew from character to character. With a master 0.3 % fast the slave
+lost the second telegram. Sampling the stop bit a quarter in leaves
+three quarters of a bit (68 clocks); both programs now pass with a peer
+0.3 % and 2 % fast or slow.
+
+### profibus_master.loom: the master
+
+Thread 0, the master of a single-master DP bus (it never passes a
+token). The host pushes this master's station address once, then per
+request {FC, DA}, n (at most 8) and n data bytes, one per word. The
+program builds the telegram in data memory (SD1 for n = 0, else SD2 with
+LE = n + 3), waits until the line has been at idle level for 36 bit
+times (the idle level can begin up to 3 bits before the last stop bit
+ends, so this is at least 34 bit times after it: TSYN, 33, with a bit to
+spare), raises DE, and sends the request one bit later, back to back.
+DE falls at the end of the last stop bit. It then waits 4 x 200 quarter
+bits, a 200-bit slot time, for the answer's start bit, and reads SC, an
+SD1 answer or an SD2 answer (LE equal to LEr and at least 3, the
+repeated SD2, the FCS and ED, DA this master and SA the station asked).
+Every byte goes to the host, then a status `0x8000 | code << 12 | n`: 0
+good, 1 no answer, 2 a character fault (parity, framing or a glitch), 3
+a frame fault, 4 a wrong FCS, 5 a pause of more than 1.5 bit times
+inside the answer, 6 an SD2 answer with more than 7 data bytes (reported
+after SD2 and LE), 7 the wrong DA or SA. The rest of a faulty answer is
+let pass by the next request's sync time.
+
+### profibus_slave.loom: the slave
+
+Thread 2. The host pushes the station address once, then, at any time,
+one word per Data_Exchange answer holding its two input bytes. The
+slave takes a telegram only after the line has been at idle level for
+33 bit times (counted from the rise, so 30 to 33 bit times after the
+last stop bit: lenient by up to 3 bits towards the master), reads SD1
+and SD2 with every check (parity, framing, LE = LEr, the repeated SD2,
+FCS, ED, at most 4 output bytes) and acts only on its own address with
+no SAP: FDL Status (FC 0x49 in SD1) gets SD1 with FC 0x00 (a slave, OK);
+Data_Exchange (SRD low or high, either frame count bit, in SD1 or SD2)
+gets SD2 with FC 0x08 (DL) and the two input bytes from INQ, or SC when
+INQ is empty. Its output bytes, packed two to a word, and a status
+`0x8000 | d << 8 | n` (d = 1 if the answer carried data) go to OUTQ, each
+word only if OUTQ has room: the slave never waits on the host. The
+answer's start bit comes 11.5 bit times after the end of the request's
+last stop bit (measured 11.62 to 11.64 with the receive latency), above
+min TSDR's floor of 11; DE rises a bit before it. Every other telegram
+(SD3, the token SD4, SC, another station's answer, an unsynchronised or
+faulty one) is let pass until the next sync time. The master and the
+slave together use 502 of the 512 words, so threads 1 and 3 must not be
+started.
+
+### Weaknesses
+
+- No DP services. The slave answers FDL Status and Data_Exchange only;
+  Set_Prm (SAP 61), Chk_Cfg (62), Slave_Diag (60), Get_Cfg (59),
+  Global_Control (58) and the rest are ignored, not answered, and the
+  DP state machine (Wait_Prm, Wait_Cfg, Data_Exch) and its watchdog are
+  not there. A real DP master parameterises and configures a slave
+  through those SAPs before it starts Data_Exchange, so a real master
+  would never bring this slave into data exchange: the programs show the
+  FDL, the layer DP sits on, not a conformant DP slave. A dedicated DP
+  ASIC (SPC3, VPC3+) does all of that in hardware.
+- The slave does not track the frame count bit (a repeated request gets a
+  new answer, not the last one again), answers at a fixed 11.5 bit times
+  whatever min TSDR the master set, has two input bytes and at most four
+  output bytes, and is lenient by up to 3 bits on the sync time (it
+  takes a request 30 bit times after the last stop bit when that
+  character ends in two or three 1 bits).
+- The master is the master of a single-master bus: no token, no SD3 or
+  SD4 sent, no retries (that is the host's), no check of min TSDR or of
+  the answer's FC.
+- 500 kbit/s is the highest standard rate met. 1.5 Mbit/s is refused by
+  the deadline checker (four pairs in the slave, three in the master:
+  the step from one character to the next while sending, 72 clocks
+  against a bit's 30, and the work between the parity and stop bit
+  samples, 60 clocks against 23), and 3 to 12 Mbit/s are further out.
+  The rates below 500 kbit/s are `.equ` changes that were not run. A
+  slave-only build answering from one fixed template was not tried at
+  1.5 Mbit/s.
+- A pause of up to 1.5 bit times inside a telegram is taken; the FDL
+  allows none, and no source read gives a figure for what a receiver
+  must reject. The bit-rate tolerance, the slot time default and max
+  TSDR are unchecked (above).
+- The memory is nearly full: the master's code ends 2 words before its
+  request buffer and the slave's 8 words before its telegram buffer, so
+  neither program has room to grow without moving a buffer.
+
+`--strict` (proved at the 22-clock quarter-bit `.tick` of 500 kbit/s):
+`profibus_master` 13 deadline pairs, worst slack 6 clocks, no
+`.bounded`; `profibus_slave` 14 pairs, worst slack 6 clocks, 3
+`.bounded` (the INQ pop and two OUTQ pushes, each right after a `WAITB
+..., T` that completed by its condition while TD was reached). No
+`.staged_late`: every pair through a staged edge has at least 5 clocks of
+slack, so every staged edge is exact. `PAR` is used, once a character
+each way.
+
+Timings measured on the pins (model, 500 kbit/s at 45.45 MHz, 90.9
+clocks a bit; the same scenarios on the RTL check the same bounds):
+every edge of every character either program sends lies within 0.91 of
+a clock of its start edge's nominal grid, and each character starts 11
+bits (plus 0.03 of a clock) after the last: back to back, no idle bit
+(the FDL's rule). The slave's answers start 11.62 and 11.64 bit times
+after the end of the request's last stop bit (min TSDR: 11 at least).
+DE rises 81 to 83 clocks (0.9 bit) before a telegram's first start bit
+and falls 5 to 7 clocks after its last stop bit ends. The master's
+request starts 34.9 bit times after another station's token frame
+(TSYN: 33) and 47.9 bit times after an idle start; its no-answer status
+is pushed 201.2 bit times after the end of its request (its slot time
+of 200, the program's own choice: no source read gives a default).
+The slave takes a request 31 bit times after a frame ending in 0x7F and
+not at 30 (it counts 33 from the line's rise, here at the parity bit).
+
+Reference: `tools/protomodels/profibus.py` (the RS-485 line with each
+node's DE, a master and a DP slave node, the character decoder, the
+telegram builders and parser). Tests: `tools/tests/test_fw_profibus.py`,
+28 on the model (24 scenarios, the `--strict` check of each program and
+the 1.5 Mbit/s refusal of each), all passing, 3 of them also on the RTL.
+Every scenario runs at the real 500 kbit/s on both backends: no scaled
+build. On the RTL, 3 of 3 passed, 232 k clocks in all (the harness
+drives a 20 ns clock; every check counts clocks), no divergence from the
+model: the slave's FDL Status, the master's time-out, and the two
+programs together (FDL Status, then Data_Exchange with SD2 both ways).
+PHY-GL-SDF candidate, not run on the netlist:
+`test_profibus_slave_answers_fdl_status` (the slave program alone, an
+SD1 request in, the SD1 answer out, parity, every edge on its grid, back
+to back, the station delay and DE checked; about 54 k clocks with the
+image load).
+
+## LocoNet: loconet_node.loom
+
+### loconet_node.loom: a LocoNet node with CSMA/CD
+
+Written on 2026-12-17, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). LocoNet is Digitrax's
+peer-to-peer bus for model railway throttles, command stations and
+detectors: one open-collector wire pulled high, 60 us bits (16.66 kbaud
++-1.5 %), 8N1 LSB first. A message is an opcode byte (bit 7 set), data
+bytes (bit 7 clear) and a check byte, the ones' complement of the XOR of
+the others, so that the XOR of a good message is 0xFF; opcode bits 6:5
+set the length (2, 4 or 6 bytes, or a count byte next). Access is
+CSMA/CD (carrier sense, multiple access, collision detection): a node
+waits for the line to have been idle for CARRIER (20) + MASTER (6) + its
+PRIORITY delay (up to 20) bit times, reads every bit back as it sends,
+and on a difference holds the line low for a 15-bit BREAK, which every
+receiver takes as the end of a bad message, then tries again with a
+priority delay one bit time shorter, at least 25 times.
+
+What it uses: pins, deadlines and the FIFOs of the M2 core; `LD`/`ST`
+of slice B (built for the I2C EEPROM's array and USB's descriptors) to
+hold the message for a retry; the tick restart of SEMANTICS 4 (a
+`TICK_INT` write clears the accumulator) to lock the bit grid to every
+start bit; and four registers of the bit engine (built for USB, CAN and
+Manchester), SR, CNT, CRC_POLY and CRC_INIT, as plain storage for the
+bad-message count, the attempt count and the priority delays, because
+the eight general registers are all taken. The engine itself never
+shifts a bit. What the firmware does that no hardware does: the UART
+framing both ways, carrier detect and the access wait, the bit-by-bit
+read-back, the break, the back-off and the retry limit, the length rule
+and the XOR check, and the message framing on receive.
+
+One thread is one node: TX = OUT0 (into the open-collector driver, 1 =
+released), RX = IN0 (the line). The tick is half a bit (`TICK_INT`
+1363, `TICK_FRAC` 128 at 45.45 MHz: 1363.5 clocks, a bit of exactly
+2,727). The host sends one byte to an INQ word: the opcode, then the
+data bytes, and the node appends the check byte; a word with bit 15 set
+sets the priority delay for the messages that follow. Every message on
+the line, its own included, comes back as byte words and a status word:
+OWN, COLL, CKERR, CUT (cut short by an opcode, a count under 3, a
+break, or a stray data byte), OVERRUN, GAVEUP, and the running count of
+bad messages in bits 14:8.
+
+A collision is found at the middle of the bit that differs: the node
+pulls TX low at once and holds it for 15 bit times (30 to 31 ticks),
+reports the fragment it read with COLL, lowers the priority delay by one
+bit time (not below 0), and waits its access time again from the end of
+the break or of any later activity; the 25th collision gives the
+message up. A node whose own message is hit by another node's break
+reads a 1 forced to 0, so it sees a collision itself and sends its own
+break: that follows from the read-back and needs no extra rule.
+
+Sources: "LocoNet Personal Use Edition 1.0" (Digitrax), pages 3, 4, 6,
+8 and 10, and the MRRwA LocoNet library (`LocoNet.h` lines 102-107,
+`utility/ln_sw_uart.h` lines 150-151; `ln_sw_uart.cpp` and `LocoNet.cpp`
+by approximate line, counted by hand and marked unchecked), cited in
+`tools/protomodels/loconet.py`. Readings taken where the text leaves a
+point open, each the safer one on the wire and each unchecked: the
+count byte is the whole length, opcode and check byte included (as the
+14-byte slot messages use it; MRRwA's length function was not read);
+the idle is measured from the end of the last stop bit or the last low
+level, whichever is later, so the node never waits less than page 4
+asks; an attempt is a start that collided, and waiting for a busy line
+is not an attempt and has no time limit. Page 3 gives 60.0 us +-1.5 %
+(and 16.457 kbaud for a PC UART); the tests use 60.0 us as nominal and
++-1.5 % for the peer.
+
+### Weaknesses
+
+- The program is 253 words, nearly two quarters: it runs on thread 0
+  (or 2) and the next thread must not run. A small throttle program
+  beside it did not fit and was not written.
+- No collision between two Loom nodes was tested: every collision in
+  the tests is forced by the bench's jammer. Two nodes on threads 0 and
+  2 with equal priorities would collide on every retry, since nothing
+  in them is random.
+- The general registers ran out: four bit-engine registers serve as
+  storage. It works and costs nothing, but it means the bit engine is
+  not free for a second protocol on the same thread.
+- A status word that finds OUTQ full is lost (a byte word sets OVERRUN
+  in its message's status instead). The host must pop within a byte
+  time, 600 us; waiting for room would break the bit timing of a
+  message being sent.
+- A start bit is seen within a few slots of its edge from the idle
+  loop, later while the loop is reading INQ or deciding to send; every
+  sample of that byte sits that much after the middle of its bit.
+  Negligible at 2,727 clocks a bit.
+- The node starts within a tick and a few slots of its access time,
+  never before; the idle count is in half-bit ticks.
+- Sending is limited to 16-byte messages (the longest common ones, the
+  14-byte slot reads and writes and the 16-byte peer transfer, fit); a
+  longer count is refused. Receiving has no limit: bytes are passed on
+  as they arrive, and the status word decides.
+- PIN_OUT resets to 0, which holds the line low: the host sets the TX
+  pin high before the driver is enabled or the thread runs.
+- The priority delay is lowered only after a collision (as the MRRwA
+  library does), not when another device takes the line first (as the
+  specification's page 4 also allows): the node waits longer, never
+  shorter.
+- The yield path (the line falls in the slot before the node's own
+  start bit) is not exercised by a test.
+- The RTL scenarios run a scaled build (below), not 60 us bits.
+
+`--strict` (proved at a `.tick` of 320 clocks, the half bit of the
+scaled build): 19 deadline pairs, none unbounded or infeasible, worst
+slack 8 clocks; 5 `.bounded` (two INQ pops and three OUTQ pushes, each
+after a `WAITB` that found the FIFO ready); no late staged edges.
+
+Tests (`tools/tests/test_fw_loconet.py`), all at the signed-off 45.45
+MHz. The bench's `LocoNetBus` is the wired AND of the chip's TX pin,
+model nodes and a `Jammer`, which forces a collision by pulling the line
+low over a chosen bit of a chosen byte. Scenarios: OPC_GPON (2 bytes)
+and OPC_LOCO_SPD (4 bytes) sent, with every edge on its byte's grid,
+every bit interval within 1.5 % of the bit and each start after its
+access time; good 4-byte, variable-length (count 8) and 2-byte messages
+received, then a spoiled check byte, a message cut short by an opcode
+and a count of 2, each rejected with the bad count rising; a collision
+forced on data bit 2 of the second byte, with the break timed on the TX
+pad and the resend timed from its end against the access time of the
+lowered priority delay; 25 jammed attempts in a row and the give-up;
+the wait for another node's 16-byte message; a refused count of 17; and
+the reference model on its own (priority order between two model nodes,
+a model node's break and resend). 10 tests on the model, all passing.
+
+Rates: LocoNet's own 60 us bits (2,727 clocks, a tick of 1363.5) for
+the send scenario and for reception from a sender 1.5 % fast and 1.5 %
+slow, model only; the other scenarios on a scaled build of 640 clocks a
+bit (a tick of 320 clocks, the shortest the schedule is proved for),
+stated in the test names (`_fast`). Every rule is checked in bit times,
+so only the bit is shorter.
+
+Measured on the model at 60 us: bit intervals 2,724 to 2,728 clocks
+(2,727 +- 40.9 allowed); the second message starts 46.52 bit times
+after the first ends, priority delay 20 (46 required); the break is
+15.50 bit times (15 required; the MRRwA library gives 15 to 16); the
+resend starts 45.52 bit times after the break ends (45 required, the
+priority delay now 19); TX falls 1.0 to 1.5 clocks before the line
+middle of the jammed bit (the node reads on its own tick). At 640
+clocks a bit: every bit exactly 640 clocks, the access wait 29.59 bit
+times for a priority delay of 3 (29 required), the break 15.49 bit
+times, the resend 28.60 (28 required).
+
+On the RTL (scaled build), 3 of 3 passed, 607,199 clocks in all (the
+harness drives a 20 ns clock; every check counts clocks), no divergence
+from the model: the send (147,178 clocks), the receive with the rejects
+(307,706) and the collision (152,314). The 60 us scenarios, the give-up,
+the wait for another node and the refused count are model only; the RTL
+has not run the program at 60 us. PHY-GL-SDF candidate, not run on the
+netlist: `test_loconet_sends_gpon_and_speed_fast` (two messages out with
+every edge and both access waits timed, 147,178 clocks on the RTL).

@@ -18,7 +18,7 @@ and receive 10 Mbit Ethernet (10BASE-T).
 
 - **It speaks wire protocols in software.** You load a short program over
   SPI and the chip becomes a UART, an I2C device, a USB mouse or a DMX
-  lighting controller. It has been shown on 107 protocols.
+  lighting controller. It has been shown on 109 protocols.
 - **It sends and receives 10 Mbit Ethernet.** The sending side is a
   serializer; the receiving side recovers the bit clock from the line,
   decodes the Manchester code (each bit is a transition in the middle of
@@ -30,7 +30,7 @@ and receive 10 Mbit Ethernet (10BASE-T).
   the board supplies three delayed copies of the line for it to sample
   ([docs/ETHERNET.md](docs/ETHERNET.md)).
 - **It handles protocols nobody planned for.** After the hardware was
-  finished, programs for 97 protocols that Loom was not designed for were
+  finished, programs for 99 protocols that Loom was not designed for were
   written and tested. None of them needed a change to the hardware.
 - **Its timing can be read off the listing.** Four threads take turns on
   one pipeline, and each gets a turn every four clocks. Each thread has a
@@ -256,6 +256,27 @@ signed-off 45.45 MHz clock on both backends. None of the four has run
 on the gate-level netlist yet. That makes 185 programs for 97
 protocols.
 
+Three more were written the next night on the same RTL: a pair for
+one more protocol and one program for another.
+
+| Date | Protocol | Programs | Minutes to green |
+|---|---|---|---|
+| 2026-12-18 | PROFIBUS DP data link layer (FDL), 500 kbit/s 8E1 on RS-485 | `profibus_master`, `profibus_slave` | 33 and 38 |
+| 2026-12-18 | LocoNet (Digitrax's model-railway bus), CSMA/CD at 60 us a bit | `loconet_node` | 18, with the RTL on a scaled build (a 640-clock bit, not 60 us) |
+
+The PROFIBUS standards themselves were not read: the figures come from
+the open pyprofibus implementation, Wikipedia and vendor help pages.
+Both PROFIBUS programs ran at the real 500 kbit/s on both backends;
+1.5 Mbit/s is refused by the deadline checker. The slave answers no DP
+services (parameters, configuration, diagnosis), so a real DP master
+would not bring it into data exchange: the programs show the layer DP
+sits on, not a DP slave. The LocoNet program's RTL scenarios run a bit
+scaled down to 640 clocks; only the model ran it at 60 us. It fills
+nearly two quarters of the memory (the next thread must stay stopped),
+and no collision between two Loom nodes was tested. None of the three
+has run on the gate-level netlist yet. That makes 188 programs for 99
+protocols.
+
 Two trials looked at a newcomer's speed. One gave the author only the
 porting guide and the ISA, as a newcomer would have; X10 transmit and
 receive took 19 and 18 minutes ([docs/FLEXIBILITY.md](docs/FLEXIBILITY.md)).
@@ -331,7 +352,7 @@ build it.
 | Firmware scenarios with cell delays | every protocol up to 2026-12-15 has a scenario run on the gate-level netlist with typical-corner cell delays; the eight added on 2026-12-16 and 2026-12-17 (CRSF, MIDI, ISO/IEC 7816-3, FrSky S.Port, ccTalk, Atari SIO, M-Bus, the Amiga keyboard link) have not run there yet. Submitted netlist (SHA-256 9dcb8c94...d143): PHY-GL-SDF: 137 firmware scenarios in 74 groups with typical-corner cell delays, all passed, the receiver's included (Hazel job 2790176). This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
 | Earlier hardenings | 19a5513 (the serializer, no receiver, built in CI), 060094f and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): setup at the slow corner (1.08 V, 125 C) has +0.363 ns; typical +6.679 ns, fast +6.574 ns. The sign-off timing file `src/loom.sdc` declares one path false for setup, from the instruction memory's output to the host's debug-read register (16 flops), and a formal proof on the whole chip shows that path cannot carry a value in one cycle (`formal/dbgfp.sby`, explained in `docs/AREA.md`). 50 MHz (`info.yaml`) holds at the typical corner with about 4.7 ns to spare. Ethernet's 40 MHz is slower than the signed-off clock | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
-| Protocols | 204 programs in `firmware/`. 15 were written with the hardware. 185 were written after it, for protocols Loom was not designed for: 157 on fdd16ef's RTL, 10 on 19a5513's (two each for MFM floppy, EPC Gen2 RFID, IEEE 802.15.4, RDS and NFC-A), and 18 on the submitted RTL (two each for CRSF, MIDI, ISO 7816-3, FrSky S.Port, ccTalk, Atari SIO, the Amiga keyboard link and M-Bus, the S/PDIF receiver, and the PS/2 device, whose host side is a design target). 3 drive the Ethernet blocks and were written with them (`eth_tx`, `eth_rx`, `eth_echo`), and 1 is the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
+| Protocols | 207 programs in `firmware/`. 15 were written with the hardware. 188 were written after it, for protocols Loom was not designed for: 157 on fdd16ef's RTL, 10 on 19a5513's (two each for MFM floppy, EPC Gen2 RFID, IEEE 802.15.4, RDS and NFC-A), and 21 on the submitted RTL (two each for CRSF, MIDI, ISO 7816-3, FrSky S.Port, ccTalk, Atari SIO, the Amiga keyboard link, M-Bus and PROFIBUS DP, the S/PDIF receiver, the LocoNet node, and the PS/2 device, whose host side is a design target). 3 drive the Ethernet blocks and were written with them (`eth_tx`, `eth_rx`, `eth_echo`), and 1 is the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run; with the receiver's line driven, 200 seeds and no divergence | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter, with the receiver as a split proof; the serializer's and the receiver's properties (ERX-1 to ERX-14); the debug-read false path (DBG-FP). Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the receiver: 1,363 one-line faults in `loom_erx.v`, 1,191 killed and 172 documented equivalents, none open; its wiring in the rest of the chip, 71 faults, 65 killed and 6 equivalent. On 19a5513's RTL, the two modules changed since the freeze-time run: 385 faults, none open. The freeze-time run (d1ea0ac, 2026-09-29, 911 faults) found eleven test holes (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
@@ -501,7 +522,7 @@ which also gives the other two time measures and how they nest).
   engine's NRZI decoder (built for USB) and a 5b/4b table read with `LD`
   (built for device emulation).
 
-Every post-hardware protocol, 97 of them in 12 families, has a row in
+Every post-hardware protocol, 99 of them in 12 families, has a row in
 [the full table](#every-post-hardware-protocol) after the limitations.
 
 A second four-at-once demo is made only of post-hardware programs, run
@@ -644,17 +665,17 @@ follow.
 One row for each protocol and bridge written after the hardware was
 complete, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
-each family and what the later ones reused. The table has 107 rows: 97
+each family and what the later ones reused. The table has 109 rows: 99
 protocols, and 10 rows of family F12 (bridges and live reprogramming).
-Together they use 184 of the 185 post-hardware programs, all in
+Together they use 187 of the 188 post-hardware programs, all in
 `firmware/`, each with a row (time to green, words and commit) in
 [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md). The one left out, `ps2_device`,
 is the device side of PS/2, a design-target protocol, so it has no row
 here; FAMILIES.md places it in the PS/2 row of F3.
 
 FAMILIES.md counts more because it also places the 15 programs written
-with the hardware, for 10 design-target protocols: 97 + 10 = 107
-protocols and 185 + 15 = 200 programs.
+with the hardware, for 10 design-target protocols: 99 + 10 = 109
+protocols and 188 + 15 = 203 programs.
 
 Families: F1 async start-stop serial, F2 synchronous serial with a
 clock line, F3 open-drain two-wire bus, F4 single-wire open-drain time
@@ -684,6 +705,7 @@ token, F12 bridges and live reprogramming.
 | F1 | ccTalk | `cctalk_host`, `cctalk_device` | one open-collector wire at 9600 baud, half duplex, every bit sent read back in its middle as an echo check; the TX pin drives an NPN transistor so reset leaves the bus free; framing by the length byte, a 50 ms limit between bytes; the specification itself was not read (secondary sources only), and the RTL scenarios run a scaled build with a 300-clock bit, not 9600 baud |
 | F1 | Atari 8-bit SIO | `sio_device`, `sio_computer` | 8N1 at 19,040 baud on separate DATA OUT and DATA IN lines, framed by a COMMAND line; the device releases DATA IN with `OEP` so devices share it; every window of Altirra's Figure 18 met, one of them (ACK to write data) contradicted by Altirra's own text; each program spills out of its quarter, so the pair fills the memory on threads 0 and 2 |
 | F1 | M-Bus (EN 13757-2 link layer) | `mbus_master`, `mbus_meter` | 8E1 at 2400 baud on the logic side of a level converter, even parity sent and checked with `PAR`; short and long frames with a check sum, the meter's answer inside 11 to 330 bit times + 50 ms, the master's time-out at 450 bit times; EN 13757-2 itself was not read (m-bus.com and libmbus), and the RTL scenarios run a scaled build with a 300-clock bit, not 2400 baud; the pair spills into threads 1 and 3's quarters |
+| F1 | PROFIBUS DP data link layer (FDL) | `profibus_master`, `profibus_slave` | 11-bit characters (8E1, even parity with `PAR`) at 500 kbit/s on the logic side of an RS-485 transceiver, with its driver enable; the characters of a telegram back to back as staged pin writes on one grid, the stop bit sampled a quarter in; the 33-bit sync time, SD1, SD2 and SC telegrams with a byte-sum FCS, the slave's answer 11.5 bit times after the request; 1.5 Mbit/s refused by the deadline checker; no DP services, so a real DP master would not bring the slave into data exchange; the standard was not read (pyprofibus, Wikipedia, vendor help pages); together the pair uses 502 of the 512 words, and threads 1 and 3 must stay stopped |
 | F2 | MDIO, clauses 22 and 45 | `mdio_manager`, `mdio_phy` | the data line changes direction inside a frame on an open-drain pin; the PHY keeps 32 registers with `LD`/`ST` |
 | F2 | I2S | `i2s_tx` | data and word select staged on the bit clock's edges; the late staged edge met with short fractional ticks |
 | F2 | PDM microphone | `pdm_rx` | a one-bit oversampled stream turned into samples by a CIC2 decimator in firmware |
@@ -762,6 +784,7 @@ token, F12 bridges and live reprogramming.
 | F11 | SAE J1850 VPW | `j1850_vpw` | a symbol's level and its length together give the bit, and the active level wins arbitration |
 | F11 | BACnet MS/TP | `mstp_master` | token passing on half-duplex RS-485: masters pass the token round a ring that has to find its own members |
 | F11 | ISO/IEC 14443 Type A (NFC-A), 106 kbit/s, at baseband | `nfca_card`, `nfca_reader` | anticollision seen by the receiver: two cards answering different bits put the subcarrier in both Manchester halves, and the reader splits the cards bit by bit, resending ANTICOLLISION one bit longer; it counts the subcarrier's high runs with `WAITP`, because edge counting missed edges when two cards answered at the two ends of the FDT window; cascade level 1 only (4-byte UIDs); each program runs alone |
+| F11 | LocoNet | `loconet_node` | CSMA/CD on one open-collector wire, 8N1 at 60 us a bit: the access wait of 20 + 6 + a priority delay of bit times, every bit read back, a 15-bit break on a collision, the priority delay lowered and 25 attempts; receive with the length set by the opcode and the XOR check; 253 words over two quarters (thread 1 must stay stopped); the RTL scenarios run a scaled 640-clock bit, the model also 60 us; no collision between two Loom nodes tested |
 | F12 | UART to DMX512 | `bridge_uart_dmx` | the first hand-off between threads with no host: frames pass through triple-buffered data memory |
 | F12 | Live reprogramming | `hot_swap_dshot` | one thread takes a new program through its `INQ` and writes it over itself while three keep running |
 | F12 | Wiegand to UART | `bridge_wiegand_uart` | a card reader's frames turned into UART text by a second thread |
@@ -786,7 +809,7 @@ token, F12 bridges and live reprogramming.
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/FLEXIBILITY_SOURCES.md` | the agents' log line behind each of those times |
-| `docs/FAMILIES.md` | 200 of the 204 programs (all but `eth_tx`, `eth_rx` and `eth_echo`, which drive hardware added for Ethernet, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | 203 of the 207 programs (all but `eth_tx`, `eth_rx` and `eth_echo`, which drive hardware added for Ethernet, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/ETHERNET.md` | 10BASE-T send and receive: why hardware, what the chip, firmware and board each do, the receiver's design, its limits and how it was checked |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |
