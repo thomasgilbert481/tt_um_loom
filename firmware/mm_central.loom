@@ -1,0 +1,137 @@
+; mm_central.loom
+; Maerklin-Motorola (MM1 and MM2) central unit: locomotive packets from the
+; host through INQ[0], sent twice each as the track signal on OUT0 (the
+; logic input of a booster).
+;
+; Written on 2026-12-18, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; MM. The program uses the deadline-latched pin write (`SETP pin, v, D`,
+; SEMANTICS 6.10, D-016), built so that WS2812 pulses land on the exact
+; clock, and the tick divider (SEMANTICS 4), built for UART rates. What the
+; firmware does that no hardware does: the MC145026-style pulse coding of
+; each bit, the 18-bit packet, the double send with the gap between the
+; copies and the pause after them. It needs the FIFOs (POP) and nothing
+; else: no bit engine, no data memory.
+;
+; How MM differs from NMRA DCC (dcc_station.loom): DCC codes each bit as
+; two equal half-bits of opposite polarity (58 or 100 us), with a preamble
+; of 1s, a start bit and an error-detection byte; MM codes each bit as one
+; high pulse in a fixed 208 us period (26 us for a 0, 182 us for a 1), two
+; bits make a trit (00 = 0, 11 = 1, 10 = open), and a packet is a fixed 9
+; trits (18 bits) with no preamble, no checksum and no start bit: a long
+; low marks its start, and the receiver trusts a packet only when two
+; copies in a row are equal. So the central sends every packet twice.
+;
+; Wire format, as tools/protomodels/mm.py cites it (the open decoder
+; MaerklinMotorola.cpp by Laserlicht; the figures marked unchecked could
+; not be read in the MC145026 datasheet or a published description):
+;   bit         208 us; high part 26 us for a 0, 182 us for a 1 (unchecked;
+;               the decoder source calls a bit 1 when its high part is
+;               longer than half the period, lines 49-50)
+;   packet      18 bits, address trits 0..3 least significant first, the
+;               function trit, then four speed trits (lines 58-110)
+;   copies      each packet twice, 1248 us (6 bits) of extra low after the
+;               first copy's last bit, at least 4160 us (20 bits) after
+;               the second (both this program's choices, unchecked; the
+;               source resynchronises on any low over 500 us, lines 198
+;               and 219, and both are over it)
+; The program does not compose packets: MM1 and MM2 differ only in the
+; second bits of the speed trits (MM2 puts direction and functions there,
+; lines 111-155), so the host sends the 18 bits and either format goes out
+; unchanged. Accessory packets (a 104 us bit, unchecked) are not sent.
+;
+; Booster drive: one pin, MM = OUT0, high = the track's positive phase. As
+; for DCC, a single direction input to the booster's bridge is the better
+; signal than two pins (dcc_station.loom's header).
+;
+; Tick (set by the host before RUN): one tick is 2 us, so every figure is a
+; whole number of ticks (13, 91, 104). At the signed-off 45.45 MHz,
+; TICK_INT 90, TICK_FRAC 230 (90.898 clocks for 90.900, -0.002 %). Every
+; edge is a `SETP MM, v, D` and the WAITD that lands it, on the exact clock
+; of its tick (SEMANTICS 6.10 rule 1). The schedule is proved for ticks of
+; 8 clocks or more (.tick 8).
+;
+; Host command format (FIFO space, thread 0), two words a packet, pushed
+; together: word 0 bits 9:0 the packet's bits 0..9 (bit 0, sent first, in
+; bit 9), word 1 bits 7:0 its bits 10..17 (bit 10 in bit 7). Other bits are
+; ignored. Nothing is pushed to OUTQ.
+;
+; With INQ empty the line stays low after the pause: no MM source read
+; names an idle packet, so the program sends none. A real layout needs the
+; host to keep refreshing every locomotive (as a central does); a track
+; held at one polarity is DC to a decoder.
+;
+; Registers: r0 the bits being sent, r1 bits left, r3 copies left, r4 and
+; r5 the host's words.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   MM = OUT0
+        .tick   8                       ; the shortest tick the schedule is proved for
+        .equ    H0 = 13                 ; high part of a 0, ticks (26 us)
+        .equ    L0 = 91                 ; the rest of its 208 us
+        .equ    H1 = 91                 ; high part of a 1 (182 us)
+        .equ    L1 = 13
+        .equ    GAPW = 208              ; three of these: the gap, 1248 us
+        .equ    PAUSEN = 10             ; ten of GAPW: the pause, 4160 us
+
+start:  SETP    MM, 0
+next:   POP     r5                      ; bits 0..9 (unbounded: SETD below)
+        POP     r4                      ; bits 10..17
+        LDI     r3, 2                   ; two copies
+        SETD    2                       ; anchor the schedule
+        SETP    MM, 1, D
+        WAITD   2                       ; the first rise lands
+
+; ------------------------------------------------------------ one copy
+; Each bit routine is entered with the bit's rise just landed and TD on it.
+copy:   MOV     r0, r5
+        SHLI    r0, 6                   ; bit 0 in bit 15
+        LDI     r1, 10
+b10:    SHLI    r0, 1                   ; C = this bit
+        BC      o10
+        CALL    zero
+        JMP     n10
+o10:    CALL    one
+n10:    DJNZ    r1, b10
+        MOV     r0, r4
+        SHLI    r0, 8                   ; bit 10 in bit 15
+        LDI     r1, 7
+b7:     SHLI    r0, 1
+        BC      o7
+        CALL    zero
+        JMP     n7
+o7:     CALL    one
+n7:     DJNZ    r1, b7
+        SHLI    r0, 1                   ; bit 17: its fall, and no rise after
+        SETP    MM, 0, D
+        BC      l1
+        WAITD   H0
+        WAITD   L0
+        JMP     tail
+l1:     WAITD   H1
+        WAITD   L1
+tail:   DJNZ    r3, gap                 ; the second copy still to send?
+        LDI     r1, PAUSEN
+pause:  WAITD   GAPW                    ; the line low for the pause
+        DJNZ    r1, pause
+        JMP     next
+gap:    WAITD   GAPW
+        WAITD   GAPW
+        SETP    MM, 1, D
+        WAITD   GAPW                    ; the second copy's first rise
+        JMP     copy
+
+; ------------------------------------------------------------ one bit
+; Lands the bit's fall and the next bit's rise; returns with TD on the
+; rise, so the caller has the next high part to pick the bit after.
+one:    SETP    MM, 0, D
+        WAITD   H1
+        SETP    MM, 1, D
+        WAITD   L1
+        RET
+zero:   SETP    MM, 0, D
+        WAITD   H0
+        SETP    MM, 1, D
+        WAITD   L0
+        RET

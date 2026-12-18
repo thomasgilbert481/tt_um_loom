@@ -1,0 +1,193 @@
+; mm_decoder.loom
+; Maerklin-Motorola (MM1 and MM2) locomotive decoder on IN0: receives the
+; track signal, decodes the 18 bits of each copy, delivers a packet for its
+; address to the host through OUTQ[1] when two copies in a row are equal,
+; and counts what it drops.
+;
+; Written on 2026-12-18, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; MM. The program times every edge with the timed edge wait (`WAITE RX,
+; edge, T`, SEMANTICS 6.4), built for PS/2 and the bit-banged receivers,
+; and the tick counter (`CSRR NOW`, SEMANTICS 4), and keeps its address,
+; the first copy and its counters in data memory (LD/ST, SEMANTICS 6.11,
+; built for the EEPROM emulation). What the firmware does that no hardware
+; does: the pulse classification, the resynchronisation on the long low,
+; the 18-bit framing, the two-copy check that an MC145027 makes, and the
+; address filter. It needs the FIFOs (PUSH) and data memory: no bit engine,
+; no latch.
+;
+; How it differs from dcc_decoder.loom: a DCC decoder hunts a preamble of
+; 1s and checks an error byte; MM has neither, so this program finds a
+; packet by the long low before it and trusts it only when the next copy
+; is the same 18 bits.
+;
+; Rules (tools/protomodels/mm.py; the open decoder MaerklinMotorola.cpp by
+; Laserlicht, file and line there; unchecked figures marked):
+;   a bit is a rise, a high part, a fall and a low part. The high part
+;   says the bit: shorter than half the 208 us period a 0, longer a 1
+;   (lines 49-50; the period is unchecked). The program takes a high of
+;   8 .. 103 us as a 0, 104 .. 499 us as a 1; one under 8 us or of 500 us
+;   or more is a bad bit (8 us is this program's noise floor);
+;   a low of 500 us or more separates packets (lines 198, 219): it must
+;   come after the 18th bit and must not come inside a copy;
+;   a packet counts only when it equals the copy before it (line 177):
+;   after a pair the next copy starts a new pair; a copy that differs
+;   from an unpaired one before it is counted as a mismatch and becomes
+;   the first copy of the next pair.
+; Accessory packets (104 us bits) are not told apart (line 100): this is a
+; locomotive decoder, and an accessory pair is delivered like any other
+; packet whose address bits match.
+;
+; Pin: RX = IN0, the track signal through an optocoupler or comparator,
+; high = the positive phase.
+;
+; Tick (set by the host before RUN): one tick is 2 us, as in mm_central:
+; at 45.45 MHz TICK_INT 90, TICK_FRAC 230. Measurement: each high part is
+; the difference of two NOW reads made the same number of slots after
+; their edge waits, so it is good to one tick plus 3 clocks.
+; Processing: WAITE sees an edge only if it is waiting when the edge comes
+; (SEMANTICS 6.4). The longest path from an edge to the next WAITE is the
+; work after a fall (classify, shift, re-arm): it must fit in the shortest
+; low, 26 us, which it does by many times at 45.45 MHz (the count is in the
+; firmware README text); after the 18th bit the pairing and the report run
+; in the 500 us gap.
+;
+; Host interface (thread 1). Before RUN the host writes the address into
+; the data word `addr`: the packet's bits 0..7 (the four address trits) as
+; a number, bit 0 in bit 7, which is word 0 of the central's host format
+; shifted right by 2. Results (FIFO space read, thread 1), two words a
+; packet: word 0 bits 9:0 the packet's bits 0..9 (address and function
+; trits), word 1 bits 7:0 its bits 10..17 (the speed trits), in the
+; central's format, so MM1 and MM2 both arrive whole for the host to read.
+; Word 0 is pushed only if OUTQ has room (a non-blocking test), else the
+; pair is counted in `clost`; word 1 follows blocking (the host keeps
+; room). Counters (data words, read with the threads halted; 16 bits,
+; wrapping): `cok` pairs received (any address), `cmis` copies that
+; differed from the one before, `cbad` copies dropped for a bad bit, a
+; missing gap or a gap inside, `clost` pairs not reported for a full OUTQ.
+;
+; Registers: r0 the time of the rise, r1-r3 scratch, r4 the bits being
+; received, r5 bits 0..9 of this copy, r6 bits left, r7 the table `tab`.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   RX = IN0
+        .tick   8
+        .equ    HMIN   = 4              ; shortest high, ticks (8 us)
+        .equ    HSPLIT = 52             ; half the 208 us period, ticks
+        .equ    KSYNC  = 0              ; table: the 500 us low, ticks
+        .equ    ADDR   = 1              ;   the address (host-set)
+        .equ    HAVE   = 2              ;   1: a first copy is held
+        .equ    P5     = 3              ;   the held copy
+        .equ    P4     = 4
+        .equ    COK    = 5              ;   counters
+        .equ    CMIS   = 6
+        .equ    CBAD   = 7
+        .equ    CLOST  = 8
+
+start:  MOV16   r7, tab
+hunt:   LDI     r1, 0
+        ST      r1, r7, HAVE            ; no copy held
+hquiet: CSRR    r0, NOW
+        LD      r1, r7, KSYNC
+        ADD     r1, r1, r0
+        CSRW    TD, r1
+        WAITE   RX, ANY, T              ; an edge before 500 us: again
+        BNT     hquiet
+
+; ------------------------------------------------------------ one copy
+; The line has been low for 500 us: the next rise starts a copy.
+copy:   LDI     r6, 18                  ; bits to receive
+        LDI     r4, 0
+        WAITE   RX, RISE                ; the first rise, however late
+        NOP                             ; as BT below: both NOW reads one slot late
+bit:    CSRR    r0, NOW                 ; the rise
+        LD      r1, r7, KSYNC
+        ADD     r1, r1, r0
+        CSRW    TD, r1                  ; a high of 500 us is a timeout
+        WAITE   RX, FALL, T
+        BT      bad
+        CSRR    r2, NOW                 ; the fall
+        SUB     r1, r2, r0              ; the high part, ticks
+        CMPI    r1, HMIN                ; C = (high >= 8 us)
+        BNC     bad
+        CMPI    r1, HSPLIT              ; C = (high >= 104 us): a 1
+        BNC     b0
+        SHLI    r4, 1
+        ORI     r4, 1
+        JMP     bn
+b0:     SHLI    r4, 1
+bn:     LD      r1, r7, KSYNC
+        ADD     r1, r1, r2
+        CSRW    TD, r1                  ; 500 us from the fall
+        DEC     r6
+        CMPI    r6, 8
+        BNZ     b8
+        MOV     r5, r4                  ; bits 0..9 received
+        LDI     r4, 0
+b8:     TEST    r6, r6
+        BZ      eoc
+        WAITE   RX, RISE, T             ; the next bit, before 500 us
+        BT      bad                     ; a gap inside the copy
+        JMP     bit
+eoc:    WAITE   RX, RISE, T             ; the 18th bit: the gap must follow
+        BNT     bad                     ; a rise before 500 us: no gap
+
+; ------------------------------------------------------------ a whole copy
+; r5 bits 0..9, r4 bits 10..17. Pair it with the copy held, or hold it.
+        LD      r1, r7, HAVE
+        TEST    r1, r1
+        BZ      first
+        LD      r1, r7, P5
+        CMP     r1, r5
+        BNZ     mis
+        LD      r1, r7, P4
+        CMP     r1, r4
+        BNZ     mis
+        LDI     r1, 0                   ; a pair: the next copy starts a new one
+        ST      r1, r7, HAVE
+        LDI     r2, COK
+        CALL    count
+        MOV     r1, r5
+        SHRI    r1, 2                   ; the address bits
+        LD      r2, r7, ADDR
+        CMP     r1, r2
+        BNZ     copy                    ; another address
+        SETD    0                       ; TD = NOW: the WAITB below is a test
+        WAITB   OUTQ_NF, T
+        BT      lost
+        .bounded "the WAITB above completed with T = 0, so OUTQ had room in that slot's X cycle; only this thread pushes OUTQ (SEMANTICS 6.7)"
+        PUSH    r5
+        PUSH    r4                      ; blocks only if the host let OUTQ fill
+        JMP     copy
+lost:   LDI     r2, CLOST
+        CALL    count
+        JMP     copy
+mis:    LDI     r2, CMIS
+        CALL    count
+first:  ST      r5, r7, P5
+        ST      r4, r7, P4
+        LDI     r1, 1
+        ST      r1, r7, HAVE
+        JMP     copy
+bad:    LDI     r2, CBAD
+        CALL    count
+        JMP     hunt
+
+; count: the counter at tab + r2 goes up by one. Clobbers r1, r3.
+count:  ADD     r3, r7, r2
+        LD      r1, r3, 0
+        ADDI    r1, 1
+        ST      r1, r3, 0
+        RET
+
+; ------------------------------------------------------------ data
+tab:    .word   250                     ; KSYNC 500 us in 2 us ticks
+addr:   .word   0                       ; the address bits (host-set)
+have:   .word   0
+p5:     .word   0
+p4:     .word   0
+cok:    .word   0
+cmis:   .word   0
+cbad:   .word   0
+clost:  .word   0
