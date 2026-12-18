@@ -1,0 +1,362 @@
+; profibus_master.loom
+; A PROFIBUS DP master's data link layer (FDL, IEC 61158 type 3, EN 50170)
+; for one request at a time: it waits for the sync time, sends the SD1 or
+; SD2 request the host asks for (any FC, any destination address), waits
+; for the answer within the slot time, checks it (SC, or an SD1 or SD2
+; telegram with its delimiters, repeated length, FCS and addresses) and
+; hands its bytes and a status to the host.
+;
+; Written on 2026-12-17, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; PROFIBUS and Loom has no UART: every bit is a pin write or a JP on a
+; quarter-bit tick from the tick divider, the divider built so the host could
+; pick a rate. Rewriting TICK_INT restarts the tick grid (SEMANTICS 4),
+; which synchronises each received character on its own start edge. The
+; characters sent are staged pin writes (SETP ... D, built for clock-exact
+; edges, SEMANTICS 6.10) on one grid, back to back as the FDL asks. PAR
+; (built for parity bits) makes and checks the even parity bit. Data
+; memory (LD/ST, built for tables and buffers) holds the request and the
+; answer. What no hardware does here: the 11-bit character, the sync time,
+; the telegram formats and their FCS, the slot time, the answer's checks,
+; the driver enable, the status.
+;
+; Shared with mbus_master.loom (M-Bus, also 8E1 with a byte-sum check): the
+; character format, the per-character resynchronisation, PAR, the byte
+; sum, the time-out in units, the answer buffer and the status word.
+; Added for PROFIBUS: the sync time before every request (TSYN, the line
+; idle 33 bit times), SD1 and SD2 requests with SD2's length and delimiter
+; sent twice, the source address, SD1 answers, back-to-back staged
+; characters and an RS-485 driver enable. The token frame (SD4), SD3 and
+; the token ring itself (a multi-master bus) are not done: this is the
+; master of a single-master DP bus, where the master never passes a token.
+;
+; Pins (the logic side of an RS-485 transceiver): TX = OUT0 to its D
+; input, DE = OUT2 to its DE (high while the master sends), RX = IN0 from
+; its R output. The master also hears its own request, which ends before
+; it listens. 1 is idle, 0 the start bit. OUT0 is 0 at reset, so the first
+; instruction drives idle.
+;
+; Host words. INQ[0]: first, once, this master's station address (0 ..
+; 125). Then per request: {FC in 15:8, DA in 7:0}, then n (0 .. MAXD), then
+; the n data bytes, one per word in 7:0 (bits 15:8 are ignored). The
+; words are read before the sync time starts. n = 0 sends SD1 DA SA FC FCS ED; n > 0 sends SD2 LE LE SD2 DA
+; SA FC data FCS ED with LE = n + 3. The program sends FC and DA as given
+; (the host keeps the frame count bit). OUTQ[0], per request: the answer's
+; bytes as received, one per word in 7:0 (at most MAXB of them), then
+;     0x8000 | code << 12 | n          (n = the bytes before it)
+; with code
+;     0  good: SC, or an SD1 or SD2 answer that passed every check
+;     1  no answer: no start bit within TMO x UNIT quarter bits (the slot time
+;        TSL, 200 bit times) of the end of the request
+;     2  a character fault: a start bit idle again in its middle, a parity
+;        error or a low stop bit
+;     3  a frame fault: another first character, LE and LEr differ,
+;        LE < 3, the repeated SD2 or the ED wrong
+;     4  a wrong FCS
+;     5  cut: a start bit more than IBG quarter bits after the stop sample
+;     6  too long: an SD2 answer with LE > MAXB - 6 (more data than MAXB - 9
+;        bytes): reported after SD2 and LE, the rest let pass
+;     7  the answer's DA is not this master or its SA not the DA asked
+; After a code 2, 3 or 6 the rest of a telegram is let pass by the next
+; request's sync time.
+;
+; Limits. No retries (the FDL repeats a request max_retry_limit times;
+; that is the host's), no check that the answer came at least min TSDR
+; after the request (the slave's duty), no check of the answer's FC (the
+; host's: it has the bytes), no SAPs (the host may put the address
+; extension bit in DA and the SAP bytes in the data itself).
+;
+; Rates. The quarter bit is QBI + QBF/256 clocks: 22 + 186/256 at 45.45
+; MHz is 500 kbit/s (90.9 clocks a bit); the stop bit is sampled a
+; quarter in, as in profibus_slave.loom, and for the same reason. UNIT is
+; the time-out unit in quarter bits. The lower rates are .equ changes;
+; 1.5 Mbit/s is not met (see profibus_slave.loom). Deadline pairs are
+; proved at the 22-clock tick (.tick at the end); the checker rounds
+; TICK_FRAC down.
+;
+; Memory: see the summary at the end of the file.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0, DE = OUT2
+        .equ    QBI = 22                ; a quarter bit at 500 kbit/s, integer part
+        .equ    QBF = 186               ; and the fraction, in 1/256 clocks
+        .equ    UNIT = 200              ; quarter bits in a time-out unit
+        .equ    TMO = 4                 ; units: 800 quarter bits, TSL = 200 bit times
+        .equ    SYN = 144               ; quarter bits at idle before DE (see sync)
+        .equ    IBG = 9                 ; quarter bits from the stop sample to the next start
+        .equ    MAXD = 8                ; the most request data bytes
+        .equ    MAXB = 16               ; the most answer bytes kept
+        .equ    TXQ = 0x100 - MAXD - 9 - MAXB - 1   ; the request: MAXD + 9 words
+        .equ    ABUF = 0x100 - MAXB - 1 ; the answer: MAXB + 1 words, to 0x0FF
+        .equ    SD1 = 0x10
+        .equ    SD2 = 0x68
+        .equ    SC = 0xE5
+        .equ    ED = 0x16
+        .equ    OK = 0
+        .equ    NOREP = 1
+        .equ    CHAR = 2
+        .equ    FRAME = 3
+        .equ    FCSE = 4
+        .equ    CUT = 5
+        .equ    LONG = 6
+        .equ    ADDR = 7
+
+; ------------------------------------------------------------- set-up
+start:  SETP    TX, 1                   ; idle
+        SETP    DE, 0                   ; the driver off
+        .csr    TICK_FRAC, QBF, r0
+        .csr    TICK_INT, QBI, r0
+        MOV16   r7, QBI                 ; kept for the receiver's CSRW
+        POP     r4                      ; this master's address (TS)
+
+; ------------------------------------------------------------ a request
+; Built in TXQ before the sync time: r5 = DA, r1 = FC, r3 = n, r2 = FCS.
+cmd:    SHLI    r4, 8
+        SHRI    r4, 8                   ; TS alone
+        POP     r5                      ; {FC, DA}
+        POP     r3                      ; n
+        MOV16   r6, TXQ
+        MOV     r1, r5
+        SHRI    r1, 8                   ; FC
+        SHLI    r5, 8
+        SHRI    r5, 8                   ; DA
+        CMPI    r3, 0
+        BZ      q1
+        LDI     r0, SD2                 ; SD2 LE LE SD2
+        ST      r0, r6, 0
+        ST      r0, r6, 3
+        MOV     r0, r3
+        ADDI    r0, 3
+        ST      r0, r6, 1
+        ST      r0, r6, 2
+        ADDI    r6, 3
+        JMP     q2
+q1:     LDI     r0, SD1
+        ST      r0, r6, 0
+q2:     ST      r5, r6, 1               ; DA
+        ST      r4, r6, 2               ; SA: this master
+        ST      r1, r6, 3               ; FC
+        ADD     r2, r5, r4
+        ADD     r2, r2, r1
+        ADDI    r6, 4                   ; the first data byte's place
+        CMPI    r3, 0
+        BZ      q5
+q4:     POP     r0                      ; a data byte
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ST      r0, r6, 0
+        ADD     r2, r2, r0
+        INC     r6
+        DJNZ    r3, q4
+q5:     SHLI    r2, 8
+        SHRI    r2, 8
+        ST      r2, r6, 0               ; FCS
+        LDI     r0, ED
+        ST      r0, r6, 1
+        ADDI    r6, 2
+        MOV16   r0, TXQ
+        SUB     r3, r6, r0              ; the characters to send
+        MOV     r6, r0
+        SHLI    r5, 8
+        OR      r4, r4, r5              ; {DA asked, TS}: the answer's SA, DA
+
+; sync: the line at idle level for SYN quarter bits (36 bit times), then
+; DE, and the request one bit later, back to back (TD is the sync
+; deadline, reached). The idle level can begin up to 3 bits before the
+; last stop bit ends (a parity bit and last data bit of 1), so the
+; request starts at least 34 bit times after it: TSYN, 33, with a bit of
+; margin.
+sync:   WAITP   RX, 1
+        SETD    SYN
+        WAITP   RX, 0, T
+        BNT     sync                    ; activity: start again
+        SETP    DE, 1
+sl:     LD      r0, r6, 0
+        INC     r6
+        CALL    txbyte
+        DJNZ    r3, sl
+        WAITD   4                       ; the end of the last stop bit
+        SETP    DE, 0
+
+; ------------------------------------------------------------ the answer
+; rx stores every byte at r6 and adds it to r5 (set so that SD1 sums to
+; 0, cleared at SD2's DA); r1 counts SD2's data, then holds FCS.
+        MOV16   r6, ABUF
+        LDI     r2, TMO
+        LDI     r5, 0x100 - SD1         ; so SD1 leaves the sum at 0
+        CALL    rxtmo
+        BT      norep                   ; no answer within the slot time
+        LDI     r2, SD2                 ; the likeliest first: the
+        CMP     r0, r2                  ; least time before the next
+        BZ      a2                      ; start bit
+        CMPI    r0, SD1
+        BZ      a1
+        LDI     r2, SC
+        CMP     r0, r2
+        BZ      good                    ; the short acknowledgement
+        JMP     frame                   ; no telegram this program reads
+a2:     CALL    rxgap                   ; LE
+        BT      cut
+        MOV     r1, r0
+        SUBI    r1, 3
+        BNC     frame                   ; LE < 3
+        CMPI    r1, MAXB - 8
+        BC      long                    ; more data than MAXB - 9 bytes
+        CALL    rxgap                   ; LEr
+        BT      cut
+        SUBI    r0, 3
+        CMP     r0, r1
+        BNZ     frame
+        CALL    rxgap                   ; SD2 again
+        BT      cut
+        LDI     r2, SD2
+        CMP     r0, r2
+        BNZ     frame
+        LDI     r5, 0
+        CALL    rxgap                   ; DA
+        BT      cut
+        CALL    rxgap                   ; SA
+        BT      cut
+        CALL    rxgap                   ; FC
+        BT      cut
+        CMPI    r1, 0
+        BZ      atail
+adat:   CALL    rxgap                   ; the data
+        BT      cut
+        DJNZ    r1, adat
+        JMP     atail
+a1:     CALL    rxgap                   ; DA
+        BT      cut
+        CALL    rxgap                   ; SA
+        BT      cut
+        CALL    rxgap                   ; FC
+        BT      cut
+atail:  CALL    rxgap                   ; FCS
+        BT      cut
+        MOV     r1, r0
+        CALL    rxgap                   ; ED
+        BT      cut
+        SUB     r5, r5, r1
+        SUB     r5, r5, r1
+        SUBI    r5, ED
+        SHLI    r5, 8                   ; zero: a good FCS
+        MOV     r1, r5
+        LDI     r5, FRAME
+        LDI     r2, ED
+        CMP     r0, r2
+        BNZ     report
+        LDI     r5, FCSE
+        TEST    r1, r1
+        BNZ     report
+        MOV16   r2, ABUF                ; the answer's DA and SA
+        LD      r0, r2, 0
+        CMPI    r0, SD1
+        BZ      aa
+        ADDI    r2, 3
+aa:     LD      r0, r2, 1               ; DA
+        LD      r1, r2, 2               ; SA
+        SHLI    r1, 8
+        OR      r0, r0, r1
+        LDI     r5, ADDR
+        CMP     r0, r4
+        BNZ     report
+good:   LDI     r5, OK
+        JMP     report
+norep:  LDI     r5, NOREP
+        JMP     report
+long:   LDI     r5, LONG
+        JMP     report
+cut:    LDI     r5, CUT
+        JMP     report
+frame:  LDI     r5, FRAME
+        JMP     report
+rxbad:  LDI     r5, CHAR
+
+; report: the bytes kept, then the status; then the next request.
+report: MOV16   r2, ABUF
+        SUB     r1, r6, r2              ; n
+        MOV     r6, r2
+        MOV     r3, r1
+        CMPI    r3, 0
+        BZ      rst
+rpush:  LD      r0, r6, 0
+        PUSH    r0
+        INC     r6
+        DJNZ    r3, rpush
+rst:    ADDI    r5, 8                   ; bit 15 after the shift
+        SHLI    r5, 12
+        OR      r5, r5, r1
+        PUSH    r5
+        JMP     cmd
+
+; ------------------------------------------------------------ subroutines
+; txbyte: as in profibus_slave.loom: r0's low byte (bits 15:8 must be 0)
+; as start, 8 data bits, even parity, stop, each a staged write landing on
+; the next WAITD 4, the start bit four ticks after TD on entry. Returns
+; with TD at the start of the stop bit. r0, r1, r2.
+txbyte: PAR     r1, r0                  ; C = an odd number of ones
+        LDIH    r0, 2                   ; the stop bit (bit 9), parity 0
+        BNC     txe
+        LDIH    r0, 3                   ; parity 1
+txe:    SHLI    r0, 1                   ; the start bit, 0, in bit 0
+        LDI     r2, 11
+txb:    SHRI    r0, 1                   ; C = the next bit
+        BC      tx1
+        SETP    TX, 0, D
+        JMP     txn
+tx1:    SETP    TX, 1, D
+txn:    WAITD   4                       ; the bit lands here
+        DJNZ    r2, txb
+        RET
+
+; rxtmo: a character whose start bit comes within r2 units; rxgap: within
+; IBG quarter bits. T = 1 if none came. Otherwise each restarts the tick grid
+; on the start edge (r7 = QBI) and returns a quarter into the stop bit
+; with T = 0, the byte in r0, added to r5 and stored at r6 (then r6 + 1).
+; A glitch, a parity error or a low stop bit leaves the
+; call for rxbad (the return stack is two deep and only overwritten, so
+; the stale entry costs nothing). r0, r2, r5, r6.
+rxtmo:  SETD    UNIT
+        WAITP   RX, 0, T
+        CSRW    TICK_INT, r7            ; the grid restarts on the edge
+        BNT     rxgo
+        DJNZ    r2, rxtmo
+        RET                             ; T = 1
+rxgap:  SETD    IBG
+        WAITP   RX, 0, T
+        CSRW    TICK_INT, r7
+        BNT     rxgo
+        RET                             ; T = 1
+rxgo:   SETD    0
+        WAITD   2                       ; the middle of the start bit
+        JP      RX, 1, rxbd             ; idle again: a glitch
+        LDI     r0, 0
+        LDI     r2, 9
+rxb:    WAITD   4                       ; the middle of the next bit
+        SHLI    r0, 1                   ; first bit in bit 8 at the end
+        JP      RX, 0, rx0
+        INC     r0
+rx0:    DJNZ    r2, rxb
+        REV     r0, r0
+        SHRI    r0, 7                   ; {parity, data} in 8:0, LSB first
+        PAR     r0, r0                  ; C = 1: odd, a parity error
+        BC      rxbd
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; the byte
+        ADD     r5, r5, r0
+        ST      r0, r6, 0
+        INC     r6
+rxw:    WAITD   3                       ; a quarter into the stop bit
+        JP      RX, 0, rxbd             ; a framing error
+        RET
+rxbd:   JMP     rxbad                   ; a fault: report it
+
+        .tick   min(QBI, 22)            ; the deadline proof's tick, clocks
+
+; Memory: 220 words of code at 0x000..0x0DB: 92 words run into thread 1's
+; quarter, so thread 1 must not be started. The request, MAXD + 9 = 17
+; words, is 0x0DE..0x0EE and the answer, MAXB + 1 = 17 words, 0x0EF..0x0FF.
+; Beside profibus_slave.loom (thread 2, code 0x100..0x1D7, its buffer and
+; templates 0x1E0..0x1FF) the two take 502 of the 512 words and threads 1
+; and 3 stay stopped.
