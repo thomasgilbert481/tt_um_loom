@@ -1,0 +1,267 @@
+; updi_host.loom
+; A programmer for Microchip's UPDI (Unified Program and Debug Interface,
+; the one-wire program and debug link of the tinyAVR 0/1/2, megaAVR 0 and
+; AVR DA/DB parts): BREAK, then SYNCH-prefixed instructions from INQ at a
+; baud the host sets, the target's answers read with parity and stop-bit
+; checks and a time-out that allows for the longest guard time, every byte
+; and status word reported on OUTQ.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): nothing in Loom was built for
+; UPDI. UPDI is an asynchronous half-duplex UART on one open-drain wire with
+; a pull-up: frames of 1 start, 8 data bits LSB first, even parity and 2
+; stop bits; every instruction starts with the SYNCH character 0x55, from
+; which the target measures the baud; a BREAK (a long low) resets the link.
+; The program uses:
+;   - an open-drain BIDIR pin (OD_MASK), built for I2C: the programmer only
+;     pulls the wire low or lets it go, the board's pull-up makes the high;
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10), built for
+;     clock-exact edges (ws2812): every edge it sends lands on its tick;
+;   - the tick restart (SEMANTICS 4), built for UART receivers: the tick is
+;     half a bit, and the receiver rewrites TICK_INT on each start edge, so
+;     it samples at the middle of every bit;
+;   - the bit engine's SHI (SEMANTICS 6.9), built for the clocked serial
+;     protocols: it samples the wire in mid-bit, both the target's bits and
+;     the programmer's own (the read-back), and PAR, built for UART parity.
+; What the firmware does that no hardware does: the UART frames themselves
+; (start, parity, stop bits) on a half-duplex wire, the BREAK, the SYNCH
+; prefix, the turn of direction and the time-out over the target's guard
+; time, the parity, stop-bit and start-bit checks, and the read-back of
+; every frame it sends (a contention check).
+;
+; Sources (UPDI has no free standalone specification; the device data
+; sheets carry it). Microchip, "tinyAVR 1-series ATtiny3216/3217
+; Automotive" data sheet, online edition, chapter 34 "UPDI":
+;   34.3.1    frame: 1 start, 8 data, even parity, 2 stop bits; IDLE 12
+;             high bits; BREAK 12 low bits, resets the UPDI; SYNCH before
+;             every instruction; ACK after ST/STS
+;   34.3.1.1  baud taken from SYNCH; Table 34-1, 225 kbps at most at the
+;             default 4 MHz UPDI clock; Table 34-2, receiver tolerance
+;   34.3.1.2  BREAK; send two (a double BREAK) to reset in every state
+;   34.3.1.3  SYNCH is 0x55
+;   34.3.2.3  on a parity, frame or contention error the UPDI ignores
+;             everything but a BREAK
+;   34.3.2.4  guard time: idle bits the UPDI inserts on its turn from RX
+;             to TX; the debugger's idle wait lies between it and the
+;             time-out
+;   34.3.3.x  LDS, STS (ACK after the address, ACK after the data), LDCS,
+;             REPEAT (RPT_0 + 1 times, up to 255)
+;   34.5.1-3  STATUSA (UPDIREV, reset 0x10), STATUSB (PESIG codes),
+;             CTRLA (GTVAL: 128, 64, 32, 16, 8, 4, 2 idle bits)
+; The opcode encodings are in figures the online edition does not render
+; as text; they are taken from pymcuprog, pymcuprog/serialupdi/
+; constants.py lines 5-45 (LDS 0x00, STS 0x40, LD 0x20, LDCS 0x80, STCS
+; 0xC0, REPEAT 0xA0, SYNCH 0x55, ACK 0x40), and checked against
+; mraardvark/pyupdi, updi/constants.py. The BREAK's length: 12 bits at
+; about 488 baud, about 24.6 ms ("as recommended on the datasheet"),
+; ElTangas/jtag2updi source/updi_io.cpp lines 74-79; pymcuprog sends its
+; double BREAK at 300 baud (serialupdi/physical.py lines 90-97). The 24.6
+; ms figure itself is not in the chapter read: unchecked.
+;
+; Host words (INQ[0]):
+;   0x8000 | L     BREAK: the wire low for L bit times (1 .. 32767), then
+;                  released and 2 bits idle. Send two for a double BREAK.
+;   0x4000 | H     BAUD: half a bit is H clocks (TICK_INT; 14 bits).
+;   0x0000 | S << 13 | (N - 1) << 11 | R << 8 | b
+;                  an instruction: SYNCH first if S, then byte b, then the
+;                  N - 1 bytes of the next N - 1 words (N = 1 .. 4, taken
+;                  from INQ before the first bit goes out), then R answer
+;                  bytes (0 .. 7) read from the target.
+; OUTQ[0]: each answer byte as 0x00bb, then one status word per host word:
+;   0x4000 DONE; 0x80cc an error, with cc the code of the target's own
+;   STATUSB.PESIG for the same fault (34.5.2): 1 parity error, 2 frame
+;   error (stop bit low), 3 time-out (no start bit within TO), 4 start bit
+;   not low at its middle, 7 contention (a sent frame read back wrong).
+;   After an error the program goes on with the next host word; the target
+;   then waits for a BREAK (34.3.2.3), which is the host's to send.
+; Examples (pymcuprog's link.py, the line that builds the frame):
+;   LDCS STATUSA     0x2180                    (line 92)
+;   STCS CTRLA, v    0x28C2, v          (line 111)
+;   LDS16 a          0x3104, a & 0xFF, a >> 8  (line 272)
+;   STS16 a, d       0x3144, lo, hi; then 0x0100 | d (lines 303, 240-247)
+;   REPEAT n; LD     0x28A0, n - 1; then 0x2n24 (R = n) (lines 204, 123)
+;
+; Timing, in ticks of half a bit (TICK_INT = H, set by BAUD; the image
+; starts at 197 clocks, 115200 baud at 45.45 MHz, 0.14 % slow):
+;   sent frame   12 bits, 24 ticks, every edge staged and exact on its tick;
+;                bytes of one instruction back to back; the first start
+;                edge 6 ticks (3 bits) after the host word is taken
+;   read-back    the wire sampled at the middle of each sent bit up to the
+;                first stop bit (11 samples); any difference is contention
+;   received     the tick restarted on the start edge; samples at 0.5 (the
+;                start bit), 1.5 .. 8.5 (data), 9.5 (parity), 10.5 (stop)
+;                bits after it, each 0 to 2 slots late (8 clocks)
+;   time-out     TO = 1024 ticks, 512 bits, from the end of what was sent
+;                or received last: more than the longest guard time, 128
+;                bits (GTVAL 0), plus a frame; 4.4 ms at 115200 baud
+;   BREAK        the fall and the release exact on their ticks, L bits apart
+; The deadline pairs are proved for half a bit of 100 clocks or more (the
+; .tick below), so the program keeps its timing up to 227 kbaud at 45.45
+; MHz, a little past Table 34-1's 225 kbps at the default UPDI clock (the
+; faster UPDI clocks allow 450 and 900 kbps; this program does not).
+;
+; Pins: UPDI = BIDIR0, open drain (OD_MASK bit 0, written whole: the
+; program is meant to run alone or beside programs that leave OD_MASK
+; alone). Memory: thread 0's quarter, 0x000 .. 0x07F.
+;
+; Weaker than a dedicated programmer: no KEY or SIB helpers (the host sends
+; them as instructions, but a 32-byte SIB answer is past R = 7); R <= 7 per
+; host word (a longer REPEAT LD is split by the host into several REPEATs);
+; the baud is a whole number of clocks per half bit; the time-out is fixed
+; and does not cover the access layer's 65536 UPDI clocks at the slow UPDI
+; clocks (34.5.3, DTD); a host that does not pop OUTQ while a burst of five
+; or more answer bytes arrives stalls the receiver and loses bytes.
+;
+; Registers: r0 the frame, r1 a bit count, r2 r3 r4 the bytes still to
+; send, r5 the host word, r6 the bytes left to send or to receive, r7
+; scratch and the status code. Half a bit lives only in TICK_INT.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   UPDI = BIDIR0
+        .equ    HALF = 197              ; half a bit at 115200 baud, 45.45 MHz
+        .equ    TO = 1024               ; the answer time-out, in half bits
+        .equ    SYNCH = 0x55
+        .equ    E_PAR = 1               ; STATUSB.PESIG codes (34.5.2)
+        .equ    E_FRAME = 2
+        .equ    E_TO = 3
+        .equ    E_START = 4
+        .equ    E_CONT = 7
+
+; BE_CFG and BE_PINS keep their reset value 0: SHI samples BIDIR0, LSB first.
+start:  .csr    OD_MASK, 1 << pin(UPDI) ; UPDI open drain
+        SETP    UPDI, 1                 ; released: the pull-up holds it high
+        .csr    TICK_INT, HALF
+        .tick   100                     ; proved from 100 clocks a half bit up
+
+cmd:    POP     r5                      ; the next host word (blocks)
+        MOV     r7, r5
+        SHRI    r7, 14                  ; Z: an instruction
+        BZ      instr
+        CMPI    r7, 1
+        BZ      baud
+; BREAK: low for L bit times, the fall and the release on their ticks.
+        MOV     r1, r5
+        SHLI    r1, 1
+        SHRI    r1, 1                   ; L
+        BZ      done
+        SETD    1
+        WAITD   1                       ; on a tick first: then no tick can
+        SETP    UPDI, 0, D              ; land the staged fall on an older
+        WAITD   1                       ; deadline; the fall
+bk_l:   SUBI    r1, 1
+        BZ      bk_e
+        WAITD   2                       ; one more bit low
+        JMP     bk_l
+bk_e:   SETP    UPDI, 1, D
+        WAITD   2                       ; released, L bits after the fall
+        WAITD   4                       ; two bits idle
+        JMP     done
+baud:   SHLI    r5, 2
+        SHRI    r5, 2                   ; H
+        CSRW    TICK_INT, r5
+        JMP     done
+
+; An instruction: the N - 1 operand bytes from INQ first, then the frames.
+instr:  MOV     r6, r5
+        SHRI    r6, 11
+        ANDI    r6, 3                   ; N - 1
+        MOV     r1, r6                  ; (MOV keeps Z)
+        BZ      i_tx
+        POP     r2
+        SUBI    r1, 1
+        BZ      i_tx
+        POP     r3
+        SUBI    r1, 1
+        BZ      i_tx
+        POP     r4
+i_tx:   SETD    3                       ; the first start edge 6 ticks on
+        MOV     r7, r5
+        SHRI    r7, 13                  ; S (bits 15:14 are 0 here)
+        BZ      i_op
+        LDI     r7, SYNCH
+        CALL    txb
+        BNZ     e_cont
+i_op:   MOV     r7, r5
+        LDIH    r7, 0                   ; b
+i_nx:   CALL    txb
+        BNZ     e_cont
+        CMPI    r6, 0                   ; Z: nothing more to send
+        BZ      i_rx
+        SUBI    r6, 1
+        MOV     r7, r2                  ; the next byte; the rest move up
+        MOV     r2, r3
+        MOV     r3, r4
+        JMP     i_nx
+i_rx:   MOV     r6, r5
+        SHRI    r6, 8
+        ANDI    r6, 7                   ; R
+        BZ      done
+; One answer byte: its start edge within TO ticks of the end of the last
+; frame, then the tick restarts on it (half a bit read back from TICK_INT).
+rx:     CSRR    r1, TICK_INT
+        CSRR    r7, NOW
+        MOV16   r0, TO
+        ADD     r7, r7, r0
+        CSRW    TD, r7                  ; the time-out
+        LDI     r7, E_TO
+        WAITE   UPDI, FALL, T
+        BT      err
+        CSRW    TICK_INT, r1            ; the tick grid restarts on the edge
+        SETD    0
+        WAITD   1                       ; the start bit's middle
+        LDI     r7, E_START
+        JP      UPDI, 1, err            ; high again: not a start bit
+        LDI     r1, 10
+rx_l:   WAITD   2                       ; data 1.5 .. 8.5, parity, stop
+        SHI
+        DJNZ    r1, rx_l
+        STSR    r0
+        SHRI    r0, 6                   ; d7..d0 at 7:0, parity 8, stop 9
+        LDI     r7, E_FRAME
+        MOV     r1, r0
+        SHRI    r1, 9                   ; Z: the stop bit low
+        BZ      err
+        LDI     r7, E_PAR
+        PAR     r1, r0                  ; C = 1: even over data and parity
+        BNC     err
+        LDIH    r0, 0                   ; 0x00bb
+        PUSH    r0
+        DJNZ    r6, rx
+done:   LDI     r7, 0
+        LDIH    r7, 0x40                ; 0x4000 DONE
+        PUSH    r7
+        JMP     cmd
+e_cont: LDI     r7, E_CONT
+err:    LDIH    r7, 0x80                ; 0x80cc
+        PUSH    r7
+        JMP     cmd
+
+; txb: the byte in r7 (bits 15:8 zero) as one frame, its start edge 3
+; ticks after the deadline in TD; returns at the middle of the first stop
+; bit (start + 21 ticks), the wire released, with Z if the 11 bits read
+; back as sent. Uses r0 r1 r7. Called again at once, the next start edge
+; lands at start + 24: the bytes of an instruction go back to back.
+txb:    PAR     r0, r7                  ; r0 = the byte, C = its parity
+        LDIH    r0, 2                   ; the first stop bit at 9
+        BNC     tx_p
+        LDIH    r0, 3                   ; and the parity bit at 8
+tx_p:   ADD     r7, r0, r0              ; with the start bit: the read-back
+        LDI     r1, 10
+        SETP    UPDI, 0, D
+        WAITD   3                       ; the start edge
+tx_b:   WAITD   1                       ; the bit's middle
+        SHI                             ; the wire, read back
+        SHRI    r0, 1                   ; C = the next bit
+        BC      tx_1
+        SETP    UPDI, 0, D
+        JMP     tx_w
+tx_1:   SETP    UPDI, 1, D
+tx_w:   WAITD   1                       ; its edge
+        DJNZ    r1, tx_b
+        WAITD   1                       ; the first stop bit's middle
+        SHI
+        STSR    r0
+        SHRI    r0, 5                   ; the 11 samples, the start in bit 0
+        CMP     r0, r7
+        RET
