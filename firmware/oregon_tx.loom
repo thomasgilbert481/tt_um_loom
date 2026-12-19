@@ -1,0 +1,180 @@
+; oregon_tx.loom
+;
+; Oregon Scientific v2.1 temperature and humidity sensor (a THGR122N, 433.92
+; MHz OOK) at baseband: OUT0 keys the data pin of an OOK transmitter module,
+; high = carrier on. The host gives the sensor id, the channel, the rolling
+; code, the flags, the temperature and the humidity through INQ[0]; the
+; program computes the checksum and sends the message twice, each data bit
+; as two Manchester bits, inverted first, at 1024 Manchester bits a second.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Oregon Scientific sensors. The bit engine's Manchester encoder (SEMANTICS
+; 6.9.1) sends one Manchester bit per data bit, so it cannot send each bit
+; inverted and then true, and it has no gap between copies; it is not used.
+; The program uses the deadline-latched pin write (`SETP pin, v, D`,
+; SEMANTICS 6.10, D-016), built so that WS2812 pulses land on the exact
+; clock, and the fractional tick divider (TICK_FRAC, SEMANTICS 4), built for
+; UART rates. What the firmware does that no hardware does: the nibble
+; layout sent least significant bit first, the sum-of-nibbles checksum, the
+; doubled bits, the preamble and sync nibble, and the second copy after the
+; silence. A real sensor cuts about 93 us from the end of every RF pulse;
+; this program sends exact halves (a receiver takes either).
+;
+; Pin: TX = OUT0, push-pull, idle low (no carrier).
+;
+; Host command (FIFO space, thread 0), five words; nibble k of the message
+; (numbered as in the sources, in order of transmission) is bits 4k+3..4k of
+; its word, so each word goes out from bit 0:
+;   word 1  nibbles 0-3, the sensor id: 0x02D1 for the THGR122N's "1D20".
+;   word 2  bits 3:0 the channel code (1, 2, 4 for channels 1, 2, 3), bits
+;           11:4 the rolling code (nibble 5 its low nibble), bits 15:12 the
+;           flags (0x4 battery low).
+;   word 3  nibbles 8-11, the temperature: three BCD digits, tenths in bits
+;           3:0, and 0x8 in bits 15:12 when below zero (0x8055 is -5.5 C).
+;   word 4  bits 7:0 the humidity, two BCD digits, units in bits 3:0; bits
+;           11:8 nibble 14 (sources: unknown use); bits 15:12 ignored.
+;   word 5  bits 7:0 the two post-amble nibbles (sources: unknown content,
+;           not in the checksum); bits 15:8 ignored.
+; Nothing is pushed to OUTQ.
+;
+; Message ("Oregon Scientific RF Protocol Description", June 2011, pages
+; 1-3, 8, 13 and 17-19; rtl_433 src/devices/oregon_scientific.c; the
+; reference is tools/protomodels/oregon.py, which cites them by line and
+; checks itself on a frame captured from a real THGR122N): 16 data bits of
+; 1 (the preamble), the sync nibble 0xA, nibbles 0-14 from the host, the
+; checksum (the 8-bit sum of nibbles 0-14, low nibble first), the two
+; post-amble nibbles: 96 data bits, each nibble from its bit 0. Each data
+; bit d is the Manchester bits ~d then d; a Manchester bit is its value for
+; a half (on = 1) and its inverse for the next. So a 1 is low, high, high,
+; low and a 0 is high, low, low, high, four halves of 488.28 us (1/2048 s):
+; one copy is 384 halves, 187.5 ms. The copy is sent again 855 ticks
+; (52185 us; the captured THGR122N's 52162 us, from the end of the first
+; copy's last half to the start of the second's first half) later. After
+; the second copy the next command is taken; it starts LEAD ticks after its
+; fifth word, plus the first half.
+;
+; Tick (set by the host before RUN): one tick is 1/8 of a half, 61.035 us.
+;   45.45 MHz (22 ns): TICK_INT 2774, TICK_FRAC 83: 2774.324 clocks (ideal
+;     2774.325, -0.4 ppm): a half 488.28 us.
+;   RTL tests: TICK_INT 16, a time base 173.4 times faster, stated in the
+;     test module.
+; Every edge is `SETP TX, v, D` and the WAITD that lands it, on the exact
+; clock edge of its tick (.tick: the schedule is proved for 16 clocks).
+;
+; Registers: r1..r4 and r0 the five 16-bit words sent after the sync
+; (nibbles 0-3, 4-7, 8-11, 12-15, 16-18 with r0's top four bits unused),
+; rotated one place as each is taken; r5 bits left in a segment; r6
+; segments left (14: two copies of preamble, sync and five words); r7 the
+; bits being sent, shifted out from bit 0.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0
+        .tick   16                      ; the shortest tick the schedule is proved for
+        .equ    LEAD = 2                ; ticks from the fifth word to the first half
+        .equ    H    = 8                ; a half, 488.28 us
+        .equ    GAP  = 855              ; ticks between the copies' halves
+        .equ    GAPR = GAP - H - 3 * 255 ; the rest after three WAITD 255
+
+start:  SETP    TX, 0                   ; no carrier
+
+; A command: four words, the checksum over their fifteen nibbles, the fifth.
+idle:   POP     r1                      ; nibbles 0-3
+        POP     r2                      ; nibbles 4-7
+        POP     r3                      ; nibbles 8-11
+        POP     r4                      ; nibbles 12-14
+        SHLI    r4, 4
+        SHRI    r4, 4                   ; bits 15:12 cleared
+        LDI     r5, 0x0F
+        LDIH    r5, 0x0F                ; 0x0F0F: two nibble lanes
+        LDI     r7, 0                   ; the lanes' sums (each under 256)
+        LDI     r0, 4
+csum:   MOV     r6, r1
+        AND     r6, r6, r5
+        ADD     r7, r7, r6              ; nibbles 0 and 2 of the word
+        MOV     r6, r1
+        SHRI    r6, 4
+        AND     r6, r6, r5
+        ADD     r7, r7, r6              ; nibbles 1 and 3
+        MOV     r6, r1                  ; rotate r1..r4; four turns restore them
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        MOV     r4, r6
+        DJNZ    r0, csum
+        MOV     r6, r7
+        SHRI    r6, 8
+        ADD     r7, r7, r6              ; bits 7:0 the checksum
+        MOV     r6, r7
+        SHLI    r6, 12
+        OR      r4, r4, r6              ; nibble 15: its low nibble
+        POP     r0                      ; the post-amble
+        SHLI    r0, 8
+        SHRI    r0, 4                   ; nibbles 17, 18 in bits 11:4
+        SHRI    r7, 4
+        ANDI    r7, 15
+        OR      r0, r0, r7              ; nibble 16: its high nibble
+        LDI     r6, 14                  ; two copies of seven segments
+        SETD    LEAD                    ; re-anchor after the unbounded POPs
+
+; A segment: r6 = 14..8 the first copy, 7..1 the second; s = 7 the
+; preamble, 6 the sync, 5..1 the words (the last one 12 bits).
+seg:    MOV     r5, r6
+        CMPI    r5, 8                   ; C: the first copy
+        BNC     s1
+        SUBI    r5, 7
+s1:     CMPI    r5, 7
+        BNZ     s2
+        LDI     r7, 0xFF
+        LDIH    r7, 0xFF                ; sixteen 1 bits
+        LDI     r5, 16
+        JMP     bit
+s2:     CMPI    r5, 6
+        BNZ     s3
+        LDI     r7, 0x0A                ; the sync nibble
+        LDI     r5, 4
+        JMP     bit
+s3:     MOV     r7, r1                  ; the next word; rotate the five
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        MOV     r4, r0
+        MOV     r0, r7
+        CMPI    r5, 1                   ; Z: the last word, 12 bits
+        LDI     r5, 16
+        BNZ     bit
+        LDI     r5, 12
+
+; One data bit d from bit 0 of r7: halves ~d, d, d, ~d. At the top TD is
+; one half before the bit's start S; each level lands on its WAITD.
+bit:    SHRI    r7, 1                   ; C = d
+        BC      one
+        SETP    TX, 1, D                ; a 0: high, low, low, high
+        WAITD   H                       ; lands at S
+        SETP    TX, 0, D
+        JMP     mid
+one:    SETP    TX, 0, D                ; a 1: low, high, high, low
+        WAITD   H                       ; lands at S
+        SETP    TX, 1, D
+mid:    WAITD   H                       ; lands at S + H
+        WAITD   H                       ; S + 2H, the level held
+        BC      one4                    ; C is still d
+        SETP    TX, 1, D
+        JMP     last
+one4:   SETP    TX, 0, D
+last:   WAITD   H                       ; lands at S + 3H
+        DJNZ    r5, bit
+        DJNZ    r6, more
+        SETP    TX, 0, D
+        WAITD   H                       ; the second copy's end: low
+        JMP     idle
+more:   CMPI    r6, 7
+        BNZ     seg
+        SETP    TX, 0, D
+        WAITD   H                       ; the first copy's end E: low
+        WAITD   255
+        WAITD   255
+        WAITD   255
+        WAITD   GAPR                    ; E + GAP - H: the next copy's first
+        JMP     seg                     ; half lands at E + GAP

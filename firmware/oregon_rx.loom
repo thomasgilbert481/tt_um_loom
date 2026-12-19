@@ -1,0 +1,187 @@
+; oregon_rx.loom
+;
+; Oregon Scientific v2.1 receiver at baseband (THGR122N-style temperature
+; and humidity sensors, 433.92 MHz OOK): IN1 is the data output of an OOK
+; receiver module, high = carrier present. The program finds the preamble
+; and the sync nibble, decodes the Manchester bits by their mid-bit edges,
+; checks that each data bit came as an inverted and a true copy, checks the
+; checksum and gives the host the nineteen nibbles after the sync, with
+; flags, through OUTQ[1].
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Oregon Scientific sensors. The bit engine's Manchester decoder (SEMANTICS
+; 6.9.1) samples a bit cell at a fixed rate from a known start: it cannot
+; find the preamble, and a sensor cuts about 93 us from the end of every RF
+; pulse, so falling edges come a fifth of a half early, which a fixed
+; sampling point does not follow. The program uses the edge wait with a
+; timeout (`WAITE ... T`, SEMANTICS 6.4) against a `SETD` deadline, built
+; for the timeouts of PS/2 and I2C. What the firmware does that no hardware
+; does: hunting for the preamble and the sync in the Manchester bits;
+; re-timing on every mid-bit edge; checking the doubled bits; the nibble
+; layout sent least significant bit first; the sum-of-nibbles checksum.
+; It needs the FIFOs (PUSH) and nothing else: no bit engine, no latch.
+;
+; Pin: RX = IN1, idle low (no carrier).
+;
+; Report (FIFO space read, thread 1). The first word says which kind:
+;   message: five words, nibbles numbered as in the sources from the
+;   sensor id's first; each word holds four, the first in bits 3:0.
+;     word 1  bit 15 = 0; bit 13 a data bit did not come as two different
+;             Manchester bits; bit 12 the checksum failed; bits 11:0 nibbles
+;             16-18 (the checksum's high nibble, the two post-amble nibbles).
+;     word 2  nibbles 0-3, the sensor id (0x02D1 for "1D20").
+;     word 3  nibbles 4-7: channel code, rolling code, flags.
+;     word 4  nibbles 8-11: the temperature, BCD from the tenths, the sign.
+;     word 5  nibbles 12-15: humidity, BCD from the units, an unknown
+;             nibble, the checksum's low nibble.
+;   broken message: one word, bit 15 = 1, bits 6:0 the data bits received
+;     after the sync before no mid-bit edge came in its window (0 .. 75).
+; The program blocks on a full OUTQ (four words): the host must read a
+; report's first word within the silence after a copy (52 ms on the captured
+; sensor). A sensor sends each message twice; the receiver reports both.
+;
+; Message ("Oregon Scientific RF Protocol Description", June 2011, pages
+; 1-3, 5, 8, 13 and 17-19; rtl_433 src/devices/oregon_scientific.c; the
+; reference is tools/protomodels/oregon.py, which cites them by line): a
+; preamble of 32 alternating Manchester bits, the sync seen as Manchester
+; bits 10011001, then 76 data bits, each as two Manchester bits, inverted
+; first. A Manchester bit is the RF state before its mid-bit edge (a falling
+; edge a 1). The 76 bits here are a THGR122N's: 15 nibbles in the checksum,
+; the checksum, two post-amble nibbles.
+;
+; Tick (set by the host before RUN): one tick is 1/8 of the nominal half of
+; 488.28 us (1/2048 s), 61.035 us.
+;   45.45 MHz (22 ns): TICK_INT 2774, TICK_FRAC 83 (2774.324 clocks).
+;   RTL tests: TICK_INT 16, a time base 173.4 times faster.
+; The deadline schedule is proved for ticks of 16 clocks or more (.tick).
+;
+; Windows, in ticks, each counted from a mid-bit edge by `SETD`, so each
+; opens up to one tick early (NOW is counted in whole ticks): the next
+; mid-bit edge must come 12 to 20 ticks (1.5 to 2.5 halves) later; edges
+; before the window are bit-boundary edges and are not seen. Counting the
+; tick a window may open early, the slots before `SETD` and the slot an edge
+; waits to be seen, a mid-bit edge is safe from 12.75 to 19 ticks after the
+; last. A sensor's falling edges come about 1.5 ticks (93 us) early, so a
+; falling edge after a rising one comes at 16 s - 1.5 ticks and a rising one
+; after a falling one at 16 s + 1.5, for halves s times 488.28 us: s from
+; 0.90 to 1.09 decodes from a real sensor (the sources measure 1024 Hz
+; within a few tenths of a hertz), 0.80 to 1.18 from exact halves.
+; Every mid-bit edge re-times the next window, so the error does not add up.
+; There is no glitch filter: a spike inside a window is taken as the mid-bit
+; edge, and the pair check, the checksum or a later window catches it.
+;
+; Registers: r1 the Manchester bits while hunting, then with r2, r3 and r6
+; the four full words; r4 takes each data bit at bit 15; r5 data bits left;
+; r0 bits 15:8 the running checksum, bit 1 a bad pair, bit 0 the level after
+; a pair's first edge (the data bit, when the pair is good); r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   RX = IN1
+        .tick   16                      ; the shortest tick the schedule is proved for
+        .equ    OPEN = 12               ; 1.5 halves: a window opens
+        .equ    WIN  = 8                ; and stays open 1 half
+        .equ    NBITS = 76              ; data bits after the sync
+
+start:  .csr    INGRP, (1 << 5) | 9     ; IN reads RX (IN1, index 9) into bit 0
+
+; Hunt: from a rising edge, taken as a mid-bit edge (a 0), shift each
+; Manchester bit into r1 until the last sixteen are the preamble's end and
+; the sync, 0101010110011001.
+hunt:   WAITE   RX, RISE
+        LDI     r1, 0                   ; this edge: a 0
+        SETD    OPEN - WIN
+hwnd:   WAITD   WIN                     ; the window opens
+        SETD    WIN                     ; and closes here
+        WAITE   RX, ANY, T
+        BT      hunt                    ; no mid-bit edge: start again
+        SETD    OPEN - WIN              ; anchored at this mid-bit edge
+        IN      r7                      ; the level after it
+        XORI    r7, 1                   ; the bit: the level before
+        ADD     r1, r1, r1
+        OR      r1, r1, r7
+        LDI     r7, 0x99
+        LDIH    r7, 0x55
+        CMP     r1, r7
+        BNZ     hwnd
+        LDI     r5, NBITS               ; synced
+        LDI     r0, 0
+
+; A data bit: two mid-bit edges, each in its window.
+wnda:   WAITD   WIN
+        SETD    WIN
+        WAITE   RX, ANY, T
+        BT      broken
+        SETD    OPEN - WIN
+        IN      r7                      ; the level after the first edge
+        SHRI    r0, 1
+        SHLI    r0, 1
+        OR      r0, r0, r7              ; into bit 0
+        WAITD   WIN
+        SETD    WIN
+        WAITE   RX, ANY, T
+        BT      broken
+        SETD    OPEN - WIN
+        IN      r7                      ; the level after the second edge
+        XOR     r7, r7, r0              ; bit 0: 1 when the two differ
+        ANDI    r7, 1
+        XORI    r7, 1
+        SHLI    r7, 1
+        OR      r0, r0, r7              ; bit 1: a bad pair, kept
+        MOV     r7, r0                  ; the data bit: the second Manchester
+        SHLI    r7, 15                  ; bit, the level after the first edge
+        SHRI    r4, 1
+        OR      r4, r4, r7              ; in at bit 15, so bit 0 came first
+        MOV     r7, r5
+        ANDI    r7, 3
+        CMPI    r7, 1                   ; r5 = 73, 69, ..: a nibble is in
+        BNZ     nnib
+        CMPI    r5, 17                  ; C: one of nibbles 0..14
+        BNC     nnib
+        MOV     r7, r4
+        SHRI    r7, 12
+        SHLI    r7, 8
+        ADD     r0, r0, r7              ; the sum in bits 15:8
+nnib:   MOV     r7, r5
+        ANDI    r7, 15
+        CMPI    r7, 13                  ; r5 = 61, 45, 29, 13: a word is in
+        BNZ     nwrd
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r6
+        MOV     r6, r4
+nwrd:   DJNZ    r5, wnda
+
+; 76 bits: r1, r2, r3, r6 nibbles 0-15, r4 bits 15:4 nibbles 16-18.
+        SHRI    r4, 4
+        MOV     r7, r6
+        SHRI    r7, 12                  ; nibble 15
+        MOV     r5, r4
+        ANDI    r5, 15
+        SHLI    r5, 4
+        OR      r7, r7, r5              ; the checksum as sent
+        MOV     r5, r0
+        SHRI    r5, 8                   ; the sum of nibbles 0..14
+        CMP     r5, r7
+        LDI     r7, 0
+        BZ      ckok
+        LDI     r7, 1
+ckok:   ANDI    r0, 2
+        SHLI    r0, 12                  ; bit 13: a bad pair
+        SHLI    r7, 12
+        OR      r0, r0, r7              ; bit 12: the checksum failed
+        OR      r0, r0, r4
+        PUSH    r0                      ; blocks while OUTQ is full
+        PUSH    r1
+        PUSH    r2
+        PUSH    r3
+        PUSH    r6
+        JMP     hunt
+
+; No mid-bit edge in a window after the sync: a broken message.
+broken: LDI     r0, NBITS
+        SUB     r0, r0, r5              ; data bits received
+        LDIH    r0, 0x80
+        PUSH    r0                      ; blocks while OUTQ is full
+        JMP     hunt
