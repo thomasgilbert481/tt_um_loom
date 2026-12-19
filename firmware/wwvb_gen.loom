@@ -1,0 +1,231 @@
+; wwvb_gen.loom
+; WWVB time code generator on OUT0: the baseband pulse-width code of NIST's
+; 60 kHz station (the amplitude-modulated code, not the 2012 phase code), as
+; a receiver module outputs it or as a gate for a transmitter's power, one
+; minute at a time from the host through INQ[0].
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names WWVB.
+; It uses hardware built for other jobs: the deadline-latched pin write
+; (`SETP pin, v, D`, SEMANTICS 6.10, D-016), built so that WS2812 pulses land
+; on the exact clock, here landing every edge on the exact tick of a 1 ms
+; grid; the shifter's carry out (SHLI, built for serial shifting) as the bit
+; source; and the FIFOs (POP, WAITB INQ_NE). Nothing in Loom was built for a
+; one-bit-a-second code. What the firmware does that no hardware does: the
+; second grid, the three widths (0.2 s a 0, 0.5 s a 1, 0.8 s a marker), the
+; seven markers (the frame reference at second 0 and P1..P5, P0 at 9, 19,
+; 29, 39, 49, 59), the zero seconds, the placement of every BCD digit, the
+; DUT1 sign pattern (seconds 36..38: 1 0 1 for plus, 0 1 0 for minus), the
+; 61-second minute of a leap second (markers at 59, 60 and 0), and the
+; hand-over to the next minute with no gap in the grid. It does not count
+; time itself (BCD carries, day of year, leap years): the host sends every
+; minute, as for dcf77_gen. A WWVB simulator chip that keeps time is
+; stronger there.
+;
+; Pin: WWVB = OUT0, push-pull, high while the carrier is reduced (the start
+; of each second), low at full power. For an inverted module swap PULSE and
+; IDLE below.
+;
+; Host format (FIFO space, thread 0): four words a minute, the time of the
+; minute that starts at its frame reference (second 0), all in BCD:
+;   word 0  bits 6:0 minute (00..59), bits 13:8 hour (00..23)
+;   word 1  bits 11:0 day of year (001..366)
+;   word 2  bits 7:0 year (00..99), bits 11:8 DUT1 in tenths of a second (0..9)
+;   word 3  flags: bit 0 DST at second 58, bit 1 DST at second 57, bit 2 the
+;           leap second warning (second 56), bit 3 the leap year (second 55),
+;           bit 4 DUT1 negative, bit 5 insert a leap second at this minute's
+;           end (seconds 59 and 60 both markers).
+; Bits the format does not name are ignored; the digits are sent as given
+; (the program does not check that they are BCD). Nothing goes to OUTQ.
+;
+; The first minute's words are popped as they come; the signal then starts
+; with two markers (the second is the frame reference) and second 1. Each
+; next minute's four words must be in INQ 800 ms into the minute's second 59,
+; at the marker's fall (INQ is 4 deep and empty from second 0 on). If a word
+; is missing then, the line stays at full power until the words come, as
+; during a transmitter outage, and restarts with the two markers.
+;
+; Wire format: NBS (now NIST) Special Publication 432 (1976 edition),
+; section 3A "WWVB Time Code": the power is reduced at the start of each
+; second and restored 200 ms later for a 0, 500 ms for a 1, 800 ms for a
+; marker; BCD weights 8-4-2-1, most significant first. The second-by-second
+; assignment (year, DUT1, leap year, leap second warning, DST at 55..58)
+; postdates that edition; it is taken from NIST's "WWVB Time Code Format"
+; page (a figure) as tabulated in the Wikipedia article "WWVB" (read
+; 2026-12-19). Full citations: tools/protomodels/wwvb.py.
+;
+; Tick (set by the host before RUN, the M2 convention): one tick is 1 ms.
+;   45.45 MHz: TICK_INT 45450, TICK_FRAC 0 (exact). A minute is 60,000 ticks.
+;   Scaled time (the RTL tests): TICK_INT 2, one "millisecond" in 2 clocks;
+;   the program is the same, a minute 120,000 clocks, every edge still on
+;   its exact tick.
+; The deadline schedule is proved for ticks of 2 clocks or more (.tick).
+;
+; Timing. Every edge is `SETP WWVB, v, D` and the WAITD that lands it, on the
+; exact clock edge of its tick (SEMANTICS 6.10 rule 1): rises exactly 1000
+; ticks apart and widths exactly 200, 500 or 800 ticks, with no drift. The
+; next second's symbol is worked out 200 ms into each second.
+;
+; The bits. A group word holds the data seconds between two markers, the
+; first at bit 15, then a 1 (the sentinel) after the last: each second
+; `SHLI r4, 1` puts the bit in C, and a zero result (only the sentinel
+; shifted out) means the next second is the group's marker.
+;
+; Registers: r0..r3 the minute's words; r4 the group word; r5 the group
+; being sent (0..5, ended by the markers at 9..59), 6 for the leap second's
+; marker (60), 7 for the frame reference (0); r6 the next second's symbol
+; (0, 1, 2 a marker); r7 the current symbol, then scratch (3: pop the words).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   WWVB = OUT0
+        .tick   2                       ; the shortest tick the schedule is proved for
+        .equ    PULSE = 1               ; the pin while the carrier is reduced
+        .equ    IDLE  = 0
+        .equ    STEP  = 200             ; ticks per WAITD, the 0's width
+        .equ    HALF  = 150             ; two of them from 200 to 500 ms
+        .equ    LEAP  = 32              ; word 3 bit 5
+
+start:  SETP    WWVB, IDLE
+
+; No minute in hand: wait for all four words (blocking), then the two
+; markers before second 1.
+late0:  POP     r0
+late1:  POP     r1
+late2:  POP     r2
+late3:  POP     r3
+        SETD    1                       ; re-anchor after the unbounded POPs
+        LDI     r5, 6                   ; a marker, then the frame reference
+        LDI     r6, 2
+        JMP     rise                    ; the first marker's rise
+
+; A second starts: TD is its start and its rise has landed on it; r6 is its
+; symbol, copied to r7. A 0 falls at 200 ms, a 1 at 500, a marker at 800.
+sec:    MOV     r7, r6
+        CMPI    r7, 0
+        BNZ     s1
+        SETP    WWVB, IDLE, D
+s1:     WAITD   STEP                    ; 200: a 0's fall
+        CMPI    r7, 2
+        BZ      mark
+        SHLI    r4, 1                   ; the next second's bit
+        LDI     r6, 2
+        BZ      s2                      ; only the sentinel left: a marker
+        LDI     r6, 0
+        BNC     s2
+        LDI     r6, 1
+s2:     WAITD   HALF                    ; 350
+        CMPI    r7, 1
+        BNZ     s3
+        SETP    WWVB, IDLE, D
+s3:     WAITD   HALF                    ; 500: a 1's fall
+        WAITD   HALF                    ; 650
+        WAITD   HALF                    ; 800
+rise:   SETP    WWVB, PULSE, D
+        WAITD   STEP                    ; 1000: the next rise
+        JMP     sec
+
+; A marker, 200 ms in: the next second is worked out (a new group word, the
+; leap second's marker, or the frame reference and the next minute's words).
+mark:   CMPI    r5, 5
+        BZ      m59
+        CMPI    r5, 6
+        BZ      m60
+        CMPI    r5, 7
+        BZ      m0
+        INC     r5                      ; P1..P5: the next group
+        CMPI    r5, 1
+        BZ      g1
+        CMPI    r5, 2
+        BZ      g2
+        CMPI    r5, 3
+        BZ      g3
+        CMPI    r5, 4
+        BZ      g4
+g5:     MOV     r4, r2                  ; 50..58: year units, 0, LYI LSW DST DST
+        SHLI    r4, 12
+        MOV     r7, r3
+gtail:  ANDI    r7, 15                  ; four bits at 10:7, the sentinel at 6
+        SHLI    r7, 1
+        ORI     r7, 1
+        SHLI    r7, 6
+        OR      r4, r4, r7
+first:  SHLI    r4, 1                   ; a group's first second is data
+        LDI     r6, 0
+        BNC     mfin
+        LDI     r6, 1
+        JMP     mfin
+m60:    LDI     r5, 7                   ; second 60, then the frame reference
+        JMP     mfin                    ; r6 is still 2: a marker next
+m59:    LDI     r5, 7                   ; P0 (second 59): the frame reference next,
+        MOV     r7, r3
+        ANDI    r7, LEAP
+        BZ      m59p
+        LDI     r5, 6                   ; or the leap second's marker first
+m59p:   LDI     r7, 3                   ; r6 is 2; pop the words at 800 ms
+        JMP     mfin
+mfin:   WAITD   STEP                    ; 400
+        WAITD   STEP                    ; 600
+        SETP    WWVB, IDLE, D
+        WAITD   STEP                    ; 800: the fall
+        CMPI    r7, 3                   ; only m59p leaves 3 in r7
+        BNZ     rise
+        WAITB   INQ_NE, T               ; a test, not a wait: TD is reached
+        BT      late0                   ; INQ dry: full power until the words come
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r0
+        WAITB   INQ_NE, T
+        BT      late1
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r1
+        WAITB   INQ_NE, T
+        BT      late2
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r2
+        WAITB   INQ_NE, T
+        BT      late3
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r3
+        JMP     rise
+
+; The group words, first data second at bit 15, the sentinel after the last.
+m0:     LDI     r5, 0                   ; seconds 1..8: minute tens, 0, units
+        MOV     r4, r0
+        SHRI    r4, 4
+        SHLI    r4, 13                  ; tens at 15:13
+        MOV     r7, r0
+        ANDI    r7, 15
+        SHLI    r7, 1
+        ORI     r7, 1
+        SHLI    r7, 7                   ; units at 11:8, the sentinel at 7
+        OR      r4, r4, r7
+        JMP     first
+g1:     MOV     r4, r0                  ; 10..18: 0, 0, hour tens, 0, units
+        SHRI    r4, 12
+        ANDI    r4, 3
+        SHLI    r4, 12                  ; tens at 13:12
+        MOV     r7, r0
+        SHRI    r7, 8
+        JMP     gtail
+g2:     MOV     r4, r1                  ; 20..28: 0, 0, day hundreds, 0, tens
+        SHRI    r4, 8
+        ANDI    r4, 3
+        SHLI    r4, 12
+        MOV     r7, r1
+        SHRI    r7, 4
+        JMP     gtail
+g3:     MOV     r4, r1                  ; 30..38: day units, 0, 0, DUT1 sign
+        SHLI    r4, 12                  ; units at 15:12
+        MOV     r7, r3
+        SHRI    r7, 4
+        ANDI    r7, 1                   ; 1 if DUT1 is negative
+        NEG     r7, r7
+        ANDI    r7, 7
+        XORI    r7, 5                   ; + 101, - 010 (seconds 36..38)
+        JMP     gtail
+g4:     MOV     r4, r2                  ; 40..48: DUT1, 0, year tens
+        SHRI    r4, 8
+        SHLI    r4, 12                  ; DUT1 at 15:12
+        MOV     r7, r2
+        SHRI    r7, 4
+        JMP     gtail
