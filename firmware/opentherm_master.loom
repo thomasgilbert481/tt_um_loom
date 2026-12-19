@@ -1,0 +1,254 @@
+; opentherm_master.loom
+;
+; An OpenTherm master (the room thermostat's side of the boiler link): it
+; sends the 32-bit request the host asks for, listens up to 800 ms for the
+; slave's (boiler's) answer and reports it with flags for a parity error, a
+; Manchester error and a time-out.
+;
+; Written on 2026-12-18, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): OpenTherm is in no design
+; document. Hardware reused: the M2 core (pins, deadlines, timed waits, NOW,
+; the FIFOs, PAR) and the bit engine's Manchester encoder (slice A,
+; SEMANTICS 6.9.1, ENC = 2), built for the Manchester loopback of L3-MANCH
+; at 2 Mbit/s and here run at 1000 bit/s, eight ticks a half-bit, with INV
+; so that a 1 is active then idle. No hardware knows OpenTherm: the start
+; and stop bits, the 34-bit frame split over three loads of SR, the even
+; parity, the 100 ms gap before a request, the 800 ms answer window and the
+; decoding of the answer are firmware. The decoding does not use SHI (it
+; samples on the thread's fixed tick grid); it times every edge with NOW
+; and classifies each interval as a half-bit, two half-bits or a violation,
+; as dali_controller does.
+;
+; Pins: TX = OUT0 to the interface's transmit input, RX = IN0 from its
+; receive output. Logic levels: TX = 1 asks the interface for the active
+; state (on the master side, the high loop current), TX = 0 for idle; RX =
+; 1 means the interface sees the active state (the slave's high line
+; voltage). A chip in reset or halted (PIN_OUT resets to 0) leaves the line
+; idle. An interface with the other polarity changes CFG (INV), the SETP TX
+; lines and the RX levels in WAITE and JP.
+;
+; Frame (OpenTherm Protocol Specification v2.2, see firmware/README.md for
+; the sources and the figures not checked): Manchester (bi-phase-L) at 1000
+; bit/s; a 1 is active then idle, a 0 idle then active; start bit 1, 32
+; bits most significant first, stop bit 1. The 32 bits are the parity bit
+; (bit 31, even parity over all 32), the message type (30:28), four spare
+; bits (27:24), the data id (23:16) and the data value (15:0).
+;
+; Host command (INQ[0]), two words per request:
+;   word 1   bits 31:16 of the frame; bit 15 (the parity bit) is ignored:
+;            the firmware computes it so that the frame has even parity
+;   word 2   bits 15:0 of the frame (the data value)
+; Result (OUTQ[0]), four words per request, always:
+;   status   bit 0 PARITY: the answer has odd parity; bit 1 MANCH: something
+;            started in the window but was no valid 34-bit frame (a
+;            violation, a missing stop bit, the wrong length); bit 2
+;            TIMEOUT: nothing started within 800 ms. 0 for a good answer.
+;   high     bits 31:16 of the answer, parity bit included (0 unless the
+;            frame was read whole: status 0 or PARITY)
+;   low      bits 15:0 of the answer (likewise)
+;   delay    the ticks (62.5 us each) from the end of the request's stop
+;            bit to the answer's first edge (0 on a time-out)
+;
+; Timing, in ticks of a sixteenth of a bit (62.5 us):
+;   transmit  half-bit 8 ticks, exactly 500 us at the rate below; every
+;             edge is one slot after its tick (the reloads of SR are made
+;             between the two halves of a bit, off the edges).
+;   gap       a request starts no sooner than 1601 ticks (100.06 ms) after
+;             the end of the previous answer (or of the previous window):
+;             the end is known to a tick, so one tick of margin.
+;   window    from the end of the request's stop bit for 12800 ticks
+;             (800 ms) for the answer's start bit; the slave is to answer
+;             20 to 800 ms after the request, so an early answer is read
+;             too and the delay word lets the host judge it.
+;   decoding  an interval of 5 to 10 ticks is a half-bit (312.5 to 687.5
+;             us), 11 to 21 two half-bits (687.5 to 1375 us), anything else
+;             a violation; no edge for 22 ticks with the line idle ends the
+;             frame, 34 bits with a stop bit of 1 is a frame.
+;
+; Rate: the host writes TICK_INT and TICK_FRAC before RUN (the M2
+; convention). At the signed-off 45.45 MHz a tick is 2840.625 clocks,
+; TICK_INT 2840, TICK_FRAC 160, exact. Every time in the program is in
+; ticks, so a faster tick runs the whole link faster (the RTL tests use
+; TICK 24). The deadline pairs are proved for ticks of 24 clocks or more
+; (.tick below); 24 also lets the decoding loop (at most 24 slots from an
+; edge back to its WAITE) finish before the shortest half-bit it accepts
+; (5 ticks, 120 clocks), so no edge is missed.
+;
+; Memory: 139 words from 0x000, no data memory: it spills 11 words into
+; thread 1's quarter, so thread 1 must not run beside it. It runs beside
+; opentherm_slave on thread 2.
+;
+; Weaker than a dedicated OpenTherm master: the one-second request rate is
+; the host's to keep (the firmware sends what it is given, no sooner than
+; the gap allows); no retries; the physical layer (the current loop and the
+; line voltage sensing) is an external interface.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0
+        .tick   24                      ; the fastest tick supported (header)
+        .equ    CFG = (1 << 7) | (2 << 3) | (1 << 1)    ; INV, ENC Manchester, MSB first
+        .equ    HALF = 8                ; ticks per half-bit
+        .equ    HMIN = 5                ; a half-bit: 5 .. 10 ticks
+        .equ    DMIN = 11               ; two half-bits: 11 .. 21 ticks
+        .equ    TEND = 22               ; no edge for this long: the frame ends
+        .equ    NBITS = 34              ; start, 32 bits, stop
+        .equ    GAP = 1601              ; 100.06 ms before a request
+        .equ    WINDOW = 12800          ; 800 ms for the answer to start
+        .equ    PARITY = 1              ; status bits
+        .equ    MANCH = 2
+        .equ    TIMEOUT = 4
+
+; Registers: r0 the low word, r1 bits counted or chunks left, r2 the last
+; edge's NOW or the end of the last frame, r3 and r4 scratch (r4 the
+; decoder's phase), r5 the request's low word, r6 the high word, r7 the
+; delay or the next chunk's bit count.
+
+start:  SETP    TX, 0                   ; idle
+        .csr    BE_PINS, pin(TX), r4    ; out = TX (the engine reads no pin)
+        CSRR    r2, NOW                 ; as if the last answer ended a gap ago,
+        MOV16   r3, GAP                 ; so that the first request goes at once
+        SUB     r2, r2, r3
+
+; ------------------------------------------------- a request and the gap
+cmd:    POP     r6                      ; bits 31:16
+        POP     r5                      ; bits 15:0
+        MOV16   r3, 0x7FFF              ; the parity bit, made even
+        AND     r6, r6, r3
+        XOR     r3, r6, r5
+        PAR     r3, r3                  ; C = odd number of 1s
+        BNC     even
+        MOV16   r3, 0x8000
+        OR      r6, r6, r3
+even:   CSRR    r3, NOW                 ; the gap since the last frame
+        SUB     r3, r3, r2
+        MOV16   r4, GAP
+        CMP     r3, r4                  ; C = (elapsed >= GAP)
+        BC      send
+        ADD     r3, r2, r4              ; wait for the end of the gap
+        CSRW    TD, r3
+        WAITD   0
+
+; ---------------------------------------------------------- the request
+; SR holds the start bit and bits 31:17, then bits 16:1, then bit 0 and the
+; stop bit; each load is made between the two halves of the last bit of
+; the one before, when Z says SR is empty. Each half-bit is one SHO a slot
+; after its tick.
+send:   .csr    BE_CFG, CFG, r4         ; also clears HALF and FIRST (6.9.1)
+        MOV     r3, r6
+        SHRI    r3, 1
+        MOV16   r4, 0x8000              ; the start bit, a 1
+        OR      r3, r3, r4
+        LDSR    r3                      ; load 1
+        LDI     r7, 16
+        CSRW    CNT, r7
+        MOV     r3, r6                  ; load 2: bits 16:1
+        SHLI    r3, 15
+        MOV     r4, r5
+        SHRI    r4, 1
+        OR      r3, r3, r4
+        MOV     r4, r5                  ; load 3: bit 0, the stop bit
+        SHLI    r4, 15
+        MOV16   r1, 0x4000
+        OR      r4, r4, r1
+        LDI     r1, 3                   ; loads to finish
+        SETD    1
+        WAITD   0                       ; the start bit starts on a tick
+        SHO                             ; its first half
+ftx:    WAITD   HALF
+        SHO                             ; a second half
+        WAITD   HALF
+        SHO                             ; a first half; Z after a load's last
+        BNZ     ftx
+        DJNZ    r1, reload
+        WAITD   HALF
+        SHO                             ; the stop bit's second half: idle
+        WAITD   HALF
+        CSRR    r2, NOW                 ; the end of the stop bit (a slot ago)
+        JMP     listen
+reload: LDSR    r3
+        CSRW    CNT, r7
+        MOV     r3, r4                  ; load 3 is next
+        LDI     r7, 2
+        JMP     ftx
+
+; ------------------------------------------------------------ the answer
+listen: MOV16   r3, WINDOW
+        ADD     r3, r3, r2
+        CSRW    TD, r3                  ; the end of the window
+        WAITE   RX, RISE, T             ; a start bit, or the window is over
+        BT      tmo
+        CSRR    r3, NOW
+        SUB     r7, r3, r2              ; the delay
+        MOV     r2, r3                  ; the decoder times from this edge
+        CALL    rxframe
+        LDI     r3, 0
+        CMPI    r1, NBITS
+        BZ      check
+        LDI     r3, MANCH               ; not a frame
+zero:   LDI     r6, 0
+        LDI     r0, 0
+        CSRR    r2, NOW                 ; the gap counts from here
+        JMP     report
+tmo:    LDI     r3, TIMEOUT             ; (the gap counts from the window's end)
+        LDI     r7, 0
+        JMP     zero
+check:  XOR     r4, r6, r0
+        PAR     r4, r4
+        BNC     report
+        LDI     r3, PARITY
+report: PUSH    r3
+        PUSH    r6
+        PUSH    r0
+        PUSH    r7
+        JMP     cmd
+
+; ------------------------------------------------------------ the decoder
+; rxframe: decodes one frame from its start bit's rising edge, whose NOW is
+; in r2, by the time between edges (header). Returns r1 the bits counted
+; (NBITS for a frame whose stop bit is a 1; 255 for a violation, which
+; returns at once), r6:r0 the 32 bits between start and stop, and r2 the
+; end of the last bit. r4 is the phase: 1 at a bit boundary, 0 at the
+; middle of a bit, where the level after the edge is the bit inverted
+; (idle after the middle is a 1).
+rxframe: LDI    r0, 0
+        LDI     r6, 0
+        LDI     r1, 0
+        LDI     r4, 1                   ; the start bit's first edge: a boundary
+redge:  SETD    TEND
+        WAITE   RX, ANY, T
+        BT      rquiet                  ; no edge for TEND ticks
+        CSRR    r3, NOW
+        SUB     r3, r3, r2              ; the interval in ticks
+        ADD     r2, r2, r3              ; r2 = this edge
+        CMPI    r3, HMIN                ; C = (r3 >= 5)
+        BNC     rviol
+        CMPI    r3, DMIN                ; C = (r3 >= 11)
+        BC      rdbl
+        XORI    r4, 1                   ; a half-bit: the phase flips
+        BZ      rbit                    ; now mid-bit: a bit
+        JMP     redge                   ; now at a boundary: none
+rdbl:   CMPI    r3, TEND
+        BC      rviol                   ; 22 or more
+        TEST    r4, r4                  ; two half-bits from mid-bit to mid-bit
+        BNZ     rviol                   ; only; from a boundary: a violation
+rbit:   INC     r1
+        CMPI    r1, NBITS               ; C = (r1 >= 34), Z = (r1 == 34)
+        BC      rstop
+        SHLI    r6, 1                   ; r6:r0 <<= 1; the start bit falls off
+        SHLI    r0, 1                   ; the top after 33 bits
+        BNC     rlow
+        INC     r6
+rlow:   JP      RX, 1, redge            ; active after the middle: a 0
+        INC     r0
+        JMP     redge
+rstop:  BNZ     rviol                   ; a bit after the stop bit
+        JP      RX, 1, rviol            ; the stop bit must be a 1
+        JMP     redge
+rquiet: JP      RX, 1, rviol            ; held active: no end
+        TEST    r4, r4
+        BNZ     rend                    ; at a boundary: the last bit ended here
+        ADDI    r2, HALF                ; mid-bit: it ends a half-bit later
+rend:   RET
+rviol:  LDI     r1, 255                 ; no frame length matches
+        RET
