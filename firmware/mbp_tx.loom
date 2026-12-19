@@ -14,7 +14,8 @@
 ;     the non-data symbols N+ and N- (a level held for a whole bit), so the
 ;     firmware writes each delimiter as its sixteen half-bit levels;
 ;   - the engine's serial CRC (CRC_EN, built for USB's CRC16) with the
-;     CRC-CCITT polynomial, over the octets only;
+;     IEC 61158-2 polynomial 0x1DCF (corrected 2026-12-19, see below),
+;     over the octets only;
 ;   - OUT on a two-pin OUTGRP so that TX and TXE change at the same edge.
 ; What firmware does that no hardware does: the preamble, both delimiters
 ; (N+ and N-), the switch between the two encodings at the delimiter
@@ -31,19 +32,37 @@
 ; kbit/s, the same waveform four times faster). 400 and 100 are multiples
 ; of the 4-clock slot, so every edge is on its grid (SEMANTICS 2).
 ;
-; Frame (Fisher-Rosemount US 7,694,061 B2, from IEC 61158-2; secondary):
-;   preamble  1..8 octets of 1 0 1 0 1 0 1 0;
-;   SD        1 N+ N- 1 0 N- N+ 0;
-;   octets    the DLPDU from the host, MSB first (unchecked, QUESTIONS.md);
-;   FCS       16 bits: the ones' complement of the CRC-16 x^16+x^12+x^5+1,
-;             initial value 0xFFFF, over the octets, MSB first (from memory,
-;             unchecked, QUESTIONS.md);
-;   ED        1 N+ N- N+ N- 1 0 1.
-; Manchester: a 1 is low then high (a rising mid-bit edge), a 0 high then
-; low (Kuphaldt, Lessons in Industrial Instrumentation, "H1 FF physical
-; layer"); N+ is high for the whole bit, N- low. The patent above states the
-; opposite polarity; POL = 1 below selects it (INV, and the delimiter
-; patterns follow), QUESTIONS.md.
+; Frame (Fisher-Rosemount US 7,694,061 B2, from IEC 61158-2; secondary;
+; checked 2026-12-19 against the ISA-dS50.02 Part 2 draft of July 1992,
+; the precursor of IEC 61158-2, filed as IEEE P802.11-92/73):
+;   preamble  1..8 octets of 1 0 1 0 1 0 1 0 (draft 9.6: confirmed);
+;   SD        1 N+ N- 1 0 N- N+ 0 (draft 9.4: confirmed);
+;   octets    the DLPDU from the host, MSB first (draft clause 7:
+;             confirmed);
+;   FCS       16 bits: the ones' complement of the CRC-16 with polynomial
+;             0x1DCF (x^16+x^12+x^11+x^10+x^8+x^7+x^6+x^3+x^2+x+1),
+;             initial value 0xFFFF, over the octets, MSB first.
+;             Corrected on 2026-12-19: the program shipped with CRC-CCITT
+;             (0x1021), written from memory. Draft 10 of the IEC/ISA
+;             fieldbus data link specification (quoted in IEEE
+;             P802.11-92/96, 7.1.1, Eq. 5 and NOTE 4) gives 0x1DCF, an
+;             all-ones preset, the complement sent and the first bit the
+;             highest power; the RevEng CRC catalogue's CRC-16/PROFIBUS,
+;             alias CRC-16/IEC-61158-2, has the same parameters (check
+;             value 0xA819 for "123456789"). Only the CRC_POLY constant
+;             changed; the bit engine's CRC takes any 16-bit polynomial
+;             (SEMANTICS 6.9, the serial CRC update);
+;   ED        1 N+ N- N+ N- 1 0 1 (draft 9.5: confirmed).
+; Manchester polarity: the sources disagree. Kuphaldt (Lessons in
+; Industrial Instrumentation, "H1 FF physical layer") makes a 1 low then
+; high (a rising mid-bit edge) and a 0 high then low; the patent above and
+; the 1992 draft (Table 5 and Figure 6: a 1 is a high-to-low mid-bit
+; transition, a 0 low-to-high) say the opposite. N+ is high for the whole
+; bit, N- low, in all three. At the logic side the MAU may invert the line
+; anyway, so polarity is a setting: POL = 0 (Kuphaldt) as shipped, POL = 1
+; (the draft and the patent) selects the other (INV, and the delimiter
+; patterns follow). POL is an assembly-time constant, not a host word: the
+; host cannot flip it at run time; it is changed by reassembling.
 ;
 ; Host words.
 ;   INQ[0]:  a header, then n words, one octet each (bits 7:0). Header bits
@@ -59,15 +78,18 @@
 ; Memory: thread 0's quarter (0x000..0x07F). Registers: r4 octets left,
 ; r5 preamble octets left, r1 scratch.
 ;
-; Readings taken on the open spec questions (2026-11-07): IEC 61158-2 was
-; not read; frame structure, N+ and N- and the 32 us bit from a patent's
-; description (secondary).
+; Readings taken on the open spec questions (2026-11-07, checked
+; 2026-12-19): IEC 61158-2 was not read; frame structure, N+ and N- and
+; the 32 us bit from a patent's description (secondary), the frame and the
+; bit order confirmed by the 1992 ISA draft.
 ;   Manchester polarity: low to high is a 1, as Kuphaldt's text has it
-;   (the patent says the opposite); one .equ switches it.
-;   FCS CRC-16 CCITT, initial 0xFFFF, complemented, residue 0x1D0F; MSB
-;   first in each octet; the +-0.2 % and jitter figures: all from memory
-;   and unchecked. Whether PROFIBUS PA frames carry this FCS is open.
-;   The receiver needs at least four preamble bits to lock.
+;   (the patent and the 1992 draft say the opposite); one .equ switches it.
+;   FCS: corrected on 2026-12-19 to polynomial 0x1DCF, residue 0xE394
+;   (see above; it was CRC-CCITT 0x1021, residue 0x1D0F, from memory).
+;   MSB first in each octet: confirmed. The +-0.2 % and jitter figures:
+;   from memory and unchecked.
+;   The receiver needs at least four preamble bits to lock (the 1992 draft,
+;   9.6: a preamble may arrive with only four bits).
 
         .imem   512                     ; the macro build: quarters of 128 words
         .pins   TX = OUT0, TXE = OUT1
@@ -84,7 +106,7 @@
         .tick   100                     ; the fastest tick proved
         .csr    BE_PINS, pin(TX), r1    ; out = TX
         .csr    OUTGRP, GRP, r1
-        .csr    CRC_POLY, 0x1021, r1
+        .csr    CRC_POLY, 0x1DCF, r1    ; IEC 61158-2 FCS polynomial
         .csr    CRC_INIT, 0xFFFF, r1
         LDI     r1, 0
         OUT     r1                      ; TX = 0, TXE = 0: idle

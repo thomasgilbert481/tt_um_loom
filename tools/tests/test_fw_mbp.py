@@ -18,6 +18,11 @@ programs are proved for): the same waveform in microseconds, 400 clocks a
 bit. Every body is named ``test_mbp_*``: test/test_fw.py collects all
 modules into one namespace.
 
+The signed-off clock, 45.45 MHz (22 ns), has two bodies: the real rate at
+tick 364 on the model (31.219 kbit/s, -0.0999 %, against the +-0.2 %
+tolerance), and a scaled tick of 120 on both backends (the same frame
+compressed by 120/364, with the same rate error).
+
 The PHY-GL-SDF candidate is ``test_mbp_tx_and_rx_together`` on the
 12.5 MHz board: one three-octet frame through the MAU echo, about 30,000
 clocks after the load.
@@ -39,13 +44,16 @@ SENT, UNDERRUN = 0, 1                                             # TX header
 
 
 class Board:
-    """A clock and the tick (a quarter bit) the program headers give for it."""
+    """A clock and the tick (a quarter bit) the program headers give for it.
+    ``rate`` is the nominal bit rate the board's edges are checked against
+    (31.25 kbit/s, or a scaled rate on a scaled tick)."""
 
-    def __init__(self, name, clock_hz, tick):
+    def __init__(self, name, clock_hz, tick, rate=M.BIT_RATE):
         self.name, self.clock_hz, self.tick = name, float(clock_hz), tick
+        self.rate = float(rate)
 
     def cycles(self, bits):
-        return int(round(bits * M.BIT_S * self.clock_hz))
+        return int(round(bits * self.clock_hz / self.rate))
 
     def __repr__(self):
         return self.name
@@ -53,6 +61,17 @@ class Board:
 
 B50 = Board("50MHz", 50_000_000, 400)
 BRTL = Board("12_5MHz", 12_500_000, 100)
+# The signed-off clock, 45.45 MHz (22 ns). A quarter bit of 8 us is 363.6
+# clocks there; tick 364 (a multiple of the 4-clock slot) makes a bit 1456
+# clocks, 31.219 kbit/s: -0.0999 % (1e9/22 / (1456 * 31250) - 1), checked
+# against the +-0.2 % rate tolerance (unchecked, see the model).
+CLOCK_45 = 1e9 / 22
+B45 = Board("45_45MHz", CLOCK_45, 364)
+# The RTL runs the same board on a scaled tick, 120 (3.03 times the rate,
+# 94.70 kbit/s): every duration in clocks is 120/364 of the real-rate run,
+# and the nominal rate is scaled by the same factor, so the -0.0999 % rate
+# error is the same as at tick 364.
+B45S = Board("45_45MHz_tick120", CLOCK_45, 120, rate=M.BIT_RATE * 364 / 120)
 
 
 def mbp_bench(backend):
@@ -128,12 +147,12 @@ def check_tx(rec, board, data, preamble):
     rise, fall = txe[0][0], txe[1][0]
     tx = rec.of("OUT0")
     assert tx and rise < tx[0][0] and tx[-1] == (fall, 0), (rise, fall, tx[-3:])
-    frame = M.decode(tx, board.clock_hz, end=fall)
+    frame = M.decode(tx, board.clock_hz, board.rate, end=fall)
     assert frame.ended and not frame.errors, frame.errors
     assert frame.good, [hex(o) for o in frame.octets]
     assert frame.data == list(data)
     assert frame.preamble_bits == 8 * preamble
-    timing = M.check_timing(tx, board.clock_hz)
+    timing = M.check_timing(tx, board.clock_hz, board.rate)
     # every edge on its half-bit grid (TICK_INT a multiple of the slot,
     # SEMANTICS 2), so far inside +-1.0 us and +-0.2 %
     assert timing["max_dev_s"] * board.clock_hz < 0.5
@@ -170,6 +189,21 @@ def test_mbp_programs_assemble_strict_with_no_diagnostic():
         addrs = sorted(prog.words)
         assert addrs[0] == 128 * thread and addrs[-1] < 128 * (thread + 1)
     assert not set(TX.words) & set(RX.words)
+
+
+def test_mbp_model_fcs_matches_the_catalogue_check_value():
+    """The model's FCS against the RevEng catalogue's CRC-16/PROFIBUS
+    (alias CRC-16/IEC-61158-2): check 0xA819 for the ASCII string
+    "123456789", and the residue 0xE394 over message and FCS, which is
+    also Eq. 10 of the 1992 IEC/ISA data link draft. Pure model: no
+    backend."""
+    message = list(b"123456789")
+    assert (M.POLY, M.INIT, M.RESIDUE) == (0x1DCF, 0xFFFF, 0xE394)
+    assert M.fcs(message) == (0xA8, 0x19)
+    assert M.crc16(message) ^ 0xFFFF == M.CHECK == 0xA819
+    assert M.crc16(M.with_fcs(message)) == 0xE394
+    assert M.fcs_ok(M.with_fcs(message))
+    assert not M.fcs_ok(message + [0xA8, 0x18])
 
 
 # ---------------------------------------------------------- transmitter
@@ -324,3 +358,45 @@ def test_mbp_tx_and_rx_together(backend):
     check_tx(rec, BRTL, data, 1)
     assert out[0] == [SENT]
     assert out[1] == M.with_fcs(data) + [report(5)]
+
+
+# ------------------------------------------- the signed-off clock, 45.45 MHz
+def rate_err_of(board):
+    """The programs' bit rate against the board's nominal rate: four ticks
+    a bit (the headers)."""
+    return board.clock_hz / (4 * board.tick * board.rate) - 1.0
+
+
+def together_45(backend, board, data, preamble):
+    """Both programs at once through the MAU echo, on ``board``; the pins
+    checked against the sources, the receiver's report checked whole."""
+    rec, out = tx_run(backend, board, data, preamble, rx=True)
+    check_tx(rec, board, data, preamble)
+    timing = M.check_timing(rec.of("OUT0"), board.clock_hz, board.rate)
+    expect = rate_err_of(board)
+    assert abs(expect + 0.000999) < 1e-6        # -0.0999 %, the board's figure
+    assert abs(timing["rate_err"] - expect) < 1e-6, timing["rate_err"]
+    assert abs(timing["rate_err"]) <= M.RATE_TOL
+    assert out[0] == [SENT]
+    assert out[1] == M.with_fcs(data) + [report(len(data) + 2)]
+
+
+@model_only("31.25 kbit/s at 45.45 MHz is 1456 clocks a bit: about 0.15 M clocks here")
+def test_mbp_45mhz_real_rate(backend):
+    """The signed-off clock at the real rate, tick 364: the transmitter's
+    edges are 728 clocks apart on the grid, 31.219 kbit/s, -0.0999 %
+    against +-0.2 %; the receiver (also tick 364) takes the echo, then a
+    frame from the reference source at exactly 31.25 kbit/s, so the sender
+    is 0.1 % faster than its grid and +-1.0 us jitter rides on top."""
+    together_45(backend, B45, [0x0F, 0xA0, 0x5A, 0xF5], 2)
+    data = [0x33, 0xCC, 0x96]
+    got = rx_run(backend, B45, [levels_of(data)], jitter_s=M.TX_JITTER_S)
+    assert got == M.with_fcs(data) + [report(len(data) + 2)]
+
+
+def test_mbp_45mhz_scaled_tick(backend):
+    """The signed-off clock on a scaled tick, 120 (3.03 times the real rate,
+    a bit is 480 clocks): the real-rate frame of the body above compressed
+    by 120/364, with the same -0.0999 % rate error. Three octets, one
+    preamble octet, both programs through the MAU echo."""
+    together_45(backend, B45S, [0x5D, 0x00, 0xFE], 1)

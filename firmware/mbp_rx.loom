@@ -11,7 +11,7 @@
 ;     mid-bit transition: in MBP that is either a non-data symbol (N+ or
 ;     N-) or a coding error, and the decoder cannot tell which;
 ;   - the engine's serial CRC (CRC_EN, built for USB's CRC16) with the
-;     CRC-CCITT polynomial;
+;     IEC 61158-2 polynomial 0x1DCF (corrected 2026-12-19, see below);
 ;   - the tick restart (SEMANTICS 4, a TICK_INT write clears ACC, used by
 ;     the UART and Manchester receivers) on every mid-bit edge, so the grid
 ;     follows a sender that is off rate;
@@ -47,10 +47,26 @@
 ;     give; then the SD is searched for, a bit at a time, for at most 80
 ;     bits (a preamble of up to 8 octets, 4.2 of the patent).
 ;
-; Frame check: the CRC (x^16+x^12+x^5+1, initial 0xFFFF, MSB first) runs
-; over every octet after the SD, the FCS octets included; the value it had
-; before the ED octet must be the residue 0x1D0F of a complemented CRC
-; (from memory, unchecked, QUESTIONS.md). Up to 255 octets (FCS included).
+; Frame check: the CRC (polynomial 0x1DCF, x^16+x^12+x^11+x^10+x^8+x^7+
+; x^6+x^3+x^2+x+1, initial 0xFFFF, MSB first) runs over every octet after
+; the SD, the FCS octets included; the value it had before the ED octet
+; must be the residue 0xE394 of a complemented CRC. Up to 255 octets (FCS
+; included). Corrected on 2026-12-19: the program shipped with CRC-CCITT
+; (0x1021, residue 0x1D0F), written from memory. Draft 10 of the IEC/ISA
+; fieldbus data link specification, quoted in IEEE P802.11-92/96, 7.1.1
+; (Eq. 5 and Eq. 10), gives the polynomial 0x1DCF, an all-ones preset, the
+; complement sent, and the receiver's constant remainder 0xE394; the RevEng
+; CRC catalogue's CRC-16/PROFIBUS, alias CRC-16/IEC-61158-2, has the same
+; parameters. Only the CRC_POLY and RESIDUE constants changed.
+; Also checked against the ISA-dS50.02 Part 2 draft of July 1992 (IEEE
+; P802.11-92/73): the SD and ED (9.4, 9.5), MSB first (clause 7) and a
+; preamble that may arrive with only four bits (9.6) are confirmed.
+; Polarity: the sources disagree. The draft (Table 5 and Figure 6) and the
+; patent make a 1 a high-to-low mid-bit transition; Kuphaldt makes it
+; low-to-high. The MAU may invert at the logic side anyway, so POL is a
+; setting: 0 (Kuphaldt) as shipped, 1 (the draft and the patent) the
+; other. It is an assembly-time constant, the same in both programs: the
+; host cannot flip it at run time; it is changed by reassembling.
 ;
 ; Host words, OUTQ[1]: every octet after the SD (bits 7:0), the two FCS
 ; octets included, then a report: bit 15 set, bit 14 bad FCS, bit 13 coding
@@ -73,7 +89,7 @@
         .equ    ED_S = 0xD5 + POL * (0xAD - 0xD5)
         .equ    SD_V = 0x66
         .equ    ED_V = 0x78
-        .equ    RESIDUE = 0x1D0F
+        .equ    RESIDUE = 0xE394        ; CRC-16/IEC-61158-2 residue
         .equ    LOCK = 3                ; edges for preamble lock
         .equ    HUNT = 80               ; bits searched for the SD
         .equ    MAXOCT = 255
@@ -82,7 +98,7 @@
         .tick   100                     ; the fastest tick proved
         .csr    BE_PINS, pin(RX) << 5, r1
         .csr    INGRP, (1 << 5) | pin(RX), r1
-        .csr    CRC_POLY, 0x1021, r1
+        .csr    CRC_POLY, 0x1DCF, r1    ; IEC 61158-2 FCS polynomial
         .csr    CRC_INIT, 0xFFFF, r1
         CSRR    r7, TICK_INT            ; P, for the grid restarts
 
