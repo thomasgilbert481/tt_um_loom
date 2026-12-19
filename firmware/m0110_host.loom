@@ -1,0 +1,152 @@
+; m0110_host.loom
+; The Macintosh side (128K, 512K and Plus) of the two-wire synchronous
+; keyboard link of the M0110 and M0110A keyboards: it sends the host's
+; commands (Inquiry, Instant, Model, Test) and reads each answer into
+; OUTQ, with a time-out when no keyboard clocks. This is not ADB
+; (adb_host.loom, the bus that replaced it).
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names
+; this link. It uses the M2 core (pins, deadlines on a tick, INQ and
+; OUTQ), WAITE with a deadline time-out (SEMANTICS 6.4) to follow the
+; keyboard's clock edges, the open-drain pin mode (OD_MASK, SEMANTICS 3
+; and 6.3, built for I2C) on DATA, and OUT with a one-pin group to put a
+; command bit on DATA. The Mac does this with its 6522 VIA's shift
+; register clocked by the keyboard; Loom has no such slave shift mode (the
+; bit engine shifts only when firmware tells it to), so every bit is a
+; firmware wait for an edge.
+;
+; The link (Apple's Macintosh 128K/512K Technical Information, p. 20, as
+; quoted on the TMK firmware wiki page "Apple M0110 Keyboard Protocol";
+; the Apple document itself was not read). CLOCK and DATA are open
+; collector with pull-ups, idle high; the keyboard always drives CLOCK.
+; The Mac pulls DATA low to ask for the clock; on each falling edge it
+; puts the next command bit on DATA (most significant first; eight 400 us
+; cycles); after the eighth rising edge it sets DATA high to say it is
+; ready for the reply, which it latches on each rising edge (eight 330 us
+; cycles, most significant bit first). Command and reply codes: TMK
+; tmk_core/protocol/m0110.h lines 58 to 67 (Inquiry 0x10, Instant 0x14,
+; Model 0x16, Test 0x36; Null 0x7B, ACK 0x7D, NAK 0x77).
+;
+; Timing. One tick is 10.0 us: TICK_INT 454 with TICK_FRAC 128 (454.5
+; clocks at 45.45 MHz, the signed-off clock; 11.0 us at 50 MHz).
+;     A command bit goes on DATA within a microsecond of the falling edge
+;     (the synchroniser, 2 clocks, and the slot grid), so it is set up
+;     180 us before the rise and held 220 us after it; the keyboard reads
+;     80 us after the rise.
+;     DATA is set high 90 to 100 us after the eighth rising edge (ten
+;     ticks from a SETD; the keyboard reads at 80 us; TMK's m0110.c holds
+;     the last bit 100 us, its comment says 80).
+;     A reply bit is read within a microsecond of each rising edge; the
+;     keyboard holds it 130 us past the rise. The word goes to OUTQ, and
+;     the next request can come, 190 to 200 us after the last rise: the
+;     last bit's 330 us cycle ends 170 us after it.
+; Time-outs (firmware choices; no source gives the Mac's): no falling
+; edge within 2.55 ms of the request (the TMK diagram shows a real
+; keyboard answering in 840 us) is "no keyboard"; an edge missing for
+; 500 us in the middle of a byte (a cycle is 400 us at most), or no reply
+; within 0.3 s of the command (the keyboard may take the Inquiry's 0.25 s),
+; is "the keyboard stopped". Either way DATA is released and the word is
+; reported.
+;
+; Host words. INQ[0]: one command byte per word (bits 7:0), sent in
+; order; the program does not check that it is one of the four. OUTQ[0]:
+; one word per command:
+;     bits 7:0   the reply (0 when there was none)
+;     bit 8      no keyboard: no clock after the request
+;     bit 9      the keyboard stopped clocking in the middle of the
+;                command, or did not reply within 0.3 s, or stopped in
+;                the middle of the reply
+; A full OUTQ[0] holds the program before its next command: drain it.
+;
+; Thread 0: 71 words at 0x000 .. 0x046 of the 512-word build, so
+; m0110_kbd.loom on thread 1 can answer it in the same image. Pins: CLOCK
+; = BIDIR2 (only read; never driven), DATA = BIDIR3, open drain (OD_MASK
+; bit 3, set by a read-modify-write). Registers: r0 the byte being
+; shifted, r1 the bit count, r2 the error bits, r4 the command, r5 and r6
+; scratch, r7 the .csr scratch.
+;
+; Weaker than the Mac: no polling loop of its own (the host pushes each
+; Inquiry; a Mac sends the next one as soon as an answer comes), and the
+; 0x79 keypad answer is passed up, not followed by the Instant a Mac sends.
+
+        .imem   512
+        .thread 0
+        .pins   CLK = BIDIR2, DATA = BIDIR3
+        .equ    Q = 454                 ; clocks per tick, with TICK_FRAC 128: 10.0 us
+        .equ    EDGE = 50               ; ticks: an edge missing 500 us is a stop
+        .equ    NOKBD = 255             ; ticks: no clock 2.55 ms after the request
+        .equ    REPLY = 30000           ; ticks: no reply 0.3 s after the command
+        .equ    HOLD = 10               ; ticks: DATA set high 90 to 100 us after the last rise
+        .equ    GAP = 20                ; ticks: 190 to 200 us after the last rise
+
+start:  .csr    TICK_INT, Q
+        .csr    TICK_FRAC, 128
+        CSRR    r7, OD_MASK
+        ORI     r7, 1 << pin(DATA)
+        CSRW    OD_MASK, r7             ; DATA open drain
+        SETP    DATA, 1                 ; released
+        .csr    OUTGRP, (1 << 5) | pin(DATA)    ; OUT drives DATA alone
+
+next:   POP     r4                      ; blocks until the host sends a command
+        LDI     r2, 0
+        SETD    EDGE
+        WAITP   DATA, 1, T              ; the keyboard has let go of its last bit
+        SETP    DATA, 0                 ; the request
+        SETD    NOKBD
+        WAITE   CLK, FALL, T
+        BT      nokbd
+        MOV     r0, r4
+        SHLI    r0, 8                   ; the command in bits 15:8
+        LDI     r1, 8
+cbit:   MOV     r5, r0
+        SHRI    r5, 15
+        OUT     r5                      ; at the falling edge: the bit on DATA
+        SHLI    r0, 1
+        SETD    EDGE
+        WAITE   CLK, RISE, T            ; the keyboard reads 80 us after this
+        BT      stop
+        DJNZ    r1, cnext
+        SETD    0
+        WAITD   HOLD                    ; the last bit held 90 to 100 us past the rise
+        SETP    DATA, 1                 ; ready for the reply
+        JMP     reply
+cnext:  SETD    EDGE
+        WAITE   CLK, FALL, T
+        BT      stop
+        JMP     cbit
+
+; The reply: wait up to 0.3 s for its first falling edge, then latch DATA
+; at each rising edge.
+reply:  CSRR    r5, NOW
+        MOV16   r6, REPLY
+        ADD     r5, r5, r6
+        CSRW    TD, r5
+        WAITE   CLK, FALL, T
+        BT      stop
+        LDI     r0, 0
+        LDI     r1, 8
+rbit:   SETD    EDGE
+        WAITE   CLK, RISE, T
+        BT      stop
+        SHLI    r0, 1
+        JP      DATA, 0, rz
+        ORI     r0, 1
+rz:     DJNZ    r1, rnext
+        JMP     done
+rnext:  SETD    EDGE
+        WAITE   CLK, FALL, T
+        BT      stop
+        JMP     rbit
+
+nokbd:  LDIH    r2, 1                   ; bit 8: no keyboard
+        JMP     fail
+stop:   LDI     r2, 0
+        LDIH    r2, 2                   ; bit 9: the keyboard stopped
+fail:   SETP    DATA, 1
+        LDI     r0, 0
+done:   SETD    0
+        WAITD   GAP                     ; the reply bit's 330 us cycle is over
+        OR      r0, r0, r2
+        PUSH    r0                      ; blocks while OUTQ[0] is full
+        JMP     next
