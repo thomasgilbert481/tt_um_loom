@@ -71,9 +71,9 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-230 programs come with the design (the `.loom` files in `firmware/` at
-218b923, main b00577b with the UPDI programmer and Oregon Scientific
-v2.1 commits merged, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
+233 programs come with the design (the `.loom` files in `firmware/` at
+b785262, main 4785424 with the Bell 103 and Allen-Bradley DF1
+commits merged, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -81,7 +81,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-211 more were written after the hardware was complete, for protocols
+214 more were written after the hardware was complete, for protocols
 Loom was not designed for: 157 with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
@@ -108,7 +108,9 @@ sender and receiver), and four more on the same RTL later on
 keyboard and the Mac's side of the Macintosh M0110 keyboard link), and
 three more on the same RTL later still on 2026-12-19 (a Microchip UPDI
 programmer, and an Oregon Scientific v2.1 sensor and receiver at
-baseband). One more program,
+baseband), and three more on the same RTL at the end of that night (a
+Bell 103 originate transmitter and answer-side receiver, and an
+Allen-Bradley DF1 full-duplex node). One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
@@ -116,7 +118,7 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 211 (the repository's
+serializer and with the receiver and still pass. Among the 214 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -149,7 +151,12 @@ serializer and with the receiver and still pass. Among the 211 (the repository's
   modem's logic side (Manchester-II at the real 166.7 kbit/s on the RTL
   too; the standard was not read, so the master pause of 3 to 10 bit
   times and the order of the fields on the wire are unchecked; the
-  slave answers only data exchange).
+  slave answers only data exchange), and an Allen-Bradley DF1
+  full-duplex node for PLCs (DLE framing, DLE ACK/NAK and ENQ, CRC-16
+  on the bit engine; Rockwell's manual could not be read, so the rules
+  come from an open driver and are unchecked against it; no BCC; two
+  nodes fill 508 of the 512 words; the RTL runs a scaled bit time, the
+  model also 19200 baud).
 - Networks: a PJON node on its SoftwareBitBang one-wire multi-master
   bus (PJDL mode 1, CRC8 packets with the synchronous acknowledgement;
   no random back-off, so two Loom nodes ready together collide; one node
@@ -191,7 +198,12 @@ serializer and with the receiver and still pass. Among the 211 (the repository's
 - Telephone: rotary pulse dialing, a dial and the exchange's side
   (break limits from CEPT T/CS 49-02; no source read gives the pause
   between digits or a bounce figure; one break ran at the real 1 ms
-  tick on the model, the RTL a scaled tick).
+  tick on the model, the RTL a scaled tick), and a Bell 103 300 baud
+  FSK modem, the originating modem's transmitter and the answering
+  modem's receiver (1270/1070 Hz; no Bell 103 frequency tolerance was
+  found, so V.21's is borrowed and unchecked; the answering modem's
+  transmitter is not written; the RTL runs a time base 6.72 times
+  faster, the model also the real rate).
 - Sensors, displays and power: 1-Wire (with the ROM search), DHT22,
   HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge, DS1302
   real-time clock, Microwire 93C46 EEPROM, MIPI I3C Basic (controller

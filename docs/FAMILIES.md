@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 230 programs: the 226 counted on this page, and
+`firmware/` holds 233 programs: the 229 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -35,8 +35,8 @@ program that needed a new idiom and what the later members reused.
   J1850 PWM node, two OpenTherm programs and the TI link node on
   2026-12-18, and the two AS-Interface, two PlayStation controller and
   two pulse dialing, two Somfy RTS and two Macintosh M0110 keyboard
-  link programs, the UPDI programmer and two Oregon Scientific v2.1
-  programs on 2026-12-19.
+  link programs, the UPDI programmer, two Oregon Scientific v2.1
+  programs, two Bell 103 programs and the DF1 node on 2026-12-19.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -49,21 +49,21 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 44 (4 / 40) | 22 (1 / 21) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 45 (4 / 41) | 23 (1 / 22) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 24 (4 / 20) | 14 (3 / 11) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 37 (2 / 35) | 20 (2 / 18) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 33 (1 / 32) | 17 (1 / 16) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 20 (0 / 20) | 13 (0 / 13) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F7 | Tone, FSK and PSK synthesis and detection | 22 (0 / 22) | 14 (0 / 14) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 12 (1 / 11) | 10 (1 / 9) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **226 (15 / 211)** | **123 (10 / 113)** | | |
+| | **Total** | **229 (15 / 214)** | **125 (10 / 115)** | | |
 
-In one line: **12 families, 123 protocols (113 of them post-hardware), 226
+In one line: **12 families, 125 protocols (115 of them post-hardware), 229
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -98,6 +98,7 @@ receiver times every bit from that edge. No clock line.
 | M-Bus (EN 13757-2 link layer), 2400 baud 8E1 | `mbus_master`, `mbus_meter` | 2026-12-17 |
 | PROFIBUS DP data link layer (FDL), 500 kbit/s 8E1 on RS-485 | `profibus_master`, `profibus_slave` | 2026-12-18 |
 | Microchip UPDI, programmer side (8E2 on one open-drain wire) | `updi_host` | 2026-12-19 |
+| Allen-Bradley DF1 full duplex (8N1, DLE framing, CRC-16) | `df1_node` | 2026-12-19 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -175,6 +176,19 @@ receiver times every bit from that edge. No clock line.
   encodings, the signature row's address and the 24.6 ms BREAK come from
   pymcuprog and jtag2updi and are unchecked against the data sheet
   (header of `updi_host.loom`).
+- `df1_node` (Allen-Bradley DF1 full duplex, the serial link of
+  Allen-Bradley PLCs, 2026-12-19) frames 8N1 characters with DLE STX
+  and DLE ETX, doubles a data DLE, and answers DLE ACK or DLE NAK; after
+  an ACK time-out it sends DLE ENQ, with NAK and ENQ retry limits. Its
+  CRC-16 (CRC-16/ARC) runs on the bit engine's CRC unit, built for
+  USB's data CRC, with `SHI` and `SHO` moving each bit; a test asserts
+  the catalogue check value 0xBB3D. Two nodes fill 508 of the 512
+  words, with threads 1 and 3 stopped.
+  Rockwell's manual (1770-6.5.16) could not be downloaded, so the rules
+  come from the open reyanvaldes/Df1 driver, by function, and are
+  unchecked against the manual; the one-byte BCC check is not built,
+  and one thread cannot watch the line while it sends (header of
+  `df1_node.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -578,6 +592,7 @@ Loom has no oscillator, no DAC and no PWM unit.
 | SSTV Martin M1 | `sstv_m1` | 2026-11-07 |
 | IEEE 802.15.4 BPSK PHY, 868 MHz band, at chip level | `zb868_tx`, `zb868_rx` | 2026-11-26 |
 | HART master data link layer on Bell 202 FSK | `hart_master` | 2026-12-18 |
+| Bell 103 FSK modem, originate band (300 baud, 1270/1070 Hz) | `bell103_orig`, `bell103_answer_rx` | 2026-12-19 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -624,6 +639,21 @@ Loom has no oscillator, no DAC and no PWM unit.
   Modbus (F1) and M-Bus (F1). The HART specifications are not public,
   so its address layout, minimum preamble and character gap are
   unchecked (header of `hart_master.loom`).
+- **What the Bell 103 pair reused (2026-12-19):** `bell103_orig` is
+  `bell202_mod`'s oscillator with Bell 103's constants: 1270 Hz for a 1
+  and 1070 Hz for a 0 at 300 baud, the originating modem's band. Unlike
+  Bell 202's, these tones are not whole numbers of ticks, so the
+  oscillator keeps the phase still to go and carries the remainder
+  across each edge: the mean tones are exact and the phase is
+  continuous, but each edge carries up to one tick (13 us) of
+  quantisation. `bell103_answer_rx` time-stamps edges with `NOW`
+  as `bell202_demod` does, decides the tone from each half-period and
+  runs an 8N1 UART on it, with a framing flag. Bell 202 is a different
+  standard, so Bell 103 is a new protocol here. No Bell 103 frequency
+  tolerance was found, so the tests borrow ITU-T V.21's (+-6 Hz at the
+  sender, +-12 Hz at the receiver), marked unchecked; the answering
+  modem's transmitter is described, not written (headers of
+  `bell103_orig.loom` and `bell103_answer_rx.loom`).
 
 ## F8. Video and display scan timing
 
@@ -851,7 +881,7 @@ carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
 `hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
 `bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
 design targets, `uart_hello` is the M1 acceptance program and repeats
-`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus, PROFIBUS DP, UPDI)
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus, PROFIBUS DP, UPDI, DF1)
 is the same UART bit timing with a different frame and link layer above
 it: real protocols with their own timing rules (silences, breaks, a
 ninth bit), but not a new line discipline.
@@ -1056,3 +1086,12 @@ RTL of the submission, 033939f (`src/` unchanged at 22d3ac6 and
 3168148), under the same rules as the 157, so they count: 211
 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 44
 on 033939f's. 230 files, 226 of them in exactly one row.
+
+Added 2026-12-19 at 3a5ab61 and 2513e18 (three programs, two new
+protocols, in the count): `bell103_orig` and `bell103_answer_rx` (F7:
+Bell 103, the originate band) and `df1_node` (F1: Allen-Bradley DF1
+full duplex). Written on 2026-12-19 on the RTL of the submission,
+033939f (`src/` unchanged at 3a5ab61 and 2513e18), under the same rules
+as the 157, so they count: 214 post-hardware programs, 157 on fdd16ef's
+RTL, ten on 19a5513's and 47 on 033939f's. 233 files, 229 of them in
+exactly one row.

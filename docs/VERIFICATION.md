@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7) | 26 of 26 groups (q1 to q26), 26 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q26 on 2026-12-19 | below |
+| PHY-GL-SDF (programs added after gate 7) | 27 of 27 groups (q1 to q27), 27 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q27 on 2026-12-19; q28 (Bell 103) and q29 (DF1) pending | below |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main run 49629084110; packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -843,7 +843,9 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   on the firmware before the fix in 7e69c73). **7 of 7 passed, none
   failing.** Three more, q24 to q26, were run the same way later on
   2026-12-19 for Somfy RTS, the Macintosh M0110 keyboard link and the
-  UPDI programmer. **3 of 3 passed, none failing.**
+  UPDI programmer. **3 of 3 passed, none failing.** One more, q27, was
+  run the same way later still on 2026-12-19 for the Oregon Scientific
+  v2.1 receiver. **It passed.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -873,15 +875,17 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q24 | Somfy RTS receiver (`test_somfy_rx_decodes_the_rtl433_capture`, scaled tick) | 1.15 ms | 18 min |
 | q25 | Macintosh M0110 keyboard (`test_m0110_kbd_inquiry_with_a_key_waiting`) | 5.69 ms | 61 min |
 | q26 | UPDI programmer (`test_updi_writes_a_byte_with_sts_and_reads_it_back`) | 2.35 ms | 27 min |
+| q27 | Oregon Scientific v2.1 receiver (`test_oregon_rx_decodes_the_captured_frame`, scaled tick) | 1.60 ms | 19 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
-  pulse dialing and Somfy RTS scenarios run their scaled bit times or
-  ticks, as on the RTL. With gate 7 that is 100 groups and 163 scenario
-  runs on the submitted netlist (162 distinct scenarios: q23 is a second
-  run of one of gate 7's), none failing. The Oregon Scientific v2.1
-  programs, written on 2026-12-19, have no group yet: their candidate,
-  `test_oregon_rx_decodes_the_captured_frame`, has not run on the
-  netlist.
+  pulse dialing, Somfy RTS and Oregon Scientific scenarios run their
+  scaled bit times or ticks, as on the RTL. With gate 7 that is 101
+  groups and 164 scenario runs on the submitted netlist (163 distinct
+  scenarios: q23 is a second run of one of gate 7's), none failing. The
+  Bell 103 and DF1 programs, written last on 2026-12-19, have groups
+  (q28, `test_bell103_together`; q29,
+  `test_df1_acks_a_good_message_and_naks_a_bad_one`) whose runs are
+  pending: neither has run on the netlist yet.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

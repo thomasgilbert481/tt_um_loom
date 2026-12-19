@@ -175,6 +175,8 @@
 - [Macintosh keyboard link: m0110_kbd.loom and m0110_host.loom](#macintosh-keyboard-link-m0110_kbdloom-and-m0110_hostloom)
 - [UPDI programmer: updi_host.loom](#updi-programmer-updi_hostloom)
 - [Oregon Scientific v2.1: oregon_tx.loom and oregon_rx.loom](#oregon-scientific-v21-oregon_txloom-and-oregon_rxloom)
+- [Bell 103 FSK modem: bell103_orig.loom and bell103_answer_rx.loom](#bell-103-fsk-modem-bell103_origloom-and-bell103_answer_rxloom)
+- [Allen-Bradley DF1: df1_node.loom](#allen-bradley-df1-df1_nodeloom)
 
 </details>
 
@@ -448,6 +450,9 @@ own from the bit rate it measures on every sync byte.
 | `updi_host.loom` | UPDI = BIDIR0 (open drain, `OD_MASK` bit 0 written whole; board pull-up) | 127: thread 0, 0x000-0x07E | half a bit, set by the host (197 clocks in the image: 115200 baud at 45.45 MHz) | 76 clocks at `.tick` 100 (16 pairs, no `.bounded`) | LDCS STATUSA at the reset guard time of 128 bits, STCS CTRLA to a 2-bit guard time, ST ptr + REPEAT + LD of the three signature bytes; STS to SRAM and LDS back; a parity error and a double BREAK; no target, time-out, at 206.6 kbaud (RTL and model); the 24.6 ms BREAK, every GTVAL, a frame error, a bad start bit and contention (model) |
 | `oregon_tx.loom` | TX = OUT0 (to an OOK transmitter module's data input; 1 = carrier on) | 93: thread 0, 0x000-0x05C | 1/8 of the 488.28 us half (1/2048 s), from the host (TICK_INT 2774, TICK_FRAC 83 at 45.45 MHz, 61.035 us, -0.4 ppm); proved down to 16 clocks | 24 clocks (16 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real tick: one copy, every pulse in real microseconds (model); a scaled tick of 16 clocks: the captured sensor's message, both copies and the gap, every half checked (RTL and model), into the receiver on thread 1 (RTL and model) |
 | `oregon_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 92: thread 1, 0x080-0x0DB (fits beside the sender) | as the sender's; proved down to 16 clocks | 60 clocks (5 pairs); no `.bounded` | tick 16: a message captured from a real THGR122N (rtl_433_tests) decoded nibble for nibble, with the pulses as the sensor shortened them (RTL and model); the source document's two example messages, a bad checksum, a doubled bit sent without its inversion, halves at 0.91 and 1.07 times 488.28 us with 93 us cut from each pulse and at 0.82 and 1.16 exact, a message cut off after 40 bits (model) |
+| `bell103_orig.loom` | TX = OUT0 (logic-level square wave; an external filter makes the sine) | 37: thread 0, 0x000-0x024 | 1/256 of a bit, from the host (TICK_INT 591, TICK_FRAC 204 at 45.45 MHz: 76 800 Hz exactly); proved down to 88 clocks | 8 clocks at `.tick` 88 (2 pairs, one `.bounded` POP) | 300 baud originate band (1270/1070 Hz), 8N1, back to back, idle mark: at the real rate on the model and on a time base scaled 6.72 times on the RTL; every steady run of a tone within +-6 Hz (V.21's transmitter tolerance, borrowed; measured within 0.6 Hz), every edge within half a tick plus two clocks of an ideal continuous-phase modulator (measured 6.5 us against 7.1 us) |
+| `bell103_answer_rx.loom` | RX = IN0 (a comparator's output: the zero crossings) | 47: thread 0, 0x000-0x02E, or thread 1, 0x080-0x0AE beside the sender | 1/512 of a bit, as the unit of its time stamps (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz) | no deadline pairs (edge-driven) | 300 baud originate band, 8N1, from a source 12 Hz fast and 12 Hz slow (V.21's receiver tolerance), with up to +-20 us of edge jitter; a framing error reported; at the real rate (model); and from `bell103_orig` on the same chip (RTL and model) |
+| `df1_node.loom` | RX = IN0, TX = OUT0 (8N1, idle high); the second copy in the tests: RX = IN1, TX = OUT1 | 254: code 0x000-0x0C9, settings and buffers 0x0CA-0x0FD (thread 1's quarter, so thread 1 must not run); the same source with `.thread 2` fills 0x100-0x1FD, so threads 1 and 3 must not run | an eighth of a bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz for 19200 baud: 295.90 clocks, 0.002 % slow); proved down to 32 clocks | 92 clocks (13 pairs); 1 `.bounded` (the `POP` after `WAITB INQ_NE, T`); no late staged edge | 19200 baud at 45.45 MHz: a message each way, every edge on the 19200 grid (model); a scaled bit of 256 clocks: a message with DLEs sent, CRC and framing checked; a message received and ACKed, a bad CRC NAKed, ENQ answered with the last response; a NAK and the retry; an ACK time-out, DLE ENQ and the retry; two nodes on threads 0 and 2 (RTL and model); the NAK and ENQ retry limits (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -15473,7 +15478,232 @@ pulse checked in real microseconds, the source document's two example
 messages, a bad checksum, a doubled bit not inverted, the four off-rate
 messages and a message cut off after 40 bits.
 
-PHY-GL-SDF candidate, not run on the netlist: `test_oregon_rx_decodes_the_captured_frame` (one
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-19,
+group q27, on the scaled tick, docs/VERIFICATION.md L5):
+`test_oregon_rx_decodes_the_captured_frame` (one
 copy of the recorded message into the receiver, about 80,000 clocks with
 the image load): it exercises every timed path of the receiver (the hunt,
 both window waits, the report) on the real sensor's own pulse lengths.
+
+## Bell 103 FSK modem: bell103_orig.loom and bell103_answer_rx.loom
+
+### bell103_orig.loom: Bell 103 originate transmitter
+
+Written on 2026-12-19, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Bell 103 is the 300 baud
+full-duplex FSK modem of the dial network: the originating modem sends
+mark (1) at 1270 Hz and space (0) at 1070 Hz, the answering modem 2225 and
+2025 Hz, with asynchronous characters (Bell System Practices 591-014-100,
+Data Set 103A, Table A, the 103A2 assignment; the TWX 103A1 swaps mark and
+space). ITU-T V.21 is its CCITT relative at other frequencies; the only
+tolerances these programs are held to come from it (section 3: +-6 Hz at
+the transmitter, +-12 Hz at the receiver), because no Bell 103 tolerance
+could be found to read: for Bell 103 they are borrowed and unchecked.
+Bell 202, which `bell202_mod` speaks, is a different standard, so this
+is a new protocol. Sources, and what could not be checked:
+`tools/protomodels/bell103.py`.
+
+Nothing in Loom was built for it: there is no oscillator, synthesiser or
+modem. The transmitter is `bell202_mod.loom`'s software oscillator with
+Bell 103's constants. It uses the fractional tick built for UART baud
+rates, set so that a bit is exactly 256 ticks (76 800 Hz: at 45.45 MHz
+TICK_INT 591 and TICK_FRAC 204, exact); a `WAITD 1` loop the checker
+proves; and the deadline-latched `SETP ... D` built for clock-exact UART
+and WS2812 edges. What the firmware does that no hardware does: a
+numerically controlled oscillator in software (the phase still to go in
+the half-cycle, in 1/3840 half-cycle units, falls by 127 a tick for mark
+and 107 for space; passing zero toggles the pin and keeps the remainder,
+so the tone changes at a bit boundary without a phase jump), the 8N1
+framing and the idle mark tone.
+
+- **Host commands** (push to thread 0): one word a character, bits 7:0 the
+  byte (bits 15:8 ignored).
+- **Results**: none.
+- **Signal**: a logic-level square wave; an external filter makes the sine.
+  Its harmonics start at 3210 Hz, above the answer band, so the filter
+  must also keep them out of the receiver's band.
+- **Timing**: the mean tones are exact (127 and 107 units a tick are 1270
+  and 1070 Hz with no rounding), but unlike Bell 202's tones they are not
+  whole numbers of ticks: a mark half-period is 30.24 ticks, a space one
+  35.89. A crossing falls between ticks, the oscillator decides at the
+  first tick past it, and the staged edge lands on the tick after, so every
+  edge is 1 to 2 ticks (13 to 26 us) after the ideal continuous-phase
+  crossing: a constant delay plus less than one tick (13.0 us, 1.7 % of a
+  mark cycle) of quantisation. Putting every crossing on a tick would need
+  a tick that 2540, 2140 and 300 Hz all divide, 4.08 MHz, eleven clocks a
+  tick. The tests fit the bit grid to the edges and hold every edge to
+  half a tick plus two clocks (measured 6.47 us at the real rate against
+  7.05 us), and every steady run of 20 half-periods or more to +-6 Hz
+  (measured 1270.28 and 1070.16 Hz at the real rate).
+- **Deadlines**: two pairs, both proved. The worst tick both ends a
+  half-cycle and starts a character: 20 slots = 80 clocks; `.tick 88` is
+  the smallest tick at which the staged edge is also exact (at 84 the
+  checker reports a staged edge up to one clock late). 591.8 clocks at
+  45.45 MHz leave 512 clocks of slack.
+- **Answer band**: the answering modem's tones are 222.5 and 202.5 units a
+  tick at this scale; with a half-cycle of 7680 units they are 445 and 405
+  (and the originate tones 254 and 214), so an answer transmitter is this
+  program with three other constants. Not written or tested.
+- **Weaker than a peripheral**: the output is a square wave with up to one
+  tick (13 us) of edge quantisation, which the board's filter must smooth
+  (a hardware NCO with a fine phase accumulator and a DAC would give a
+  clean sine); one tone pair, fixed by the constants; no carrier on/off
+  control, no answer-tone or handshake sequence (the 2225 Hz answer tone
+  and carrier detect of a dial-up call are the host's or a later program's).
+
+### bell103_answer_rx.loom: Bell 103 answer-side receiver
+
+Written on 2026-12-19, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). It receives the originate band
+(1270/1070 Hz) as the answering modem does, from a comparator whose output
+edges are the zero crossings of the band-pass filtered line (the filter
+also keeps the answering modem's own 2225/2025 Hz out). Nothing in Loom
+was built for it: there is no frequency discriminator, filter or UART
+receiver. It uses the edge wait (`WAITE ANY`, built for clocked and
+pulse-width inputs) with `NOW` read at every edge as a time stamp, the
+fractional tick only as the unit of those stamps (1/512 of a bit,
+153 600 Hz: TICK_INT 295, TICK_FRAC 230 at 45.45 MHz, exact), and OUTQ.
+What the firmware does that no hardware does: the tone decision, the
+start-bit search, the sampling at bit centres and the framing check.
+
+- **Host interface**: OUTQ, one word a character: bits 7:0 the byte, bit 8
+  a framing error (the stop bit was a space). PUSH blocks while OUTQ is
+  full and edges are missed meanwhile, so the host drains OUTQ within four
+  characters (133 ms).
+- **Tone decision**: a half-period shorter than 66 ticks is mark, longer is
+  space (the midpoint of 60.5 and 71.8). At +-12 Hz the half-periods are
+  59.9 to 61.1 and 71.0 to 72.6 ticks: 4.9 ticks (32 us) of margin for
+  edge jitter. Edges less than 24 ticks after the last accepted one are
+  ignored (a bounce after a crossing).
+- **Framing**: an ordinary UART receiver run on the tone. While hunting,
+  the first space half-period starts a start bit; the start bit is sampled
+  at its centre (mark there is a false start), then 8 data bits and the
+  stop bit, 512 ticks apart. Each sample takes the tone of the half-period
+  that holds it. The start edge is known only to within one half-period
+  (up to 14 % of a bit early).
+- **Timing**: no deadline pairs (edge-driven); the longest path from one
+  `WAITE` to the next is 30 slots, 120 clocks, against a shortest
+  half-period of about 58 ticks (17 000 clocks at 45.45 MHz).
+- **Weaker than a peripheral**: Bell 103's tones are only 18 % apart, so
+  one half-period is a weak witness: a glitch inside a half-period can
+  cost a character (reported as a framing error, or not at all if the bad
+  bit is a valid one), where a hardware discriminator integrating over
+  the bit would ride through it; no carrier detect (V.21's circuit 109),
+  no end-of-carrier flush; the band-pass filter and comparator are the
+  board's.
+
+### Running both together
+
+`bell103_orig` at 0x000 (thread 0, 37 words) and `bell103_answer_rx`
+moved to thread 1 (0x080, 47 words) fit together, each inside its
+quarter, wired OUT0 to IN0 by the bench (`test_bell103_together`). On a
+real line the answering modem transmits in the other band; a loopback on
+one chip in the originate band is the test, not a configuration.
+
+### Tests
+
+`tools/tests/test_fw_bell103.py`: 13 scenarios on the model, 2 of them also
+on the RTL (`test_bell103_rx_fast_source`, `test_bell103_together`). Every
+test runs at the signed-off 45.45 MHz clock. At the real rate a bit is
+151 500 clocks, so the RTL runs on a scaled time base, stated plainly: the
+same clock with ticks of 88 (transmitter) and 44 (receiver) clocks, 6.72
+times the real rate (a bit of 22 528 clocks); the waveform is the same in
+ticks, and the tests divide every time by the scale and judge it at the
+real rate. Two bodies run at the real rate on the model
+(`test_bell103_orig_real_rate`, `test_bell103_rx_real_rate`).
+
+PHY-GL-SDF candidate, not run on the netlist: `test_bell103_together`
+(0.29 M clocks: both programs, the transmitter's staged edges into the
+receiver's edge timing).
+
+Written 2026-12-19 (Eastern): `bell103_orig` first line 03:47, clean
+under `--strict` 03:50; `bell103_answer_rx` first line 03:51, clean
+03:52; both green on the model 03:57 and on the RTL 04:00 (both RTL
+scenarios, 174 s of simulation).
+
+## Allen-Bradley DF1: df1_node.loom
+
+Written on 2026-12-19 after the hardware was complete (D-032), as a protocol
+Loom was not designed for (D-035). Nothing in Loom was built for DF1. The
+program uses the M2 core (pins, the deadline grid, timed waits, the FIFOs),
+LD/ST of slice B (built for the I2C EEPROM's array) for the two message
+buffers, and the bit engine in manual mode: SHI and SHO move each data bit,
+and the CRC unit, built for USB's data CRC16 (polynomial 0x8005), computes
+DF1's CRC-16 on the bits as they cross the pin. The bits go LSB first, so
+the register holds the bit-reversal of the reflected CRC (CRC-16/ARC); REV
+turns it into the value sent, and a received message that ends with its own
+CRC leaves the register 0. Everything DF1 is firmware: the 8N1 characters,
+DLE STX / DLE ETX framing, DLE doubling and its removal, which bytes the
+CRC covers (the CRC unit sees every bit, so the sender turns CRC_EN off for
+a DLE that is not data, and the receiver saves the CRC register before each
+character and puts it back after such a DLE), the ACK/NAK answers, the last
+response kept for ENQ, the ACK time-out and the NAK and ENQ retry counts.
+
+Sources. Rockwell's "DF1 Protocol and Command Set Reference Manual"
+(publication 1770-6.5.16) is free, but its download returned HTTP 403 when
+this was written, so no section of it is cited and nothing here was checked
+against it. The rules follow an open driver, github.com/reyanvaldes/Df1
+(forked from leicht/Df1), read by function: `src/df1.h` (the control
+bytes), `src/df1.c` `get_symbol` (DLE DLE is one data byte), `calc_crc` (the
+CRC over the data, DLE doubling removed, and ETX, not STX; reflected 0xA001,
+init 0), `rcv_DF1` (CRC bytes read raw, so not doubled, low byte first; ACK
+a good message, NAK a bad CRC or a control symbol other than ETX ending the
+data; ENQ answered with the last response, NAK at the start), `send_DF1`
+(ENQ after a time-out, at most 3; the message again after a NAK, at most 3),
+`src/serial.c` (8 data bits). The CRC is CRC-16/ARC of the RevEng catalogue,
+checked against its check value 0xBB3D. The ACK time-out unit (64 ticks,
+eight bit times) and the 1 s default are the program's and the driver's
+choices, not checked figures from the manual.
+
+Not built, said plainly:
+- The BCC, DF1's one-byte alternative to the CRC: with it the code would
+  not leave room for a second node's copy and buffers. Its definition (the
+  two's complement of the byte sum) is in the reference model as an
+  unchecked figure; no source read gives it.
+- Full duplex inside the chip: one thread sends and receives, so while the
+  node sends a message or a symbol it does not watch RX. A message the other
+  node starts then is lost, and the other node's time-out and ENQ recover
+  it. The node never embeds an ACK or NAK in a message it is sending, as a
+  full-duplex DF1 interface may.
+- Duplicate detection (same SRC, CMD and TNS) is left to the host, which
+  gets every byte of every message.
+- Messages are short: 24 bytes received, 20 sent (the application header is
+  6), because two copies with their buffers fill the 512 words.
+- Stop bits are not checked; a damaged character fails the CRC. While the
+  node pushes a received message to OUTQ it waits for room: the host must
+  drain it.
+- The ACK time-out counts periods with no character; traffic from the other
+  node restarts it, so it is never shorter than set.
+
+Memory: 202 words of code and 52 of settings and buffers, 0x000-0x0FD on
+thread 0, so the program spills into thread 1's quarter. The same source
+built for thread 2 (on IN1 and OUT1) fills 0x100-0x1FD, so two nodes
+fill 508 of the 512 words, and threads 1 and 3 must stay stopped. The
+pins are immediates in the instructions, so one shared copy could not
+serve two nodes on different pins.
+
+Timing, measured on the pins (model; the RTL runs the same checks):
+- 19200 baud at 45.45 MHz: every edge the node sends lies within -3.2 and
+  +3.3 clocks of its 2367.19-clock grid (the test allows 7 clocks and 1 % of
+  a bit); characters go back to back, 10 bits apart to the clock; DLE ACK
+  starts 0.62 bit after the stop bit of the message it answers.
+- Scaled bit of 256 clocks: every edge on the grid to the clock; DLE ACK
+  0.79 bit after the stop bit; DLE ENQ at the set time-out (4 x 64 ticks)
+  plus 9 ticks after the last stop bit, checked against the header.
+
+Tests (45.45 MHz throughout). RTL and model: `test_df1_sends_a_message_with_dles`,
+`test_df1_acks_a_good_message_and_naks_a_bad_one`, `test_df1_sends_again_after_a_nak`,
+`test_df1_ack_time_out_sends_enq`, `test_df1_two_nodes_on_two_threads`, all
+at the scaled bit of 256 clocks (a tick of 32 clocks, the program's floor:
+177.5 kbaud), because 19200 baud is 2367 clocks a bit. Model only:
+`test_df1_at_19200_baud` (the real rate), `test_df1_gives_up_after_the_retries`,
+and `test_df1_crc_and_framing_from_the_sources` (no chip).
+
+PHY-GL-SDF candidate, not run on the netlist:
+`test_df1_acks_a_good_message_and_naks_a_bad_one` (3.38 ms simulated on
+the RTL: a message with DLEs received, the CRC checked through the bit
+engine, DLE ACK sent; a bad CRC NAKed; ENQ answered).
+
+Written 2026-12-19 (Eastern): first line 03:50, clean under `--strict`
+03:56 (final form 03:59), green on the model 04:01 and on the RTL 04:07
+(5 scenarios, 5 passed, 253 s wall).

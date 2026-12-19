@@ -102,3 +102,4 @@ q23	test_fw	test_fw_mbp	test_mbp_tx_and_rx_together$
 q24	test_fw	test_fw_somfy	test_somfy_rx_decodes_the_rtl433_capture$
 q25	test_fw	test_fw_m0110	test_m0110_kbd_inquiry_with_a_key_waiting$
 q26	test_fw	test_fw_updi	test_updi_writes_a_byte_with_sts_and_reads_it_back$
+q27	test_fw	test_fw_oregon	test_oregon_rx_decodes_the_captured_frame$

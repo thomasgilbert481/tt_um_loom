@@ -256,6 +256,15 @@ line 02:26, clean 02:27; the RTL 3 of 3 at 02:39; the model module 15
 of 15, the real-rate copy included, at 02:41); the model passes at
 02:34 and 02:36 come from the agent's draft write-up.
 
+The Bell 103 and DF1 rows (2026-12-19, inside the 214) were added by
+hand on 2026-12-19 the same way. The Bell 103 times come from its log
+(`bell103_orig` first line 03:47, clean 03:50; `bell103_answer_rx`
+first line 03:51, clean 03:52; the model module, 13 passed, at 03:57;
+both RTL scenarios at 04:00). The DF1 times come from its log (first
+line 03:50, clean 03:56, the RTL 5 of 5 at 04:07) and from the
+timestamps list in its summary (the final form clean at 03:59, green on
+the model at 04:01).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line and two Oregon Scientific lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
@@ -988,3 +997,16 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `oregon_rx` | 2026-12-19 | 02:27 | log | - 02:27 oregon_rx.loom first line 02:26, clean 02:27. Model written; decoder checked on both captures. |
 | `oregon_rx` | 2026-12-19 | 02:36 | draft write-up | `oregon_rx`: first line 02:26, assembled clean 02:27, green on the model 02:36, on the RTL 02:39. |
 | `oregon_rx` | 2026-12-19 | 02:39 | log | - 02:39 RTL: TESTS=3 PASS=3 FAIL=0. |
+| `bell103_orig` | 2026-12-19 | 03:47 | log | - 03:47 B2 first line written (firmware/bell103_orig.loom). 03:50 assembled clean --strict, .tick 88 (37 words). |
+| `bell103_orig` | 2026-12-19 | 03:50 | log | - 03:47 B2 first line written (firmware/bell103_orig.loom). 03:50 assembled clean --strict, .tick 88 (37 words). |
+| `bell103_orig` | 2026-12-19 | 03:57 | log | - 03:57 B5 tools/tests/test_fw_bell103.py: 13 passed on the model (155 s). test/test_fw.py: import + MODULES entry. RTL run started (rtl1.log). |
+| `bell103_orig` | 2026-12-19 | 04:00 | log | - 04:00 RTL green: test_bell103_rx_fast_source PASS (72 s wall), test_bell103_together PASS (102 s wall); 0.57 M clocks in all. |
+| `bell103_answer_rx` | 2026-12-19 | 03:51 | log | - 03:51 B3 first line written (firmware/bell103_answer_rx.loom). Next: B4 model, B5 tests. |
+| `bell103_answer_rx` | 2026-12-19 | 03:52 | log | - 03:52 B3 assembled clean --strict (47 words, no WAITD). B4 tools/protomodels/bell103.py written (sources read by a web agent: 591-014-100 Table A, V.21 1988 sec 2/3/7, minimodem.c 911-921 |
+| `bell103_answer_rx` | 2026-12-19 | 03:57 | log | - 03:57 B5 tools/tests/test_fw_bell103.py: 13 passed on the model (155 s). test/test_fw.py: import + MODULES entry. RTL run started (rtl1.log). |
+| `bell103_answer_rx` | 2026-12-19 | 04:00 | log | - 04:00 RTL green: test_bell103_rx_fast_source PASS (72 s wall), test_bell103_together PASS (102 s wall); 0.57 M clocks in all. |
+| `df1_node` | 2026-12-19 | 03:50 | log | - 03:50 ET: df1_node.loom first line written. |
+| `df1_node` | 2026-12-19 | 03:56 | log | - 03:56 ET: df1_node.loom assembles clean with --strict: 242 words (241 code 0x000..0x0F0, thread 2 vector JMP at 0x100), 15 pairs, worst slack 92 clocks at .tick 32, 0 warnings. Reentrant: tw |
+| `df1_node` | 2026-12-19 | 03:59 | summary | Timestamps (ET): start 03:45; first line 03:50; clean --strict 03:56 (final form 03:59); green model 04:01; green RTL 04:07. |
+| `df1_node` | 2026-12-19 | 04:01 | summary | Timestamps (ET): start 03:45; first line 03:50; clean --strict 03:56 (final form 03:59); green model 04:01; green RTL 04:07. |
+| `df1_node` | 2026-12-19 | 04:07 | log | - 04:07 ET: RTL (LOOM_FW_ONLY=test_fw_df1): TESTS=5 PASS=5 FAIL=0, 253 s wall, 16.31 ms simulated (815 k clocks at the testbench's 20 ns; about 6 % over the 770 k guide). |
