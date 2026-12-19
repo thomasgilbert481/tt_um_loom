@@ -1673,9 +1673,9 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   (8dcab5a, 4cde6b9, 70d7fdb, 4785424, fd4de94, 2a6e6c7): 234 programs, 215
   for protocols Loom was not designed for, 126 protocols. Gate level on the
   submitted netlist with the submitted build's typical-corner cell
-  delays, on this laptop: q17 to q29 passed, one group for each new
-  protocol up to DF1 plus the corrected MBP pair (with gate 7, 103
-  groups and 166 scenario runs, none failing); WWVB's group was still
-  running at the end of the night. An HP-IL loop device was written and
+  delays, on this laptop: q17 to q30 passed, one group for each new
+  protocol plus the corrected MBP pair (with gate 7, 104 groups and 167
+  scenario runs, none failing), so every protocol has a scenario run at
+  gate level. An HP-IL loop device was written and
   tested but held back: its pulse timing has no source yet. The README summary's gate-level
   count and the block diagram's clock note were also corrected (32d0264).
