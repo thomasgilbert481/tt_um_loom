@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 204 programs for protocols Loom was not designed for: 157
+There are 208 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -49,9 +49,11 @@ link). Six more were written the same way after midnight on 2026-12-19
 on the same RTL: `asi_master` and `asi_slave` (AS-Interface, the
 actuator-sensor bus), `psx_pad` and `psx_host` (the PlayStation
 controller link) and `pulse_dial_tx` and `pulse_dial_rx` (rotary pulse
-dialing).
+dialing). Four more were written the same way later on 2026-12-19:
+`somfy_tx` and `somfy_rx` (Somfy RTS, at baseband) and `m0110_kbd` and
+`m0110_host` (the Macintosh M0110 keyboard link).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 204.
+judge-style trial, which is not one of the 208.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -272,7 +274,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `psx_host` | 2026-12-19 | 00:23 | 00:24 | 00:53 on both backends (a first RTL pass at 00:37, as `psx_pad`) | 30 min | 93 | 7069c27 |
 | `pulse_dial_tx` | 2026-12-19 | 00:47 | 00:52 | 01:09 (model 01:08), the RTL on a scaled tick (80 clocks for 1 ms) | 22 min | 61 | a726022 |
 | `pulse_dial_rx` | 2026-12-19 | 00:54 | 00:57 | 01:09 (model 01:08), the RTL on the scaled tick | 15 min | 57 | a726022 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 204, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `somfy_tx` | 2026-12-19 | 01:38 | 01:39 | 01:48 (model 01:41 on the scaled tick, the real-rate frame 01:48), the RTL on a scaled tick (16 clocks for 75.5 us) | 10 min | 103 | fb2750a |
+| `somfy_rx` | 2026-12-19 | 01:40 | 01:41 | 01:48 (model 01:43), the RTL on the scaled tick | 8 min | 84 | fb2750a |
+| `m0110_kbd` | 2026-12-19 | 01:33 | 01:36 | 02:01 on both backends (model 01:57) | 28 min | 89 | 8ad549c |
+| `m0110_host` | 2026-12-19 | 01:36 | 01:37 | 02:01 on both backends (model 01:57) | 25 min | 71 | 8ad549c |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 208, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -476,6 +482,20 @@ Programs written in later nights are added here as they are integrated.
   scaled tick of 80 clocks. Each agent ran only the tools-suite files
   its program touches; the rest of the suite was left to the merge. The
   agents' times overlapped.
+- Later on 2026-12-19 (Somfy RTS and the Macintosh M0110 keyboard link;
+  the agents started at 01:28 and 01:27) took 8 to 28 minutes a program
+  from its first line to green on both backends. The Somfy pair passed on
+  the model at 01:41 and 01:43 on a scaled tick and 3 of 3 on the RTL at
+  01:48, on a tick of 16 clocks for 75.5 us (214.5 times faster than a
+  remote); one first frame at the real tick passed on the model only, and
+  the table counts the sender to 01:48, when that frame and the RTL had
+  both passed. The M0110 pair passed 10 of 10 on the model at 01:57 and
+  3 of 3 on the RTL at 02:01, at the real link rate; the two
+  quarter-second scenarios ran on the model only, on a 4.545 MHz board.
+  The M0110 RTL run took 410 s of wall time on a shared machine,
+  as its scenarios run the real link rate. Each agent ran only the
+  tools-suite files its program touches; the rest of the suite was left
+  to the merge. The agents' times overlapped.
 
 ## Three time measures
 
@@ -558,7 +578,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 204) and
+(ten of the 208) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -567,7 +587,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller and pulse dialing rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS and Macintosh M0110 keyboard rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -588,9 +608,10 @@ commits cdbcb95 and c95914e), the PROFIBUS DP and LocoNet rows
 and Maerklin-Motorola rows (2026-12-18, commits 63939c5 and 1cfe920)
 the PJON and HART rows (2026-12-18, commits 24b9914 and 5f3a91e),
 the J1850 PWM, OpenTherm and TI link rows (2026-12-18, commits
-1d260c7, 961b155 and f25bf1f) and the AS-Interface, PlayStation
+1d260c7, 961b155 and f25bf1f), the AS-Interface, PlayStation
 controller and pulse dialing rows (2026-12-19, commits 30714e6, 7069c27
-and a726022) were written on that RTL: `src/` at those commits
+and a726022) and the Somfy RTS and Macintosh M0110 rows (2026-12-19,
+commits fb2750a and 8ad549c) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

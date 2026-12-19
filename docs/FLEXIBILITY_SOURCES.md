@@ -232,9 +232,20 @@ line 00:47, clean 00:52; `pulse_dial_rx` first line 00:54, clean 00:57;
 both green on the model at 01:08 and on the RTL at 01:09, on a scaled
 tick of 80 clocks for 1 ms.
 
+The Somfy RTS and Macintosh M0110 keyboard rows (2026-12-19, inside the
+208) were added by hand on 2026-12-19 the same way. The Somfy log gives
+each program's first line and its model pass as a span (`somfy_tx`
+01:38 to 01:41, `somfy_rx` 01:40 to 01:43) and the RTL pass (3 of 3) at
+01:48, with the real-rate frame on the model; the clean assemblies,
+01:39 and 01:41, come from the agent's draft write-up. The M0110 times
+come from the timestamps line in the summary at the end of its log
+(`m0110_kbd` first line 01:33, clean 01:36; `m0110_host` first line
+01:36, clean 01:37; both green on both backends at 02:01); its log adds
+the model pass (10 of 10) at 01:57.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus and AS-Interface) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface and two Somfy RTS lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -933,3 +944,19 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `pulse_dial_rx` | 2026-12-19 | 00:57 | timestamps list, not log | - pulse_dial_rx: first line 00:54, assembled clean 00:57, green model 01:08, RTL 01:09. |
 | `pulse_dial_rx` | 2026-12-19 | 01:08 | timestamps list, not log | - pulse_dial_rx: first line 00:54, assembled clean 00:57, green model 01:08, RTL 01:09. |
 | `pulse_dial_rx` | 2026-12-19 | 01:09 | timestamps list, not log | - pulse_dial_rx: first line 00:54, assembled clean 00:57, green model 01:08, RTL 01:09. |
+| `somfy_tx` | 2026-12-19 | 01:38 | log | - 01:38-01:41 somfy_tx written, clean under --strict, green on the model (scaled). |
+| `somfy_tx` | 2026-12-19 | 01:39 | draft write-up | `somfy_tx`: first line 01:38 ET on 2026-12-19, assembled clean with `--strict` 01:39, green on the model 01:41 (the real-rate frame 01:48), on the RTL 01:48. |
+| `somfy_tx` | 2026-12-19 | 01:41 | log | - 01:38-01:41 somfy_tx written, clean under --strict, green on the model (scaled). |
+| `somfy_tx` | 2026-12-19 | 01:48 | log | - 01:48 RTL 3/3 passed; real-rate tx on the model passed; shards passed. |
+| `somfy_rx` | 2026-12-19 | 01:40 | log | - 01:40-01:43 somfy_rx written, clean, green on the model. |
+| `somfy_rx` | 2026-12-19 | 01:41 | draft write-up | `somfy_rx`: first line 01:40, assembled clean 01:41, green on the model 01:43, on the RTL 01:48. |
+| `somfy_rx` | 2026-12-19 | 01:43 | log | - 01:40-01:43 somfy_rx written, clean, green on the model. |
+| `somfy_rx` | 2026-12-19 | 01:48 | log | - 01:48 RTL 3/3 passed; real-rate tx on the model passed; shards passed. |
+| `m0110_kbd` | 2026-12-19 | 01:33 | summary | Timestamps: m0110_kbd first line 01:33, clean --strict 01:36, green both backends 02:01; |
+| `m0110_kbd` | 2026-12-19 | 01:36 | summary | Timestamps: m0110_kbd first line 01:33, clean --strict 01:36, green both backends 02:01; |
+| `m0110_kbd` | 2026-12-19 | 01:57 | log | - 01:57 model: 10 passed in 220 s. 02:01 RTL: TESTS=3 PASS=3 FAIL=0 (410 s wall). Shard |
+| `m0110_kbd` | 2026-12-19 | 02:01 | summary | Timestamps: m0110_kbd first line 01:33, clean --strict 01:36, green both backends 02:01; |
+| `m0110_host` | 2026-12-19 | 01:36 | summary | m0110_host first line 01:36, clean 01:37, green both backends 02:01. |
+| `m0110_host` | 2026-12-19 | 01:37 | summary | m0110_host first line 01:36, clean 01:37, green both backends 02:01. |
+| `m0110_host` | 2026-12-19 | 01:57 | log | - 01:57 model: 10 passed in 220 s. 02:01 RTL: TESTS=3 PASS=3 FAIL=0 (410 s wall). Shard |
+| `m0110_host` | 2026-12-19 | 02:01 | summary | m0110_host first line 01:36, clean 01:37, green both backends 02:01. |

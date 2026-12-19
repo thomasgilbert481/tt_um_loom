@@ -71,9 +71,9 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-223 programs come with the design (the `.loom` files in `firmware/` at
-ca7e188, main 8dcab5a with the AS-Interface, PlayStation controller,
-pulse dialing and MBP frame-check commits merged, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
+227 programs come with the design (the `.loom` files in `firmware/` at
+2dfbb1f, main 4cde6b9 with the Somfy RTS and Macintosh M0110 keyboard
+link commits merged, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -81,7 +81,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-204 more were written after the hardware was complete, for protocols
+208 more were written after the hardware was complete, for protocols
 Loom was not designed for: 157 with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
@@ -103,7 +103,10 @@ late on 2026-12-18 (an SAE J1850 PWM node, an OpenTherm master and
 slave, and one end of the TI graphing-calculator link), and six more on
 the same RTL after midnight on 2026-12-19 (an AS-Interface master and
 slave, a PlayStation controller and console, and a rotary-dial pulse
-sender and receiver). One more program,
+sender and receiver), and four more on the same RTL later on
+2026-12-19 (a Somfy RTS remote and receiver at baseband, and the
+keyboard and the Mac's side of the Macintosh M0110 keyboard link). One
+more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
@@ -111,7 +114,7 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 204 (the repository's
+serializer and with the receiver and still pass. Among the 208 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -176,7 +179,13 @@ serializer and with the receiver and still pass. Among the 204 (the repository's
   unchecked), and the PlayStation controller link, a pad and a console
   (the read command only, digital and analog; the sources are a
   reverse-engineered reference and an open driver, and the pad's /ACK
-  delay has no source).
+  delay has no source), and the Macintosh M0110 keyboard link of the
+  Mac 128K, 512K and Plus (not ADB), the keyboard and the Mac's side at
+  the real link rate (no Apple document was read first-hand: the
+  timings are Apple's as quoted on the TMK keyboard firmware's wiki,
+  the command codes from TMK's code, all unchecked against Apple; the
+  quarter-second Inquiry wait ran on the model only, on a 4.545 MHz
+  board).
 - Telephone: rotary pulse dialing, a dial and the exchange's side
   (break limits from CEPT T/CS 49-02; no source read gives the pause
   between digits or a bounce figure; one break ran at the real 1 ms
@@ -194,7 +203,13 @@ serializer and with the receiver and still pass. Among the 204 (the repository's
   to an external modulator), RDS/RBDS (block sync by syndrome, burst
   correction; no 57 kHz subcarrier), and an ISO/IEC 14443 Type A (NFC-A)
   card and reader at 106 kbit/s, cascade level 1, with bit-level
-  anticollision (no 13.56 MHz carrier).
+  anticollision (no 13.56 MHz carrier), and Somfy RTS, a blind
+  remote and a motor's receiver at the data pins of 433.42 MHz on-off
+  keyed modules (Somfy publishes no specification; the sources disagree
+  on the half-symbol, 604 or 640 us, and the sender sends 604; four
+  frames captured from a real remote are decoded byte for byte; no
+  glitch filter in the receiver; the RTL runs a tick 214.5 times faster,
+  the model also one frame at the real rate).
 - Coin and note acceptors: ccTalk, host and device, on one
   open-collector line (from secondary sources: the specification itself
   was not read; the RTL runs a scaled bit time, the model 9600 baud).

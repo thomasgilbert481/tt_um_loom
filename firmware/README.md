@@ -171,6 +171,8 @@
 - [AS-Interface: asi_master.loom and asi_slave.loom](#as-interface-asi_masterloom-and-asi_slaveloom)
 - [PlayStation controller: psx_pad.loom and psx_host.loom](#playstation-controller-psx_padloom-and-psx_hostloom)
 - [Pulse dialing: pulse_dial_tx.loom and pulse_dial_rx.loom](#pulse-dialing-pulse_dial_txloom-and-pulse_dial_rxloom)
+- [Somfy RTS: somfy_tx.loom and somfy_rx.loom](#somfy-rts-somfy_txloom-and-somfy_rxloom)
+- [Macintosh keyboard link: m0110_kbd.loom and m0110_host.loom](#macintosh-keyboard-link-m0110_kbdloom-and-m0110_hostloom)
 
 </details>
 
@@ -437,6 +439,10 @@ own from the bit rate it measures on every sync byte.
 | `psx_host.loom` | ATT = OUT0, CLK = OUT1, CMD = OUT2 (push-pull); DAT = IN0, /ACK = IN1 | 93: thread 0, 0x000-0x05C | 22 + 186/256 clocks (set by the program: 0.500 us at 45.45 MHz); `.tick` 22 proved | 6 clocks (13 pairs); no `.bounded` (each `PUSH` is followed by a `SETD`) | 250 kHz at 45.45 MHz: a digital read from a model pad with every edge measured, no pad (the 100 us time-out) (RTL and model); with `psx_pad` on two threads, analog and digital (RTL and model); 500 kHz and 7.9 kHz, a pad that stops acknowledging (model) |
 | `pulse_dial_tx.loom` | BRK = OUT0 (1 opens the telephone loop through a relay or transistor; 0 leaves it made) | 61: 0x000-0x03C, thread 0's quarter | 1 ms, from the host (45450 at 45.45 MHz, exact); proved down to 80 clocks | 12 clocks (20 pairs); 2 `.bounded` (the `POP` after `WAITB INQ_NE`, the `PUSH` after `WAITB OUTQ_NF`); no late staged edge | 45.45 MHz at 1 ms a tick: one break of exactly 60.000 ms (model); a scaled tick of 80 clocks: 3 1 dialed into the receiver on thread 1 (RTL and model), 9 0 at 8, 10 and 12 pulses a second (model) |
 | `pulse_dial_rx.loom` | LOOP = IN0 (from a loop-current detector; 1 = current flows) | 57: 0x000-0x038 (0x080-0x0B8 on thread 1 beside the sender) | 1 ms, as the sender's; proved down to 80 clocks | 4 clocks (5 pairs); 1 `.bounded` (the `PUSH` after `WAITB OUTQ_NF`) | tick 80: a bouncing dial at 12 pulses a second, 66/33, and breaks out of the window (RTL and model); 8, 10 and 12 pulses a second at 60/40 and 66/33, on-hook and a full OUTQ (model) |
+| `somfy_tx.loom` | TX = OUT0 (to an OOK transmitter module's data input; 1 = carrier on) | 103: thread 0, 0x000-0x066 | 1/8 of the 604 us half-symbol, from the host (TICK_INT 3431, TICK_FRAC 209 at 45.45 MHz, 75.5 us, -0.7 ppm); proved down to 16 clocks | 40 clocks (23 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real tick: a first frame, every pulse in real microseconds (model); a scaled tick of 16 clocks: a first frame and a repeat (RTL and model), into the receiver on thread 1 (RTL and model) |
+| `somfy_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 84: thread 1, 0x080-0x0D3 (fits beside the sender) | as the sender's; proved down to 16 clocks | 132 clocks (2 pairs); no `.bounded` | tick 16: a frame captured from a real remote (rtl_433_tests) decoded byte for byte (RTL and model); the other three captures, a bad checksum, halves at 0.85, 1.06 (640 us) and 1.15 times 604 us, a frame at 1.3 times reported broken (model) |
+| `m0110_kbd.loom` | CLOCK = BIDIR0, DATA = BIDIR1 (both open drain, `OD_MASK` bits 0 and 1 by read-modify-write; board pull-ups) | 89: thread 1, 0x080-0x0D8 | 454 clocks + TICK_FRAC 128 (set by the program: 10.0 us at 45.45 MHz) | 430 clocks (12 pairs, 2 `.bounded`) | Inquiry answered with a waiting key, every half-cycle measured (RTL and model); Instant (key and Null), Model 0x03, Test 0x7D, an unknown command; the 0.25 s Inquiry wait for Null and a key arriving mid-wait, on a 4.545 MHz board (model); with `m0110_host` on two threads through the board wires (RTL and model) |
+| `m0110_host.loom` | CLOCK = BIDIR2 (input), DATA = BIDIR3 (open drain, `OD_MASK` bit 3 by read-modify-write; board pull-ups) | 71: thread 0, 0x000-0x046 | 454 clocks + TICK_FRAC 128 (10.0 us; set by the program) | 4086 clocks (2 pairs) | Inquiry to a model keyboard with a key waiting (RTL and model); Model, Test, Instant; no keyboard (bit 8); a keyboard that stops mid-reply (bit 9); an Inquiry answered Null after 0.25 s, on a 4.545 MHz board (model); "no keyboard" then Inquiry to `m0110_kbd` on two threads (RTL and model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -9841,7 +9847,10 @@ runs failed only in the test's line decoder, see PROGRESS.md).
   board (one three-octet frame through the MAU echo, about 30,000 clocks
   after the load); for a run at the signed-off clock instead,
   `test_mbp_45mhz_scaled_tick` (45.45 MHz, TICK 120, one three-octet
-  frame through the MAU echo).
+  frame through the MAU echo). `test_mbp_tx_and_rx_together` passed on
+  the gate-level netlist in gate 7 (group a6) on the firmware with the
+  old frame check, and again on 2026-12-19 (group q23, 2.51 ms simulated)
+  on the corrected programs of 7e69c73 (docs/VERIFICATION.md L5).
 
 ### Open points (updated 2026-12-19)
 
@@ -14064,7 +14073,8 @@ frames in the windows). Model only, with the reason in each mark: pulses
 at both ends of avrobdii's receive windows, frames the IFR answer must
 ignore (another target, K = 1), a pulse too long for a bit, arbitration
 lost to a model node, and the request at 50 MHz (`TICK_INT` 25).
-PHY-GL-SDF candidate, not run on the netlist: `test_pwm_tx_gets_ifr` (one
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-19,
+group q18, docs/VERIFICATION.md L5): `test_pwm_tx_gets_ifr` (one
 short frame and a one-byte IFR, every transmitted pulse and bit time
 checked against the windows, about 1.5 ms of bus time).
 
@@ -14222,8 +14232,9 @@ and 2, two exchanges. Model only, with the reason in each mark: one
 master exchange at the real rate on the 45.45 MHz clock (every half-bit
 within 0.2 us of 500 us), parity and Manchester errors in the answer, the
 800 ms time-out with the gap after it, coding errors in a request, and a
-host that misses its 750 ms. PHY-GL-SDF candidate, not run on the
-netlist: `test_master_reads_the_status_answer` (scaled tick, about 80,000
+host that misses its 750 ms. PHY-GL-SDF candidate (passed on the
+gate-level netlist on 2026-12-19, group q17, docs/VERIFICATION.md L5):
+`test_master_reads_the_status_answer` (scaled tick, about 80,000
 clocks: one request with computed parity out through the Manchester
 encoder and one answer through the edge-timing decoder, on one thread).
 
@@ -14391,8 +14402,9 @@ a partner that stops sending (0x8204, then the next sender is heard), the
 abort, and the time-out on a 1 ms tick. The RTL runs the real link, not
 a scaled one: a self-timed link has no rate to scale; only the time-outs
 are short (100 ticks of 0.99 us instead of [G]'s 2 s, which changes when
-a time-out fires, not what it does). PHY-GL-SDF candidate, not run on
-the netlist: `test_tilink_two_loom_threads_exchange_packets` (both
+a time-out fires, not what it does). PHY-GL-SDF candidate (passed on
+the gate-level netlist on 2026-12-19, group q19, docs/VERIFICATION.md
+L5): `test_tilink_two_loom_threads_exchange_packets` (both
 directions, both lines leading, the packet layer, the ACK and the
 checksum-error answer, about 155,000 clocks on the RTL).
 
@@ -14545,11 +14557,12 @@ passed (242,585 clocks in all), no divergence from the model:
 `test_master_exchange_parity_and_no_answer` (a good exchange with the next
 request queued, a parity error, no answer), `test_slave_answers_and_rejects`
 (an answer, a parity error, a Manchester error, another address, a write
-parameter, new input bits) and `test_master_and_slave_together` (thread 0
+parameter, new input bits) and `test_asi_master_and_slave_together` (thread 0
 and thread 2, three requests, one to an absent slave). Model only, with
 the reason in each mark: the master's Manchester and length errors, the
 answer window's edge at 10 and 11 bit times, and the slave's length and
-end-bit errors. PHY-GL-SDF candidate, not run on the netlist:
+end-bit errors. PHY-GL-SDF candidate (passed on the gate-level netlist
+on 2026-12-19, group q20, docs/VERIFICATION.md L5):
 `test_master_exchange_parity_and_no_answer` (the real rate, 65,620 clocks
 on the RTL).
 
@@ -14717,7 +14730,8 @@ both programs on two threads, analog then digital. Model only, with the
 reason in each mark: a console that does not wait for the /ACK release;
 the 43h command, a frame cut short and a 667 kHz console; the console at
 500 kHz and 7.9 kHz; a pad that stops acknowledging.
-PHY-GL-SDF candidate, not run on the netlist:
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-19,
+group q21, docs/VERIFICATION.md L5):
 `test_psx_host_and_pad_on_two_loom_threads` (both programs, an analog and
 a digital read, every edge of both sides checked; 1.91 ms simulated on
 the RTL).
@@ -14886,7 +14900,287 @@ ignoring a 3 ms one. Model only, with the reason in each mark: one break
 at the real 1 ms tick on the 45.45 MHz clock, the sender at 8, 10 and 12
 pulses a second, the receiver at 8, 10 and 12 pulses a second at 60/40
 and 66/33, and the on-hook and full-OUTQ flags.
-PHY-GL-SDF candidate, not run on the netlist:
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-19,
+group q22, on the scaled tick, docs/VERIFICATION.md L5):
 `test_receiver_reads_a_bouncing_dial` (about 92,000
 clocks: the synchroniser, the debounce through 2.5 ms of chatter, the
 break window and a FIFO report, on one thread).
+
+## Somfy RTS: somfy_tx.loom and somfy_rx.loom
+
+Written on 2026-12-19, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Somfy RTS is the radio link of
+Somfy's roller-blind and awning remotes: on-off keying of a 433.42 MHz
+carrier. A press sends a wake-up pulse, two hardware sync pulses, a
+software sync and 56 bits, Manchester coded with a rising mid-bit edge for
+a 1; the remote then repeats the frame with seven hardware syncs. The seven
+bytes hold a key, the command and a 4-bit checksum, a 16-bit rolling code
+and a 24-bit address, and are obfuscated by XORing each byte with the one
+sent before it. Loom works at baseband: the data pin of an OOK transmitter
+module, and the data output of a receiver module. Somfy publishes no
+specification; the figures come from the pushstack.wordpress.com write-up
+"Somfy RTS protocol" and from open implementations (rtl_433's
+`src/devices/somfy_rts.c`, Nickduino's `Somfy_Remote.ino`, Legion2's
+Somfy_Remote_Lib), cited by line in the reference model. Nothing in Loom
+was built for Somfy RTS. `somfy_tx`: first line 01:38 ET on 2026-12-19,
+assembled clean with `--strict` 01:39, green on the model 01:41 (the
+real-rate frame 01:48), on the RTL 01:48. `somfy_rx`: first line 01:40, assembled clean 01:41, green
+on the model 01:43, on the RTL 01:48.
+
+Hardware used, and what it was built for: the per-thread tick with its
+fractional divider (built for UART baud rates) as a time base of 1/8
+half-symbol, 75.5 us; the proved deadline schedule; the deadline-latched
+pin write (`SETP ... D`, D-016, built so that WS2812 pulses land on the
+exact clock) for every edge the sender makes; the edge wait with a
+timeout (`WAITE ... T` against a `SETD` deadline, built for the timeouts
+of PS/2 and I2C) for every edge the receiver times; `IN` for the level
+after an edge; the FIFOs for the commands in and the reports out. Both
+programs use only the M2 core. The bit engine's Manchester coder is not
+used: it sends and samples one bit per cell at a fixed rate with no
+syncs, and its decoder would drift over 56 bits from a remote 6 % off
+nominal.
+
+What the firmware does that no hardware does: the frame layout, the
+nibble checksum and the XOR-chain obfuscation, the wake-up, sync and
+silence timing, and the repeat frames (sender); classifying high pulses
+into hardware syncs and the software sync, re-timing every bit on its
+mid-bit edge, the de-obfuscation, the checksum check, and telling a
+repeat frame from a first (receiver).
+
+### somfy_tx.loom: the remote
+
+Thread 0, TX = OUT0, idle low. The host queues four words a command:
+the key byte and the command (bits 15:8 and 7:4) with the number of
+repeat frames (bits 3:0, 0 to 15), the rolling code, the address bits
+15:0 and the address bits 23:16. The host keeps the rolling code and
+increments it per press, as a remote does. The program fills in the
+checksum, obfuscates the frame and sends the wake-up (125 ticks high,
+1186 low), two hardware syncs (32 ticks high, 32 low), the software sync
+(60 high, 8 low), the 56 bits (8-tick halves) and 403 ticks of silence,
+then each repeat with seven hardware syncs. Every length is a whole
+number of ticks: the half-symbol (604 us) and the hardware sync (2416 us)
+are exact, and the software sync (4530 us for 4550), the wake-up (9437.5
+and 89543 us for 9415 and 89565) and the silence (30426.5 us for 30415)
+are within half a tick of the sources. Nothing is reported to the host.
+
+### somfy_rx.loom: the motor's side
+
+Thread 1, RX = IN1, idle low. The program classifies each high pulse by
+its length: 24 to 43 ticks a hardware sync (counted), 44 to 75 the
+software sync, anything else restarts the count. From the software sync's
+fall, which it times as a mid-bit edge, it expects each mid-bit edge 1.5
+to 2.5 halves after the last one; the boundary edges in between are not
+seen, and the level after the edge gives the bit. Since each mid-bit edge
+re-times the next window, a symbol from 0.75 to 1.19 times the nominal
+1208 us decodes, and the error does not add up over the 56 bits; the
+1280 us of the Arduino libraries is 1.06. After 56 bits it undoes the
+obfuscation, checks the checksum and reports four words: a flags word
+(bit 9 a repeat frame, three or more hardware syncs before it; bit 8 the
+checksum failed; bits 7:0 the address bits 23:16), the address bits 15:0,
+the rolling code, and the key, command and checksum nibble. A frame whose
+mid-bit edge does not come in its window is reported as one word, bit 15
+set, with the number of bits taken. The receiver does not filter copies:
+the host drops repeats by the rolling code, as a motor does.
+
+### Limits
+
+- The sources disagree in two places, and the programs take one side,
+  said here and in the model. The half-symbol is 604 us in the pushstack
+  write-up and rtl_433, 640 us in the Arduino libraries: the sender sends
+  604, the receiver takes both. The address is sent low byte first in the
+  pushstack write-up and rtl_433 (whose captures confirm the byte layout),
+  high byte first in Somfy_Remote.ino: the programs follow the first two.
+  The wake-up silence is 89565 us in the pushstack write-up and the
+  Arduino code but 6644 us in a comment in rtl_433 (with a 9664 us
+  wake-up): the sender follows the first two. No Somfy document was
+  available to settle any of these, so those figures are unchecked.
+- There is no glitch filter in the receiver: a spike inside a window is
+  taken as the mid-bit edge; the checksum (four bits) or a later window
+  catches most such frames, not all. A real receiver module's output is
+  noisy between frames; the sync classification ignores pulses that are
+  not sync-length, but a noisy line can cost a frame.
+- The receiver blocks on a full OUTQ: the host must read a report within
+  the 30 ms silence after a frame.
+- Each window opens up to one tick (75.5 us, 12.5 % of a half) early,
+  because a `SETD` counts from the current whole tick; the tolerances
+  above include it.
+- The RTL ran a scaled tick (16 clocks for 75.5 us, 214.5 times faster);
+  the real tick ran on the model only, for one first frame.
+- The 433.42 MHz carrier, the modulation and the antenna are the
+  modules'; Loom sees only baseband.
+
+`--strict`: `somfy_tx` 103 words, 23 deadline pairs, none unbounded or
+infeasible, worst slack 40 clocks, no `.bounded`, no late staged edge;
+`somfy_rx` 84 words, 2 pairs, worst slack 132 clocks, no `.bounded`.
+Together 187 words on threads 0 and 1, each in its own quarter.
+
+Reference: `tools/protomodels/somfy.py` (the frame, checksum and
+obfuscation; the waveform; rtl_433's PCM decoding method; four frames
+captured from a real remote, from rtl_433_tests `tests/Somfy-RTS`, which
+the model decodes and re-encodes byte for byte; bench models; the
+unchecked figures marked). Tests: `tools/tests/test_fw_somfy.py`: 13 on the model, all passing. A first frame at the real rate is 9.6 million clocks, so the RTL
+runs at a scaled tick of 16 clocks, with every time in the bench models
+scaled with it, as the module docstring says. On the RTL, 3 of 3 passed (about 296,000 clocks in all, image loads
+included), no divergence from the model: the sender's first frame and a
+repeat, every pulse checked; the first rtl_433 capture decoded; the
+sender sending Prog with a repeat into the receiver on thread 1.
+Model only, with the reason in each mark: a first frame at the real tick
+on the 45.45 MHz clock with every pulse checked in real microseconds, the
+other three captures, a bad checksum, the three off-rate frames and a
+frame too slow to decode.
+PHY-GL-SDF candidate, not run on the netlist:
+`test_somfy_rx_decodes_the_rtl433_capture` (about 58,000
+clocks with the image load: the
+synchroniser, the edge wait with its timeout through every sync and bit
+window, `IN`, and a four-word FIFO report, on one thread).
+
+## Macintosh keyboard link: m0110_kbd.loom and m0110_host.loom
+
+Written on 2026-12-19, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035): no design document names the
+keyboard link of the original Macintosh (128K, 512K and Plus, keyboards
+M0110 and M0110A). It is not ADB, the one-wire bus that replaced it
+(`adb_host.loom`, `adb_device.loom`). Two open-collector lines, CLOCK and
+DATA, with pull-ups, idle high. The keyboard always drives CLOCK. The Mac
+pulls DATA low to ask for the clock; the keyboard clocks a one-byte
+command in (eight 400 us cycles, 180 us low and 220 us high; the Mac
+changes DATA on each fall, the keyboard reads it 80 us after each rise),
+the Mac sets DATA high when it is ready, and the keyboard clocks a
+one-byte reply out (eight 330 us cycles, 160 us low and 170 us high; the
+keyboard sets DATA 40 us before each fall, the Mac latches it on the
+rise). Most significant bit first both ways. Commands: Inquiry 0x10 (the
+next key transition, or Null 0x7B after a quarter second with none),
+Instant 0x14 (the same, at once), Model 0x16 (the model byte), Test 0x36
+(ACK 0x7D or NAK 0x77).
+
+Sources, and how far they go. Apple's own documents were not read: the
+Macintosh 128K/512K Technical Information is quoted (page 20, the
+keyboard) on the TMK keyboard firmware's wiki page "Apple M0110 Keyboard
+Protocol", which is where every timing figure here comes from; the codes
+come from TMK's `tmk_core/protocol/m0110.h` (the `M0110_*` defines) and
+agree with Thomas Harte's CLK emulator (`Machines/Apple/Macintosh/
+Keyboard.hpp`), which also gives the quarter-second Inquiry wait. Apple's
+November 1983 keyboard specification on bitsavers could not be fetched,
+and the Guide to the Macintosh Family Hardware and Inside Macintosh were
+not read, so every figure is unchecked against Apple's text. The sources
+disagree in three places: the wiki's own command table (Instant 0x12,
+Model 0x14, Test 0x16) against TMK's code and CLK (0x14, 0x16, 0x36: used);
+the reply's high time (170 us in the quoted text, 180 in TMK's diagram:
+170 used, the 330 us cycle); and how long the Mac holds its last bit (80
+us in a TMK comment, 100 in its code). None gives a tolerance;
+`tools/protomodels/m0110.py` accepts 10 per cent plus 1 us around each
+nominal figure and says in every violation message that the band is its
+own. The tests check the measured figures to 1 us of nominal.
+
+Hardware it borrows: the M2 core (pins, deadlines on a tick, `INQ` and
+`OUTQ`, `WAITB` with a deadline time-out for the keyboard's quarter-second
+wait, `WAITE` with a time-out for the Mac's edge waits), the open-drain
+pin mode (`OD_MASK`, built for I2C) on DATA at both ends and on CLOCK at
+the keyboard, and `OUT` with a one-pin group (built for parallel buses)
+to put a bit on DATA. In a Mac the host side is the 6522 VIA's shift
+register clocked by the keyboard; in the keyboard a microcontroller. No
+hardware in Loom knows this link: Loom has no slave shift mode (the bit
+engine shifts only when firmware says so), so on the Mac side every bit
+is a firmware wait for an edge, and on the keyboard the clock, the
+request poll, the command shift-in, the decode, the quarter-second wait
+and the reply shift-out are firmware.
+
+### m0110_kbd.loom: the keyboard
+
+Thread 1. Pins: CLOCK on BIDIR0, DATA on BIDIR1, both open drain
+(`OD_MASK` bits 0 and 1 by read-modify-write); the board has the
+pull-ups. 89 words at 0x080-0x0D8. Tick 10.0 us, set by the program
+(`TICK_INT` 454, `TICK_FRAC` 128: 454.5 clocks at 45.45 MHz; 11.0 us at
+50 MHz, every figure 10 per cent longer). DATA is polled once a tick; on
+a request the first fall comes within 10 us. A command bit: CLOCK low at
+t = 0, high at 18 ticks, DATA read at 26 (80 us after the rise), next
+fall at 40. Then DATA is polled until the Mac sets it high. A reply bit:
+DATA at t = 0, CLOCK low at 4 ticks, high at 20, next bit at 33; DATA
+released 130 us after the eighth rise. Inquiry waits for `INQ[1]` with
+`WAITB INQ_NE, T` against a deadline 25,000 ticks (0.25 s) ahead, and
+sends Null 0x7B when it passes; Instant tests `INQ[1]` once; Model sends
+0x03 (bit 0 always 1, keyboard model 1, nothing chained: the M0110 in
+the TMK table); Test sends ACK 0x7D. Host words: `INQ[1]`, one raw key
+transition per word (bit 7 set for key-up, bit 0 always 1 on a real
+keyboard); `OUTQ[1]`, one word per command (the byte, bit 8 set if it was
+none of the four), dropped when `OUTQ[1]` is full so the keyboard never
+stops for its host.
+
+### m0110_host.loom: the Mac
+
+Thread 0. Pins: CLOCK on BIDIR2 (input only), DATA on BIDIR3 (open
+drain, `OD_MASK` bit 3 by read-modify-write). 71 words at 0x000-0x046.
+Same tick. For each `INQ[0]` word: wait for DATA high, pull DATA low,
+then for each of the eight bits `WAITE CLOCK, FALL` and `OUT` the bit
+(on DATA within a microsecond of the fall), `WAITE CLOCK, RISE`; 90 to
+100 us after the eighth rise set DATA high; then eight rises, DATA read
+on each. The word goes to `OUTQ[0]` 190 to 200 us after the reply's last
+rise (the keyboard's 330 us bit cell is over before the next request):
+bits 7:0 the reply, bit 8 no keyboard (no fall within 2.55 ms of the
+request), bit 9 the keyboard stopped (an edge missing for 500 us inside a
+byte, or no reply within 0.3 s). Those time-outs are this program's
+choices: no source read gives the Mac's.
+
+**Together.** The keyboard on BIDIR0/1 and the Mac on BIDIR2/3, the board
+(the test's `Board` model) wiring them. 160 words in all, in quarters 0
+and 1.
+
+Measured against the sources' nominal figures (45.45 MHz, model and RTL;
+the RTL scenarios assert the same windows): command CLOCK low 179.71 to
+179.89 us (180), high 220.11 us (220); reply CLOCK low 160.00 us (160),
+high 169.94 to 170.03 us (170); reply DATA set-up before the fall 39.87 us
+at the least (40); reply DATA held past the rise 130.08 to 130.17 us
+(130); the Mac's command bit on DATA 0.57 us after the fall ("on the
+falling edge"); the Mac's DATA high 94.0 to 99.4 us after the eighth
+rise (after the keyboard's read at 80); the keyboard's first fall 1.65 us
+after a request when idle; the Inquiry's Null asserted within 250.02 to 250.08 ms
+of no key (0.25 s; model only, on a 4.545 MHz board where the same
+10 us tick is 45.45 clocks).
+
+Weaker than the real thing, stated plainly:
+
+- The keyboard has no key matrix and no scan: the host supplies the
+  transitions, and `INQ[1]`'s four words are the buffer. It does not
+  reset on Model (the real one is said to; not found in what was read),
+  and it sends nothing for an unknown command (no source says what a
+  real one does). No keypad chaining: the 0x79 keypad prefix is the
+  host's to send.
+- The Mac program sends only what the host pushes: no polling loop of its
+  own (a Mac sends the next Inquiry as soon as an answer comes) and no
+  follow-up Instant after a 0x79.
+- A Mac that never releases DATA after a command holds the keyboard
+  program (it polls for DATA high with no time-out), as it would a real
+  keyboard.
+- The rate is fixed by the tick: 11.0 us ticks at 50 MHz make every
+  figure 10 per cent long, the edge of the model's band.
+
+`--strict`: `m0110_kbd` 12 deadline pairs, worst slack 430 clocks, 2
+`.bounded` (the guarded `PUSH` of the command report and the guarded
+`POP` of a key; the argument is in the source); `m0110_host` 2 pairs,
+worst slack 4086 clocks. No `.staged_late`. Neither program uses a
+staged `SETP ... D`.
+
+Reference: `tools/protomodels/m0110.py` (a Mac model and a keyboard
+model, each checking every edge the other end makes, with the source of
+every figure). Tests: `tools/tests/test_fw_m0110.py`, L3-M0110, every
+scenario at 45.45 MHz at the link's real rate except the two named
+quarter-second scenarios on a 4.545 MHz board (only the two tick lines
+of the source change; the models run at that clock, so every figure is
+in real time): 10 on the model (9 scenarios and the `--strict` and fit
+check of both programs), 3 of them also on the RTL, 1.08 M clocks in all,
+all passed, no divergence from the model: the keyboard answering an
+Inquiry with a waiting key (285 k clocks), the Mac sending an Inquiry to
+a model keyboard (334 k), and the two programs on two threads, "no
+keyboard" first and then an Inquiry through the board wires (459 k). On
+the model only, with the reason in each mark: Instant, Model, Test and an
+unknown command at the keyboard; Model, Test and Instant from the Mac;
+no keyboard; a keyboard that stops mid-reply; and the two quarter-second
+waits.
+
+PHY-GL-SDF candidate, not run on the netlist:
+`test_m0110_kbd_inquiry_with_a_key_waiting` (285 k
+clocks, one Inquiry and its reply with every half-cycle checked).
+
+Written 2026-12-19: `m0110_kbd` first line 01:33, clean under `--strict`
+01:36, green on both backends 02:01; `m0110_host` first line 01:36,
+clean 01:37, green on both backends 02:01.

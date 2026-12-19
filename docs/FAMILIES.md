@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 223 programs: the 219 counted on this page, and
+`firmware/` holds 227 programs: the 223 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -34,7 +34,8 @@ program that needed a new idiom and what the later members reused.
   IBM PC/XT keyboard link programs, the PJON node, the HART master, the
   J1850 PWM node, two OpenTherm programs and the TI link node on
   2026-12-18, and the two AS-Interface, two PlayStation controller and
-  two pulse dialing programs on 2026-12-19.
+  two pulse dialing, two Somfy RTS and two Macintosh M0110 keyboard
+  link programs on 2026-12-19.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -49,9 +50,9 @@ program that needed a new idiom and what the later members reused.
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 43 (4 / 39) | 21 (1 / 20) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 24 (4 / 20) | 14 (3 / 11) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
-| F3 | Open-drain two-wire clocked bus | 15 (3 / 12) | 8 (2 / 6) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
+| F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 33 (2 / 31) | 18 (2 / 16) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 35 (2 / 33) | 19 (2 / 17) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 33 (1 / 32) | 17 (1 / 16) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 20 (0 / 20) | 13 (0 / 13) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
@@ -59,9 +60,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 12 (1 / 11) | 10 (1 / 9) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **219 (15 / 204)** | **119 (10 / 109)** | | |
+| | **Total** | **223 (15 / 208)** | **121 (10 / 111)** | | |
 
-In one line: **12 families, 119 protocols (109 of them post-hardware), 219
+In one line: **12 families, 121 protocols (111 of them post-hardware), 223
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -224,6 +225,7 @@ order in which the two lines change.
 | Amiga keyboard link | `amiga_kbd`, `amiga_host` | 2026-12-17 |
 | IBM PC/XT keyboard link | `xt_kbd`, `xt_host` | 2026-12-18 |
 | TI graphing-calculator link (two lines, no clock) | `tilink_node` | 2026-12-18 |
+| Macintosh M0110 keyboard link (Mac 128K, 512K and Plus; not ADB) | `m0110_kbd`, `m0110_host` | 2026-12-19 |
 
 - **First post-hardware:** `tm1637_controller` and `tm1637_device`
   (2026-11-05).
@@ -275,6 +277,22 @@ order in which the two lines change.
   timed phases, and Centronics (`centronics_host`, `centronics_printer`,
   F9), a strobe and acknowledge handshake. A calculator's own time-outs
   are unchecked (header of `tilink_node.loom`).
+- `m0110_kbd` and `m0110_host` (the keyboard link of the original
+  Macintosh, 2026-12-19) are the keyboard-to-computer job a fourth time,
+  with `OD_MASK` set by read-modify-write as in `ps2_device`. The
+  keyboard always drives the clock, as on the Amiga and the PC/XT, but
+  the link is two-way and the Mac starts every exchange: it pulls DATA
+  low to ask for the clock, the keyboard clocks a one-byte command in
+  (400 us cycles), the Mac releases DATA, and the keyboard clocks a
+  one-byte reply out (330 us cycles), most significant bit first both
+  ways. The Inquiry command makes the keyboard wait up to a quarter
+  second for a key, a `WAITB` with a deadline time-out. On the Mac side
+  every bit is a firmware wait for an edge, since Loom has no slave
+  shift mode. No Apple document was read first-hand: the timings come
+  from Apple's 128K/512K Technical Information as quoted on the TMK
+  wiki, and the command codes from TMK's `m0110.h`, all unchecked
+  against Apple (headers of `m0110_kbd.loom` and `m0110_host.loom`).
+  Apple Desktop Bus (`adb_host`, `adb_device`, F4) replaced this link.
 
 ## F4. Single-wire open-drain time slots
 
@@ -340,6 +358,7 @@ on transitions.
 | RDS/RBDS (NRSC-4-A, ITU-R BS.643-3), at baseband | `rds_enc`, `rds_dec` | 2026-11-26 |
 | OpenTherm (Manchester at 1000 bit/s) | `opentherm_master`, `opentherm_slave` | 2026-12-18 |
 | AS-Interface (Manchester-II at 166.7 kbit/s, at a modem's logic side) | `asi_master`, `asi_slave` | 2026-12-19 |
+| Somfy RTS (Manchester with syncs, at baseband) | `somfy_tx`, `somfy_rx` | 2026-12-19 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -420,6 +439,21 @@ on transitions.
   master's next request in the slave pause. The standard was not read;
   the master pause of 3 to 10 bit times and the fields' order on the
   wire are unchecked (headers of `asi_master.loom` and `asi_slave.loom`).
+- `somfy_tx` and `somfy_rx` (Somfy RTS, the radio link of Somfy's
+  blind and awning remotes, at baseband, 2026-12-19) send 56 Manchester
+  bits after a wake-up pulse and sync pulses, but do not use the
+  Manchester coder: it has no syncs and its fixed-rate decoder would
+  drift over 56 bits from a remote 6 % off nominal. The sender places
+  every edge with the deadline-latched write on a tick of 1/8
+  half-symbol, as the IR transmitters do; the receiver times each
+  mid-bit edge with `WAITE ... T` and re-times its next window from it,
+  as the edge-timing decoders of DALI and OpenTherm do, so the error
+  does not add up. The new work is the frame: a 4-bit checksum and the
+  XOR chain that obfuscates each byte with the one before. Somfy
+  publishes no specification; the 604 us and 640 us half-symbols of
+  different sources disagree (the sender sends 604, the receiver takes
+  both), and the receiver has no glitch filter (headers of
+  `somfy_tx.loom` and `somfy_rx.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -968,3 +1002,12 @@ the RTL of the submission, 033939f (`src/` unchanged at 30714e6,
 night 7e69c73 corrected the frame check of `mbp_tx` and `mbp_rx` (F5,
 IEC 61158-2 MBP) from CRC-CCITT to the IEC 61158-2 polynomial 0x1DCF;
 no program was added and their row is unchanged.
+
+Added 2026-12-19 at fb2750a and 8ad549c (four programs, two new
+protocols, in the count): `somfy_tx` and `somfy_rx` (F5: Somfy RTS, at
+baseband) and `m0110_kbd` and `m0110_host` (F3: the Macintosh M0110
+keyboard link). Written on 2026-12-19 on the RTL of the submission,
+033939f (`src/` unchanged at fb2750a and 8ad549c), under the same rules
+as the 157, so they count: 208 post-hardware programs, 157 on
+fdd16ef's RTL, ten on 19a5513's and 41 on 033939f's. 227 files, 223 of
+them in exactly one row.

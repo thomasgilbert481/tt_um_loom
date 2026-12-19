@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7) | 16 of 16 groups (q1 to q16), 16 scenarios, run locally on 2026-12-18 | below |
+| PHY-GL-SDF (programs added after gate 7) | 23 of 23 groups (q1 to q23), 23 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q23 on 2026-12-19 | below |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main run 49629084110; packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -826,8 +826,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   one line that holds the file's creation date. So the typical-corner
   delays gate 7 used are the submitted build's delays. The GDS bytes
   differ between the two builds; the LEF is identical.
-- Gate level for the programs added after gate 7 (2026-12-18, run on this
-  laptop, not on Hazel). Same netlist (SHA-256 `9dcb8c94...d143`); the
+- Gate level for the programs added after gate 7 (2026-12-18 and
+  2026-12-19, run on this laptop, not on Hazel). Same netlist (SHA-256 `9dcb8c94...d143`); the
   delays are the submitted build 2790134's typical-corner SDF reduced to
   cell delays with `scripts/gl/sdf_filter.py --cells-only` (SHA-256
   `b61efeec84465bd5f7f88262c312e28db20cbcdc7275ed61451c9b8949d4d53c`, the
@@ -836,7 +836,12 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   `scripts/gl/sdf_groups.txt`, each the PHY-GL-SDF candidate the
   program's author named, run with `scripts/gl/sdf_groups.sh`, five at a
   time (q13 and q14 two at a time, then q15 and q16 one at a time, later
-  the same night). **16 of 16 passed, none failing.**
+  the same night). **16 of 16 passed, none failing.** Seven more groups,
+  q17 to q23, were run the same way on 2026-12-19 for the programs
+  written late on 2026-12-18 and on 2026-12-19, and for the corrected
+  MBP frame check (q23 re-runs gate 7's MBP scenario, which group a6 ran
+  on the firmware before the fix in 7e69c73). **7 of 7 passed, none
+  failing.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -856,10 +861,20 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q14 | Maerklin-Motorola central (`test_mm_central_sends_a_packet_twice`) | 1.88 ms | 22 min |
 | q15 | PJON node (`test_pjon_receives_with_ack_fast`) | 2.99 ms | 26 min |
 | q16 | HART master, receive side (`test_hart_answer_bad_check_flagged`, 1.90 MHz board clock) | 5.48 ms | 44 min |
+| q17 | OpenTherm master (`test_master_reads_the_status_answer`, scaled bit time) | 1.60 ms | 29 min |
+| q18 | SAE J1850 PWM (`test_pwm_tx_gets_ifr`) | 3.09 ms | 47 min |
+| q19 | TI calculator link (`test_tilink_two_loom_threads_exchange_packets`) | 3.10 ms | 46 min |
+| q20 | AS-Interface master (`test_master_exchange_parity_and_no_answer`) | 1.31 ms | 27 min |
+| q21 | PlayStation host and pad (`test_psx_host_and_pad_on_two_loom_threads`) | 1.91 ms | 37 min |
+| q22 | pulse dialing receiver (`test_receiver_reads_a_bouncing_dial`, scaled tick) | 1.85 ms | 37 min |
+| q23 | MBP, re-run on the corrected frame check (`test_mbp_tx_and_rx_together`) | 2.51 ms | 45 min |
 
-  The ccTalk, M-Bus, LocoNet, Maerklin-Motorola and PJON scenarios run
-  their scaled bit times, as on the RTL. With gate 7 that is 90 groups and 153 scenarios on the
-  submitted netlist, none failing.
+  The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm and
+  pulse dialing scenarios run their scaled bit times or ticks, as on the
+  RTL. With gate 7 that is 97 groups and 160 scenario runs on the
+  submitted netlist (159 distinct scenarios: q23 is a second run of one
+  of gate 7's), none failing. The Somfy RTS and Macintosh M0110 keyboard
+  programs, written on 2026-12-19, have no group yet.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

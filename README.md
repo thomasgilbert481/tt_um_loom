@@ -18,7 +18,7 @@ and receive 10 Mbit Ethernet (10BASE-T).
 
 - **It speaks wire protocols in software.** You load a short program over
   SPI and the chip becomes a UART, an I2C device, a USB mouse or a DMX
-  lighting controller. It has been shown on 119 protocols.
+  lighting controller. It has been shown on 121 protocols.
 - **It sends and receives 10 Mbit Ethernet.** The sending side is a
   serializer; the receiving side recovers the bit clock from the line,
   decodes the Manchester code (each bit is a transition in the middle of
@@ -30,7 +30,7 @@ and receive 10 Mbit Ethernet (10BASE-T).
   the board supplies three delayed copies of the line for it to sample
   ([docs/ETHERNET.md](docs/ETHERNET.md)).
 - **It handles protocols nobody planned for.** After the hardware was
-  finished, programs for 109 protocols that Loom was not designed for were
+  finished, programs for 111 protocols that Loom was not designed for were
   written and tested. None of them needed a change to the hardware.
 - **Its timing can be read off the listing.** Four threads take turns on
   one pipeline, and each gets a turn every four clocks. Each thread has a
@@ -42,8 +42,9 @@ and receive 10 Mbit Ethernet (10BASE-T).
   is compared with the RTL on every clock of random programs. Formal
   proofs cover the scheduler, thread isolation and both Ethernet blocks,
   and mutation testing scores the tests. On the submitted chip's
-  gate-level netlist, with typical-corner cell delays, all 153 firmware
-  scenarios run there passed (137 in the sign-off run, 16 added since).
+  gate-level netlist, with typical-corner cell delays, all 160 firmware
+  scenario runs there passed (137 in the sign-off run, 23 added since,
+  one of them a second run of a sign-off scenario on corrected firmware).
 - **It has not met silicon yet.** Nothing has run on hardware, and no
   Ethernet board front end was built. The chip is signed off at every
   corner at 45 MHz.
@@ -366,9 +367,11 @@ real link at 45.45 MHz. Its sources are the TI Link Guide and the open
 libticables and libticalcs; a calculator's own time-outs are unchecked.
 A test found a weakness: a released line high for less than one slot
 (4 clocks) can be missed, so the node keeps both lines idle for a set
-number of ticks after each byte it receives. None of the three has run
-on the gate-level netlist yet. That makes 198 programs for 106
-protocols.
+number of ticks after each byte it receives. A scenario for each of the
+three has since passed on the gate-level netlist with typical-corner
+cell delays (OpenTherm's on its scaled bit time;
+[docs/VERIFICATION.md](docs/VERIFICATION.md) L5). That makes 198
+programs for 106 protocols.
 
 Six more were written after midnight on 2026-12-19, on the same RTL:
 programs for three more protocols.
@@ -395,8 +398,10 @@ and `pulse_dial_rx` (57) follow CEPT T/CS 49-02's break limits (written
 for decadic pulsing between a PABX and the network) and the open DAHDI
 driver; no source read gives the pause between digits or a figure for
 contact bounce. One break ran at the real 1 ms tick on the model; the
-RTL ran a scaled tick. None of the three has run on the gate-level
-netlist yet. That makes 204 programs for 109 protocols.
+RTL ran a scaled tick. A scenario for each of the three has since
+passed on the gate-level netlist with typical-corner cell delays (pulse
+dialing's on its scaled tick; [docs/VERIFICATION.md](docs/VERIFICATION.md)
+L5). That makes 204 programs for 109 protocols.
 
 The same night the frame check of the IEC 61158-2 MBP programs
 (`mbp_tx`, `mbp_rx`, written 2026-11-07) was corrected. It shipped as
@@ -405,7 +410,44 @@ IEC/ISA data link draft and the RevEng CRC catalogue give the
 polynomial 0x1DCF (CRC-16/IEC-61158-2, residue 0xE394). Two constants
 changed, no word was added, and both programs gained scenarios at the
 signed-off 45.45 MHz (commit 7e69c73; firmware/README.md, "IEC 61158-2
-MBP frames").
+MBP frames"). Gate 7 had run their gate-level scenario on the old
+firmware; it has since passed again on the corrected programs
+([docs/VERIFICATION.md](docs/VERIFICATION.md) L5).
+
+Four more were written later on 2026-12-19, on the same RTL: programs
+for two more protocols.
+
+| Date | Protocol | Programs | Minutes to green |
+|---|---|---|---|
+| 2026-12-19 | Somfy RTS, the radio link of Somfy's blind and awning remotes, at baseband (the data pins of 433.42 MHz on-off-keyed transmitter and receiver modules) | `somfy_tx`, `somfy_rx` | 10 and 8, with the RTL on a scaled tick (16 clocks, 214.5 times faster than a remote) |
+| 2026-12-19 | Macintosh M0110 keyboard link (Mac 128K, 512K and Plus; not ADB): two open-drain lines, the keyboard always driving the clock | `m0110_kbd`, `m0110_host` | 28 and 25, at the real link rate on the RTL |
+
+`somfy_tx` (103 words, thread 0) and `somfy_rx` (84, thread 1) run
+together. Somfy publishes no specification: the figures come from the
+pushstack write-up "Somfy RTS protocol", rtl_433's decoder and two
+Arduino libraries. The sources disagree on the half-symbol (604 us in
+the write-up and rtl_433, 640 us in the Arduino libraries): the sender
+sends 604 and the receiver decodes both. They also disagree on the
+wake-up pulse (the sender uses the write-up's 9415 us high and
+89565 us low, not a comment in rtl_433) and on the address byte order
+(the write-up's and rtl_433's); those figures are unchecked. The reference
+model decodes and re-encodes four frames captured from a real remote
+(rtl_433_tests, `tests/Somfy-RTS`) byte for byte, and the receiver
+decodes the first of them on the RTL. The receiver has no glitch
+filter: a spike inside a bit window is taken as the bit's edge. One
+first frame ran at the real tick on the model only; the RTL ran a tick
+214.5 times faster. `m0110_kbd` (89 words, thread 1) and `m0110_host`
+(71, thread 0) run together through the board wires. No Apple document
+was read first-hand: every timing comes from Apple's Macintosh
+128K/512K Technical Information (page 20) as quoted on the TMK keyboard
+firmware's wiki, and the command codes from TMK's `m0110.h` (Inquiry
+0x10, Instant 0x14, Model 0x16, Test 0x36; the wiki's own table
+disagrees), so all of them are unchecked against Apple's text. The RTL
+ran the real link rate at 45.45 MHz; the two quarter-second Inquiry
+waits ran on the model only, on a named 4.545 MHz board. The keyboard
+has no key matrix: the host supplies the key transitions. Neither pair
+has run on the gate-level netlist yet. That makes 208 programs for 111
+protocols.
 
 Two trials looked at a newcomer's speed. One gave the author only the
 porting guide and the ISA, as a newcomer would have; X10 transmit and
@@ -479,10 +521,10 @@ build it.
 | What | Result | Where |
 |---|---|---|
 | Hardened, 8x4 tiles | the hardware of `main` 033939f, Hazel job 2790134 (LibreLane 3.1.0.dev8, the IHP cmos5l PDK with Tiny Tapeout's configuration, a 22 ns clock, 19.7 h on 20 CPUs): 50,136 standard cells and the SRAM macro, 57.7 % utilisation; LVS 0 errors, routing DRC 0, antenna 0; setup and hold met at all three corners with no violation (sign-off also lists 4 max-slew and 1 max-fanout design-rule violations, not fixed; `docs/VERIFICATION.md` L5); the hosted precheck on the packaged GDS passed (`gds` run 49629084110) | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
-| Firmware scenarios with cell delays | every protocol has a scenario run on the gate-level netlist with typical-corner cell delays. Up to 2026-12-15 in gate 7; the sixteen groups added since (CRSF, the S/PDIF receiver, MIDI, ISO/IEC 7816-3, the PS/2 device, FrSky S.Port, ccTalk, Atari SIO, M-Bus, the Amiga keyboard link, PROFIBUS DP, LocoNet, the IBM PC/XT keyboard, Maerklin-Motorola, PJON, HART) on 2026-12-18, run on this laptop with the same netlist and the submitted build's typical-corner SDF (cells only): 16 of 16 passed. Submitted netlist (SHA-256 9dcb8c94...d143): PHY-GL-SDF: 137 firmware scenarios in 74 groups with typical-corner cell delays, all passed, the receiver's included (Hazel job 2790176). This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
+| Firmware scenarios with cell delays | every protocol but two has a scenario run on the gate-level netlist with typical-corner cell delays. The two are Somfy RTS and the Macintosh M0110 keyboard link, written last on 2026-12-19: their runs are pending, and neither has run on the gate-level netlist yet. Up to 2026-12-15 in gate 7; the sixteen groups added on 2026-12-18 (CRSF, the S/PDIF receiver, MIDI, ISO/IEC 7816-3, the PS/2 device, FrSky S.Port, ccTalk, Atari SIO, M-Bus, the Amiga keyboard link, PROFIBUS DP, LocoNet, the IBM PC/XT keyboard, Maerklin-Motorola, PJON, HART) and the seven on 2026-12-19 (OpenTherm, SAE J1850 PWM, the TI calculator link, AS-Interface, the PlayStation controller link, pulse dialing, and MBP again on its corrected frame check), run on this laptop with the same netlist and the submitted build's typical-corner SDF (cells only): 23 of 23 passed. Submitted netlist (SHA-256 9dcb8c94...d143): PHY-GL-SDF: 137 firmware scenarios in 74 groups with typical-corner cell delays, all passed, the receiver's included (Hazel job 2790176). This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
 | Earlier hardenings | 19a5513 (the serializer, no receiver, built in CI), 060094f and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): setup at the slow corner (1.08 V, 125 C) has +0.363 ns; typical +6.679 ns, fast +6.574 ns. The sign-off timing file `src/loom.sdc` declares one path false for setup, from the instruction memory's output to the host's debug-read register (16 flops), and a formal proof on the whole chip shows that path cannot carry a value in one cycle (`formal/dbgfp.sby`, explained in `docs/AREA.md`). 50 MHz (`info.yaml`) holds at the typical corner with about 4.7 ns to spare. Ethernet's 40 MHz is slower than the signed-off clock | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
-| Protocols | 223 programs in `firmware/`. 15 were written with the hardware. 204 were written after it, for protocols Loom was not designed for: 157 on fdd16ef's RTL, 10 on 19a5513's (two each for MFM floppy, EPC Gen2 RFID, IEEE 802.15.4, RDS and NFC-A), and 37 on the submitted RTL (two each for CRSF, MIDI, ISO 7816-3, FrSky S.Port, ccTalk, Atari SIO, the Amiga keyboard link, M-Bus, PROFIBUS DP, the IBM PC/XT keyboard link, Maerklin-Motorola, OpenTherm, AS-Interface, the PlayStation controller link and pulse dialing, one each for the S/PDIF receiver, the LocoNet node, the PJON node, the HART master, the SAE J1850 PWM node, the TI graphing-calculator link and the PS/2 device, whose host side is a design target). 3 drive the Ethernet blocks and were written with them (`eth_tx`, `eth_rx`, `eth_echo`), and 1 is the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
+| Protocols | 227 programs in `firmware/`. 15 were written with the hardware. 208 were written after it, for protocols Loom was not designed for: 157 on fdd16ef's RTL, 10 on 19a5513's (two each for MFM floppy, EPC Gen2 RFID, IEEE 802.15.4, RDS and NFC-A), and 41 on the submitted RTL (two each for CRSF, MIDI, ISO 7816-3, FrSky S.Port, ccTalk, Atari SIO, the Amiga keyboard link, M-Bus, PROFIBUS DP, the IBM PC/XT keyboard link, Maerklin-Motorola, OpenTherm, AS-Interface, the PlayStation controller link, pulse dialing, Somfy RTS and the Macintosh M0110 keyboard link, one each for the S/PDIF receiver, the LocoNet node, the PJON node, the HART master, the SAE J1850 PWM node, the TI graphing-calculator link and the PS/2 device, whose host side is a design target). 3 drive the Ethernet blocks and were written with them (`eth_tx`, `eth_rx`, `eth_echo`), and 1 is the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run; with the receiver's line driven, 200 seeds and no divergence | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter, with the receiver as a split proof; the serializer's and the receiver's properties (ERX-1 to ERX-14); the debug-read false path (DBG-FP). Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the receiver: 1,363 one-line faults in `loom_erx.v`, 1,191 killed and 172 documented equivalents, none open; its wiring in the rest of the chip, 71 faults, 65 killed and 6 equivalent. On 19a5513's RTL, the two modules changed since the freeze-time run: 385 faults, none open. The freeze-time run (d1ea0ac, 2026-09-29, 911 faults) found eleven test holes (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
@@ -652,7 +694,7 @@ which also gives the other two time measures and how they nest).
   engine's NRZI decoder (built for USB) and a 5b/4b table read with `LD`
   (built for device emulation).
 
-Every post-hardware protocol, 109 of them in 12 families, has a row in
+Every post-hardware protocol, 111 of them in 12 families, has a row in
 [the full table](#every-post-hardware-protocol) after the limitations.
 
 A second four-at-once demo is made only of post-hardware programs, run
@@ -752,7 +794,7 @@ follow.
 - "Every deadline proved" has two kinds of exception, both declared in
   the program and both read by `--strict`:
   - `.bounded`: the checker accepts a stated bound instead of proving
-    it. There are 148 in 90 programs (`python -m tools.counts`, which
+    it. There are 150 in 91 programs (`python -m tools.counts`, which
     also counts a declaration after a label, as in `cmd: .bounded`);
     `eth_rx` has 2 and `eth_echo` 5. Most are a `POP` just after a wait
     that found the FIFO not empty. Each is justified in its program's
@@ -795,17 +837,17 @@ follow.
 One row for each protocol and bridge written after the hardware was
 complete, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
-each family and what the later ones reused. The table has 119 rows: 109
+each family and what the later ones reused. The table has 121 rows: 111
 protocols, and 10 rows of family F12 (bridges and live reprogramming).
-Together they use 203 of the 204 post-hardware programs, all in
+Together they use 207 of the 208 post-hardware programs, all in
 `firmware/`, each with a row (time to green, words and commit) in
 [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md). The one left out, `ps2_device`,
 is the device side of PS/2, a design-target protocol, so it has no row
 here; FAMILIES.md places it in the PS/2 row of F3.
 
 FAMILIES.md counts more because it also places the 15 programs written
-with the hardware, for 10 design-target protocols: 109 + 10 = 119
-protocols and 204 + 15 = 219 programs.
+with the hardware, for 10 design-target protocols: 111 + 10 = 121
+protocols and 208 + 15 = 223 programs.
 
 Families: F1 async start-stop serial, F2 synchronous serial with a
 clock line, F3 open-drain two-wire bus, F4 single-wire open-drain time
@@ -853,6 +895,7 @@ token, F12 bridges and live reprogramming.
 | F3 | Amiga keyboard link | `amiga_kbd`, `amiga_host` | the keyboard owns KCLK and sends each byte rotated and active low, three phases of about 20 us a bit; the computer's handshake pulse on KDAT after each byte; with no handshake in 143 ms the keyboard resyncs and sends 0xF9; a handshake shorter than 20 us right after the eighth bit is missed |
 | F3 | IBM PC/XT keyboard link | `xt_kbd`, `xt_host` | one-way frames of two start bits and eight data bits with no parity or stop bit; the computer stops the keyboard by holding DATA low and resets it by holding CLK low for 20 ms; it reads DATA at the CLK fall, and the keyboard holds DATA long enough for a rise-reading computer too; the IBM Technical Reference itself was not read (its figures are quoted second-hand), the 60 us CLK high time has no source, and the reset threshold, the delay to 0xAA and the +-10 % test timing are chosen figures |
 | F3 | TI graphing-calculator link | `tilink_node` | two open-drain lines and no clock: each bit is a self-timed handshake (the sender pulls one line, the receiver acknowledges on the other), bounded only by a time-out, so the program has no deadline pair; both lines read at one edge by the pin group; packets framed and checked, ACK or checksum-error answer; a released line must stay high 4 clocks, so the node idles a guard time after each byte it receives; a calculator's own time-outs unchecked |
+| F3 | Macintosh M0110 keyboard link | `m0110_kbd`, `m0110_host` | the keyboard always drives CLOCK; the Mac pulls DATA low to ask for a one-byte command (400 us cycles) and gets a one-byte reply (330 us cycles), MSB first; the Inquiry's quarter-second wait for a key is a `WAITB` with a deadline time-out; no Apple document read first-hand, so the timings (Apple's Technical Information as quoted by TMK) and the command codes (TMK's `m0110.h`) are unchecked; no key matrix |
 | F4 | 1-Wire | `onewire_master`, `onewire_device` | reset, presence and timed slots on one open-drain wire, each low exact with `SETP ... D`; CRC-8 on the CRC unit; the ROM search is firmware |
 | F4 | DHT22 (AM2302) | `dht22_host`, `dht22_sensor` | not 1-Wire: one long start low, then the sensor talks alone, a bit being a high pulse's width; brought the `OD_MASK` read-back rule |
 | F4 | Apple Desktop Bus | `adb_host`, `adb_device` | 100 us cells whose low part gives the bit, attention and sync pulses, service requests from the device |
@@ -876,6 +919,7 @@ token, F12 bridges and live reprogramming.
 | F5 | RDS/RBDS (NRSC-4-A), at baseband | `rds_enc`, `rds_dec` | block sync by syndrome with no sync word: the remainder of the last 26 bits at every bit, matched against the offset words; bursts of span 5 corrected by error trapping; check words from the CRC unit; no 57 kHz subcarrier; the decoder fills thread 2's quarter and has no `CALL` |
 | F5 | OpenTherm | `opentherm_master`, `opentherm_slave` | Manchester at 1000 bit/s from the slice-A encoder, decoded by timing every edge with `NOW` as DALI is; even parity, the 100 ms gap, the 800 ms answer window and the slave's 20 ms minimum in firmware; the v2.2 specification is for members only and was not read, so its figures are unchecked; the RTL ran a scaled bit time; each program spills past its quarter |
 | F5 | AS-Interface (AS-i) | `asi_master`, `asi_slave` | Manchester-II at 166.7 kbit/s from the slice-A encoder at a modem's logic side, the receiver hard-synchronised on each telegram's first edge; even parity, the answer window, the length check and the pauses in firmware; the master pause of 3 to 10 bit times and the fields' wire order are unchecked; the slave answers only data exchange |
+| F5 | Somfy RTS, at baseband | `somfy_tx`, `somfy_rx` | a wake-up pulse, hardware and software syncs and 56 Manchester bits, every edge from the deadline-latched write on a tick of 1/8 half-symbol; the receiver re-times each bit window on the last mid-bit edge with `WAITE ... T`, so a remote 6 % off nominal still decodes; a 4-bit checksum and an XOR chain over the bytes in firmware; Somfy publishes no specification, the sources disagree on the half-symbol (604 or 640 us) and the wake-up, and the receiver has no glitch filter; the RTL ran a tick 214.5 times faster |
 | F6 | NEC infrared | `ir_nec_tx`, `ir_nec_rx` | no PWM or carrier generator: the 38 kHz carrier from deadline-latched writes on a fractional tick; marks and spaces measured with timed waits |
 | F6 | Wiegand | `wiegand_reader`, `wiegand_panel` | a low pulse on D0 for a 0 and on D1 for a 1, with no pulse counter on two pins and no frame timeout: the frame ends on `NOW` |
 | F6 | DShot | `dshot_tx`, `dshot_bidir` | every pulse from `SETP ... D` on a fractional tick; bidirectional DShot decodes GCR telemetry with the NRZI decoder and a 5b/4b table |
@@ -949,7 +993,7 @@ token, F12 bridges and live reprogramming.
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/FLEXIBILITY_SOURCES.md` | the agents' log line behind each of those times |
-| `docs/FAMILIES.md` | 219 of the 223 programs (all but `eth_tx`, `eth_rx` and `eth_echo`, which drive hardware added for Ethernet, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | 223 of the 227 programs (all but `eth_tx`, `eth_rx` and `eth_echo`, which drive hardware added for Ethernet, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/ETHERNET.md` | 10BASE-T send and receive: why hardware, what the chip, firmware and board each do, the receiver's design, its limits and how it was checked |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |
