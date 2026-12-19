@@ -1,0 +1,154 @@
+; pulse_dial_rx.loom
+;
+; A rotary-dial pulse receiver (loop-disconnect, decadic dialing), the
+; exchange's or line interface's side: it watches the loop-current
+; detector, debounces it, counts the breaks of each digit, rejects breaks
+; too short or too long to be dial pulses, ends a digit on the inter-digit
+; pause and reports it to the host with flags.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): pulse dialing is in no design
+; document, and nothing in Loom was built for it. Hardware reused: the M2
+; core only, that is the per-thread tick (TICK_INT, built for UART baud
+; rates) as a 1 ms sampling clock, the deadline schedule (WAITD 1 every
+; sample, proved by the checker), the input synchroniser and JP, and the
+; FIFOs with WAITB. No hardware knows dialing: the debounce, the break
+; measurement and its acceptance window, the end of a digit and the report
+; are firmware. A dedicated line-interface chip does the same counting with
+; fixed windows; here the windows are constants of the source.
+;
+; Pin: LOOP = IN0 from a loop-current detector (an optocoupler on the line,
+; say), 1 while loop current flows (the loop made), 0 while it does not
+; (a break, or the phone on-hook).
+;
+; Sources (as tools/protomodels/pulse_dial.py cites them): CEPT
+; Recommendation T/CS 49-02 (1984), section 2.3 and its Table 3, the
+; detecting limits of decadic pulsing: breaks of 35 to 122 ms at 7 pulses a
+; second down to 35 to 62 ms at 12 must be accepted, adjacent pulses may
+; differ in speed and length, and breaks under 25 ms shall not be accepted;
+; the inter-digit pause is left to agreement between the parties. The Linux
+; DAHDI driver (dahdi-linux, include/dahdi/kernel.h lines 668 to 676,
+; drivers/dahdi/dahdi-base.c lines 8544 to 8556 and 10204 to 10223)
+; accepts breaks of 15 to 200 ms and ends a digit when no break has ended
+; for 250 ms.
+;
+; Windows, in ticks of 1 ms (the constants below):
+;   debounce  DEB = 5: the input must hold a new level for 5 samples in a
+;             row before the program takes it; shorter pulses either way
+;             (contact bounce, a glitch) are ignored. A length is measured
+;             from the first of those samples, so bounce at both ends of a
+;             break shifts it by the bounce's length at most.
+;   break     accepted and counted if 30 to 130 ms (CEPT's 35 to 122 ms
+;             and its 25 ms rejection with room for bounce); a break of 5
+;             to 29 ms sets SHORT, one over 130 ms sets LONG, and neither
+;             is counted.
+;   digit end a make of 200 ms: longer than the longest make CEPT allows
+;             (at 7 pulses a second with a 35 ms break, 108 ms) and shorter
+;             than DAHDI's 250 ms.
+;
+; Host interface. OUTQ[0], one word per digit, pushed 200 ms after its
+; last break ended (that tick's sample is skipped, so a break that
+; began in it would be measured 1 ms short):
+;   bits 7:0  the breaks counted (1..9 the digit, 10 the digit 0; stops
+;             at 63)
+;   bit 8     SHORT: a break of 5 to 29 ms was seen in the digit
+;   bit 9     LONG: a break over 130 ms was seen (on-hook, or a flash);
+;             a word with a count of 0 and LONG is the loop opened and
+;             closed with no dial pulse
+;   bit 10    LOST: a word before this one was dropped (OUTQ was full)
+; A digit is good when bits 10:8 are 0 and the count is 1 to 10. INQ is
+; not used.
+;
+; Rate: the host sets the tick. 1 ms is TICK_INT 45450 at the signed-off
+; 45.45 MHz (exact), 50000 at 50 MHz. The deadline pairs are proved for
+; ticks of 80 clocks or more (the tests run a scaled time base on the RTL).
+;
+; Memory: 57 words, thread 0's quarter, no data memory. Beside
+; pulse_dial_tx (thread 0) it runs on thread 1 with LOOP on another pin.
+;
+; Weaker than a dedicated receiver: it samples once a millisecond, so every
+; length is known to 1 ms; the windows are fixed in the source, not set by
+; the host; and it does not watch for the long break that is hanging up
+; (it reports it as LONG when the loop closes again).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   LOOP = IN0
+        .tick   80                      ; the fastest tick supported (header)
+        .equ    DEB = 5                 ; ticks of 1 ms (header)
+        .equ    BMIN = 30
+        .equ    BMAX = 130
+        .equ    ENDT = 200
+        .equ    SHORT = 1               ; flags in r4, bits 8.. of the report
+        .equ    LONG = 2
+        .equ    LOST = 4
+        .equ    CMAX = 63               ; the count stops here
+
+; Registers: r1 ticks since the debounced level changed, r2 samples in a
+; row that differ from it, r3 breaks counted, r4 flags, r5 BMAX + 1, r6
+; ENDT, r7 the report.
+
+start:  LDI     r1, 0
+        LDI     r2, 0
+        LDI     r3, 0
+        LDI     r4, 0
+        LDI     r5, BMAX + 1
+        LDI     r6, ENDT
+        SETD    1                       ; anchor the sampling schedule
+
+; ------------------------------------------------------ the loop is made
+mk:     WAITD   1                       ; one sample a tick
+        INC     r1
+        CMP     r1, r6                  ; Z: a make of ENDT ticks
+        BZ      mend
+mpin:   JP      LOOP, 1, msame
+        INC     r2                      ; open: one more in a row
+        CMPI    r2, DEB
+        BNZ     mk
+        LDI     r1, DEB                 ; a break, begun DEB samples ago
+        LDI     r2, 0
+
+; ------------------------------------------------------ the loop is open
+bk:     WAITD   1
+        INC     r1
+        BNZ     bpin
+        DEC     r1                      ; stops at 0xFFFF
+bpin:   JP      LOOP, 0, bsame
+        INC     r2                      ; made: one more in a row
+        CMPI    r2, DEB
+        BNZ     bk
+        SUBI    r1, DEB                 ; the break's length
+        CMPI    r1, BMIN                ; C = (r1 >= BMIN)
+        BNC     short
+        CMP     r1, r5                  ; C = (r1 > BMAX)
+        BC      long
+        CMPI    r3, CMAX
+        BC      made
+        INC     r3                      ; a dial pulse
+made:   LDI     r1, DEB                 ; the make, begun DEB samples ago
+        LDI     r2, 0
+        JMP     mk
+short:  ORI     r4, SHORT
+        JMP     made
+long:   ORI     r4, LONG
+        JMP     made
+bsame:  LDI     r2, 0                   ; still open: a bounce is over
+        JMP     bk
+msame:  LDI     r2, 0                   ; still made: a bounce is over
+        JMP     mk
+
+; ------------------------------------------------- the end of a digit
+mend:   OR      r7, r3, r4              ; anything to report?
+        BZ      mpin
+        MOV     r7, r4
+        SHLI    r7, 8
+        OR      r7, r7, r3
+        LDI     r3, 0
+        LDI     r4, 0
+        WAITB   OUTQ_NF, T              ; TD reached: a test, not a wait
+        BT      lost
+        .bounded "guarded by the WAITB OUTQ_NF above; only the host pops OUTQ"
+        PUSH    r7
+        JMP     mk                      ; this tick's sample is skipped
+lost:   LDI     r4, LOST
+        JMP     mk
