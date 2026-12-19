@@ -173,6 +173,7 @@ from tools.tests import test_fw_xtkbd                             # noqa: E402
 from tools.tests import test_fw_pjon                              # noqa: E402
 from tools.tests import test_fw_hart                              # noqa: E402
 from tools.tests import test_fw_j1850pwm                          # noqa: E402
+from tools.tests import test_fw_opentherm                         # noqa: E402
 from tools.tests.fw_backend import scenarios                      # noqa: E402
 
 MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
@@ -211,7 +212,7 @@ MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
            test_fw_sport, test_fw_cctalk, test_fw_atari_sio, test_fw_amiga_kbd,
            test_fw_mbus, test_fw_profibus, test_fw_loconet,
            test_fw_mm, test_fw_xtkbd, test_fw_pjon, test_fw_hart,
-           test_fw_j1850pwm)
+           test_fw_j1850pwm, test_fw_opentherm)
 
 
 def _make(scenario):
