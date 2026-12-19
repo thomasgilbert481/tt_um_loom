@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 227 programs: the 223 counted on this page, and
+`firmware/` holds 230 programs: the 226 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -35,7 +35,8 @@ program that needed a new idiom and what the later members reused.
   J1850 PWM node, two OpenTherm programs and the TI link node on
   2026-12-18, and the two AS-Interface, two PlayStation controller and
   two pulse dialing, two Somfy RTS and two Macintosh M0110 keyboard
-  link programs on 2026-12-19.
+  link programs, the UPDI programmer and two Oregon Scientific v2.1
+  programs on 2026-12-19.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -48,11 +49,11 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 43 (4 / 39) | 21 (1 / 20) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 44 (4 / 40) | 22 (1 / 21) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 24 (4 / 20) | 14 (3 / 11) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 35 (2 / 33) | 19 (2 / 17) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 37 (2 / 35) | 20 (2 / 18) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 33 (1 / 32) | 17 (1 / 16) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 20 (0 / 20) | 13 (0 / 13) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
@@ -60,9 +61,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 12 (1 / 11) | 10 (1 / 9) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **223 (15 / 208)** | **121 (10 / 111)** | | |
+| | **Total** | **226 (15 / 211)** | **123 (10 / 113)** | | |
 
-In one line: **12 families, 121 protocols (111 of them post-hardware), 223
+In one line: **12 families, 123 protocols (113 of them post-hardware), 226
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -96,6 +97,7 @@ receiver times every bit from that edge. No clock line.
 | Atari 8-bit SIO, 19,040 baud | `sio_device`, `sio_computer` | 2026-12-17 |
 | M-Bus (EN 13757-2 link layer), 2400 baud 8E1 | `mbus_master`, `mbus_meter` | 2026-12-17 |
 | PROFIBUS DP data link layer (FDL), 500 kbit/s 8E1 on RS-485 | `profibus_master`, `profibus_slave` | 2026-12-18 |
+| Microchip UPDI, programmer side (8E2 on one open-drain wire) | `updi_host` | 2026-12-19 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -157,6 +159,22 @@ receiver times every bit from that edge. No clock line.
   characters on RS-485, but passes a token; the PROFIBUS master is the
   only master on its bus and never passes one (headers of
   `profibus_master.loom` and `profibus_slave.loom`).
+- `updi_host` (Microchip UPDI, the one-wire program and debug link of
+  the newer AVR microcontrollers, 2026-12-19) is a half-duplex UART on
+  one open-drain wire, as ccTalk is, with 8E2 characters, a BREAK (a
+  long low) to reset the link and a SYNCH byte, 0x55, before every
+  instruction, from which the target measures the baud. Like ccTalk it
+  reads back every bit it sends, here with `SHI` in the middle of each
+  bit, and reports a difference as contention; it also checks the
+  target's start, parity and stop bits and reports each fault with the
+  code the target itself uses. Its answer time-out allows for the
+  target's guard time, idle bits of up to 128 that the target inserts
+  before it answers. It is the only programmer here, and the only
+  program with no partner program: the target is a model of an
+  ATtiny3216's UPDI port (`tools/protomodels/updi.py`). The instruction
+  encodings, the signature row's address and the 24.6 ms BREAK come from
+  pymcuprog and jtag2updi and are unchecked against the data sheet
+  (header of `updi_host.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -359,6 +377,7 @@ on transitions.
 | OpenTherm (Manchester at 1000 bit/s) | `opentherm_master`, `opentherm_slave` | 2026-12-18 |
 | AS-Interface (Manchester-II at 166.7 kbit/s, at a modem's logic side) | `asi_master`, `asi_slave` | 2026-12-19 |
 | Somfy RTS (Manchester with syncs, at baseband) | `somfy_tx`, `somfy_rx` | 2026-12-19 |
+| Oregon Scientific v2.1 (Manchester with every bit doubled, at baseband) | `oregon_tx`, `oregon_rx` | 2026-12-19 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -454,6 +473,23 @@ on transitions.
   different sources disagree (the sender sends 604, the receiver takes
   both), and the receiver has no glitch filter (headers of
   `somfy_tx.loom` and `somfy_rx.loom`).
+- `oregon_tx` and `oregon_rx` (Oregon Scientific v2.1, the radio link
+  of Oregon Scientific weather sensors, at baseband, 2026-12-19) are
+  Somfy's method again: the sender places every edge with the
+  deadline-latched write on a tick of 1/8 half, and the receiver
+  re-times each window on the mid-bit edge with `WAITE ... T`. The
+  Manchester coder is not used: it sends one Manchester bit per data
+  bit, and v2.1 sends every data bit twice, inverted first. What is new
+  is the receiver's hunt: the preamble has no sync pulse, so it shifts
+  Manchester bits into a register until the end of the preamble and the
+  sync nibble appear, and it checks that each data bit came as an
+  inverted and a true copy. A real sensor ends every pulse about 93 us
+  early; re-timing on each mid-bit edge takes that. Oregon Scientific
+  publishes no specification; the sources disagree on the gap between
+  the two copies of a message and on a wake-up pulse (the sender follows
+  a real sensor's capture), and the receiver has no glitch filter and
+  takes one message length (headers of `oregon_tx.loom` and
+  `oregon_rx.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -815,7 +851,7 @@ carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
 `hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
 `bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
 design targets, `uart_hello` is the M1 acceptance program and repeats
-`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus, PROFIBUS DP)
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus, PROFIBUS DP, UPDI)
 is the same UART bit timing with a different frame and link layer above
 it: real protocols with their own timing rules (silences, breaks, a
 ninth bit), but not a new line discipline.
@@ -1011,3 +1047,12 @@ keyboard link). Written on 2026-12-19 on the RTL of the submission,
 as the 157, so they count: 208 post-hardware programs, 157 on
 fdd16ef's RTL, ten on 19a5513's and 41 on 033939f's. 227 files, 223 of
 them in exactly one row.
+
+Added 2026-12-19 at 22d3ac6 and 3168148 (three programs, two new
+protocols, in the count): `updi_host` (F1: the Microchip UPDI
+programmer; its target is a model only) and `oregon_tx` and `oregon_rx`
+(F5: Oregon Scientific v2.1, at baseband). Written on 2026-12-19 on the
+RTL of the submission, 033939f (`src/` unchanged at 22d3ac6 and
+3168148), under the same rules as the 157, so they count: 211
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 44
+on 033939f's. 230 files, 226 of them in exactly one row.

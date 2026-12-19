@@ -173,6 +173,8 @@
 - [Pulse dialing: pulse_dial_tx.loom and pulse_dial_rx.loom](#pulse-dialing-pulse_dial_txloom-and-pulse_dial_rxloom)
 - [Somfy RTS: somfy_tx.loom and somfy_rx.loom](#somfy-rts-somfy_txloom-and-somfy_rxloom)
 - [Macintosh keyboard link: m0110_kbd.loom and m0110_host.loom](#macintosh-keyboard-link-m0110_kbdloom-and-m0110_hostloom)
+- [UPDI programmer: updi_host.loom](#updi-programmer-updi_hostloom)
+- [Oregon Scientific v2.1: oregon_tx.loom and oregon_rx.loom](#oregon-scientific-v21-oregon_txloom-and-oregon_rxloom)
 
 </details>
 
@@ -443,6 +445,9 @@ own from the bit rate it measures on every sync byte.
 | `somfy_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 84: thread 1, 0x080-0x0D3 (fits beside the sender) | as the sender's; proved down to 16 clocks | 132 clocks (2 pairs); no `.bounded` | tick 16: a frame captured from a real remote (rtl_433_tests) decoded byte for byte (RTL and model); the other three captures, a bad checksum, halves at 0.85, 1.06 (640 us) and 1.15 times 604 us, a frame at 1.3 times reported broken (model) |
 | `m0110_kbd.loom` | CLOCK = BIDIR0, DATA = BIDIR1 (both open drain, `OD_MASK` bits 0 and 1 by read-modify-write; board pull-ups) | 89: thread 1, 0x080-0x0D8 | 454 clocks + TICK_FRAC 128 (set by the program: 10.0 us at 45.45 MHz) | 430 clocks (12 pairs, 2 `.bounded`) | Inquiry answered with a waiting key, every half-cycle measured (RTL and model); Instant (key and Null), Model 0x03, Test 0x7D, an unknown command; the 0.25 s Inquiry wait for Null and a key arriving mid-wait, on a 4.545 MHz board (model); with `m0110_host` on two threads through the board wires (RTL and model) |
 | `m0110_host.loom` | CLOCK = BIDIR2 (input), DATA = BIDIR3 (open drain, `OD_MASK` bit 3 by read-modify-write; board pull-ups) | 71: thread 0, 0x000-0x046 | 454 clocks + TICK_FRAC 128 (10.0 us; set by the program) | 4086 clocks (2 pairs) | Inquiry to a model keyboard with a key waiting (RTL and model); Model, Test, Instant; no keyboard (bit 8); a keyboard that stops mid-reply (bit 9); an Inquiry answered Null after 0.25 s, on a 4.545 MHz board (model); "no keyboard" then Inquiry to `m0110_kbd` on two threads (RTL and model) |
+| `updi_host.loom` | UPDI = BIDIR0 (open drain, `OD_MASK` bit 0 written whole; board pull-up) | 127: thread 0, 0x000-0x07E | half a bit, set by the host (197 clocks in the image: 115200 baud at 45.45 MHz) | 76 clocks at `.tick` 100 (16 pairs, no `.bounded`) | LDCS STATUSA at the reset guard time of 128 bits, STCS CTRLA to a 2-bit guard time, ST ptr + REPEAT + LD of the three signature bytes; STS to SRAM and LDS back; a parity error and a double BREAK; no target, time-out, at 206.6 kbaud (RTL and model); the 24.6 ms BREAK, every GTVAL, a frame error, a bad start bit and contention (model) |
+| `oregon_tx.loom` | TX = OUT0 (to an OOK transmitter module's data input; 1 = carrier on) | 93: thread 0, 0x000-0x05C | 1/8 of the 488.28 us half (1/2048 s), from the host (TICK_INT 2774, TICK_FRAC 83 at 45.45 MHz, 61.035 us, -0.4 ppm); proved down to 16 clocks | 24 clocks (16 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real tick: one copy, every pulse in real microseconds (model); a scaled tick of 16 clocks: the captured sensor's message, both copies and the gap, every half checked (RTL and model), into the receiver on thread 1 (RTL and model) |
+| `oregon_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 92: thread 1, 0x080-0x0DB (fits beside the sender) | as the sender's; proved down to 16 clocks | 60 clocks (5 pairs); no `.bounded` | tick 16: a message captured from a real THGR122N (rtl_433_tests) decoded nibble for nibble, with the pulses as the sensor shortened them (RTL and model); the source document's two example messages, a bad checksum, a doubled bit sent without its inversion, halves at 0.91 and 1.07 times 488.28 us with 93 us cut from each pulse and at 0.82 and 1.16 exact, a message cut off after 40 bits (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -15028,7 +15033,8 @@ Model only, with the reason in each mark: a first frame at the real tick
 on the 45.45 MHz clock with every pulse checked in real microseconds, the
 other three captures, a bad checksum, the three off-rate frames and a
 frame too slow to decode.
-PHY-GL-SDF candidate, not run on the netlist:
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-19,
+group q24, on the scaled tick, docs/VERIFICATION.md L5):
 `test_somfy_rx_decodes_the_rtl433_capture` (about 58,000
 clocks with the image load: the
 synchroniser, the edge wait with its timeout through every sync and bit
@@ -15177,10 +15183,297 @@ unknown command at the keyboard; Model, Test and Instant from the Mac;
 no keyboard; a keyboard that stops mid-reply; and the two quarter-second
 waits.
 
-PHY-GL-SDF candidate, not run on the netlist:
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-19,
+group q25, docs/VERIFICATION.md L5):
 `test_m0110_kbd_inquiry_with_a_key_waiting` (285 k
 clocks, one Inquiry and its reply with every half-cycle checked).
 
 Written 2026-12-19: `m0110_kbd` first line 01:33, clean under `--strict`
 01:36, green on both backends 02:01; `m0110_host` first line 01:36,
 clean 01:37, green on both backends 02:01.
+
+## UPDI programmer: updi_host.loom
+
+Written on 2026-12-19, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): nothing in Loom was built for
+UPDI, the one-wire program and debug interface of Microchip's newer AVRs
+(tinyAVR 0/1/2, megaAVR 0, AVR DA/DB and others). UPDI is an asynchronous
+half-duplex UART on one open-drain wire with a pull-up: frames of 1 start
+bit, 8 data bits least significant first, even parity and 2 stop bits.
+Every instruction starts with SYNCH, 0x55, from which the target measures
+the baud; a BREAK, a long low, resets the link. The target answers after a
+guard time, a programmable number of idle bits (128 at reset, down to 2),
+and acknowledges stores with ACK, 0x40. Only the programmer is a Loom
+program: the target side is a model (below), so this adds one program for
+one protocol.
+
+`updi_host.loom` is the programmer's link: the PC sends BREAKs, the baud,
+and instructions as words; the program frames them, prefixes SYNCH, sends
+the operand bytes back to back, reads the answer bytes with the guard time
+allowed for, and reports every byte and one status word per host word.
+Which bytes make an LDCS, an STS or a REPEAT'd LD is the PC's business, as
+in pymcuprog, where the link layer builds the frames and the physical
+layer only sends and receives them. The program does what pymcuprog asks
+of a USB serial adapter and a resistor, and more: it reads back every
+frame it sends and reports a difference as contention, and it checks the
+target's start bit, parity and both stop bits and reports each fault with
+the code the target itself uses in STATUSB.PESIG.
+
+Hardware it uses, and what that was built for: an open-drain `BIDIR` pin
+(`OD_MASK`, built for I2C); the deadline-latched pin write (`SETP ... D`,
+SEMANTICS 6.10, built for clock-exact edges, ws2812), so every edge it
+sends lands on its tick; the tick restart (SEMANTICS 4, built for UART
+receivers): the tick is half a bit and the receiver rewrites `TICK_INT`
+on each start edge to sample mid-bit; the bit engine's `SHI` (6.9, built
+for the clocked serial protocols), which samples the target's bits and,
+in the same way, the program's own (the read-back); and `PAR` (built for
+UART parity). What the firmware does that no hardware does: the UART
+frames on a half-duplex wire, the BREAK, the SYNCH prefix, the turn of
+direction and the time-out over the guard time, the start, parity and
+stop checks, and the read-back.
+
+Sources. UPDI has no free standalone specification; device data sheets
+carry it. Read: Microchip's "tinyAVR 1-series ATtiny3216/3217 Automotive"
+data sheet, online edition, chapter 34: 34.3.1 (the frame, IDLE, BREAK
+of 12 low bits, SYNCH, ACK), 34.3.1.1 (baud from SYNCH; Table 34-1, 225
+kbps at most at the default 4 MHz UPDI clock; Table 34-2, the receiver's
+tolerance, +-1.5 % recommended), 34.3.1.2 (BREAK, the double BREAK),
+34.3.1.3 (SYNCH 0x55), 34.3.2.3 (the error state, left only by a BREAK),
+34.3.2.4 (the guard time), 34.3.3.1, .2, .5 and .7 (LDS, STS, LDCS,
+REPEAT), 34.5.1 to 34.5.3 (STATUSA reset 0x10, STATUSB.PESIG, CTRLA.GTVAL
+128 to 2), and 7.7 (signature 0x1E 0x95 0x21). The instruction encodings
+are pictures in that edition, so they come from pymcuprog
+(`pymcuprog/serialupdi/constants.py` lines 5-45, agreeing with
+mraardvark/pyupdi `updi/constants.py`), as do the address byte order
+(`serialupdi/link.py` lines 272-273) and the signature row's address
+0x1100 and the SRAM (`deviceinfo/devices/attiny3216.py` lines 42-43 and
+60). The BREAK length of about 24.6 ms is from ElTangas/jtag2updi
+(`source/updi_io.cpp` lines 74-79) and pymcuprog (`serialupdi/physical.py`
+line 91); it is not in the chapter read. Unchecked: the encodings, the
+signature row address and the 24.6 ms against the PDF; whether "cycles"
+in CTRLA's GTVAL table means bits (34.3.2.4 says idle bits; taken so);
+whether a BREAK resets CTRLA (the model keeps it; a host should write it
+again). The reference model, `tools/protomodels/updi.py`, cites each
+figure and marks these.
+
+Host words (`INQ[0]`): `0x8000 | L` a BREAK, the wire low for L bit times
+then released and two bits idle (send two for a double BREAK; 24.6 ms is
+L = 2838 at 115200 baud); `0x4000 | H` the baud, half a bit of H clocks;
+`S << 13 | (N - 1) << 11 | R << 8 | b` an instruction: SYNCH if S, the byte
+b, the N - 1 bytes of the next words (N up to 4, all taken from `INQ`
+before the first bit goes out), then R answer bytes (up to 7). `OUTQ[0]`:
+each answer byte as `0x00bb`, then `0x4000` DONE or `0x80cc` with cc the
+target's own PESIG code for the same fault: 1 parity, 2 frame (a stop bit
+low), 3 time-out, 4 a start bit not low at its middle, 7 contention. For
+example LDCS STATUSA is `0x2180`; STS to a 16-bit address is `0x3144, lo,
+hi` (its ACK) then `0x0100 | d` (the data, no SYNCH, its ACK).
+
+Timing, in ticks of half a bit: a sent frame is 24 ticks, every edge
+staged on its tick (measured: every edge of every programmer frame within
+1 clock of its grid, on both backends; 394 clocks a bit is 0.14 % slow of
+115200, inside the +-1.5 % of Table 34-2); the bytes of one instruction go
+back to back; the first start edge comes 3 bits after the host word is
+taken. The read-back samples the middle of each sent bit up to the first
+stop bit. A received frame is sampled at 0.5 to 10.5 bits after its start
+edge, on a tick restarted at the edge (0 to 2 slots late). The time-out is
+1024 ticks, 512 bits: past the longest guard time (128 bits) and a frame.
+A BREAK's fall and release land on their ticks, L bits apart (measured:
+24 bits exactly on both backends, 2838 bits = 24.60 ms on the model). The
+deadline pairs are proved for half a bit of 100 clocks or more, so it
+keeps its timing to 227 kbaud at 45.45 MHz.
+
+Weaker than a dedicated programmer: R is at most 7 answer bytes per host
+word (the 32-byte SIB needs several reads, and a longer REPEAT'd LD is
+split by the host), and `OUTQ` holds four words, so a host that does not
+pop while a burst of five or more bytes comes stalls the receiver; the
+baud is a whole number of clocks per half bit; the time-out is fixed at
+512 bits, short of the access layer's 65536 UPDI clocks at the slow UPDI
+clocks (a slow NVM access would read as a time-out, and the host retries);
+no high-voltage or fuse-override enable sequence (34.3.2.1), which needs
+a 12 V pulse no Loom pin makes.
+
+`--strict`: 127 words, 16 deadline pairs, none unbounded or infeasible,
+worst slack 76 clocks at `.tick` 100, no late staged edge, no `.bounded`.
+127 of thread 0's 128 words (0x000-0x07E); threads 1 to 3 are free for
+other programs.
+
+Tests: `tools/tests/test_fw_updi.py`, L3-UPDI, every scenario named
+`test_updi_...`, against `tools/protomodels/updi.py`'s `UpdiTarget` (an
+ATtiny3216's UPDI port: the baud measured from each SYNCH, every bit
+sampled mid-bit, parity and both stop bits checked, the guard time, ACK,
+STATUSA, STATUSB, CTRLA, REPEAT, the pointer, the signature row and SRAM)
+on a `OneWireBus`. Every scenario runs at the signed-off 45.45 MHz; the
+baud is the real 115200 except the time-out scenario's 206.6 kbaud (half
+a bit of 110 clocks, set with the BAUD word, so its 512-bit wait is short).
+Expected values come from the data sheet and the header, never from a
+run: every programmer frame is decoded from the wire's edges and held to
+34.3.1 and to its own bit grid, the guard time to GTVAL's bit count
+within 2 clocks, each BREAK to its exact length. On the model, 18
+passed.
+
+RTL scenarios (`LOOM_FW_ONLY=test_fw_updi`, 4 of 4 passed, about 572 k
+clocks in all, 182 s of Icarus, no divergence from the model): LDCS
+STATUSA at the 128-bit guard time, STCS CTRLA to 2 bits, ST ptr, REPEAT
+and LD of the signature (204 k clocks); STS to SRAM and LDS back (117 k);
+a parity error, a double BREAK of 24 bits and LDCS after it (94 k); no
+target, time-out (157 k). Model only, with the reason in each: the 24.6
+ms double BREAK (1.1 M clocks each), every GTVAL from 128 to 2 bits, a
+frame error, a bad start bit and contention, and twenty BREAKs taken at
+twenty phases of the tick, every one exactly 24 bits.
+
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-19,
+group q26, 2.35 ms simulated, docs/VERIFICATION.md L5):
+`test_updi_writes_a_byte_with_sts_and_reads_it_back` (117 k clocks: four
+instructions, two ACKs and a data byte from the target, every programmer
+edge staged).
+
+Written 2026-12-19: `updi_host` first line 02:22, clean under `--strict`
+02:26, green on the model 02:41 and on the RTL 02:43; the shipped
+127-word program green on both backends 02:51 (Eastern).
+
+## Oregon Scientific v2.1: oregon_tx.loom and oregon_rx.loom
+
+Written on 2026-12-19, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Oregon Scientific's wireless
+weather sensors (the THGR122N temperature and humidity sensor and its
+relatives) send protocol v2.1 by on-off keying of a 433.92 MHz carrier:
+Manchester coding at 1024 bits a second where every data bit is sent
+twice, inverted first, so a data bit takes four halves of 488.28 us. A
+message is a preamble of sixteen 1 bits, the sync nibble 0xA, the sensor
+id, the channel, a rolling code, flags, the readings as BCD nibbles least
+significant digit first, an 8-bit sum-of-nibbles checksum and two
+post-amble nibbles, every nibble sent from its bit 0; the whole message is
+sent twice. Loom works at baseband: the data pin of an OOK transmitter
+module, and the data output of a receiver module. Oregon Scientific
+publishes no specification; the figures come from the "Oregon Scientific
+RF Protocol Description" of June 2011 (the alyer document, on
+wmrx00.sourceforge.net) and from rtl_433's
+`src/devices/oregon_scientific.c`, `src/pulse_slicer.c` and
+`src/bitbuffer.c`, cited by page and line in the reference model, and are
+checked against a message recorded from a real THGR122N in rtl_433_tests
+(`tests/oregon_scientific/thgr122n/01/THGR122N_-550_30_ch1`). Nothing in
+Loom was built for Oregon Scientific sensors. `oregon_tx`: first line
+02:23 ET on 2026-12-19, assembled clean with `--strict` 02:25, green on
+the model 02:34 (the real-rate copy 02:41), on the RTL 02:39.
+`oregon_rx`: first line 02:26, assembled clean 02:27, green on the model
+02:36, on the RTL 02:39.
+
+Hardware used, and what it was built for: the per-thread tick with its
+fractional divider (built for UART baud rates) as a time base of 1/8 half,
+61.035 us; the proved deadline schedule; the deadline-latched pin write
+(`SETP ... D`, D-016, built so that WS2812 pulses land on the exact clock)
+for every edge the sender makes; the edge wait with a timeout (`WAITE ...
+T` against a `SETD` deadline, built for the timeouts of PS/2 and I2C) for
+every edge the receiver times; `IN` for the level after an edge; the FIFOs
+for the commands in and the reports out. Both programs use only the M2
+core. The bit engine's Manchester coder is not used: it sends one
+Manchester bit per data bit, so it cannot send the inverted copy, and its
+decoder samples at fixed points from a known start, which neither finds a
+preamble nor follows a sensor's falling edges, which come about 93 us
+early because the sensor cuts the end of every RF pulse.
+
+What the firmware does that no hardware does: the nibble layout sent least
+significant bit first, the sum-of-nibbles checksum, the doubled bits, the
+preamble and sync nibble, and the second copy after the silence (sender);
+hunting for the preamble and the sync in the Manchester bits, re-timing
+every Manchester bit on its mid-bit edge, checking that each data bit came
+as an inverted and a true copy, and the checksum check (receiver).
+
+### oregon_tx.loom: the sensor
+
+Thread 0, TX = OUT0, idle low. The host queues five words a message, each
+holding four nibbles in order of transmission with the first in bits 3:0:
+the sensor id (0x02D1 for the THGR122N's "1D20"); the channel code (1, 2
+or 4 for channels 1 to 3), the rolling code and the flags (0x4 battery
+low); the temperature (three BCD digits from the tenths, 0x8 in the top
+nibble below zero: 0x8055 is -5.5 C); the humidity (two BCD digits) and
+nibble 14, whose use the sources do not know; and the two post-amble
+nibbles. The program adds the 8-bit sum of nibbles 0 to 14 as nibbles 15
+and 16 and sends the preamble, the sync, the 76 data bits, then 855 ticks
+(52185 us) of silence and the same copy again. Every half is 8 ticks; one
+copy is 384 halves, 187.5 ms. The silence is the captured sensor's (52162
+us between the copies' halves; rtl_433's two decode times for that
+recording are one copy plus 52.2 ms apart), within half a tick. A real
+sensor cuts about 93 us from the end of each RF pulse; the sender sends
+exact halves, which every decoder of the sources takes. Nothing is
+reported to the host.
+
+### oregon_rx.loom: the weather station's side
+
+Thread 1, RX = IN1, idle low. The program hunts from a rising edge, which
+it takes as the mid-bit edge of a Manchester 0 (the preamble has no
+boundary edges), and shifts each following Manchester bit (the level
+before its mid-bit edge) into a register until the last sixteen read
+0101010110011001, the end of the preamble and the sync. Each mid-bit edge
+must come 1.5 to 2.5 halves after the last one; the boundary edges in
+between are not seen. A window with no edge sends it back to hunting.
+After the sync it reads 76 data bits as pairs of Manchester bits, flags a
+pair whose two bits are equal, takes the data bit from the pair, adds each
+of nibbles 0 to 14 to a running sum, and reports five words: a flags word
+(bit 13 a pair was not inverted, bit 12 the checksum failed, bits 11:0
+nibbles 16 to 18), then nibbles 0-3, 4-7, 8-11 and 12-15. A message whose
+mid-bit edge does not come in its window after the sync is reported as one
+word, bit 15 set, with the number of data bits taken. Since every mid-bit
+edge re-times the next window, halves from 0.90 to 1.09 times 488.28 us
+decode with a sensor's 93 us cut (a falling edge after a rising one comes
+1.5 ticks early, the reverse 1.5 late), and 0.80 to 1.18 from exact
+halves; the sources measure sensors within a few tenths of a hertz of
+1024 Hz. The receiver reports both copies; the host drops the second.
+
+### Limits
+
+- The sources disagree in two places, and the programs take one side,
+  said here and in the model. The gap between the copies is "about 10.9
+  ms" for a THGR122NX in the alyer document but 52.2 ms in the recording
+  of a THGR122N: the sender follows the recording. The alyer document
+  shows a wake-up pulse before the 32 Manchester bits of the preamble; the
+  recording has none, and the sender sends none. No Oregon Scientific
+  document was available to settle either, so those figures are
+  unchecked, as are the use of nibble 14 and the post-amble's content,
+  which the sources do not know (the sender sends what the host gives).
+- The message length is the THGR122N's (76 data bits after the sync);
+  sensors with other lengths are not decoded by this receiver as written
+  (the length is one constant, `NBITS`, and the checksum span another).
+- The checksum is an 8-bit sum: the source document notes corrupted
+  messages with good checksums; the pair check catches a damaged
+  inverted copy that the sum would miss, not every error.
+- There is no glitch filter: a spike inside a window is taken as the
+  mid-bit edge; the pair check, the checksum or a later window catches it.
+- The receiver blocks on a full OUTQ (four words, a report is five): the
+  host must read a report's first word within the silence after a copy.
+- Each window opens up to one tick (61 us, 12.5 % of a half) early,
+  because a `SETD` counts from the current whole tick; the tolerances above
+  include it.
+- The RTL ran a scaled tick (16 clocks for 61.035 us, 173.4 times faster);
+  the real tick ran on the model only, for one copy.
+- The 433.92 MHz carrier, the modulation and the antenna are the modules';
+  Loom sees only baseband.
+
+`--strict`: `oregon_tx` 93 words, 16 deadline pairs, none unbounded or
+infeasible, worst slack 24 clocks, no `.bounded`, no late staged edge;
+`oregon_rx` 92 words, 5 pairs, worst slack 60 clocks, no `.bounded`.
+Together 185 words on threads 0 and 1, each in its own quarter.
+
+Reference: `tools/protomodels/oregon.py` (the message and its checksum;
+the doubled-bit Manchester waveform, with the pulse cut of a real sensor
+as an option; the alyer document's interval decoder; the first copy of the
+rtl_433_tests recording as on/off runs, which the model decodes to the
+fields rtl_433 printed for it; the unchecked figures marked). Tests:
+`tools/tests/test_fw_oregon.py`: 15 on the model, all passing (330 s,
+most of it the real-rate copy). A message at the real rate is 19.4
+million clocks, so the RTL runs at a scaled tick of 16 clocks, with every
+time in the bench models scaled with it, as the module docstring says. On
+the RTL, 3 of 3 passed (about 394,000 clocks in all, image loads
+included; 164 s of Icarus), no divergence from the model: the sender's
+message, both copies and the gap, every pulse checked (142 k clocks); the
+recorded THGR122N copy decoded (80 k); the sender into the receiver on
+thread 1, both copies reported (172 k). Model only, with the reason in
+each mark: a copy at the real tick on the 45.45 MHz clock with every
+pulse checked in real microseconds, the source document's two example
+messages, a bad checksum, a doubled bit not inverted, the four off-rate
+messages and a message cut off after 40 bits.
+
+PHY-GL-SDF candidate, not run on the netlist: `test_oregon_rx_decodes_the_captured_frame` (one
+copy of the recorded message into the receiver, about 80,000 clocks with
+the image load): it exercises every timed path of the receiver (the hunt,
+both window waits, the report) on the real sensor's own pulse lengths.

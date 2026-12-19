@@ -92,3 +92,13 @@ q13	test_fw	test_fw_xtkbd	test_xt_kbd_make_and_break$
 q14	test_fw	test_fw_mm	test_mm_central_sends_a_packet_twice$
 q15	test_fw	test_fw_pjon	test_pjon_receives_with_ack_fast$
 q16	test_fw	test_fw_hart	test_hart_answer_bad_check_flagged$
+q17	test_fw	test_fw_opentherm	test_master_reads_the_status_answer$
+q18	test_fw	test_fw_j1850pwm	test_pwm_tx_gets_ifr$
+q19	test_fw	test_fw_tilink	test_tilink_two_loom_threads_exchange_packets$
+q20	test_fw	test_fw_asi	test_master_exchange_parity_and_no_answer$
+q21	test_fw	test_fw_psx	test_psx_host_and_pad_on_two_loom_threads$
+q22	test_fw	test_fw_pulse_dial	test_receiver_reads_a_bouncing_dial$
+q23	test_fw	test_fw_mbp	test_mbp_tx_and_rx_together$
+q24	test_fw	test_fw_somfy	test_somfy_rx_decodes_the_rtl433_capture$
+q25	test_fw	test_fw_m0110	test_m0110_kbd_inquiry_with_a_key_waiting$
+q26	test_fw	test_fw_updi	test_updi_writes_a_byte_with_sts_and_reads_it_back$

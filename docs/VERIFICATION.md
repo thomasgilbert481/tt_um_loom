@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7) | 23 of 23 groups (q1 to q23), 23 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q23 on 2026-12-19 | below |
+| PHY-GL-SDF (programs added after gate 7) | 26 of 26 groups (q1 to q26), 26 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q26 on 2026-12-19 | below |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main run 49629084110; packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -841,7 +841,9 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   written late on 2026-12-18 and on 2026-12-19, and for the corrected
   MBP frame check (q23 re-runs gate 7's MBP scenario, which group a6 ran
   on the firmware before the fix in 7e69c73). **7 of 7 passed, none
-  failing.**
+  failing.** Three more, q24 to q26, were run the same way later on
+  2026-12-19 for Somfy RTS, the Macintosh M0110 keyboard link and the
+  UPDI programmer. **3 of 3 passed, none failing.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -868,13 +870,18 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q21 | PlayStation host and pad (`test_psx_host_and_pad_on_two_loom_threads`) | 1.91 ms | 37 min |
 | q22 | pulse dialing receiver (`test_receiver_reads_a_bouncing_dial`, scaled tick) | 1.85 ms | 37 min |
 | q23 | MBP, re-run on the corrected frame check (`test_mbp_tx_and_rx_together`) | 2.51 ms | 45 min |
+| q24 | Somfy RTS receiver (`test_somfy_rx_decodes_the_rtl433_capture`, scaled tick) | 1.15 ms | 18 min |
+| q25 | Macintosh M0110 keyboard (`test_m0110_kbd_inquiry_with_a_key_waiting`) | 5.69 ms | 61 min |
+| q26 | UPDI programmer (`test_updi_writes_a_byte_with_sts_and_reads_it_back`) | 2.35 ms | 27 min |
 
-  The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm and
-  pulse dialing scenarios run their scaled bit times or ticks, as on the
-  RTL. With gate 7 that is 97 groups and 160 scenario runs on the
-  submitted netlist (159 distinct scenarios: q23 is a second run of one
-  of gate 7's), none failing. The Somfy RTS and Macintosh M0110 keyboard
-  programs, written on 2026-12-19, have no group yet.
+  The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
+  pulse dialing and Somfy RTS scenarios run their scaled bit times or
+  ticks, as on the RTL. With gate 7 that is 100 groups and 163 scenario
+  runs on the submitted netlist (162 distinct scenarios: q23 is a second
+  run of one of gate 7's), none failing. The Oregon Scientific v2.1
+  programs, written on 2026-12-19, have no group yet: their candidate,
+  `test_oregon_rx_decodes_the_captured_frame`, has not run on the
+  netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

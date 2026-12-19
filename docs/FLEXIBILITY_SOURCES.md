@@ -243,9 +243,22 @@ come from the timestamps line in the summary at the end of its log
 01:36, clean 01:37; both green on both backends at 02:01); its log adds
 the model pass (10 of 10) at 01:57.
 
+The UPDI and Oregon Scientific rows (2026-12-19, inside the 211) were
+added by hand on 2026-12-19 the same way. The UPDI times come from the
+timestamps line in the summary at the end of its log (`updi_host` first
+line 02:22, clean 02:26, green on the model 02:41 and on the RTL 02:43)
+and from its log's line at 02:51 for the shipped 127-word program. The
+log's own line for the first line gives 02:17, which its summary gives
+as the time the session started; the table takes the summary's 02:22,
+which the agent's draft write-up also gives. The Oregon times come from
+its log (`oregon_tx` first line 02:23, clean 02:25; `oregon_rx` first
+line 02:26, clean 02:27; the RTL 3 of 3 at 02:39; the model module 15
+of 15, the real-rate copy included, at 02:41); the model passes at
+02:34 and 02:36 come from the agent's draft write-up.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface and two Somfy RTS lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line and two Oregon Scientific lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -960,3 +973,18 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `m0110_host` | 2026-12-19 | 01:37 | summary | m0110_host first line 01:36, clean 01:37, green both backends 02:01. |
 | `m0110_host` | 2026-12-19 | 01:57 | log | - 01:57 model: 10 passed in 220 s. 02:01 RTL: TESTS=3 PASS=3 FAIL=0 (410 s wall). Shard |
 | `m0110_host` | 2026-12-19 | 02:01 | summary | m0110_host first line 01:36, clean 01:37, green both backends 02:01. |
+| `updi_host` | 2026-12-19 | 02:22 | summary | Timestamps (ET, 2026-12-19): start 02:17; first line 02:22; clean 02:26; model green 02:41; RTL green 02:43; |
+| `updi_host` | 2026-12-19 | 02:22 | draft write-up | Written 2026-12-19: `updi_host` first line 02:22, clean under `--strict` 02:26, green on the model 02:41 and on the RTL 02:43; |
+| `updi_host` | 2026-12-19 | 02:26 | summary | Timestamps (ET, 2026-12-19): start 02:17; first line 02:22; clean 02:26; model green 02:41; RTL green 02:43; |
+| `updi_host` | 2026-12-19 | 02:41 | log | - 02:41 model: 17 passed in 121 s (pyt2.log). Import check ok (4 RTL scenarios collected), |
+| `updi_host` | 2026-12-19 | 02:43 | log | - 02:43 RTL 4/4 PASS (126-word build). check_all quick steps: loomisa check, gen --check, |
+| `updi_host` | 2026-12-19 | 02:51 | log | - 02:51 RTL 4/4 PASS on the 127-word build; model 18 passed (115 s); strict clean; import |
+| `oregon_tx` | 2026-12-19 | 02:23 | log | - 02:25 oregon_tx.loom first line 02:23, clean under --strict 02:25. |
+| `oregon_tx` | 2026-12-19 | 02:25 | log | - 02:25 oregon_tx.loom first line 02:23, clean under --strict 02:25. |
+| `oregon_tx` | 2026-12-19 | 02:34 | draft write-up | `oregon_tx`: first line 02:23 ET on 2026-12-19, assembled clean with `--strict` 02:25, green on the model 02:34 (the real-rate copy 02:41), on the RTL 02:39. |
+| `oregon_tx` | 2026-12-19 | 02:39 | log | - 02:39 RTL: TESTS=3 PASS=3 FAIL=0. |
+| `oregon_tx` | 2026-12-19 | 02:41 | log | - 02:41 Model module: 15 passed in 330 s (real-rate copy 280 s). |
+| `oregon_rx` | 2026-12-19 | 02:26 | log | - 02:27 oregon_rx.loom first line 02:26, clean 02:27. Model written; decoder checked on both captures. |
+| `oregon_rx` | 2026-12-19 | 02:27 | log | - 02:27 oregon_rx.loom first line 02:26, clean 02:27. Model written; decoder checked on both captures. |
+| `oregon_rx` | 2026-12-19 | 02:36 | draft write-up | `oregon_rx`: first line 02:26, assembled clean 02:27, green on the model 02:36, on the RTL 02:39. |
+| `oregon_rx` | 2026-12-19 | 02:39 | log | - 02:39 RTL: TESTS=3 PASS=3 FAIL=0. |

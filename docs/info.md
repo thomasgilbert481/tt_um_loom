@@ -71,9 +71,9 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-227 programs come with the design (the `.loom` files in `firmware/` at
-2dfbb1f, main 4cde6b9 with the Somfy RTS and Macintosh M0110 keyboard
-link commits merged, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
+230 programs come with the design (the `.loom` files in `firmware/` at
+218b923, main b00577b with the UPDI programmer and Oregon Scientific
+v2.1 commits merged, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -81,7 +81,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-208 more were written after the hardware was complete, for protocols
+211 more were written after the hardware was complete, for protocols
 Loom was not designed for: 157 with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
@@ -105,8 +105,10 @@ the same RTL after midnight on 2026-12-19 (an AS-Interface master and
 slave, a PlayStation controller and console, and a rotary-dial pulse
 sender and receiver), and four more on the same RTL later on
 2026-12-19 (a Somfy RTS remote and receiver at baseband, and the
-keyboard and the Mac's side of the Macintosh M0110 keyboard link). One
-more program,
+keyboard and the Mac's side of the Macintosh M0110 keyboard link), and
+three more on the same RTL later still on 2026-12-19 (a Microchip UPDI
+programmer, and an Oregon Scientific v2.1 sensor and receiver at
+baseband). One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
@@ -114,7 +116,7 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 208 (the repository's
+serializer and with the receiver and still pass. Among the 211 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -209,7 +211,20 @@ serializer and with the receiver and still pass. Among the 208 (the repository's
   on the half-symbol, 604 or 640 us, and the sender sends 604; four
   frames captured from a real remote are decoded byte for byte; no
   glitch filter in the receiver; the RTL runs a tick 214.5 times faster,
-  the model also one frame at the real rate).
+  the model also one frame at the real rate), and Oregon Scientific v2.1,
+  a THGR122N-style weather sensor and its receiver at the data pins of
+  433.92 MHz on-off keyed modules (no published specification; the
+  sources disagree on the gap between the two copies of a message and on
+  a wake-up pulse, and the sender follows a real sensor's capture, which
+  the receiver decodes nibble for nibble; one message length only; no
+  glitch filter; the RTL runs a tick 173.4 times faster, the model also
+  one copy at the real 1024 bit/s).
+- Programming: a Microchip UPDI programmer for the newer AVR
+  microcontrollers, on one open-drain wire at 115200 baud (BREAK, SYNCH,
+  the target's guard time, parity and stop-bit checks and a read-back of
+  every bit sent; tested against a model ATtiny3216 target only; the
+  instruction encodings, the signature address and the 24.6 ms BREAK
+  come from open code and are unchecked against the data sheet).
 - Coin and note acceptors: ccTalk, host and device, on one
   open-collector line (from secondary sources: the specification itself
   was not read; the RTL runs a scaled bit time, the model 9600 baud).

@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 208 programs for protocols Loom was not designed for: 157
+There are 211 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -51,9 +51,12 @@ actuator-sensor bus), `psx_pad` and `psx_host` (the PlayStation
 controller link) and `pulse_dial_tx` and `pulse_dial_rx` (rotary pulse
 dialing). Four more were written the same way later on 2026-12-19:
 `somfy_tx` and `somfy_rx` (Somfy RTS, at baseband) and `m0110_kbd` and
-`m0110_host` (the Macintosh M0110 keyboard link).
+`m0110_host` (the Macintosh M0110 keyboard link). Three more were
+written the same way later still on 2026-12-19: `updi_host` (a
+Microchip UPDI programmer; its target is a model only) and `oregon_tx`
+and `oregon_rx` (Oregon Scientific v2.1, at baseband).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 208.
+judge-style trial, which is not one of the 211.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -278,7 +281,10 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `somfy_rx` | 2026-12-19 | 01:40 | 01:41 | 01:48 (model 01:43), the RTL on the scaled tick | 8 min | 84 | fb2750a |
 | `m0110_kbd` | 2026-12-19 | 01:33 | 01:36 | 02:01 on both backends (model 01:57) | 28 min | 89 | 8ad549c |
 | `m0110_host` | 2026-12-19 | 01:36 | 01:37 | 02:01 on both backends (model 01:57) | 25 min | 71 | 8ad549c |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 208, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `updi_host` | 2026-12-19 | 02:22 | 02:26 | 02:43 (model 02:41, 126 words); the shipped 127-word version on both backends 02:51 | 21 min to the first RTL pass, 29 min to the shipped one | 127 | 22d3ac6 |
+| `oregon_tx` | 2026-12-19 | 02:23 | 02:25 | 02:41 (model 02:34 on the scaled tick, the real-rate copy 02:41; RTL 02:39), the RTL on a scaled tick (16 clocks for 61.035 us) | 18 min | 93 | 3168148 |
+| `oregon_rx` | 2026-12-19 | 02:26 | 02:27 | 02:39 (model 02:36), the RTL on the scaled tick | 13 min | 92 | 3168148 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 211, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -496,6 +502,20 @@ Programs written in later nights are added here as they are integrated.
   as its scenarios run the real link rate. Each agent ran only the
   tools-suite files its program touches; the rest of the suite was left
   to the merge. The agents' times overlapped.
+- Later still on 2026-12-19 (the UPDI programmer and Oregon Scientific
+  v2.1; both agents started at 02:17) took 13 to 29 minutes a program
+  from its first line to green on both backends. `updi_host` passed 17
+  on the model at 02:41 and 4 of 4 on the RTL at 02:43, at 115200 baud
+  and 45.45 MHz, as a 126-word program. The shipped version, one word
+  more (127), passed 18 on the model and 4 of 4 on the RTL at 02:51,
+  and the table counts both times, as for
+  `tilink_node`. The Oregon pair passed 3 of 3 on the RTL at 02:39, on a
+  tick of 16 clocks for 61.035 us (173.4 times faster than a sensor),
+  and 15 of 15 on the model at 02:41 (330 s); one copy at the real tick
+  passed on the model only, and the table counts the sender to 02:41,
+  when that copy and the RTL had both passed. Each agent ran only the
+  tools-suite files its program touches; the rest of the suite was left
+  to the merge. The agents' times overlapped.
 
 ## Three time measures
 
@@ -578,7 +598,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 208) and
+(ten of the 211) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -587,7 +607,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS and Macintosh M0110 keyboard rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI and Oregon Scientific rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -610,8 +630,9 @@ the PJON and HART rows (2026-12-18, commits 24b9914 and 5f3a91e),
 the J1850 PWM, OpenTherm and TI link rows (2026-12-18, commits
 1d260c7, 961b155 and f25bf1f), the AS-Interface, PlayStation
 controller and pulse dialing rows (2026-12-19, commits 30714e6, 7069c27
-and a726022) and the Somfy RTS and Macintosh M0110 rows (2026-12-19,
-commits fb2750a and 8ad549c) were written on that RTL: `src/` at those commits
+and a726022), the Somfy RTS and Macintosh M0110 rows (2026-12-19,
+commits fb2750a and 8ad549c) and the UPDI and Oregon Scientific rows
+(2026-12-19, commits 22d3ac6 and 3168148) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,
