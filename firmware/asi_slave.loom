@@ -1,0 +1,182 @@
+; asi_slave.loom
+;
+; An AS-Interface (AS-i, EN 50295 / IEC 62026-2) slave at the logic side of
+; an AS-i modem, at one address the host sets: it receives every master
+; request, checks its coding, length and parity, answers a data exchange
+; request to its address with the four input bits the host set, and
+; reports every request to the host.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): AS-i is in no design
+; document. Hardware reused: the M2 core (pins, deadlines, timed waits,
+; NOW, the FIFOs, PAR, the TICK_INT restart that hard-synchronises a
+; receiver) and the bit engine's Manchester encoder and decoder (slice A,
+; SEMANTICS 6.9.1, ENC = 2), built for the Manchester loopback of L3-MANCH
+; at 2 Mbit/s and here run at 166.7 kbit/s, four ticks a bit. No hardware
+; knows AS-i: the start and end bits, the parity, the address match, the
+; length check, the master pause before the answer and the reports are
+; firmware. The analog side (the alternating pulse modulation on the
+; powered two-wire cable, and the slave's power supply) is the modem's.
+;
+; Pins: TX = OUT0 to the modem's transmit input, RX = IN0 from its receive
+; output, active high as in asi_master (the Manchester-II level inverted:
+; idle 0, so a chip in reset or halted is silent). The engine's INV bit
+; makes the inversion. A modem with the other polarity changes CFG (INV),
+; the SETP TX line and the RX levels in WAITE and JP.
+;
+; Frame: as in asi_master (the IDT ASI4U data sheet, 2016, section 4.12.2
+; and Table 3.2). Master request ST CB A4..A0 I4..I0 PB EB, answer ST
+; I3..I0 PB EB, even parity over all but the start and end bits. A data
+; exchange request has CB = 0 and I4 = 0; its I3..I0 are the slave's
+; outputs, and the answer's I3..I0 its inputs.
+;
+; Host command (INQ[0]), one word, at any time: bits 8:4 the slave's
+; address, bits 3:0 the input bits it answers with. The first word starts
+; the slave; a later one is taken when the next valid request has been
+; read, before the answer is made (one word per request).
+; Report (OUTQ[0]), one word per request:
+;   bits 10:0   the request's CB, A4..A0, I4..I0 (0 on MANCH)
+;   bit 13      ANSWERED: a data exchange to this address, answered
+;   bit 14      PARITY: odd parity, not answered
+;   bit 15      MANCH: no transition in the middle of a bit, an end bit of
+;               0 or a signal in the bit time after the end bit; not
+;               answered
+; A report that finds OUTQ full is dropped, so that a slow host cannot
+; make the slave miss a request.
+;
+; Timing, in ticks of a quarter bit (1.5 us):
+;   receive    the middle of the start bit (the first edge after a pause)
+;              restarts the tick grid (TICK_INT written back, SEMANTICS 4)
+;              and every half-bit is sampled by SHI a quarter bit from the
+;              middle of its bit; SHI flags a bit with no transition (T).
+;   length     the bit time after the end bit must be quiet (the ASI4U's
+;              length check for a synchronised slave).
+;   answer     the answer's start bit starts 12 ticks (3 bit times, 18 us)
+;              after the end of the request's end bit: inside the master
+;              pause of 3 to 10 bit times, and after the three quiet bit
+;              times a slave that is not yet synchronised checks.
+;   error      after MANCH the line must be quiet for 8 ticks before the
+;              next start bit is looked for.
+;
+; Rate: as asi_master, TICK_INT 68 and TICK_FRAC 45 at 45.45 MHz; the
+; deadline pairs are proved for ticks of 68 clocks or more.
+;
+; Memory: 95 words, no data memory; thread 0 alone, or thread 2 beside
+; asi_master.
+;
+; Weaker than an AS-i slave IC: it answers only data exchange; the other
+; calls (write parameter, address assignment, the reset, read ID and
+; status calls), the A/B extended addressing, the watchdog and the
+; parameter and data ports are not done, and a request to its address
+; that is not a data exchange is only reported.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0
+        .tick   68                      ; 45.45 MHz, 1.5 us (header)
+        .equ    CFG = (1 << 7) | (2 << 3) | (1 << 1)    ; INV, ENC Manchester, MSB first
+        .equ    HALF = 2                ; ticks per half-bit
+        .equ    ANSWER = 12 - 4         ; end of the length check to the answer
+        .equ    QUIET = 8               ; quiet line after an error
+        .equ    ANSWERED = 1 << 13      ; report bits
+        .equ    PARITY = 1 << 14
+        .equ    MANCH = 1 << 15
+
+; Registers: r0 the request, r1 the address (in bits 9:5), r2 the input
+; bits, r3 scratch, r4 the report flags, r5 TICK_INT (kept for the
+; restart), r6 the report, r7 the .csr scratch and scratch.
+
+start:  SETP    TX, 0                   ; idle
+        .csr    BE_PINS, pin(TX) | (pin(RX) << 5), r7
+        CSRR    r5, TICK_INT            ; P, kept for the restart
+        POP     r3                      ; the first address and input bits
+        MOV     r2, r3
+        ANDI    r2, 15
+        MOV     r1, r3
+        SHRI    r1, 4
+        ANDI    r1, 31
+        SHLI    r1, 5
+
+; -------------------------------------------------------------- a request
+idle:   .csr    BE_CFG, CFG, r7         ; clears HALF and FIRST (6.9.1)
+        WAITE   RX, RISE                ; the middle of a start bit
+        CSRW    TICK_INT, r5            ; ACC <= 0: the tick grid starts here
+        SETD    HALF + 1                ; bit 1's first half, a quarter bit early
+        LDI     r3, 13                  ; CB .. EB
+        CSRW    CNT, r3
+        WAITD   0
+rxl:    SHI                             ; first half: kept in FIRST
+        WAITD   HALF
+        SHI                             ; second half: the bit; T if no transition
+        BZ      rlast
+        WAITD   HALF
+        JMP     rxl
+rlast:  BT      bad                     ; a bit with no transition
+        SETD    5                       ; to the end of the bit time after EB
+        WAITE   RX, ANY, T
+        BNT     bad                     ; a signal there: not 14 bits
+        STSR    r0                      ; CB .. EB in bits 12:0
+        SHRI    r0, 1                   ; C = EB
+        BNC     bad
+        MOV16   r3, 0xFFF               ; CB .. PB
+        AND     r0, r0, r3
+        LDI     r4, 0
+        PAR     r3, r0                  ; C = odd
+        BNC     pok
+        MOV16   r4, PARITY
+pok:    SHRI    r0, 1                   ; CB, A4..A0, I4..I0
+        MOV     r6, r0
+        WAITB   INQ_NE, T               ; a test: TD (the length check's) is reached
+        BT      nonew
+        .bounded "guarded by the WAITB above; only this thread pops INQ"
+        POP     r3                      ; a new address and input bits
+        MOV     r2, r3
+        ANDI    r2, 15
+        MOV     r1, r3
+        SHRI    r1, 4
+        ANDI    r1, 31
+        SHLI    r1, 5
+nonew:  TEST    r4, r4
+        BNZ     report                  ; a parity error: no answer
+        MOV16   r3, 0x7F0               ; CB, A4..A0, I4
+        AND     r3, r3, r0
+        CMP     r3, r1                  ; a data exchange to this address
+        BNZ     report
+
+; --------------------------------------------------------------- the answer
+        MOV     r3, r2                  ; ST, I3..I0, PB, EB in bits 15:9
+        SHLI    r3, 1                   ; room for PB (a 0 shifts out)
+        PAR     r7, r3                  ; C = odd
+        BNC     even
+        INC     r3                      ; PB: the parity made even
+even:   SHLI    r3, 1
+        INC     r3                      ; EB = 1
+        SHLI    r3, 9
+        LDSR    r3
+        LDI     r3, 7
+        CSRW    CNT, r3
+        WAITD   ANSWER                  ; 3 bit times after the end of EB
+        SHO                             ; the start bit's first half (idle level)
+ftx:    WAITD   HALF
+        SHO                             ; a second half
+        WAITD   HALF
+        SHO                             ; a first half; Z after the end bit's
+        BNZ     ftx
+        WAITD   HALF
+        SHO                             ; the end bit's second half: idle
+        WAITD   HALF
+        MOV16   r4, ANSWERED
+        JMP     report
+
+bad:    MOV16   r4, MANCH               ; wait for a quiet line
+        LDI     r6, 0
+quiet:  SETD    QUIET
+        WAITE   RX, ANY, T
+        BNT     quiet                   ; an edge: not quiet yet
+        JP      RX, 1, quiet            ; held active: not idle
+report: OR      r6, r6, r4
+        WAITB   OUTQ_NF, T              ; a test: TD is reached on every path
+        BT      idle                    ; OUTQ full: the report is dropped
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ"
+        PUSH    r6
+        JMP     idle

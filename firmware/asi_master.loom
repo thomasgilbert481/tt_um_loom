@@ -1,0 +1,214 @@
+; asi_master.loom
+;
+; An AS-Interface (AS-i, EN 50295 / IEC 62026-2) master at the logic side
+; of an AS-i master modem: it sends the 14-bit master request the host asks
+; for, waits the master pause for the slave's 7-bit answer and reports it
+; with flags for a parity error, a Manchester or framing error and no
+; answer.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): AS-i is in no design
+; document. Hardware reused: the M2 core (pins, deadlines, timed waits,
+; NOW, the FIFOs, PAR, the TICK_INT restart that hard-synchronises a
+; receiver) and the bit engine's Manchester encoder and decoder (slice A,
+; SEMANTICS 6.9.1, ENC = 2), built for the Manchester loopback of L3-MANCH
+; at 2 Mbit/s and here run at 166.7 kbit/s, four ticks a bit. The engine's
+; Manchester is IEEE 802.3's (a 0 high then low, a 1 low then high), which
+; is AS-i's Manchester-II at the modem's logic side, so it sends and
+; samples the bits as they are. No hardware knows AS-i: the start and end
+; bits, the even parity, the master pause window, the length check after
+; the answer, the slave pause before the next request and the result
+; flags are firmware. The analog side (the alternating pulse modulation on
+; the powered two-wire cable) is the modem's.
+;
+; Pins: TX = OUT0 to the modem's transmit input, RX = IN0 from its receive
+; output, both with the modem's active-high polarity (the IDT ASI4U data
+; sheet, 2016, Table 4.6 for the transmit input and Table 4.21 for the
+; receive output: the Manchester-II signal active high, 0 with no
+; communication). So the pins carry the Manchester-II level inverted: idle
+; 0, and the engine's INV bit makes the inversion. A chip in reset or
+; halted (PIN_OUT resets to 0) leaves the modem idle. A modem set to the
+; other polarity (active low, 1 when idle) changes CFG (INV), the SETP TX
+; line and the RX levels in WAITE and JP.
+;
+; Frame (ASI4U data sheet section 4.12.2 and Table 3.2, figures in
+; firmware/README.md): a bit is 6 us; idle is the Manchester-II high level;
+; a 0 is a falling transition in the middle of the bit, a 1 a rising one,
+; so a telegram's first edge is the middle of its start bit (0) and its
+; last the middle of its end bit (1). Master request, 14 bits in the order
+; ST CB A4 A3 A2 A1 A0 I4 I3 I2 I1 I0 PB EB: start bit 0, control bit,
+; address, information, parity bit, end bit 1. Slave answer, 7 bits: ST
+; I3 I2 I1 I0 PB EB. Parity is even over every bit but the start and end
+; bits, the parity bit included.
+;
+; Host command (INQ[0]), one word per request:
+;   bits 10:0   CB, A4..A0, I4..I0 (bit 10 is CB); other bits are ignored.
+;               The firmware adds the start bit, the parity bit and the end
+;               bit. A data exchange to slave a with outputs d is
+;               (a << 5) | d (CB = 0, I4 = 0).
+; Result (OUTQ[0]), two words per request, always:
+;   status      bits 3:0 the answer's I3..I0, bit 4 its parity bit (0
+;               unless the answer was read whole); bit 8 PARITY, odd parity;
+;               bit 9 MANCH, something started in the window but was no
+;               valid 7-bit answer (no mid-bit transition, an end bit of 0,
+;               or a signal in the bit time after the end bit); bit 10
+;               NONE, no answer started in the window. 0x00xx for a good
+;               answer.
+;   delay       the ticks (1.5 us each) from the end of the request's end
+;               bit to the middle of the answer's start bit (0 on NONE);
+;               the master pause is delay - 2 ticks.
+;
+; Timing, in ticks of a quarter bit (1.5 us):
+;   transmit   a half-bit is 2 ticks; the request starts on a tick and every
+;              edge is a slot after its tick.
+;   window     the answer's first edge (the middle of its start bit) is
+;              awaited until 44 ticks (66 us) after the end of the request:
+;              a master pause of 10 bit times puts it at 42.
+;   receive    the first edge restarts the tick grid (TICK_INT written
+;              back, SEMANTICS 4) and every half-bit is sampled by SHI a
+;              quarter bit from the middle of its bit, so an edge may come
+;              about 1.2 us early or 1.8 us late; SHI flags a bit with no
+;              transition in its middle (T).
+;   length     the bit time after the end bit must be quiet (one more
+;              WAITE, timed).
+;   pause      the next request starts 7 ticks (10.5 us) after the end of
+;              the answer's end bit (1.5 to 2 bit times is 9 to 12 us), or of
+;              the window when there was none, if the host has given it by
+;              then; later if not. After MANCH the line must first be quiet
+;              for 8 ticks, and the request goes on the next tick.
+;
+; Rate: the host writes TICK_INT and TICK_FRAC before RUN (the M2
+; convention). At the signed-off 45.45 MHz a tick is 68.175 clocks,
+; TICK_INT 68 and TICK_FRAC 45 (68.176 clocks, 1.50002 us). The deadline
+; pairs are proved for ticks of 68 clocks or more (.tick below).
+;
+; Memory: 101 words from 0x000, no data memory. It runs beside asi_slave
+; on thread 2 (0x100).
+;
+; Weaker than a dedicated AS-i master: it polls nothing by itself (the
+; host gives every request, so the 5 ms cycle, the list of active slaves,
+; repeats after an error and the management phases are the host's); a
+; sampling receiver checks the middle and the quarter points of each bit,
+; not every pulse's timing as the ASI4U's checks do (the modem's receive
+; output is re-synchronised, which is what makes sampling enough); the
+; requests are not echoed back and checked.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0
+        .tick   68                      ; 45.45 MHz, 1.5 us (header)
+        .equ    CFG = (1 << 7) | (2 << 3) | (1 << 1)    ; INV, ENC Manchester, MSB first
+        .equ    HALF = 2                ; ticks per half-bit
+        .equ    WINDOW = 44             ; end of request to the answer's first edge, most
+        .equ    GAP = 6                 ; end of answer to the next request, less one tick
+        .equ    QUIET = 8               ; quiet line after an error
+        .equ    PARITY = 1 << 8         ; status bits
+        .equ    MANCH = 1 << 9
+        .equ    NONE = 1 << 10
+
+; Registers: r0 the request or the answer, r1 scratch, r2 the end of the
+; last telegram (NOW), r3 scratch, r4 the status flags, r5 TICK_INT (kept
+; for the restart), r6 the delay, r7 the .csr scratch.
+
+start:  SETP    TX, 0                   ; idle
+        .csr    BE_PINS, pin(TX) | (pin(RX) << 5), r7
+        CSRR    r5, TICK_INT            ; P, kept for the restart
+        CSRR    r2, NOW                 ; as if the last answer ended a gap ago,
+        SUBI    r2, GAP                 ; so that the first request goes at once
+
+; ------------------------------------------------ the request and the pause
+cmd:    POP     r0                      ; CB, A4..A0, I4..I0
+        MOV16   r3, 0x7FF
+        AND     r0, r0, r3
+        SHLI    r0, 1                   ; room for PB (a 0 shifts out)
+        PAR     r3, r0                  ; C = odd number of 1s
+        BNC     even
+        INC     r0                      ; PB: the parity made even
+even:   SHLI    r0, 1
+        INC     r0                      ; EB = 1
+        SHLI    r0, 2                   ; ST (0) in bit 15, EB in bit 2
+        CSRR    r3, NOW                 ; the slave pause since the last telegram
+        SUB     r3, r3, r2
+        CMPI    r3, GAP                 ; C = (elapsed >= GAP)
+        BC      send
+        MOV     r3, r2                  ; wait for the end of the pause
+        ADDI    r3, GAP
+        CSRW    TD, r3
+        WAITD   0
+
+; The 14 bits in one load of SR; each half-bit is one SHO a slot after its
+; tick.
+send:   .csr    BE_CFG, CFG, r7         ; also clears HALF and FIRST (6.9.1)
+        LDSR    r0
+        LDI     r3, 14
+        CSRW    CNT, r3
+        SETD    1
+        WAITD   0                       ; the start bit starts on a tick
+        SHO                             ; its first half (the idle level)
+ftx:    WAITD   HALF
+        SHO                             ; a second half
+        WAITD   HALF
+        SHO                             ; a first half; Z after the end bit's
+        BNZ     ftx
+        WAITD   HALF
+        SHO                             ; the end bit's second half: idle
+        WAITD   HALF
+        CSRR    r2, NOW                 ; the end of the end bit (a slot ago)
+
+; --------------------------------------------------------------- the answer
+        MOV     r3, r2
+        ADDI    r3, WINDOW
+        CSRW    TD, r3                  ; the end of the window
+        WAITE   RX, RISE, T             ; the middle of a start bit, or none
+        BT      none
+        CSRW    TICK_INT, r5            ; ACC <= 0: the tick grid starts here
+        SETD    HALF + 1                ; bit 1's first half, a quarter bit early
+        CSRR    r6, NOW                 ; the start bit's middle (no tick since)
+        SUB     r6, r6, r2              ; the delay
+        LDI     r3, 6                   ; I3..I0, PB, EB
+        CSRW    CNT, r3
+        WAITD   0
+rxl:    SHI                             ; first half: kept in FIRST
+        WAITD   HALF
+        SHI                             ; second half: the bit; T if no transition
+        BZ      rlast
+        WAITD   HALF
+        JMP     rxl
+rlast:  BT      bad                     ; a bit with no transition
+        SETD    5                       ; to the end of the bit time after EB
+        WAITE   RX, ANY, T
+        BNT     bad                     ; a signal there: not 7 bits
+        CSRR    r2, NOW                 ; the end of EB was 4 ticks ago
+        SUBI    r2, 4
+        STSR    r0                      ; I3..I0, PB, EB in bits 5:0
+        ANDI    r0, 0x3F
+        SHRI    r0, 1                   ; C = EB
+        BNC     bad
+        LDI     r4, 0
+        PAR     r3, r0                  ; I3..I0, PB: C = odd
+        BNC     pok
+        MOV16   r4, PARITY
+pok:    MOV     r1, r0                  ; PB to bit 4, I3..I0 to 3:0
+        SHRI    r1, 1
+        ANDI    r0, 1
+        SHLI    r0, 4
+        OR      r0, r0, r1
+        JMP     report
+
+bad:    MOV16   r4, MANCH               ; wait for a quiet line
+quiet:  SETD    QUIET
+        WAITE   RX, ANY, T
+        BNT     quiet                   ; an edge: not quiet yet
+        JP      RX, 1, quiet            ; held active: not idle
+        CSRR    r2, NOW                 ; quiet for a whole pause already:
+        SUBI    r2, GAP                 ; the next request may go at once
+        LDI     r0, 0
+        JMP     report
+none:   MOV16   r4, NONE                ; (the pause counts from the window's end)
+        LDI     r0, 0
+        LDI     r6, 0
+        CSRR    r2, NOW
+report: OR      r0, r0, r4
+        PUSH    r0
+        PUSH    r6
+        JMP     cmd
