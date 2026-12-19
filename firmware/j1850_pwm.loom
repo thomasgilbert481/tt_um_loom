@@ -1,0 +1,487 @@
+; j1850_pwm.loom
+; An SAE J1850 PWM node (41.6 kbit/s, Ford's Standard Corporate Protocol,
+; OBD-II on Ford vehicles) at logic level, on a PWM transceiver's inputs
+; and its receive output: it transmits the frames the host gives it (SOF,
+; header and data, the CRC-8 it computes, EOD) on BUS+ with BUS- as its
+; exact complement, with J1850's bitwise arbitration (a loser stops
+; driving and retries once the bus has been idle again), receives every
+; frame on the bus with the CRC check, answers a frame addressed to it
+; with a one-byte in-frame response (IFR, the acknowledge) if the host
+; enabled that, and collects the IFR bytes other nodes send after its own
+; frames.
+;
+; Written on 2026-12-18, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): J1850 is in no design
+; document, and this program was written long after the hardware (the
+; VPW program, firmware/j1850_vpw.loom, was too). Hardware used: the timed
+; waits and NOW at a fractional tick of 0.5 us; the per-thread output group
+; (OUTGRP and OUT, built for parallel buses), here two pins wide, so one
+; OUT writes BUS+ and BUS- in the same slot and one copy of the code drives
+; a different pin pair in each thread; the FIFOs; LD and ST (built for
+; device emulation, the 24C02) for the frame buffers; and the bit engine's
+; CRC unit (built for USB's CRC5/CRC16 and CAN's CRC15), fed with SHO to a
+; pin index that is not writable, so it computes J1850's CRC-8 without
+; touching a pin. No hardware knows PWM: the bit coding by pulse length in
+; a fixed 24 us bit, the sampling of every bit against the bus's own
+; rising edge, the arbitration by sampling the bus after our own short
+; pulse, the synchronisation of a node's bit grid to the earliest rising
+; edge on the bus, SOF, EOD, EOF, the IFR and its timing are firmware.
+;
+; Weaker than a dedicated J1850 PWM controller in four ways: a node that
+; loses arbitration stops listening until the bus is idle and does not
+; receive the winner's frame; a node with a frame waiting to go ignores
+; the frames other nodes send meanwhile, unless it joins one of them at
+; its SOF; a received bit is classed by three samples of the bus (at 5,
+; 12 and 20 us after its rising edge), not by a measured pulse length, so
+; a glitch between samples is not seen (a hardware receiver filters and
+; times every edge); and edges are ordinary OUT writes 1 to 2 slots after
+; their tick (4 to 11 clocks, the same for every edge to within the slot
+; grid). The PUSH of a report waits for room in OUTQ: a host that leaves
+; OUTQ full holds the node between frames.
+;
+; Pins: BUS+ and BUS- = OUT0 and OUT1 in thread 0, OUT2 and OUT3 in thread
+; 2 (a transceiver's two driver inputs: BUS+ 1 and BUS- 0 drive the bus
+; active, BUS+ 0 and BUS- 1 leave it passive). RX = IN0, the transceiver's
+; receive output: 1 while the bus is active. The bus is a wired OR: active
+; dominates passive. One pin would be enough for a transceiver that makes
+; the complement itself (the ELM320 drives one active-low line and leaves
+; the complement to the board, ELM320 data sheet, page 2, pin 7); the
+; second pin costs nothing here, since OUT writes both in one slot, so the
+; two lines never differ by a clock. A second node on the same chip is
+; thread 2, whose reset vector jumps to this code: each node has its own
+; pin pair, and the board joins them into one bus, as two transceivers on
+; one wire would (two threads never share an output, SEMANTICS 3, 6.3).
+; Both nodes read the bus on the one input IN0 (WAITP and JP take the pin
+; as an immediate, so the shared code reads one RX pin; an input cannot
+; contend).
+;
+; Sources. SAE J1850 itself (not free) was not read; every figure is
+; secondary. Read on 2026-12-18: the avrobdii J1850 PWM driver
+; (github.com/rookie/avrobdii, code/J1850.c, lines 48-57: bit 24 us,
+; TP1 8, TP2 16, TP3 24, TP4 48, TP5 72, TP7 32, EOF 72 us, idle 96 us;
+; lines 225-247: a pulse is a bit if 7 to 19.5 us long, a 1 up to 12 us,
+; a SOF if its active part is 30 to 33 us); the OnBoardDiagnostics.com
+; page "OBD-II Network Standards", J1850 PWM section (a 1 active 8 us and
+; a 0 active 16 us of a 24 us bit, BUS+ pulled high and BUS- low when
+; active, up to 12 message bytes); the ELM320 data sheet (pin 7, the
+; complement; page 5, AR and SR: responses are acknowledged with an IFR
+; when they are sent to the node's receive address, for functional
+; addressing the second header byte plus one; the default header
+; 61 6A F1); Intel's "Implementing the J1850 Protocol" (D. J. Oliver), the
+; header's K bit (0 = IFR required) and the IFR types. The CRC is VPW's,
+; as firmware/j1850_vpw.loom gives it (polynomial x^8+x^4+x^3+x^2+1,
+; preset all ones, sent inverted, residue $C4).
+; UNCHECKED, from memory: the transmit tolerances (TP1, TP2, TP3, TP4
+; and TP7 within 1 us of nominal) and that the IFR's first bit rises
+; TP4 = 48 us after the last data bit's rise, with no normalization bit.
+; One open source gives the SOF as 48 us active; avrobdii gives a 32 us
+; active part in a 48 us SOF (TP7, TP4), which this program follows.
+;   symbol           transmit (nominal)      receive (this program)
+;   bit              24 us, rise to rise     next rise 20 to 36 us on
+;   1                active 8 us             active at 5, passive at 12 us
+;   0                active 16 us            active at 5 and 12 us
+;   any bit          -                       passive at 20 us
+;   SOF              active 32 of 48 us      active at 5 and 26, passive
+;                                            at 36, first bit by 60 us
+;   EOD              no rise 24 to 48 us     no rise by 36 us
+;   IFR (first bit)  rises 48 us after the   rises 36 to 60 us after the
+;                    last data bit's rise    last data bit's rise
+;   EOF              no rise by 72 us        no rise 60 us after the last rise
+;   IFS              passive 88 us (so 96 us after the last rise)
+;   a 1 is the short pulse, so a 0 dominates; bytes go most significant
+;   bit first; the lower header wins.
+;
+; Timing, in ticks of 0.5 us (TICK_INT 22, TICK_FRAC 186 at 45.45 MHz,
+; set by the host). Every bit is timed from the bus's rising edge: a
+; receiver re-anchors TD at each rise (SETD 0 right after the WAITP that
+; saw it, so up to a tick early); a transmitter keeps its own schedule,
+; but if the bus rises before its own bit start (another node's grid is
+; ahead), it rises at once and re-anchors on the next tick (SETD 1), so
+; the earliest node sets the grid and the others follow within a tick
+; without drifting ahead of it. Arbitration: after a 1's pulse the node
+; samples the bus at 12 us (a 0 is still active: lost) and every bit at
+; 20 us (still active: lost); a loser has already let go of the bus and
+; retries after the next 88 us of passive bus. A SOF that rises after
+; 50 us or more of passive bus (an EOF; no IFR or bit comes that late)
+; but before our IFS has run is joined at once.
+;
+; Host words (INQ). Once, before anything else:
+;   word 1   15:8 the target byte this node acknowledges (the second
+;            header byte of a frame to it), 0 = never answer; 7:0 the
+;            byte it answers with (its physical address)
+; Then any number of frames to send:
+;   word A   n, the header and data bytes, 1 to 15 (the CRC is added)
+;   n words  one byte each, in 7:0, first byte first
+; Reports (OUTQ), one for each frame sent and each frame received:
+;   word 1   status: 15 F_RX (1 a received frame, 0 our own); 12:8 a
+;            received frame's byte count up to EOD, CRC included, or for
+;            our own frame the arbitrations lost before it went (mod 32);
+;            0 CRC error, 1 bit error (a pulse outside every window, no
+;            bit after SOF, EOD inside a byte), 2 overflow (over 31
+;            bytes), 3 an IFR followed, 4 we answered with our IFR, 5 our
+;            IFR lost arbitration to another responder's
+;   word 2   m, the bytes that follow
+;   m words  one byte each in 7:0: a received frame's bytes, CRC included,
+;            then the IFR bytes; after our own frame, the IFR bytes only
+;
+; Proved by the deadline checker (.tick 22, 0.5 us at 45.45 MHz rounded
+; down): the work after each sample (a bit into the byte, a byte stored
+; and run through the CRC unit with eight SHO) finishes before the next
+; sample. The SHO are unrolled and the host frame's CRC loop has its own
+; copy of them, and the timed paths compute the node's buffer address
+; inline instead of calling bufp, since the checker's RET returns to every
+; CALL site.
+;
+; Memory: 274 words: 0x000 to 0x0FB and 0x101 to 0x115 for the code, all
+; in thread 0's section, and at 0x100 thread 2's reset vector, JMP start;
+; node data at 0x180 (thread 0) and 0x1C0 (thread 2), 32 words each: the
+; configuration word, then 31 bytes, a byte a word. Threads 1 and 3 must
+; not run.
+;
+; Registers: r0 the byte (sending: shifting out of 15; receiving: built in
+; 7:0), r1 its bits to go, r2 scratch and TD - NOW, r3 the buffer pointer,
+; r4 the frame's last byte (its CRC), r5 the OUT value (1 active: BUS+ 1,
+; BUS- 0; 2 passive), r6 the report's status word, r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .tick   22                      ; 0.5 us at 45.45 MHz, rounded down
+        .pins   RX = IN0                ; the bus, for every node
+        .equ    ACT = 1                 ; OUT values: BUS+ 1, BUS- 0
+        .equ    PAS = 2                 ; BUS+ 0, BUS- 1
+        .equ    T1 = 16                 ; ticks of 0.5 us: a 1's pulse, 8 us
+        .equ    T0 = 32                 ; a 0's pulse, 16 us
+        .equ    TSOF = 64               ; SOF's active part, 32 us
+        .equ    S_LO = 10               ; receive samples: 5 us
+        .equ    S_MID = 24              ; 12 us
+        .equ    S_HI = 40               ; 20 us
+        .equ    S_SOF = 52              ; SOF still active at 26 us
+        .equ    S_SOFE = 72             ; SOF passive by 36 us
+        .equ    NEXT = 72               ; no rise by 36 us after a rise: EOD
+        .equ    FIRST = 120             ; first bit / IFR rise by 60 us
+        .equ    IFRT = 96               ; our IFR's first rise, 48 us
+        .equ    IFS = 176               ; 88 us passive before our SOF
+        .equ    JOIN = IFS - 100 + 1    ; IFS left >= this: < 50 us passive
+        .equ    EOFP = 112              ; 56 us passive after a fall: EOF
+        .equ    DATA = 0x180            ; node data: DATA + (TID << 5)
+        .equ    F_CRC = 1               ; report flags
+        .equ    F_SYM = 2
+        .equ    F_OVF = 4
+        .equ    F_IFR = 8
+        .equ    F_SENT = 16
+        .equ    F_LOST = 32
+        .equ    F_RX = 0x8000
+
+start:  CSRR    r7, TID
+        ANDI    r7, 2                   ; 0 (thread 0) or 2 (thread 2)
+        LDI     r2, (2 << 5) | 16       ; two pins from OUT0
+        ADD     r7, r7, r2
+        CSRW    OUTGRP, r7              ; OUT0-1 (thread 0), OUT2-3 (2)
+        LDI     r5, PAS
+        OUT     r5                      ; BUS+ 0, BUS- 1: passive
+        .csr    BE_CFG, 0x202           ; MSB first, CRC_EN; NRZ, no stuffing
+        .csr    BE_PINS, 31             ; SHO's pin write goes nowhere
+        .csr    CRC_POLY, 0x1D00        ; x^8+x^4+x^3+x^2+1, left-aligned
+        .csr    CRC_INIT, 0xFF00        ; all ones
+        CALL    bufp
+        POP     r0                      ; 15:8 target to answer, 7:0 IFR byte
+        ST      r0, r2, 0
+
+; Idle: watch the bus for a SOF, the INQ for a frame to send.
+idle:   SETD    8
+        WAITP   RX, 1, T                ; 4 us of watch
+        BNT     rxsof                   ; the bus went active
+        SETD    0
+        WAITB   INQ_NE, T               ; a test: TD is reached
+        BT      idle
+
+; A frame from the host: n bytes into the buffer through the CRC unit,
+; then the CRC, inverted.
+        .bounded "guarded by the WAITB above; only this thread pops INQ[t]"
+        POP     r4                      ; n, header and data bytes
+        CALL    bufp
+        ADDI    r2, 1
+        MOV     r3, r2                  ; the first byte's word
+        ANDI    r4, 15
+        ADD     r4, r4, r3              ; where the CRC byte goes
+        CRCI
+        LDI     r6, 0                   ; our frame, no arbitration lost yet
+unpack: CMP     r3, r4
+        BZ      packed
+        POP     r0                      ; a byte in 7:0
+        SHLI    r0, 8
+        ST      r0, r3, 0
+        LDSR    r0
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        ADDI    r3, 1
+        JMP     unpack
+packed: STCRC   r0
+        NOT     r0, r0                  ; sent inverted
+        ST      r0, r3, 0               ; 15:8; the low byte is never sent
+
+; Wait for 88 us of passive bus, or join a SOF that follows an EOF.
+txwait: WAITP   RX, 0                   ; passive (unbounded)
+        SETD    IFS
+        WAITP   RX, 1, T
+        BT      sof                     ; passive for IFS: our SOF
+        CSRR    r2, TD
+        CSRR    r7, NOW
+        SUB     r2, r2, r7              ; IFS ticks still to go
+        LDI     r7, JOIN
+        CMP     r2, r7
+        BC      txwait                  ; passive < 50 us: inside a frame
+        SETD    1                       ; join: the other node's grid
+sof:    LDI     r5, ACT
+        OUT     r5                      ; our SOF's rise (or with the bus's)
+        CSRR    r2, TID                 ; r2 = DATA + 32 * TID, inline (no
+        ADDI    r2, DATA >> 5           ; CALL on a timed path: the checker's
+        SHLI    r2, 5                   ; RET returns to every call site)
+        ADDI    r2, 1
+        MOV     r3, r2                  ; the first byte
+        LDI     r5, PAS
+        WAITD   TSOF
+        OUT     r5                      ; SOF's fall, 32 us
+        WAITD   88 - TSOF               ; 44 us: the bus must be passive
+        JP      RX, 1, lost
+        CSRR    r7, TD
+        ADDI    r7, 96 - 88
+        CSRW    TD, r7                  ; TD = the first bit's start, 48 us
+
+; The bytes from r3 to r4, with arbitration on every bit. TD = bit start.
+txnext: LD      r0, r3, 0               ; the byte in 15:8
+txbyte: LDI     r1, 8
+tbit:   LDI     r5, ACT
+        WAITP   RX, 1, T
+        BT      tup                     ; TD: our rise
+        SETD    1                       ; the bus rose first: follow it
+tup:    OUT     r5                      ; the rise
+        LDI     r5, PAS
+        SHLI    r0, 1                   ; C = the bit
+        BC      t1
+        WAITD   T0
+        OUT     r5                      ; a 0's fall, 16 us
+        WAITD   S_HI - T0
+        JMP     tchk
+t1:     WAITD   T1
+        OUT     r5                      ; a 1's fall, 8 us
+        WAITD   S_MID - T1
+        JP      RX, 1, lost             ; 12 us: still active, a 0 won
+        WAITD   S_HI - S_MID
+tchk:   JP      RX, 1, lost             ; 20 us: still active, lost
+        CSRR    r7, TD
+        ADDI    r7, 48 - S_HI
+        CSRW    TD, r7                  ; TD = the next bit's start, 24 us
+        DJNZ    r1, tbit
+        CMP     r3, r4
+        BZ      txdone
+        ADDI    r3, 1
+        JMP     txnext
+
+; Arbitration lost: the node has let go of the bus already.
+lost:   LDI     r5, PAS
+        OUT     r5
+        ADD     r7, r6, r6
+        BC      rlost
+        MOV16   r7, 0x100               ; one more loss, in 12:8
+        ADD     r6, r6, r7
+        JMP     txwait                  ; and retry once the bus is idle
+rlost:  ORI     r6, F_LOST              ; our IFR lost to another responder
+        JMP     rwait
+
+; Sent. Our own frame: listen for IFR bytes after it (the receive loop,
+; at the EOD check). Our IFR answer to another node's frame: report that
+; frame.
+txdone: ADD     r7, r6, r6              ; C = F_RX
+        BC      rwait                   ; we answered: wait for EOF, report
+        ADDI    r3, 1                   ; IFR bytes after our CRC byte
+        LDI     r1, 8
+        LDI     r0, 0
+        CSRR    r7, TD
+        ADDI    r7, NEXT - 48
+        CSRW    TD, r7                  ; 36 us after our last rise
+        JMP     rwt
+
+; Receive. The bus rose at idle: a SOF if active at 5 and 26 us and
+; passive by 36 us.
+rxsof:  SETD    0                       ; the rise, within a tick
+        MOV16   r6, F_RX
+        CSRR    r2, TID                 ; r2 = DATA + 32 * TID, inline (no
+        ADDI    r2, DATA >> 5           ; CALL on a timed path: the checker's
+        SHLI    r2, 5                   ; RET returns to every call site)
+        ADDI    r2, 1
+        MOV     r3, r2                  ; the first byte's word
+        LDI     r1, 8
+        LDI     r0, 0
+        CRCI
+        WAITD   S_LO
+        JP      RX, 0, rquiet           ; under 5 us: noise, ignored
+        WAITD   S_SOF - S_LO
+        JP      RX, 0, rquiet           ; under 26 us: not a SOF
+        WAITD   S_SOFE - S_SOF
+        JP      RX, 1, rsym             ; over 36 us: not a SOF
+        CSRR    r7, TD
+        ADDI    r7, FIRST - S_SOFE
+        CSRW    TD, r7                  ; the first bit rises by 60 us
+        WAITP   RX, 1, T
+        BT      rsym
+        SETD    0
+        JMP     rbit
+
+; A bit error: wait for EOF and report what was received.
+rsym:   ORI     r6, F_SYM
+rwait:  WAITP   RX, 0
+        SETD    EOFP
+        WAITP   RX, 1, T
+        BNT     rwait
+        JMP     report
+
+; Noise, or a frame we did not see start (a pulse too short for a
+; SOF): wait for 56 us of passive bus and go back to idle, reporting
+; nothing.
+rquiet: WAITP   RX, 0
+        SETD    EOFP
+        WAITP   RX, 1, T
+        BNT     rquiet
+        JMP     idle
+
+; A bit from its rise (TD): active at 5 us, its value at 12 us (active:
+; 0), passive at 20 us; then the next rise by 36 us, or EOD.
+rbit:   WAITD   S_LO
+        JP      RX, 0, rsym             ; under 5 us
+        WAITD   S_MID - S_LO
+        LDI     r7, 0
+        JP      RX, 1, rb0              ; active at 12 us: a 0
+        LDI     r7, 1
+rb0:    CALL    rbits
+        WAITD   S_HI - S_MID
+        JP      RX, 1, rsym             ; over 20 us
+        CSRR    r7, TD
+        ADDI    r7, NEXT - S_HI
+        CSRW    TD, r7
+rwt:    WAITP   RX, 1, T
+        BT      reod                    ; no rise by 36 us: EOD
+        SETD    0                       ; the next bit's rise
+        JMP     rbit
+
+; rbits: the bit in r7 into r0; a whole byte to the buffer (at r3) and
+; through the CRC unit (eight SHO to no pin, unrolled).
+rbits:  ADD     r0, r0, r0
+        OR      r0, r0, r7
+        DJNZ    r1, rbr
+        LDI     r1, 8
+        SHLI    r0, 8                   ; the byte in 15:8
+        ST      r0, r3, 0
+        LDSR    r0
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        LDI     r0, 0
+        ADDI    r3, 1
+        MOV     r7, r3
+        ANDI    r7, 31
+        BNZ     rbr
+        SUBI    r3, 1                   ; full: keep the last word
+        ORI     r6, F_OVF
+rbr:    RET
+
+; EOD: no rise by 36 us after the last rise. After the frame proper: for a
+; received frame its byte count into 12:8, the CRC check, perhaps our IFR;
+; then an IFR may rise by 60 us. After an IFR: the frame is over.
+reod:   CMPI    r1, 8
+        BZ      re1
+        ORI     r6, F_SYM               ; not on a byte boundary
+re1:    MOV     r7, r6
+        ANDI    r7, F_IFR
+        BNZ     report                  ; the EOD after an IFR
+        ADD     r7, r6, r6
+        BNC     rifr                    ; our own frame: nothing to check
+        CSRR    r2, TID                 ; r2 = the configuration word (no
+        ADDI    r2, DATA >> 5           ; CALL on a timed path: the checker's
+        SHLI    r2, 5                   ; RET returns to every call site)
+        SUB     r0, r3, r2
+        SUBI    r0, 1                   ; the frame's bytes, CRC included
+        SHLI    r0, 8
+        OR      r6, r6, r0
+        STCRC   r7
+        MOV16   r0, 0xC400              ; the residue of a good frame
+        CMP     r7, r0
+        BZ      crcok
+        ORI     r6, F_CRC
+        JMP     rifr
+crcok:  LD      r0, r2, 0               ; 15:8 target, 7:0 our IFR byte
+        MOV     r5, r0
+        SHRI    r5, 8
+        BZ      rifr                    ; 0: never answer
+        LD      r7, r2, 2               ; the target byte, the second
+        SHRI    r7, 8
+        CMP     r7, r5
+        BNZ     rifr                    ; not addressed to us
+        LD      r7, r2, 1               ; the first header byte
+        SHRI    r7, 11
+        ANDI    r7, 1
+        BNZ     rifr                    ; K = 1: no IFR wanted
+; Our IFR: one byte (r0's low byte), its first bit rising 48 us after the
+; last rise, with arbitration against other responders.
+        ORI     r6, F_SENT
+        SHLI    r0, 8                   ; the byte in 15:8
+        MOV     r4, r3                  ; one byte: txbyte ends at txdone
+        CSRR    r7, TD
+        ADDI    r7, IFRT - NEXT
+        CSRW    TD, r7                  ; TD = 48 us after the last rise
+        JMP     txbyte
+
+; An IFR rises by 60 us after the last rise, or the frame is over (EOF).
+rifr:   CSRR    r7, TD
+        ADDI    r7, FIRST - NEXT
+        CSRW    TD, r7
+        WAITP   RX, 1, T
+        BT      report                  ; EOF: no IFR
+        SETD    0
+        ORI     r6, F_IFR
+        LDI     r1, 8
+        LDI     r0, 0
+        JMP     rbit
+
+        .org    start + 0x101           ; over thread 2's reset vector
+; The report: the status word, the byte count, then the bytes, one a word
+; in 7:0: a received frame's from the first byte, the IFR after our own
+; frame from the word after its CRC byte (r4).
+report: CALL    bufp
+        ADDI    r2, 1
+        ADD     r7, r6, r6
+        BC      rp0
+        MOV     r2, r4
+        ADDI    r2, 1
+rp0:    PUSH    r6
+        SUB     r7, r3, r2
+        PUSH    r7
+rpk:    CMP     r2, r3
+        BNZ     rpk1
+        JMP     idle
+rpk1:   LD      r0, r2, 0
+        SHRI    r0, 8
+        PUSH    r0
+        ADDI    r2, 1
+        JMP     rpk
+
+; bufp: r2 = this node's data (the configuration word, then 31 bytes):
+; DATA + 32 * TID, so 0x180 for thread 0, 0x1C0 for thread 2.
+bufp:   CSRR    r2, TID
+        ADDI    r2, DATA >> 5
+        SHLI    r2, 5                   ; (TID + 12) * 32
+        RET
+
+        .thread 2                       ; a second node: the same code
+        JMP     start
