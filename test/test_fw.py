@@ -182,6 +182,7 @@ from tools.tests import test_fw_somfy                             # noqa: E402
 from tools.tests import test_fw_m0110                             # noqa: E402
 from tools.tests import test_fw_updi                              # noqa: E402
 from tools.tests import test_fw_oregon                            # noqa: E402
+from tools.tests import test_fw_df1                               # noqa: E402
 from tools.tests.fw_backend import scenarios                      # noqa: E402
 
 MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
@@ -222,7 +223,8 @@ MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
            test_fw_mm, test_fw_xtkbd, test_fw_pjon, test_fw_hart,
            test_fw_j1850pwm, test_fw_opentherm,
            test_fw_tilink, test_fw_asi, test_fw_psx, test_fw_pulse_dial,
-           test_fw_somfy, test_fw_m0110, test_fw_updi, test_fw_oregon)
+           test_fw_somfy, test_fw_m0110, test_fw_updi, test_fw_oregon,
+           test_fw_df1)
 
 
 def _make(scenario):
