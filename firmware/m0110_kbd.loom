@@ -1,0 +1,191 @@
+; m0110_kbd.loom
+; The keyboard of the original Macintosh (128K, 512K and Plus; the M0110
+; and M0110A keyboards): it answers the Mac's commands on the two-wire
+; synchronous keyboard link. This is not ADB (adb_device.loom, a different
+; one-wire bus that replaced it).
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names
+; this link. It uses the M2 core (pins, deadlines on a tick, INQ and OUTQ,
+; WAITB with a deadline time-out), the open-drain pin mode (OD_MASK,
+; SEMANTICS 3 and 6.3, built for I2C) on both lines, and OUT with a
+; one-pin group to put a reply bit on DATA. No hardware knows this link:
+; the keyboard's clock, the command shift-in, the decoding, the quarter-
+; second Inquiry wait and the reply shift-out are all firmware.
+;
+; The link (Apple's Macintosh 128K/512K Technical Information, p. 20, as
+; quoted on the TMK firmware wiki page "Apple M0110 Keyboard Protocol";
+; the Apple document itself was not read). CLOCK and DATA are open
+; collector with pull-ups, both idle high. The keyboard always drives
+; CLOCK. The Mac asks to talk by pulling DATA low; the keyboard clocks the
+; command in (eight 400 us cycles, 180 us low and 220 us high; the Mac
+; changes DATA on each falling edge and the keyboard reads it 80 us after
+; the rising edge), most significant bit first. The Mac then sets DATA
+; high when it is ready for the reply, and the keyboard clocks the reply
+; out (eight 330 us cycles, 160 us low and 170 us high; the keyboard puts
+; each bit on DATA 40 us before the falling edge and the Mac latches it on
+; the rising edge), most significant bit first.
+;
+; Commands and replies (TMK keyboard firmware, tmk_core/protocol/m0110.h,
+; the M0110_* defines, lines 58 to 67; the same values in the CLK
+; emulator's Macintosh Keyboard.hpp):
+;     Inquiry 0x10  the next key transition, or Null 0x7B when none comes
+;                   within 0.25 s (the CLK emulator; the Apple figure is
+;                   "approx. 1/4 sec." and was not read first-hand)
+;     Instant 0x14  the next key transition now, or Null
+;     Model   0x16  the model number byte: MODEL below, 0x03 (bit 0 always
+;                   1, bits 3:1 the keyboard model, bits 6:4 and 7 a
+;                   chained keypad: none), the M0110's value in the TMK
+;                   wiki's table. A real keyboard also resets itself on
+;                   this command (not read in a source; not done here).
+;     Test    0x36  ACK 0x7D (the self-test passes; NAK 0x77 is never sent)
+; Any other byte gets no reply (no source says what a keyboard does).
+;
+; Timing. One tick is 10.0 us: TICK_INT 454 with TICK_FRAC 128 (454.5
+; clocks at 45.45 MHz, the signed-off clock; 11.0 us at 50 MHz, which
+; stretches every figure by 10 per cent). Every edge is an ordinary SETP or
+; OUT after a WAITD, on the thread's 4-clock slot grid (0 to 3 clocks
+; late, plus at most two slots of set-up, under 0.5 us; SEMANTICS 2): no
+; window here is near that tight, and no edge is staged.
+;     Request: DATA is polled once a tick; the first falling edge comes
+;              0 to 10 us after the Mac pulls it, once the keyboard is idle
+;              (a request made during the last reply bit's 130 us hold waits
+;              for it; the TMK diagram shows a real keyboard taking 840 us).
+;     Command bit (t from its falling edge): t = 0 CLOCK low, t = 18 ticks
+;              CLOCK high (180 us), t = 26 DATA read (80 us after the
+;              rise), t = 40 the next falling edge (220 us high).
+;     Then DATA is polled once a tick until the Mac sets it high.
+;     Reply bit (t from its DATA change): t = 0 DATA takes the bit, t = 4
+;              CLOCK low (40 us later), t = 20 CLOCK high (160 us low),
+;              t = 33 the next bit (170 us high). DATA is released 130 us
+;              after the eighth rising edge, at the ninth bit's t = 0.
+;
+; Host words. INQ[1]: one key transition code per word (bits 7:0, sent as
+; given: bit 7 set for a key-up, bit 0 always 1 on a real keyboard), the
+; answer to the next Inquiry or Instant. OUTQ[1]: one word per command
+; received: bits 7:0 the command byte, bit 8 set when it was none of the
+; four. The report is dropped when OUTQ[1] is full, so a host that never
+; reads it does not stop the keyboard.
+;
+; Thread 1: 89 words at 0x080 .. 0x0D8 of the 512-word build, so
+; m0110_host.loom on thread 0 can talk to it in the same image (the bench
+; wires BIDIR0 to BIDIR2 and BIDIR1 to BIDIR3). Registers: r0 the command
+; or the reply being shifted, r1 the bit count, r4 the reply, r5 and r6
+; scratch, r7 the .csr scratch.
+;
+; Weaker than the keyboard's own controller: no key matrix and no scan (the
+; host supplies the transitions), no reset on Model, no keypad chaining
+; (the 0x79 prefix is the host's to send), and the clock rate is fixed by
+; the tick.
+
+        .imem   512
+        .thread 1
+        .pins   CLK = BIDIR0, DATA = BIDIR1
+        .equ    Q = 454                 ; clocks per tick, with TICK_FRAC 128: 10.0 us
+        .equ    LINES = (1 << pin(CLK)) | (1 << pin(DATA))
+        .equ    INQUIRY = 0x10
+        .equ    INSTANT = 0x14
+        .equ    MODELCMD = 0x16
+        .equ    TESTCMD = 0x36
+        .equ    NULLKEY = 0x7B
+        .equ    ACK = 0x7D
+        .equ    MODEL = 0x03
+        .equ    WAITKEY = 25000         ; ticks: the Inquiry's 0.25 s
+
+start:  .csr    TICK_INT, Q
+        .csr    TICK_FRAC, 128
+        CSRR    r7, OD_MASK
+        ORI     r7, LINES
+        CSRW    OD_MASK, r7             ; both lines open drain
+        SETP    CLK, 1                  ; released (PIN_OE is 0 from reset)
+        SETP    DATA, 1
+        .csr    OUTGRP, (1 << 5) | pin(DATA)    ; OUT drives DATA alone
+
+; Idle: one look at DATA per tick; low is the Mac's request.
+idle:   SETD    1
+iloop:  WAITD   1
+        JP      DATA, 1, iloop
+
+; The command: eight 400 us cycles, DATA read 80 us after each rise.
+        LDI     r0, 0
+        LDI     r1, 8
+rbit:   SETP    CLK, 0                  ; t = 0: the Mac changes DATA
+        WAITD   18
+        SETP    CLK, 1                  ; t = 18 (180 us low)
+        WAITD   8                       ; t = 26: 80 us after the rise
+        SHLI    r0, 1
+        JP      DATA, 0, rz
+        ORI     r0, 1
+rz:     DJNZ    r1, rnext
+        JMP     ready
+rnext:  WAITD   14                      ; t = 40 (220 us high)
+        JMP     rbit
+
+; The Mac sets DATA high when it is ready for the reply.
+ready:  WAITD   1
+        JP      DATA, 0, ready
+        LDI     r5, 0                   ; the report: the command byte
+        CMPI    r0, INQUIRY
+        BZ      known
+        CMPI    r0, INSTANT
+        BZ      known
+        CMPI    r0, MODELCMD
+        BZ      known
+        CMPI    r0, TESTCMD
+        BZ      known
+        LDI     r5, 0
+        LDIH    r5, 1                   ; bit 8: none of the four
+known:  OR      r5, r5, r0
+        WAITB   OUTQ_NF, T              ; a test: TD was reached at ready
+        BT      noroom
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ[1]"
+        PUSH    r5
+noroom: CMPI    r0, INQUIRY
+        BZ      inq
+        CMPI    r0, INSTANT
+        BZ      inst
+        LDI     r4, MODEL
+        CMPI    r0, MODELCMD
+        BZ      send
+        LDI     r4, ACK
+        CMPI    r0, TESTCMD
+        BZ      send
+        JMP     idle                    ; unknown: no reply
+
+; Instant: a waiting transition, else Null at once.
+inst:   WAITB   INQ_NE, T               ; a test: TD was reached at ready
+        BT      null
+        JMP     key
+
+; Inquiry: wait up to 0.25 s for a transition.
+inq:    CSRR    r5, NOW
+        MOV16   r6, WAITKEY
+        ADD     r5, r5, r6
+        CSRW    TD, r5
+        WAITB   INQ_NE, T               ; a key, or the quarter second
+        BT      null
+        .bounded "guarded by a WAITB INQ_NE that completed by condition; only this thread pops INQ[1]"
+key:    POP     r4
+        JMP     send
+null:   LDI     r4, NULLKEY
+
+; The reply: eight 330 us cycles, most significant bit first.
+send:   MOV     r0, r4
+        SHLI    r0, 8                   ; the byte in bits 15:8
+        LDI     r1, 8
+        MOV     r5, r0
+        SHRI    r5, 15                  ; the first bit in bit 0
+        SETD    1
+        WAITD   0                       ; t = 0 of the first bit
+sbit:   OUT     r5                      ; t = 0: DATA takes the bit
+        SHLI    r0, 1
+        MOV     r5, r0
+        SHRI    r5, 15                  ; the next bit, ready before its tick
+        WAITD   4
+        SETP    CLK, 0                  ; t = 4: 40 us after DATA
+        WAITD   16
+        SETP    CLK, 1                  ; t = 20 (160 us low): the Mac latches
+        WAITD   13                      ; t = 33 (170 us high): the next bit
+        DJNZ    r1, sbit                ; one slot before the next OUT
+        SETP    DATA, 1                 ; released 130 us after the last rise
+        JMP     idle
