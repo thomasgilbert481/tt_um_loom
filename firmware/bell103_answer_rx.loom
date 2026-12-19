@@ -1,0 +1,136 @@
+; bell103_answer_rx.loom
+; The receiving side of a Bell 103 answering modem (300 baud full-duplex
+; FSK): times the zero crossings of the originate band (mark 1270 Hz, space
+; 1070 Hz) as a comparator gives them, tells the tones apart by the length
+; of each half-period, and frames the bits as asynchronous 8N1 characters.
+; Bytes and a framing-error flag go to the host through OUTQ.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; it: there is no frequency discriminator, no filter and no UART receiver.
+; The program uses:
+;   - the edge wait (WAITE ANY, built for clocked and pulse-width inputs)
+;     and NOW, read at every edge, as a time stamp (the interval idiom of
+;     bell202_demod.loom and ir_sirc_rx);
+;   - the per-thread fractional tick, here only as the unit of the time
+;     stamps: 1/512 of a bit, 153 600 Hz;
+;   - OUTQ for the received characters.
+; What the firmware does that no hardware does: the tone decision, the
+; start-bit search, the sampling at bit centres, the framing check and the
+; error report. There is no WAITD: the program is driven by edges alone, so
+; it has no deadline to miss and needs only to finish with one edge before
+; the next (a half-period is at least 58 ticks, 17 000 clocks at 45.45 MHz;
+; the longest path from one WAITE to the next, a half-period that completes
+; a character, is 30 slots, 120 clocks).
+;
+; Input: a logic-level signal on RX whose edges are the zero crossings of
+; the received originate band, as a band-pass filter and a comparator make
+; it (the filter also keeps the answer band, this modem's own transmit
+; tones, out; the analog part is not Loom's). bell103_orig.loom's square
+; wave is exactly such a signal, so the two programs can be wired pin to pin.
+;
+; Sources: as bell103_orig.loom (Data Set 103A Table A; ITU-T V.21 section
+; 3 for the tolerances: the receiver must accept +-12 Hz).
+;
+; Tick: the host sets TICK_INT 295, TICK_FRAC 230 at 45.45 MHz (153 600 Hz,
+; exactly 512 ticks a bit). A mark half-period is 60.5 ticks, a space one
+; 71.8.
+;
+; The tone decision. A half-period shorter than 66 ticks is mark, a longer
+; one space: 66 is the midpoint of the two. At +-12 Hz the tones' half-
+; periods are 59.9 to 61.1 and 71.0 to 72.6 ticks, so 4.9 ticks (32 us)
+; of margin are left for edge jitter. Edges less than 24 ticks after the
+; last accepted one are ignored, which absorbs a bounce right after a
+; crossing; a glitch in the middle of a half-period is not filtered and may
+; cost the character it falls in (the limits of a zero-crossing detector,
+; which the band-pass filter in front is there to avoid). Bell 103's tones
+; are only 18 % apart, against Bell 202's 83 %, so a single half-period is
+; a much weaker witness here; a receiver that averaged two half-periods
+; would tolerate twice the jitter, at the cost of a coarser start edge.
+;
+; Framing (an ordinary UART receiver run on the tone): while hunting, the
+; first space half-period is taken for the start of a start bit; the start
+; bit is sampled at its centre (a mark there is a false start: hunting
+; again), then the 8 data bits LSB first and the stop bit at the nominal
+; bit centres, 512 ticks apart. Each sample takes the tone of the half-
+; period that holds it, decided when that half-period ends. The start edge
+; is known only to within the half-period that held it (up to 72 ticks, 14 %
+; of a bit), so the samples sit between the bit centre and 14 % early; the
+; nine bits after the start allow 36 % of a bit more, 4 % in rate.
+; No end-of-carrier detection: the line idles on mark, which keeps edges
+; coming; a carrier that stops leaves the last character undelivered until
+; the next edges.
+;
+; Pins: RX = IN0 (any input or BIDIR pin with --pin RX=<pin>).
+;
+; Host interface (FIFO space, thread 0): OUTQ, one word a character:
+;     bits 7:0   the byte
+;     bit 8      framing error (the stop bit was a space)
+; PUSH blocks while OUTQ is full (FIFO_DEPTH 4), and edges are missed while
+; it does, so the host drains OUTQ within four characters (133 ms).
+;
+; Memory: 47 words, 0x000 to 0x02E of thread 0's quarter (.imem 512); moved
+; to thread 1 (0x080 to 0x0AE) it fits beside bell103_orig.loom (37 words).
+
+        .imem   512
+        .thread 0
+        .pins   RX = IN0
+
+        .equ    THRESH = 66                     ; ticks: shorter is mark
+        .equ    BOUNCE = 24                     ; shortest half-period accepted
+        .equ    NBITS  = 10                     ; start, 8 data, stop
+
+; r0 T0, the last accepted edge   r1 THRESH   r2 S, the next sample time
+; r3 the tone of the half-period that ended, 1 mark 0 space
+; r4 the samples, first highest   r5 samples still to take (0: hunting)
+; r6 this edge   r7 scratch
+
+start:  LDI     r1, THRESH
+        LDI     r5, 0                   ; hunting
+        CSRR    r0, NOW
+
+edge:   WAITE   RX, ANY
+        CSRR    r6, NOW                 ; one slot after every edge alike
+        SUB     r7, r6, r0              ; L, this half-period
+        CMPI    r7, BOUNCE
+        BNC     edge                    ; too soon: ignored, T0 kept
+        LDI     r3, 1                   ; mark (LDI keeps C)
+        CMP     r7, r1
+        BNC     tone                    ; L < THRESH: mark
+        LDI     r3, 0                   ; space
+tone:   TEST    r5, r5
+        BNZ     emit
+        TEST    r3, r3                  ; hunting: a space half-period
+        BNZ     moved                   ; starts a start bit
+        LDI     r2, 0
+        LDIH    r2, 1                   ; half a bit, 256 ticks
+        ADD     r2, r2, r0              ; S = T0 + half a bit
+        LDI     r5, NBITS
+
+emit:   SUB     r7, r6, r2              ; every sample due by this edge takes
+        SHLI    r7, 1                   ; this half-period's tone; C = 1: S is
+        BC      moved                   ; still ahead (half-window, mod 2^16)
+        SHLI    r4, 1
+        OR      r4, r4, r3              ; first sample ends up highest
+        SUBI    r5, 1
+        CMPI    r5, NBITS - 1
+        BNZ     last
+        TEST    r3, r3                  ; the start bit's centre: still space?
+        BZ      adv
+        LDI     r5, 0                   ; no: a false start, hunting again
+        JMP     moved
+last:   TEST    r5, r5
+        BNZ     adv
+        REV     r4, r4                  ; stop at bit 15, d7..d0, start at bit 6
+        SHRI    r4, 7                   ; stop << 8 | byte
+        LDI     r7, 0
+        LDIH    r7, 1
+        XOR     r4, r4, r7              ; bit 8 = framing error
+        PUSH    r4                      ; blocks while OUTQ is full
+        JMP     moved                   ; hunting again
+adv:    LDI     r7, 0
+        LDIH    r7, 2                   ; a bit, 512 ticks
+        ADD     r2, r2, r7              ; the next sample
+        JMP     emit
+moved:  MOV     r0, r6                  ; T0 = this edge
+        JMP     edge
