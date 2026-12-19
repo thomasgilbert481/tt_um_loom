@@ -177,6 +177,7 @@
 - [Oregon Scientific v2.1: oregon_tx.loom and oregon_rx.loom](#oregon-scientific-v21-oregon_txloom-and-oregon_rxloom)
 - [Bell 103 FSK modem: bell103_orig.loom and bell103_answer_rx.loom](#bell-103-fsk-modem-bell103_origloom-and-bell103_answer_rxloom)
 - [Allen-Bradley DF1: df1_node.loom](#allen-bradley-df1-df1_nodeloom)
+- [WWVB time code](#wwvb-time-code)
 
 </details>
 
@@ -453,6 +454,7 @@ own from the bit rate it measures on every sync byte.
 | `bell103_orig.loom` | TX = OUT0 (logic-level square wave; an external filter makes the sine) | 37: thread 0, 0x000-0x024 | 1/256 of a bit, from the host (TICK_INT 591, TICK_FRAC 204 at 45.45 MHz: 76 800 Hz exactly); proved down to 88 clocks | 8 clocks at `.tick` 88 (2 pairs, one `.bounded` POP) | 300 baud originate band (1270/1070 Hz), 8N1, back to back, idle mark: at the real rate on the model and on a time base scaled 6.72 times on the RTL; every steady run of a tone within +-6 Hz (V.21's transmitter tolerance, borrowed; measured within 0.6 Hz), every edge within half a tick plus two clocks of an ideal continuous-phase modulator (measured 6.5 us against 7.1 us) |
 | `bell103_answer_rx.loom` | RX = IN0 (a comparator's output: the zero crossings) | 47: thread 0, 0x000-0x02E, or thread 1, 0x080-0x0AE beside the sender | 1/512 of a bit, as the unit of its time stamps (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz) | no deadline pairs (edge-driven) | 300 baud originate band, 8N1, from a source 12 Hz fast and 12 Hz slow (V.21's receiver tolerance), with up to +-20 us of edge jitter; a framing error reported; at the real rate (model); and from `bell103_orig` on the same chip (RTL and model) |
 | `df1_node.loom` | RX = IN0, TX = OUT0 (8N1, idle high); the second copy in the tests: RX = IN1, TX = OUT1 | 254: code 0x000-0x0C9, settings and buffers 0x0CA-0x0FD (thread 1's quarter, so thread 1 must not run); the same source with `.thread 2` fills 0x100-0x1FD, so threads 1 and 3 must not run | an eighth of a bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz for 19200 baud: 295.90 clocks, 0.002 % slow); proved down to 32 clocks | 92 clocks (13 pairs); 1 `.bounded` (the `POP` after `WAITB INQ_NE, T`); no late staged edge | 19200 baud at 45.45 MHz: a message each way, every edge on the 19200 grid (model); a scaled bit of 256 clocks: a message with DLEs sent, CRC and framing checked; a message received and ACKed, a bad CRC NAKed, ENQ answered with the last response; a NAK and the retry; an ACK time-out, DLE ENQ and the retry; two nodes on threads 0 and 2 (RTL and model); the NAK and ENQ retry limits (model) |
+| `wwvb_gen.loom` | WWVB = OUT0 | 128 (the whole quarter) | 2 clocks per tick (1 ms) | 260 clocks (11 pairs, 4 `.bounded` POPs) | scaled: TICK 2 (a minute in 120 k clocks, RTL and model); real seconds: TICK 8 on an 8 kHz board (model); TICK 45450 at 45.45 MHz by the header, not simulated |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -15707,3 +15709,93 @@ engine, DLE ACK sent; a bad CRC NAKed; ENQ answered).
 Written 2026-12-19 (Eastern): first line 03:50, clean under `--strict`
 03:56 (final form 03:59), green on the model 04:01 and on the RTL 04:07
 (5 scenarios, 5 passed, 253 s wall).
+
+## WWVB time code
+
+### wwvb_gen.loom: WWVB time code generator
+
+- **Written** 2026-12-19, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): WWVB, NIST's 60 kHz time
+  signal (Fort Collins, Colorado), its amplitude-modulated code at
+  baseband: the output of a receiver module, or a gate for a transmitter's
+  power. Not the phase-modulated code added in 2012. Hardware reused: the
+  deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10, D-016),
+  built so that WS2812 pulses land on the exact clock, here landing every
+  edge on the exact tick of a 1 ms grid; the shifter's carry out (`SHLI`,
+  built for serial shifting) as the source of each second's bit; and the
+  FIFOs. No hardware knows a one-bit-a-second code with three widths: the
+  second grid, the 0.2 / 0.5 / 0.8 s widths, the seven markers (frame
+  reference at second 0, P1..P5 and P0 at 9, 19, 29, 39, 49, 59), the
+  unused seconds held at 0, the placement of every BCD digit, the DUT1
+  sign pattern (seconds 36..38: 1 0 1 for plus, 0 1 0 for minus), the
+  61-second minute of a leap second (markers at 59, 60 and 0) and the
+  seamless hand-over from one minute to the next are firmware. DCF77
+  (`dcf77_gen`) is a different code, so WWVB is a new protocol here.
+- **What it does**: a WWVB signal for testing radio clocks and decoders,
+  OUT0 high while the carrier is reduced (the start of each second), low
+  at full power; swap two `.equ`s for an inverted module.
+- **Host command** (push to thread 0): four words a minute, in BCD, the
+  time of the minute that starts at its frame reference: word 0 minute
+  (bits 6:0) and hour (13:8); word 1 day of year (11:0); word 2 year
+  (7:0) and DUT1 in tenths of a second (11:8); word 3 flags: bit 0 DST at
+  second 58, bit 1 DST at second 57, bit 2 the leap second warning
+  (second 56), bit 3 the leap year (55), bit 4 DUT1 negative, bit 5 a leap
+  second at this minute's end. The program places every digit, so the
+  host never handles the frame layout. Nothing comes back.
+- **How the bits go out**: at each marker the program builds the next
+  group's word (the data seconds up to the next marker, the first at bit
+  15, then a 1 as a sentinel); each second `SHLI r4, 1` puts the bit in
+  C, and a zero result (only the sentinel left) means a marker is next.
+- **Timing**, from NBS SP 432 section 3A, all exact: a pulse starts every
+  1000 ticks and lasts 200 (a 0), 500 (a 1) or 800 (a marker) ticks, each
+  edge on its exact tick; a start sends one marker before the first frame
+  reference, so a receiver finds the frame (two markers in a row) at once.
+- **A late host**: the next minute's words are popped at the fall of
+  second 59's marker (800 ms in). If one is missing then, the line stays
+  at full power, as in a transmitter outage, and restarts with two markers
+  and the minute about 200 ms after the words come.
+- **Time**: real seconds are TICK 45450 at 45.45 MHz, 2.7 G clocks a
+  minute, which no simulator here runs (the model would take about two
+  days a minute). The tests run scaled time: TICK 2, a "millisecond" in 2
+  clocks, the same program and the same waveform in ticks; and real
+  seconds at a 1 ms tick on the model on an 8 kHz board (TICK 8).
+- **Memory**: 128 words, all of thread 0's quarter (the first version
+  took 162; the three second kinds share one block and the group words
+  share one tail). Nothing else fits beside it in thread 0's quarter; a
+  partner program goes on another thread.
+- **Measured** (model and RTL, scaled; model, real seconds at 8 kHz): every
+  rise exactly 1000 ticks after the one before; every pulse exactly 200,
+  500 or 800 ticks; markers exactly at seconds 0, 9, 19, 29, 39, 49, 59;
+  the source's example frame (07:30 UTC on day 66 of 2008, DUT1 -0.3 s, a
+  leap year) sent and decoded back; a leap-second minute of 61 s with three
+  markers in a row, then the next minute with no gap; two minutes across a
+  year boundary (model); an outage and restart (model); one minute with
+  every flag and the largest digits in real seconds (model).
+- **Weaker than a dedicated generator**: it does not keep time itself.
+  Counting minutes, hours, day of year, years and the DST and leap
+  schedule in BCD does not fit beside the code in the quarter; the host
+  computes every minute. It makes only the baseband logic level, not the
+  60 kHz carrier, its 17 dB power step or the phase-modulated code.
+- **Sources**: NBS Special Publication 432 (1976 edition), section 3A
+  "WWVB Time Code" (widths, BCD 8-4-2-1 most significant first). The
+  second-by-second table (year, DUT1, leap year, leap second warning and
+  DST bits, added after that edition) is NIST's "WWVB Time Code Format"
+  figure as tabulated in the Wikipedia article "WWVB" (read 2026-12-19);
+  the NIST figure itself could not be read as text here, so that table is
+  unchecked against it. No open-source decoder was read for this program.
+- **Tests**: model 6 passed (`test_wwvb_model_example_frame`, which checks
+  the reference model alone, `test_wwvb_gen_example_minute`,
+  `test_wwvb_gen_leap_second_and_next`, and three on the model only:
+  `test_wwvb_gen_two_minutes`, `test_wwvb_gen_outage_and_restart` and
+  `test_wwvb_gen_real_seconds`); RTL 2 passed
+  (`test_wwvb_gen_example_minute` and
+  `test_wwvb_gen_leap_second_and_next`, 205 s of Icarus).
+- **PHY-GL-SDF candidate, not run on the netlist**:
+  `test_wwvb_gen_example_minute` (one minute, about 122 k clocks scaled;
+  every edge must land on its exact tick).
+- **Timestamps** (Eastern, 2026-12-19): first line 04:36; assembled
+  `--strict` clean 04:43 (128 words); green on the model 04:45; green on
+  the RTL 04:50 (two scenarios, 205 s of Icarus).
+
+No WWVB receiver was written: the generator came first and took the
+time.

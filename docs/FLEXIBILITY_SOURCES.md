@@ -265,6 +265,11 @@ line 03:50, clean 03:56, the RTL 5 of 5 at 04:07) and from the
 timestamps list in its summary (the final form clean at 03:59, green on
 the model at 04:01).
 
+The WWVB row (2026-12-19, inside the 215) was added by hand on
+2026-12-19 the same way. Its times come from its log (first line 04:36,
+clean at 128 words 04:43, the model 6 passed at 04:45, the RTL 2
+passed at 04:50).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line and two Oregon Scientific lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
@@ -1010,3 +1015,7 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `df1_node` | 2026-12-19 | 03:59 | summary | Timestamps (ET): start 03:45; first line 03:50; clean --strict 03:56 (final form 03:59); green model 04:01; green RTL 04:07. |
 | `df1_node` | 2026-12-19 | 04:01 | summary | Timestamps (ET): start 03:45; first line 03:50; clean --strict 03:56 (final form 03:59); green model 04:01; green RTL 04:07. |
 | `df1_node` | 2026-12-19 | 04:07 | log | - 04:07 ET: RTL (LOOM_FW_ONLY=test_fw_df1): TESTS=5 PASS=5 FAIL=0, 253 s wall, 16.31 ms simulated (815 k clocks at the testbench's 20 ns; about 6 % over the 770 k guide). |
+| `wwvb_gen` | 2026-12-19 | 04:36 | log | - 04:36 first line of wwvb_gen.loom. |
+| `wwvb_gen` | 2026-12-19 | 04:43 | log | - 04:43 assembled --strict clean at 128 words (first draft 162). |
+| `wwvb_gen` | 2026-12-19 | 04:45 | log | - 04:45 model 6 passed; RTL and shard started. |
+| `wwvb_gen` | 2026-12-19 | 04:50 | log | - 04:50 RTL 2 passed. 04:52 summary written; stopping. |

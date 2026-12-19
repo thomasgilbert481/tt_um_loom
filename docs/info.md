@@ -71,9 +71,9 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-233 programs come with the design (the `.loom` files in `firmware/` at
-b785262, main 4785424 with the Bell 103 and Allen-Bradley DF1
-commits merged, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
+234 programs come with the design (the `.loom` files in `firmware/` at
+819dd09, main c6ed22a with the WWVB time code generator commit 819dd09
+on top, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -81,7 +81,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-214 more were written after the hardware was complete, for protocols
+215 more were written after the hardware was complete, for protocols
 Loom was not designed for: 157 with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
@@ -110,7 +110,8 @@ three more on the same RTL later still on 2026-12-19 (a Microchip UPDI
 programmer, and an Oregon Scientific v2.1 sensor and receiver at
 baseband), and three more on the same RTL at the end of that night (a
 Bell 103 originate transmitter and answer-side receiver, and an
-Allen-Bradley DF1 full-duplex node). One more program,
+Allen-Bradley DF1 full-duplex node), and one more last (a WWVB time
+code generator). One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
@@ -118,7 +119,7 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 214 (the repository's
+serializer and with the receiver and still pass. Among the 215 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -230,7 +231,13 @@ serializer and with the receiver and still pass. Among the 214 (the repository's
   a wake-up pulse, and the sender follows a real sensor's capture, which
   the receiver decodes nibble for nibble; one message length only; no
   glitch filter; the RTL runs a tick 173.4 times faster, the model also
-  one copy at the real 1024 bit/s).
+  one copy at the real 1024 bit/s), and a WWVB time code generator,
+  the baseband code of NIST's 60 kHz time signal (one bit a second as
+  0.2, 0.5 or 0.8 s reduced-power pulses, markers at seconds 0, 9, 19,
+  29, 39, 49 and 59; the bit table is from Wikipedia, unchecked against
+  NIST's figure; no receiver; the host sends every minute; the RTL and
+  the model run a scaled 1 ms tick, the model also one minute at real
+  seconds on an 8 kHz board).
 - Programming: a Microchip UPDI programmer for the newer AVR
   microcontrollers, on one open-drain wire at 115200 baud (BREAK, SYNCH,
   the target's guard time, parity and stop-bit checks and a read-back of

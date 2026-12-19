@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 233 programs: the 229 counted on this page, and
+`firmware/` holds 234 programs: the 230 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -36,7 +36,8 @@ program that needed a new idiom and what the later members reused.
   2026-12-18, and the two AS-Interface, two PlayStation controller and
   two pulse dialing, two Somfy RTS and two Macintosh M0110 keyboard
   link programs, the UPDI programmer, two Oregon Scientific v2.1
-  programs, two Bell 103 programs and the DF1 node on 2026-12-19.
+  programs, two Bell 103 programs, the DF1 node and the WWVB
+  generator on 2026-12-19.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -54,16 +55,16 @@ program that needed a new idiom and what the later members reused.
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 37 (2 / 35) | 20 (2 / 18) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 33 (1 / 32) | 17 (1 / 16) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F6 | Pulse width, pulse distance and pulse position | 34 (1 / 33) | 18 (1 / 17) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 22 (0 / 22) | 14 (0 / 14) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 12 (1 / 11) | 10 (1 / 9) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **229 (15 / 214)** | **125 (10 / 115)** | | |
+| | **Total** | **230 (15 / 215)** | **126 (10 / 116)** | | |
 
-In one line: **12 families, 125 protocols (115 of them post-hardware), 229
+In one line: **12 families, 126 protocols (116 of them post-hardware), 230
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -530,6 +531,7 @@ places edges on exact ticks.
 | 10BASE-T link pulses (NLP, auto-negotiation FLP bursts) | `tenbaset_link`, `tenbaset_link_rx` | 2026-11-08 |
 | Maerklin-Motorola (MM1 and MM2), model-railway track signal | `mm_central`, `mm_decoder` | 2026-12-18 |
 | Rotary pulse dialing (loop breaks) | `pulse_dial_tx`, `pulse_dial_rx` | 2026-12-19 |
+| WWVB time code (NIST, 60 kHz), at baseband | `wwvb_gen` | 2026-12-19 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -549,7 +551,7 @@ places edges on exact ticks.
   (Wiegand), fractional-clock bit cells and a reply on the same wire
   (DShot, `dshot_bidir`), nibbles as tick counts (SENT), bipolar
   return-to-zero on two pins (ARINC 429), and pulse widths of milliseconds
-  to hundreds of milliseconds (IRIG-B, DCF77, Morse).
+  to hundreds of milliseconds (IRIG-B, DCF77, WWVB, Morse).
   `mm_central` and `mm_decoder` (Maerklin-Motorola, 2026-12-18) are the
   other model-railway track format beside NMRA DCC (`dcc_station`,
   `dcc_decoder`). DCC codes a bit as two equal half-bits whose length
@@ -570,6 +572,20 @@ places edges on exact ticks.
   T/CS 49-02's limits) and ends a digit on a 200 ms make. No source read
   gives the pause between digits or a bounce figure (headers of
   `pulse_dial_tx.loom` and `pulse_dial_rx.loom`).
+  `wwvb_gen` (the WWVB time code, 2026-12-19) is a generator only. It
+  sends one bit a second as a reduced-power pulse of 0.2 s (a 0), 0.5 s
+  (a 1) or 0.8 s (a marker), with markers at seconds 0, 9, 19, 29, 39,
+  49 and 59 (and 60 in a leap-second minute). It is the same kind of
+  line as `dcf77_gen` (one pulse width a second, the host sending each
+  minute) but a different code: WWVB reduces the power for longer, puts
+  its markers in other places and orders its digits differently, so it
+  counts as a new protocol. Every edge comes from the deadline-latched
+  write on a 1 ms tick, and the shifter's carry out gives each second's
+  bit. It fills all 128 words of thread 0's quarter. The widths come from
+  NBS Special Publication 432 (1976), section 3A; the second-by-second
+  bit table comes from the Wikipedia article "WWVB" and is unchecked
+  against NIST's own figure. No open decoder was read and no receiver
+  was written (header of `wwvb_gen.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -1095,3 +1111,10 @@ full duplex). Written on 2026-12-19 on the RTL of the submission,
 as the 157, so they count: 214 post-hardware programs, 157 on fdd16ef's
 RTL, ten on 19a5513's and 47 on 033939f's. 233 files, 229 of them in
 exactly one row.
+
+Added 2026-12-19 at 819dd09 (one program, one new protocol, in the
+count): `wwvb_gen` (F6: the WWVB time code). Written on 2026-12-19 on
+the RTL of the submission, 033939f (`src/` unchanged at 819dd09), under
+the same rules as the 157, so it counts: 215 post-hardware programs, 157
+on fdd16ef's RTL, ten on 19a5513's and 48 on 033939f's. 234 files, 230
+of them in exactly one row.

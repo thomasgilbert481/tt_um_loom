@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 214 programs for protocols Loom was not designed for: 157
+There are 215 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -57,9 +57,10 @@ Microchip UPDI programmer; its target is a model only) and `oregon_tx`
 and `oregon_rx` (Oregon Scientific v2.1, at baseband). Three more
 followed at the end of that night: `bell103_orig` and
 `bell103_answer_rx` (Bell 103, the originate band) and `df1_node`
-(Allen-Bradley DF1 full duplex).
+(Allen-Bradley DF1 full duplex). One more came last: `wwvb_gen` (the
+WWVB time code generator).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 214.
+judge-style trial, which is not one of the 215.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -290,7 +291,8 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `bell103_orig` | 2026-12-19 | 03:47 | 03:50 | 04:00 (model 03:57), the RTL on a time base 6.72 times faster than the real rate (ticks of 88 clocks) | 13 min | 37 | 3a5ab61 |
 | `bell103_answer_rx` | 2026-12-19 | 03:51 | 03:52 | 04:00 (model 03:57), the RTL on the scaled time base | 9 min | 47 | 3a5ab61 |
 | `df1_node` | 2026-12-19 | 03:50 | 03:56 (final form 03:59) | 04:07 (model 04:01), the RTL on a scaled bit of 256 clocks | 17 min | 202 | 2513e18 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 214, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `wwvb_gen` | 2026-12-19 | 04:36 | 04:43 | 04:50 (model 04:45), the RTL on a scaled tick (TICK 2: a 1 ms tick in 2 clocks) | 14 min | 128 | 819dd09 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 215, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -533,6 +535,14 @@ Programs written in later nights are added here as they are integrated.
   of 256 clocks. Each agent ran only the tools-suite files its program
   touches; the rest of the suite was left to the merge. The agents'
   times overlapped.
+- Last on 2026-12-19 (the WWVB time code generator; the agent started
+  at 04:33) took 14 minutes from its first line at 04:36 to green on
+  both backends. `wwvb_gen` assembled clean at 128 words at 04:43 (the
+  first draft took 162), passed 6 of 6 on the model at 04:45 and 2 of 2
+  on the RTL at 04:50, on a scaled tick of 2 clocks for 1 ms. One
+  model body ran a minute at real seconds, on a 1 ms tick of 8 clocks
+  (an 8 kHz board); real seconds at 45.45 MHz were not simulated. The
+  agent ran only the tools-suite files its program touches.
 
 ## Three time measures
 
@@ -615,7 +625,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 214) and
+(ten of the 215) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -624,7 +634,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103 and DF1 rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1 and WWVB rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -649,8 +659,9 @@ the J1850 PWM, OpenTherm and TI link rows (2026-12-18, commits
 controller and pulse dialing rows (2026-12-19, commits 30714e6, 7069c27
 and a726022), the Somfy RTS and Macintosh M0110 rows (2026-12-19,
 commits fb2750a and 8ad549c), the UPDI and Oregon Scientific rows
-(2026-12-19, commits 22d3ac6 and 3168148) and the Bell 103 and DF1 rows
-(2026-12-19, commits 3a5ab61 and 2513e18) were written on that RTL: `src/` at those commits
+(2026-12-19, commits 22d3ac6 and 3168148), the Bell 103 and DF1 rows
+(2026-12-19, commits 3a5ab61 and 2513e18) and the WWVB row (2026-12-19,
+commit 819dd09) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,
