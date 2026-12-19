@@ -20,14 +20,47 @@ IEC 61158-2 itself is not free; every figure here is **secondary**:
   physical layer" (read 2026-11-07): 31.25 kbit/s; a high-to-low
   transition is a 0, a low-to-high transition a 1 (the opposite of [P]).
   ``POL = 0`` below follows [K] (IEEE 802.3 Manchester, the bit engine's
-  native code); ``POL = 1`` follows [P]. QUESTIONS.md item 1.
-* From memory, **unchecked** (not found in a readable source): the FCS is
-  the ones' complement of CRC-16 x^16 + x^12 + x^5 + 1 with initial value
-  0xFFFF over the DLPDU octets, sent MSB first, with the residue 0x1D0F
-  over octets and FCS (the IEC 61158-4-1 type 1 FCS); octets are sent MSB
-  first; bit-rate tolerance +-0.2 %; transmit jitter of a mid-bit
-  transition within +-1.0 us of its ideal place; a receiver accepts
-  +-3.2 us (10 % of a bit). QUESTIONS.md items 2 to 4.
+  native code); ``POL = 1`` follows [P] and [S50].
+* [S50] ISA-dS50.02 Part 2, Physical Layer, draft ISA/SP50-1992-236P
+  (July 1992), the precursor of IEC 61158-2, as filed with IEEE 802.11
+  (document P802.11-92/73, partial copy: its clauses 11 and 13, which hold
+  the 31.25 kbit/s MAU tables, are left out). Read 2026-12-19:
+  clause 7 (p. 12): within each octet the more significant bit is sent
+  first (**confirms** MSB first); Figure 6 and Table 5 (p. 26): a 1 is a
+  high-to-low mid-bit transition, a 0 low-to-high, N+ high and N- low with
+  no transition (agrees with [P], **contradicts** [K] and ``POL = 0``);
+  9.4 and 9.5 (p. 27): SD and ED as above (**confirms** [P]); 9.6
+  (p. 27): the preamble ``1 0 1 0 1 0 1 0``, extendable, and a receiver
+  may see as few as four of its bits after four repeaters (**confirms**);
+  9.7 (p. 28): half-bit-slip errors are reported from the fourth bit on.
+* [DL10] T. Phinney, IEEE P802.11-92/96 (September 1992), quoting Draft 10
+  of the IEC/ISA Fieldbus Data Link Protocol Specification, 7.1.1 (p. 4;
+  read 2026-12-19): the FCS is 16 bits; G(X) = x^16 + x^12 + x^11 + x^10
+  + x^8 + x^7 + x^6 + x^3 + x^2 + x + 1 (0x1DCF); the remainder is preset
+  to all ones; the ones' complement of the remainder is sent; the first
+  octet's first bit is the highest power (MSB first); a receiver's
+  remainder over DLPDU and FCS is the constant
+  x^15 + x^14 + x^13 + x^9 + x^8 + x^7 + x^4 + x^2 (0xE394).
+* [RE] RevEng CRC catalogue, 16-bit page, entry CRC-16/PROFIBUS, alias
+  CRC-16/IEC-61158-2 (read 2026-12-19): width 16, poly 0x1dcf, init
+  0xffff, refin and refout false, xorout 0xffff, check 0xa819 (the CRC of
+  the ASCII string "123456789"), residue 0xe394; attested there from the
+  PROFIBUS Specification, Part 9, 8.8.4 (not read here). It agrees with
+  [DL10] in every parameter.
+* The FCS here follows [DL10] and [RE]; it was **corrected on
+  2026-12-19**: until then this model and both programs used CRC-CCITT
+  (0x1021, residue 0x1D0F), written from memory. :func:`crc16` with
+  ``xorout`` is checked against [RE]'s check value in the tests.
+* Polarity: [S50] and [P] make a 1 high-to-low, [K] low-to-high; the
+  programs keep ``POL = 0`` ([K]) as an assembly-time setting, because at
+  the logic side the MAU may invert the line anyway. Not decided by any
+  source read.
+* From memory, **unchecked** (not found in a readable source): bit-rate
+  tolerance +-0.2 %; transmit jitter of a mid-bit transition within
+  +-1.0 us of its ideal place; a receiver accepts +-3.2 us (10 % of a
+  bit). [S50]'s 31.25 kbit/s MAU clause is not in the copy read; its
+  1.0 Mbit/s MAU (12.3 c, p. 51) allows +-0.025 of a bit of transmit
+  jitter, which is not evidence for 31.25 kbit/s.
 
 Contents: the symbol and half-bit encoder (:func:`frame_symbols`,
 :func:`halfbits`), the CRC and FCS (:func:`crc16`, :func:`with_fcs`), a
@@ -50,15 +83,17 @@ RATE_TOL = 0.002                    # +-0.2 %, from memory, unchecked
 TX_JITTER_S = 1.0e-6                # from memory, unchecked
 RX_JITTER_S = 3.2e-6                # from memory, unchecked
 
-PREAMBLE = ("1", "0", "1", "0", "1", "0", "1", "0")      # [P]
-SD = ("1", "N+", "N-", "1", "0", "N-", "N+", "0")        # [P]
-ED = ("1", "N+", "N-", "N+", "N-", "1", "0", "1")        # [P]
-POLY, INIT, RESIDUE = 0x1021, 0xFFFF, 0x1D0F            # unchecked
+PREAMBLE = ("1", "0", "1", "0", "1", "0", "1", "0")      # [P], [S50] 9.6
+SD = ("1", "N+", "N-", "1", "0", "N-", "N+", "0")        # [P], [S50] 9.4
+ED = ("1", "N+", "N-", "N+", "N-", "1", "0", "1")        # [P], [S50] 9.5
+POLY, INIT, RESIDUE = 0x1DCF, 0xFFFF, 0xE394            # [DL10] 7.1.1, [RE]
+CHECK = 0xA819                  # [RE]: the FCS of b"123456789" (CRC ^ 0xFFFF)
 
 
 # ------------------------------------------------------------ CRC and FCS
 def crc16(octets: Sequence[int], crc: int = INIT) -> int:
-    """CRC-16 x^16+x^12+x^5+1, MSB first, no reflection, no final XOR."""
+    """CRC-16 with ``POLY`` (0x1DCF), MSB first, no reflection, no final
+    XOR ([DL10] Eq. 5; [RE] refin and refout false)."""
     for octet in octets:
         crc ^= (octet & 0xFF) << 8
         for _ in range(8):
