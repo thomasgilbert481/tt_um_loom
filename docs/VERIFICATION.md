@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7) | 29 of 29 groups (q1 to q29), 29 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q29 on 2026-12-19; q30 (WWVB) pending | below |
+| PHY-GL-SDF (programs added after gate 7) | 30 of 30 groups (q1 to q30), 30 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q30 on 2026-12-19 | below |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main run 49629084110; packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -846,8 +846,9 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   UPDI programmer. **3 of 3 passed, none failing.** One more, q27, was
   run the same way later still on 2026-12-19 for the Oregon Scientific
   v2.1 receiver. **It passed.** Two more, q28 and q29, were run the
-  same way last on 2026-12-19 for Bell 103 and DF1. **2 of 2 passed,
-  none failing.**
+  same way later still on 2026-12-19 for Bell 103 and DF1. **2 of 2
+  passed, none failing.** One more, q30, was run the same way last on
+  2026-12-19 for the WWVB generator. **It passed.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -880,15 +881,15 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q27 | Oregon Scientific v2.1 receiver (`test_oregon_rx_decodes_the_captured_frame`, scaled tick) | 1.60 ms | 19 min |
 | q28 | Bell 103 originate into answer receiver (`test_bell103_together`, scaled tick) | 6.47 ms | 95 min |
 | q29 | DF1 node (`test_df1_acks_a_good_message_and_naks_a_bad_one`, scaled bit) | 3.38 ms | 47 min |
+| q30 | WWVB generator (`test_wwvb_gen_example_minute`, scaled tick) | 3.30 ms | 42 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
-  pulse dialing, Somfy RTS, Oregon Scientific, Bell 103 and DF1
+  pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1 and WWVB
   scenarios run their scaled bit times or ticks, as on the RTL. With
-  gate 7 that is 103 groups and 166 scenario runs on the submitted
-  netlist (165 distinct scenarios: q23 is a second run of one of gate
-  7's), none failing. The WWVB program, written last on 2026-12-19,
-  has a group (q30) whose run is pending: it has not run on the
-  netlist yet.
+  gate 7 that is 104 groups and 167 scenario runs on the submitted
+  netlist (166 distinct scenarios: q23 is a second run of one of gate
+  7's), none failing. Every protocol now has a scenario run on the
+  netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

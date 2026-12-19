@@ -105,3 +105,4 @@ q26	test_fw	test_fw_updi	test_updi_writes_a_byte_with_sts_and_reads_it_back$
 q27	test_fw	test_fw_oregon	test_oregon_rx_decodes_the_captured_frame$
 q28	test_fw	test_fw_bell103	test_bell103_together$
 q29	test_fw	test_fw_df1	test_df1_acks_a_good_message_and_naks_a_bad_one$
+q30	test_fw	test_fw_wwvb	test_wwvb_gen_example_minute$

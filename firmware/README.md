@@ -15792,7 +15792,9 @@ Written 2026-12-19 (Eastern): first line 03:50, clean under `--strict`
   `test_wwvb_gen_real_seconds`); RTL 2 passed
   (`test_wwvb_gen_example_minute` and
   `test_wwvb_gen_leap_second_and_next`, 205 s of Icarus).
-- **PHY-GL-SDF candidate, not run on the netlist**:
+- **PHY-GL-SDF candidate** (passed on the gate-level netlist on
+  2026-12-19, group q30, on the scaled tick, 3.30 ms simulated, 42 min,
+  docs/VERIFICATION.md L5):
   `test_wwvb_gen_example_minute` (one minute, about 122 k clocks scaled;
   every edge must land on its exact tick).
 - **Timestamps** (Eastern, 2026-12-19): first line 04:36; assembled
