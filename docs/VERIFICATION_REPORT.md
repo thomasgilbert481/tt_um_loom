@@ -151,7 +151,9 @@ measured, with its date.
   instruction memory's read data to the host debug read flops, proved
   false on the whole chip (DBG-FP); route DRC 0, LVS 0 errors, antenna
   0. Gate level with typical-corner cell delays on the submitted
-  netlist (Hazel 2790176): 74 of 74 groups, 137 of 137 scenarios. The
+  netlist (Hazel 2790176): 74 of 74 groups, 137 of 137 scenarios; 16
+  groups added on 2026-12-18 on the same netlist and SDF, 16 of 16, so
+  90 groups and 153 scenarios in all. The
   hosted precheck passed on the packaged files (erx run 49607293025,
   main run 49629084110), whose SHA-256 equal the build's.
 - L5 physical, earlier netlists: DRC, LVS and antenna clean; precheck clean; `gl_test` 109 of
@@ -479,7 +481,7 @@ from `docs/FLEXIBILITY.md`.
 | rows in `docs/BUGS.md` | 14 | measured, 2026-12-15 |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), and 16 of 16 in 16 groups added on 2026-12-18 with the same netlist and SDF: 153 in 90 groups; before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 113 (10 design targets, 103 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 

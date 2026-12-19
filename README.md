@@ -42,8 +42,8 @@ and receive 10 Mbit Ethernet (10BASE-T).
   is compared with the RTL on every clock of random programs. Formal
   proofs cover the scheduler, thread isolation and both Ethernet blocks,
   and mutation testing scores the tests. On the submitted chip's
-  gate-level netlist, with typical-corner cell delays, all 137 firmware
-  scenarios passed.
+  gate-level netlist, with typical-corner cell delays, all 153 firmware
+  scenarios run there passed (137 in the sign-off run, 16 added since).
 - **It has not met silicon yet.** Nothing has run on hardware, and no
   Ethernet board front end was built. The chip is signed off at every
   corner at 45 MHz.

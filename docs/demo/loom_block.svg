@@ -125,5 +125,5 @@
 <text x="700" y="60" class="s">pads: uo_out, uio, ui_in</text>
 <line x1="785" y1="90" x2="785" y2="66" class="l" marker-end="url(#a)" marker-start="url(#a)"/>
 
-<text x="20" y="528" class="s">Loom block diagram, drawn from docs/ARCHITECTURE.md section 14, docs/ETHERNET.md and src/loom_top.v. Clock 50 MHz nominal (40 MHz for Ethernet).</text>
+<text x="20" y="528" class="s">Loom block diagram, drawn from docs/ARCHITECTURE.md section 14, docs/ETHERNET.md and src/loom_top.v. Clock: 45 MHz signed off (50 MHz at the typical corner; 40 MHz for Ethernet).</text>
 </svg>
