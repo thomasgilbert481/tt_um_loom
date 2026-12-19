@@ -1,0 +1,198 @@
+; somfy_tx.loom
+;
+; Somfy RTS remote-control transmitter (433.42 MHz roller-blind remotes) at
+; baseband: OUT0 keys the data pin of an OOK transmitter module, high =
+; carrier on. The host gives the key byte, the command, the rolling code and
+; the 24-bit address through INQ[0]; the program builds the frame, computes
+; the checksum, obfuscates it and sends it with its syncs and its repeats.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Somfy RTS. Its bit engine's Manchester encoder (SEMANTICS 6.9.1) sends one
+; bit per SHO with no pause between halves and cannot make the wake-up, the
+; syncs or a 604 us half from its own clock, so it is not used. The program
+; uses the deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10,
+; D-016), built so that WS2812 pulses land on the exact clock, and the
+; fractional tick divider (TICK_FRAC, SEMANTICS 4), built for UART rates.
+; What the firmware does that no hardware does: the frame layout, the
+; nibble checksum, the XOR-chain obfuscation, the Manchester sense of RTS
+; (a 1 is a rising edge), the wake-up pulse, the hardware and software
+; syncs, the inter-frame silence and the repeat frames.
+;
+; Pin: TX = OUT0, push-pull, idle low (no carrier).
+;
+; Host command (FIFO space, thread 0), four words:
+;   word 1  bits 15:8 the key byte (sources: high nibble 0xA, low nibble a
+;           counter; sent as given), bits 7:4 the command (1 My, 2 Up,
+;           4 Down, 8 Prog, ...), bits 3:0 the number of repeat frames
+;           after the first (0 .. 15).
+;   word 2  the rolling code (the host keeps and increments it).
+;   word 3  the address, bits 15:0.
+;   word 4  the address, bits 23:16 in bits 7:0 (bits 15:8 ignored).
+; Nothing is pushed to OUTQ.
+;
+; Frame (pushstack.wordpress.com "Somfy RTS protocol"; rtl_433
+; src/devices/somfy_rts.c; Nickduino Somfy_Remote.ino; the reference is
+; tools/protomodels/somfy.py, which cites them by line). Seven bytes: the
+; key; the command in the high nibble and the checksum in the low; the
+; rolling code, big-endian; the address, low byte first. The checksum makes
+; the XOR of all fourteen nibbles 0. Each byte from the second on is then
+; XORed with the previous obfuscated byte. On the wire, from a first frame:
+;   wake-up   125 ticks high (9437.5 us; sources 9415), 1186 low (89543 us;
+;             sources 89565); first frame of each command only;
+;   hw sync   32 ticks high, 32 low (2416 us each, exact), twice in a first
+;             frame, seven times in a repeat;
+;   sw sync   60 ticks high (4530 us; sources 4550), 8 low (604 us);
+;   data      56 bits, byte 0's most significant first, each two halves of
+;             8 ticks (604 us): a 1 low then high, a 0 high then low;
+;   silence   403 ticks low after the last symbol (30426.5 us; sources
+;             30415), then the next repeat's first sync rise.
+; The half-symbol is 604 us in the pushstack write-up and rtl_433, 640 us in
+; the Arduino libraries; this program sends 604. Every length is a whole
+; number of ticks, so the four figures marked above are within half a tick
+; (37.75 us, at most 0.5 %) of the sources'. After the last repeat's silence
+; the next command is taken; it starts LEAD ticks after its fourth word.
+;
+; Tick (set by the host before RUN): one tick is 1/8 of a half-symbol.
+;   45.45 MHz (22 ns): TICK_INT 3431, TICK_FRAC 209: 3431.816 clocks
+;     (ideal 3431.818, -0.7 ppm): a half 604.0 us.
+;   RTL tests: TICK_INT 16, a time base 214.5 times faster, stated in the
+;     test module.
+; Every edge is `SETP TX, v, D` and the WAITD that lands it, on the exact
+; clock edge of its tick: the deadline schedule is proved with at least
+; 5 clocks of slack for ticks of 16 clocks or more (.tick).
+;
+; Registers: r0 repeat frames left; r1..r4 the obfuscated frame, two bytes
+; each (r4: byte 6 in its high byte), rotated as they are sent and restored
+; after each frame; r5 counts (syncs, bits); r6 15, the rotate amount; r7
+; scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0
+        .tick   16                      ; the shortest tick the schedule is proved for
+        .equ    LEAD = 2                ; ticks from the last word to the wake-up
+        .equ    H    = 8                ; a half-symbol, 604 us
+        .equ    HW   = 32               ; a hardware sync level, 2416 us
+        .equ    SW   = 60               ; the software sync high, 4530 us
+        .equ    WAKE = 125              ; the wake-up high, 9437.5 us
+        .equ    WSIL = 1186 - 4 * 255   ; the wake-up silence after four WAITD 255
+        .equ    GAP  = 403              ; the silence after the last symbol
+        .equ    GL   = 4                ; the last part of the silence
+
+start:  SETP    TX, 0                   ; no carrier
+        LDI     r6, 15                  ; ROR by 15: rotate left by one
+
+; A command: four words, then the frame in r1..r4.
+idle:   POP     r1                      ; key, command, repeats
+        POP     r2                      ; the rolling code: bytes 2, 3
+        POP     r3                      ; address 15:0
+        POP     r4                      ; address 23:16
+        MOV     r0, r1
+        ANDI    r0, 15                  ; repeat frames
+        XOR     r1, r1, r0              ; bytes 0, 1: key, command << 4
+        SWAP    r3, r3                  ; bytes 4, 5: address 7:0, 15:8
+        SHLI    r4, 8                   ; byte 6 high, low byte 0
+        MOV     r7, r1                  ; checksum: XOR of all nibbles
+        XOR     r7, r7, r2
+        XOR     r7, r7, r3
+        XOR     r7, r7, r4
+        MOV     r5, r7
+        SHRI    r5, 8
+        XOR     r7, r7, r5
+        MOV     r5, r7
+        SHRI    r5, 4
+        XOR     r7, r7, r5
+        ANDI    r7, 15
+        OR      r1, r1, r7              ; into byte 1's low nibble
+        MOV     r7, r1                  ; obfuscate: c[i] = b[i] ^ c[i-1]
+        SHRI    r7, 8
+        XOR     r1, r1, r7              ; c1
+        MOV     r7, r1
+        SHLI    r7, 8
+        XOR     r2, r2, r7              ; c2
+        MOV     r7, r2
+        SHRI    r7, 8
+        XOR     r2, r2, r7              ; c3
+        MOV     r7, r2
+        SHLI    r7, 8
+        XOR     r3, r3, r7              ; c4
+        MOV     r7, r3
+        SHRI    r7, 8
+        XOR     r3, r3, r7              ; c5
+        MOV     r7, r3
+        SHLI    r7, 8
+        XOR     r4, r4, r7              ; c6 (the low byte stays 0)
+        SETD    LEAD                    ; re-anchor after the unbounded POPs
+
+; The wake-up, then a first frame's two hardware syncs.
+        SETP    TX, 1, D
+        WAITD   LEAD                    ; the wake-up rise lands here
+        SETP    TX, 0, D
+        WAITD   WAKE                    ; its fall
+        WAITD   255
+        WAITD   255
+        WAITD   255
+        WAITD   255
+        LDI     r5, 2                   ; two hardware syncs
+        SETP    TX, 1, D
+        WAITD   WSIL                    ; the first sync rise
+
+; Hardware syncs (r5 of them, the first rise landed), the software sync.
+sync:   SETP    TX, 0, D
+        WAITD   HW                      ; a sync fall
+        DJNZ    r5, snext
+        SETP    TX, 1, D
+        WAITD   HW                      ; the software sync rise
+        SETP    TX, 0, D
+        WAITD   SW                      ; its fall: TD = one half before the data
+        LDI     r5, 56
+
+; The 56 bits. At the top TD is one half before the bit's start S; each
+; half's level is staged and lands on its WAITD. After each 16 bits the
+; four words rotate, so the next word is in r1.
+bit:    ROR     r1, r1, r6              ; rotate left: the next bit in bit 0
+        MOV     r7, r1
+        SHRI    r7, 1                   ; C = the bit
+        BC      one
+        SETP    TX, 1, D                ; a 0: high, then low (a falling edge)
+        WAITD   H                       ; lands at S
+        SETP    TX, 0, D
+        JMP     half2
+one:    SETP    TX, 0, D                ; a 1: low, then high (a rising edge)
+        WAITD   H                       ; lands at S
+        SETP    TX, 1, D
+half2:  WAITD   H                       ; lands at S + H
+        MOV     r7, r5
+        ANDI    r7, 15
+        CMPI    r7, 9                   ; r5 = 41, 25, 9: a word is out
+        BNZ     nrot
+        MOV     r7, r1
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        MOV     r4, r7
+nrot:   DJNZ    r5, bit
+
+; The frame is out: r1 holds byte 6 rotated by 8 and the words have turned
+; three times; one more turn restores them for a repeat.
+        SWAP    r1, r1
+        MOV     r7, r1
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        MOV     r4, r7
+        SETP    TX, 0, D
+        WAITD   H                       ; the last symbol's end E: low
+        WAITD   255
+        WAITD   GAP - 255 - GL          ; E + 399
+        TEST    r0, r0
+        BZ      idle                    ; no repeat left: the next command
+        SUBI    r0, 1
+        LDI     r5, 7                   ; a repeat: seven hardware syncs
+        SETP    TX, 1, D
+        WAITD   GL                      ; the first sync rise, E + 403
+        JMP     sync
+snext:  SETP    TX, 1, D
+        WAITD   HW                      ; the next sync rise
+        JMP     sync

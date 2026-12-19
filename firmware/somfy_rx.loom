@@ -1,0 +1,174 @@
+; somfy_rx.loom
+;
+; Somfy RTS receiver at baseband: IN1 is the data output of a 433.42 MHz
+; OOK receiver module, high = carrier present. The program finds the
+; software sync, decodes the 56 Manchester bits by their mid-bit edges,
+; undoes the obfuscation, checks the checksum and gives the host the
+; address, the rolling code, the key and the command, with flags, through
+; OUTQ[1].
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Somfy RTS. The bit engine's Manchester decoder (SEMANTICS 6.9.1) samples a
+; bit cell at a fixed rate from a known start; it cannot find the software
+; sync, and it would drift over 56 bits from a remote whose symbol is 6 %
+; off (604 us in one source, 640 us in another). The program uses the edge
+; wait with a timeout (`WAITE ... T`, SEMANTICS 6.4) against a `SETD`
+; deadline, built for the timeouts of PS/2 and I2C. What the firmware does
+; that no hardware does: classifying high pulses into hardware syncs, the
+; software sync and the rest; re-timing on every mid-bit edge; the
+; de-obfuscation; the nibble checksum; telling a repeat frame from a first.
+; It needs the FIFOs (PUSH) and nothing else: no bit engine, no latch.
+;
+; Pin: RX = IN1, idle low (no carrier).
+;
+; Report (FIFO space read, thread 1). The first word says which kind:
+;   frame: four words.
+;     word 1  bit 15 = 0; bit 9 a repeat frame (three or more hardware syncs
+;             came before its software sync; a first frame has two); bit 8
+;             the checksum failed; bits 7:0 the address, bits 23:16.
+;     word 2  the address, bits 15:0.
+;     word 3  the rolling code.
+;     word 4  bits 15:8 the key byte, 7:4 the command, 3:0 the checksum
+;             nibble as received (all de-obfuscated).
+;   broken frame: one word, bit 15 = 1, bits 5:0 the bits received before
+;     no mid-bit edge came in its window (0 .. 55).
+; A report is never split: the program blocks on a full OUTQ, so the host
+; must read a report within the 30 ms silence after a frame. A remote
+; repeats each frame; the receiver reports every copy and the host drops
+; copies by the rolling code, as a motor does.
+;
+; Frame (pushstack.wordpress.com "Somfy RTS protocol"; rtl_433
+; src/devices/somfy_rts.c; the reference is tools/protomodels/somfy.py,
+; which cites them by line): hardware syncs of 4 halves high and 4 low,
+; a software sync of 4550 us high and one half low, then 56 bits, each two
+; halves, a rising mid-bit edge a 1 and a falling one a 0.
+;
+; Tick (set by the host before RUN): one tick is 1/8 of the nominal
+; half-symbol of 604 us, 75.5 us.
+;   45.45 MHz (22 ns): TICK_INT 3431, TICK_FRAC 209 (3431.816 clocks).
+;   RTL tests: TICK_INT 16, a time base 214.5 times faster.
+; The deadline schedule is proved for ticks of 16 clocks or more (.tick).
+;
+; Windows, in ticks of 75.5 us, each counted from an edge by `SETD`, so
+; each opens up to one tick early (NOW is counted in whole ticks):
+;   a high pulse under 24 ticks (1.8 ms) is data or noise: the sync count
+;     restarts; 24 .. 43 a hardware sync (2416 us nominal), counted;
+;     44 .. 75 (3.3 .. 5.7 ms) the software sync (4550 us); 76 or more (a
+;     wake-up, 9415 us) restarts the count.
+;   After the software sync's fall, and after each mid-bit edge, the next
+;   mid-bit edge must come 12 to 20 ticks (1.5 to 2.5 halves) later; edges
+;   before the window are bit-boundary edges and are not seen. So a symbol
+;   of 0.75 to 1.19 times 1208 us decodes (906 .. 1434 us; the 1280 us of the
+;   Arduino libraries is 1.06), and since every mid-bit edge re-times the
+;   next window the error does not add up over the frame.
+; There is no glitch filter: a spike inside a window is taken as the
+; mid-bit edge, and the checksum (or a later window) catches the frame.
+;
+; Registers: r0 the report; r1..r4 the bits (r4 takes each bit; after 16,
+; r3 to r1 move up a word); r5 hardware syncs counted; r6 bits left; r7
+; scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   RX = IN1
+        .tick   16                      ; the shortest tick the schedule is proved for
+        .equ    HMIN = 24               ; ticks: the shortest hardware sync high
+        .equ    SMIN = 44               ; the shortest software sync high
+        .equ    SMAX = 76               ; past the longest
+        .equ    OPEN = 12               ; 1.5 halves: a window opens
+        .equ    WIN  = 8                ; and stays open 1 half
+
+start:  .csr    INGRP, (1 << 5) | 9     ; IN reads RX (IN1, index 9) into bit 0
+
+; Hunt: classify each high pulse; r5 counts hardware syncs in a row.
+hunt0:  LDI     r5, 0
+hunt:   WAITP   RX, 0                   ; a low line
+        WAITE   RX, RISE                ; a pulse starts
+        SETD    HMIN
+        WAITE   RX, FALL, T
+        BNT     hunt0                   ; under HMIN: not a sync
+        SETD    SMIN - HMIN
+        WAITE   RX, FALL, T
+        BT      sws                     ; SMIN or longer
+        ADDI    r5, 1                   ; a hardware sync
+        JMP     hunt
+sws:    SETD    SMAX - SMIN
+        WAITE   RX, FALL, T
+        BT      hunt0                   ; too long for a software sync
+
+; The software sync has fallen: time it as a mid-bit edge. Each bit: the
+; window opens OPEN ticks after the last mid-bit edge and closes WIN later.
+        SETD    OPEN - WIN
+        LDI     r6, 56
+        JMP     wnd
+bitl:   SETD    OPEN - WIN              ; anchored at this mid-bit edge
+        IN      r7                      ; the level after it: 1 rising, a 1
+        ADD     r4, r4, r4
+        OR      r4, r4, r7
+        MOV     r7, r6
+        ANDI    r7, 15
+        CMPI    r7, 9                   ; r6 = 41, 25, 9: 16 more bits in r4
+        BNZ     nmv
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+nmv:    DJNZ    r6, wnd
+        JMP     frame
+wnd:    WAITD   WIN                     ; the window opens
+        SETD    WIN                     ; and closes here
+        WAITE   RX, ANY, T
+        BNT     bitl
+
+; No mid-bit edge in the window: a broken frame.
+        LDI     r0, 56
+        SUB     r0, r0, r6              ; bits received
+        LDIH    r0, 0x80
+        PUSH    r0                      ; blocks while OUTQ is full
+        JMP     hunt0
+
+; 56 bits: r1..r3 bytes c0..c5, r4 bits 7:0 c6. De-obfuscate from the end:
+; b[i] = c[i] ^ c[i-1], each word before the word it reads is changed.
+frame:  XOR     r4, r4, r3              ; bits 7:0: b6
+        SHLI    r4, 8
+        SHRI    r4, 8
+        MOV     r7, r3
+        SHRI    r7, 8
+        XOR     r3, r3, r7              ; b5
+        MOV     r7, r2
+        SHLI    r7, 8
+        XOR     r3, r3, r7              ; b4
+        MOV     r7, r2
+        SHRI    r7, 8
+        XOR     r2, r2, r7              ; b3
+        MOV     r7, r1
+        SHLI    r7, 8
+        XOR     r2, r2, r7              ; b2
+        MOV     r7, r1
+        SHRI    r7, 8
+        XOR     r1, r1, r7              ; b1
+        MOV     r7, r1                  ; the XOR of all nibbles must be 0
+        XOR     r7, r7, r2
+        XOR     r7, r7, r3
+        XOR     r7, r7, r4
+        MOV     r0, r7
+        SHRI    r0, 8
+        XOR     r7, r7, r0
+        MOV     r0, r7
+        SHRI    r0, 4
+        XOR     r7, r7, r0
+        ANDI    r7, 15                  ; Z: the checksum holds
+        LDI     r0, 0
+        BZ      ckok
+        LDI     r0, 1                   ; bit 8: checksum failed
+ckok:   CMPI    r5, 3                   ; C: three or more hardware syncs
+        BNC     first
+        ORI     r0, 2                   ; bit 9: a repeat frame
+first:  SHLI    r0, 8
+        OR      r0, r0, r4              ; address 23:16
+        PUSH    r0                      ; blocks while OUTQ is full
+        SWAP    r3, r3
+        PUSH    r3                      ; address 15:0
+        PUSH    r2                      ; the rolling code
+        PUSH    r1                      ; key, command, checksum
+        JMP     hunt0
