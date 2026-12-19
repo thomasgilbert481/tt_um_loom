@@ -71,8 +71,8 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-213 programs come with the design (the `.loom` files in `firmware/` at
-b7064d4, main 6120109 with the PJON SoftwareBitBang and HART
+217 programs come with the design (the `.loom` files in `firmware/` at
+b3a4e25, main 32d0264 with the SAE J1850 PWM, OpenTherm and TI link
 commits merged, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -81,7 +81,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-194 more were written after the hardware was complete, for protocols
+198 more were written after the hardware was complete, for protocols
 Loom was not designed for: 157 with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
@@ -98,7 +98,9 @@ on the night of 2026-12-17/18 (a PROFIBUS DP master and slave, and a
 LocoNet node), and six more on the same RTL on 2026-12-18 (an IBM
 PC/XT keyboard and the computer's side of its link, a
 Maerklin-Motorola central and locomotive decoder, a PJON
-SoftwareBitBang node and a HART master). One more program,
+SoftwareBitBang node and a HART master), and four more on the same RTL
+late on 2026-12-18 (an SAE J1850 PWM node, an OpenTherm master and
+slave, and one end of the TI graphing-calculator link). One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
@@ -106,11 +108,14 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 194 (the repository's
+serializer and with the receiver and still pass. Among the 198 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
-  remote terminal), LIN, SENT, PSI5.
+  remote terminal), LIN, SENT, PSI5, and SAE J1850 PWM, Ford's OBD-II
+  bus (two nodes from one copy of the code, with arbitration and the
+  in-frame acknowledge; SAE J1850 was not read, so the transmit
+  tolerances and the in-frame response timing are unchecked).
 - Building, industrial and motion: DALI, KNX TP1, DMX512, Modbus RTU,
   IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a
   STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), the
@@ -128,7 +133,10 @@ serializer and with the receiver and still pass. Among the 194 (the repository's
   preamble and the gap between characters are unchecked; the answer is
   read from an external demodulator; no answer time-out or retry; the
   RTL ran on 15.05 and 1.90 MHz board clocks, the model also at
-  45.45 MHz).
+  45.45 MHz), and OpenTherm, a thermostat's master and a boiler's
+  slave (Manchester at 1000 bit/s; the v2.2 specification is for
+  members only and was not read, so its figures are unchecked; the RTL
+  runs a scaled bit time, the model also the real rate).
 - Networks: a PJON node on its SoftwareBitBang one-wire multi-master
   bus (PJDL mode 1, CRC8 packets with the synchronous acknowledgement;
   no random back-off, so two Loom nodes ready together collide; one node
@@ -154,7 +162,10 @@ serializer and with the receiver and still pass. Among the 194 (the repository's
   keyboard and the computer's side, with the busy hold and the 20 ms
   reset; the IBM Technical Reference was read only as quoted by others,
   and the keyboard's reset threshold and its delay to 0xAA are chosen
-  figures).
+  figures), and the TI graphing-calculator link (two open-drain lines
+  and a self-timed handshake per bit, with packet checking and the ACK
+  answer; tested against a model calculator, whose own time-outs are
+  unchecked).
 - Sensors, displays and power: 1-Wire (with the ROM search), DHT22,
   HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge, DS1302
   real-time clock, Microwire 93C46 EEPROM, MIPI I3C Basic (controller

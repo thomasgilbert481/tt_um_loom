@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 213 programs: the 209 counted on this page, and
+`firmware/` holds 217 programs: the 213 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -31,8 +31,9 @@ program that needed a new idiom and what the later members reused.
   device, two FrSky S.Port, two ccTalk, two Atari SIO, two Amiga
   keyboard link and two M-Bus programs on 2026-12-17, and the two
   PROFIBUS DP programs, the LocoNet node, two Maerklin-Motorola and two
-  IBM PC/XT keyboard link programs, the PJON node and the HART master
-  on 2026-12-18.
+  IBM PC/XT keyboard link programs, the PJON node, the HART master, the
+  J1850 PWM node, two OpenTherm programs and the TI link node on
+  2026-12-18.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -47,19 +48,19 @@ program that needed a new idiom and what the later members reused.
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 43 (4 / 39) | 21 (1 / 20) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
-| F3 | Open-drain two-wire clocked bus | 14 (3 / 11) | 7 (2 / 5) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
+| F3 | Open-drain two-wire clocked bus | 15 (3 / 12) | 8 (2 / 6) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 29 (2 / 27) | 16 (2 / 14) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 31 (2 / 29) | 17 (2 / 15) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 31 (1 / 30) | 16 (1 / 15) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 20 (0 / 20) | 13 (0 / 13) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
-| F11 | Shared bus with arbitration, collision or token | 11 (1 / 10) | 9 (1 / 8) | `knx_device` | 2026-11-05 |
+| F11 | Shared bus with arbitration, collision or token | 12 (1 / 11) | 10 (1 / 9) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **209 (15 / 194)** | **113 (10 / 103)** | | |
+| | **Total** | **213 (15 / 198)** | **116 (10 / 106)** | | |
 
-In one line: **12 families, 113 protocols (103 of them post-hardware), 209
+In one line: **12 families, 116 protocols (106 of them post-hardware), 213
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -206,6 +207,7 @@ order in which the two lines change.
 | MIPI I3C Basic, SDR | `i3c_controller`, `i3c_target` | 2026-11-08 |
 | Amiga keyboard link | `amiga_kbd`, `amiga_host` | 2026-12-17 |
 | IBM PC/XT keyboard link | `xt_kbd`, `xt_host` | 2026-12-18 |
+| TI graphing-calculator link (two lines, no clock) | `tilink_node` | 2026-12-18 |
 
 - **First post-hardware:** `tm1637_controller` and `tm1637_device`
   (2026-11-05).
@@ -244,6 +246,19 @@ order in which the two lines change.
   command byte. Apple Desktop Bus (`adb_host`, `adb_device`, F4) is the
   other keyboard link here, on one wire (headers of `xt_kbd.loom` and
   `xt_host.loom`).
+- `tilink_node` (the TI graphing-calculator link, 2026-12-18) is here
+  because its bus states are, as for I2C, the order in which two
+  open-drain lines change, but it has no clock line and no bit time at
+  all: the sender pulls one line (red for a 0, white for a 1), the
+  receiver acknowledges on the other, and each step waits for the other
+  end, bounded only by a time-out. It reads both lines with one `IN` on
+  the pin group (built for parallel buses), so it tells a 0 from a 1 and
+  both low (an abort) at the same edge, and it has no deadline pair. Its
+  nearest relatives are the Commodore serial bus (`cbm_iec_host`,
+  `cbm_iec_device`), handshaked on open-drain lines but with a clock and
+  timed phases, and Centronics (`centronics_host`, `centronics_printer`,
+  F9), a strobe and acknowledge handshake. A calculator's own time-outs
+  are unchecked (header of `tilink_node.loom`).
 
 ## F4. Single-wire open-drain time slots
 
@@ -307,6 +322,7 @@ on transitions.
 | MFM floppy (IBM System/34 double density) | `mfm_write`, `mfm_read` | 2026-11-25 |
 | EPC Gen2 UHF RFID (ISO/IEC 18000-63), at baseband | `gen2_tag`, `gen2_reader` | 2026-11-25 |
 | RDS/RBDS (NRSC-4-A, ITU-R BS.643-3), at baseband | `rds_enc`, `rds_dec` | 2026-11-26 |
+| OpenTherm (Manchester at 1000 bit/s) | `opentherm_master`, `opentherm_slave` | 2026-12-18 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -364,6 +380,17 @@ on transitions.
   block's check word. The line code is biphase, so the pair is here; RDS
   rides a 57 kHz subcarrier on the air, F7's kind of signal, but that
   carrier is off chip (headers of `rds_enc.loom` and `rds_dec.loom`).
+- `opentherm_master` and `opentherm_slave` (OpenTherm, the thermostat
+  to boiler link, 2026-12-18) take DALI's two idioms at 1000 bit/s: the
+  Manchester encoder of slice A with `INV` sends every frame, and the
+  receiver times each interval between edges with `NOW` and classes it
+  as one half-bit, two or a violation instead of using `SHI`. The new
+  work is above the bits: even parity with `PAR`, the 100 ms gap before
+  a request, the 800 ms answer window, the slave's 20 ms minimum before
+  it answers and its 750 ms limit on the host. The OpenTherm v2.2
+  specification is for members only and was not read, so its figures
+  are unchecked (headers of `opentherm_master.loom` and
+  `opentherm_slave.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -579,6 +606,7 @@ waits for a token.
 | ISO/IEC 14443 Type A (NFC-A), 106 kbit/s, cascade level 1, at baseband | `nfca_card`, `nfca_reader` | 2026-11-27 |
 | LocoNet (Digitrax), CSMA/CD on one open-collector wire | `loconet_node` | 2026-12-18 |
 | PJON over SoftwareBitBang (PJDL mode 1), one wire with a pull-down | `pjon_node` | 2026-12-18 |
+| SAE J1850 PWM (41.6 kbit/s, a differential pair) | `j1850_pwm` | 2026-12-18 |
 
 - **First post-hardware:** `knx_device` (2026-11-05).
 - **Idiom it needed first:** arbitration with no bit engine. KNX's 0 is a
@@ -619,6 +647,18 @@ waits for a token.
   Its nearest relatives are 1-Wire (`onewire_master`, F4), one wire
   with timed slots but a single master, LIN (`lin_master`, F1), and
   `loconet_node` (header of `pjon_node.loom`).
+- `j1850_pwm` (SAE J1850 PWM, Ford's OBD-II bus, 2026-12-18) is a new
+  protocol beside `j1850_vpw`: a different physical layer (a
+  differential pair, a fixed 24 us bit that always starts with a rising
+  edge, a 1 active 8 us and a 0 active 16 us), sharing only VPW's CRC-8
+  and the frame idea. It is here for the same reason as VPW: it reads
+  the bus after its own short pulse and stops at the first bit it
+  loses, and it follows the earliest rising edge on the bus so two
+  senders stay in one bit grid. One `OUT` on a two-pin output group
+  writes BUS+ and its complement BUS- in one slot, and one copy of the
+  code serves two nodes. SAE J1850 was not read; its transmit
+  tolerances and the in-frame response timing are unchecked (header of
+  `j1850_pwm.loom`).
 - **NFC-A brought a second idiom: a collision seen by the receiver
   inside a bit, and anticollision by splitting.** Two cards that answer
   different bits in Manchester put the subcarrier in both halves of that
@@ -679,9 +719,9 @@ and one thread replacing its own program while the others run.
 F10 (multi-phase motion) has two protocols and three programs, and
 `bldc_6step` is the only motor-drive program. F8 (video and display) has
 three protocols, and `tlc5940_host` is there for its grey-scale schedule
-rather than a raster. F3 has five post-hardware protocols (TM1637, the
-Commodore serial bus, MIPI I3C Basic, the Amiga keyboard link and the
-IBM PC/XT keyboard link) beside
+rather than a raster. F3 has six post-hardware protocols (TM1637, the
+Commodore serial bus, MIPI I3C Basic, the Amiga keyboard link, the
+IBM PC/XT keyboard link and the TI graphing-calculator link) beside
 the two design targets, and in F9 GPIB
 has only the device side. These families show that the discipline is in
 reach, not that it has been explored in depth. Five transmitters in F7
@@ -865,3 +905,14 @@ submission, 033939f (`src/` unchanged at 24b9914 and 5f3a91e), under
 the same rules as the 157, so they count: 194 post-hardware programs,
 157 on fdd16ef's RTL, ten on 19a5513's and 27 on 033939f's. 213 files,
 209 of them in exactly one row.
+
+Added 2026-12-18 at 1d260c7, 961b155 and f25bf1f (four programs, three
+new protocols, in the count): `j1850_pwm` (F11: an SAE J1850 PWM node,
+Ford's OBD-II bus; one copy of the code serves two nodes),
+`opentherm_master` and `opentherm_slave` (F5: OpenTherm, the thermostat
+to boiler link) and `tilink_node` (F3: one end of the TI
+graphing-calculator link). Written on 2026-12-18 on the RTL of the
+submission, 033939f (`src/` unchanged at 1d260c7, 961b155 and f25bf1f),
+under the same rules as the 157, so they count: 198 post-hardware
+programs, 157 on fdd16ef's RTL, ten on 19a5513's and 31 on 033939f's.
+217 files, 213 of them in exactly one row.

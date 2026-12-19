@@ -165,6 +165,9 @@
 - [Maerklin-Motorola: mm_central.loom and mm_decoder.loom](#maerklin-motorola-mm_centralloom-and-mm_decoderloom)
 - [PJON SoftwareBitBang: pjon_node.loom](#pjon-softwarebitbang-pjon_nodeloom)
 - [HART over Bell 202 FSK: hart_master.loom](#hart-over-bell-202-fsk-hart_masterloom)
+- [SAE J1850 PWM: j1850_pwm.loom](#sae-j1850-pwm-j1850_pwmloom)
+- [OpenTherm: opentherm_master.loom and opentherm_slave.loom](#opentherm-opentherm_masterloom-and-opentherm_slaveloom)
+- [TI graphing-calculator link: tilink_node.loom](#ti-graphing-calculator-link-tilink_nodeloom)
 
 </details>
 
@@ -421,6 +424,10 @@ own from the bit rate it measures on every sync byte.
 | `mm_decoder.loom` | RX = IN0 (the track signal through an optocoupler or comparator; high = the positive phase) | 96: thread 1, 0x080-0x0DF | none: no `WAITD`; 2 us ticks as the central's, `.tick 8` | no deadline pairs; at most 22 slots of work between a fall and the next edge wait; 1 `.bounded` (the `PUSH` after `WAITB OUTQ_NF`) | 45.45 MHz at the real rate: a central 5 % fast and 5 % slow, MM1 and MM2 (model); the scaled build: a single copy, a pair and a pair for another address (RTL and model), the central and the decoder on two threads (RTL and model); bad high parts, a missing gap, mismatched copies, a full OUTQ, MM2 and another address on two threads (model) |
 | `pjon_node.loom` | TX = OUT0 (1 = drive the line high, 0 = let the pull-down have it; the bench ORs the nodes' TX pins onto the line), RX = IN0 (the line) | 295: 0x000-0x126 from thread 0's reset vector (code, a 12-word packet buffer and a 2-word header store; thread 1's quarter and part of thread 2's, so threads 1 and 2 must not be started: one node per chip) | a quarter data bit, from the host (500 clocks at 45.45 MHz: 11.0 us, PJDL mode 1); proved down to 128 clocks | 16 clocks at the 128-clock floor (21 pairs); 3 `.bounded` (`PUSH` and `POP`) | mode 1 at 45.45 MHz with the real 11.0 us tick: a packet sent without acknowledgement, every line run inside the -5/+17 us window (model); a 128-clock tick (mode 1 scaled 3.9 times faster): a packet sent and its acknowledgement read, a packet received with both CRCs checked and the acknowledgement sent (RTL and model); no acknowledgement reported, another id ignored then a broadcast taken, a bad end CRC, the wait while another node sends (model) |
 | `hart_master.loom` | TX = OUT0 (the FSK square wave; an external filter makes it the loop's sine), RXD = IN1 (the answer from an external Bell 202 demodulator; 1 = mark, idles high) | 135: thread 0 74 words at 0x000-0x049, thread 1 61 words at 0x080-0x0BC; threads 2 and 3 free | 66 ticks a bit, from the host (573 + 221/256 at 45.45 MHz, 0.5 ppm slow); thread 0 proved down to 190 clocks, thread 1 to 24 | thread 0: 6 clocks at the 190-clock floor (2 pairs), 1 `.bounded` (the `POP` after `WAITB INQ_NE`); thread 1: worst slack 768 clocks (3 pairs) | 45.45 MHz: command 0 with five preamble characters, a long frame with data, a full exchange on both threads (model); a 15.05 MHz board (tick 190) and a scaled build with one preamble character: command 0 decoded from the tone with every timing check (RTL and model); a 1.90 MHz board (tick 24), thread 1 alone: an answer with a bad check byte flagged (RTL and model); a good answer and one with a parity error (model) |
+| `j1850_pwm.loom` | BUS+ = OUT0, BUS- = OUT1 in thread 0, OUT2 and OUT3 in thread 2 (a PWM transceiver's two driver inputs, written by one `OUT`, so BUS- is always BUS+'s complement), RX = IN0 (its receive output, 1 while the bus is active; shared by both nodes) | 274: code 0x000-0x0FB and 0x101-0x115 (thread 0's section, over thread 1's quarter into thread 2's), thread 2's reset vector at 0x100 (one copy of the code serves threads 0 and 2), node data at 0x180 and 0x1C0; threads 1 and 3 must not be started | 0.5 us, from the host (22 + 186/256 at 45.45 MHz); proved down to 22 clocks | 72 clocks (29 pairs); 1 `.bounded` (the `POP` after `WAITB INQ_NE`) | 45.45 MHz at the real 41.6 kbit/s: a request sent with its IFR acknowledge, a good and a bad-CRC response received, two Loom nodes on threads 0 and 2 arbitrating (RTL and model); pulses at both ends of the receive windows, frames the IFR must ignore, a pulse too long for a bit, arbitration lost to a model node (model); the request at 50 MHz (model) |
+| `opentherm_master.loom` | TX = OUT0 (to an OpenTherm interface's transmit input; 1 = active), RX = IN0 (from its receive output) | 139: 0x000-0x08A (11 words into thread 1's quarter, so thread 1 must not run) | 62.5 us, from the host (2840 + 160/256 at 45.45 MHz, exact); proved down to 24 clocks | 156 clocks (5 pairs); no `.bounded` | 45.45 MHz at the real 1000 bit/s: one exchange, every half-bit within 0.2 us of 500 us (model); a scaled bit time, TICK 24 (a 192-clock half-bit): a request answered by a model boiler, and the master and slave together on threads 0 and 2 (RTL and model); parity and Manchester errors in the answer, the 800 ms time-out and the gap after it (model) |
+| `opentherm_slave.loom` | TX = OUT0, RX = IN0 (on thread 0; OUT1 and IN1 on thread 2 beside the master) | 141: from 0x000, or from 0x100 beside the master (13 words into the next quarter, so threads 1 and 3 stop) | as the master's | 156 clocks (5 pairs); 3 `.bounded` (the `POP`s after `WAITB INQ_NE`) | TICK 24: a request answered from the host and one with odd parity rejected, and the pair together (RTL and model); coding errors in a request, a host that misses its 750 ms (model) |
+| `tilink_node.loom` | TIP (red) = BIDIR0, RING (white) = BIDIR1 (open drain, `OD_MASK`; board pull-ups; adjacent, so one `IN` reads both) | 212: 120 at 0x000-0x077 (thread 0's quarter), 92 at 0x100-0x15B (thread 2's quarter, so thread 2 must not be started); a second copy runs in thread 1 with its spill at 0x180 | from the host (45 clocks in the tests; 45450, 1 ms, for real time-outs) | no deadline pairs (self-timed; its one `WAITD` is a `WAITD 0` on a `TD` written by `CSRW`, the guard); no `.bounded` | 45.45 MHz, the real link (a self-timed link has no rate to scale; only the time-outs are short): bytes both ways with a model calculator, a partner that stops answering, two Loom threads exchanging a good and a bad DATA packet (RTL and model); a slow partner, packets with a model TI-83+, a partner that stops sending, the abort, the time-out on a 1 ms tick (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -428,8 +435,8 @@ own from the bit rate it measures on every sync byte.
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
 none is unbounded (the M2 five in `tools/tests/test_fw_build.py`, every
-later program in its own test module). Across all programs there are 139
-`.bounded` declarations in 85 programs at b7064d4 (`python -m tools.counts`
+later program in its own test module). Across all programs there are 143
+`.bounded` declarations in 87 programs at b3a4e25 (`python -m tools.counts`
 measures them); each one states its argument in the program, and the
 table above gives each program's. Of the programs written with the
 hardware, each fits in thread 0's quarter of the 512-word memory of D-020,
@@ -11202,7 +11209,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_profibus.py`, `test_fw_loconet.py`, `test_fw_xtkbd.py`, `test_fw_mm.py`, `test_fw_pjon.py`, `test_fw_hart.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_profibus.py`, `test_fw_loconet.py`, `test_fw_xtkbd.py`, `test_fw_mm.py`, `test_fw_pjon.py`, `test_fw_hart.py`, `test_fw_j1850pwm.py`, `test_fw_opentherm.py`, `test_fw_tilink.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -13870,3 +13877,457 @@ docs/VERIFICATION.md L5):
 `test_hart_answer_bad_check_flagged` (thread 1 alone on the 1.90 MHz
 board, about 0.15 M clocks: a whole answer frame through the sampler and
 parser and the bad-check flag).
+
+## SAE J1850 PWM: j1850_pwm.loom
+
+Written on 2026-12-18, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): J1850 is in no design
+document, and nothing in Loom was built for its PWM physical layer. It is
+Ford's Standard Corporate Protocol, the OBD-II bus of Ford vehicles: a
+differential pair (BUS+, BUS-), a fixed 24 us bit that always begins with
+a rising edge, a 1 active for 8 us and a 0 for 16 us (so a 0 dominates and
+the lower header wins arbitration), a start of frame (SOF) active for
+32 us of 48 us, the same CRC-8 as VPW, and an in-frame response (IFR) in
+which the receiver acknowledges a frame with a byte of its own. It is a
+new protocol here: J1850 VPW (`j1850_vpw.loom`) is a different physical
+layer, and the two share only the CRC-8 and the idea of the frame.
+Program written 23:25 to 23:33 ET on 2026-12-18 (first line to assembled
+clean with `--strict`), green on the model at 23:36 and on the RTL at
+23:42.
+
+**Hardware it reuses.** The timed waits and `NOW`, at a fractional tick of
+0.5 us (`TICK_INT` 22, `TICK_FRAC` 186 at 45.45 MHz); the per-thread output
+group (`OUTGRP` and `OUT`, built for parallel buses), here two pins wide,
+so one `OUT` writes BUS+ and BUS- in the same slot and one copy of the
+code drives OUT0/OUT1 in thread 0 and OUT2/OUT3 in thread 2; the FIFOs;
+`LD` and `ST` (built for the 24C02 emulation) for the frame buffers; and
+the bit engine's CRC unit (built for USB and CAN) for J1850's CRC-8,
+x^8+x^4+x^3+x^2+1, fed with `SHO` to a pin index that is not writable. The
+firmware does everything PWM-specific: the coding by pulse length in a
+fixed bit, sampling each received bit against the bus's own rising edge,
+arbitration by sampling the bus after its own short pulse, following the
+earliest rising edge on the bus so two transmitters stay in one bit grid,
+SOF, the end of data (EOD), the end of frame (EOF), the gap between frames
+(IFS) and the IFR with its timing.
+
+**Pins.** A PWM transceiver's two driver inputs and its receive output, at
+logic level: BUS+ 1 and BUS- 0 drive the bus active, BUS+ 0 and BUS- 1
+leave it passive; RX (IN0) is 1 while the bus is active. One pin would do
+for a transceiver that makes the complement itself (the ELM320 drives a
+single active-low line and the board makes the other); the second costs
+nothing, since one `OUT` writes both, and the tests check on every cycle
+that BUS- is the complement of BUS+. Thread 2 drives its own pair; the
+board ORs the BUS+ lines into one bus (the bench's `PwmBus`), and both
+nodes read it on IN0 (`WAITP` and `JP` take the pin as an immediate).
+
+**Sources (all secondary; SAE J1850 is not free and was not read).** The
+avrobdii J1850 PWM driver (github.com/rookie/avrobdii, `code/J1850.c`,
+lines 48-57: bit 24 us, TP1 8, TP2 16, TP3 24, TP4 48, TP5 72, TP7 32 us,
+96 us to idle; lines 225-247: its receiver takes a 7 to 19.5 us pulse as a
+bit, a 1 up to 12 us, and a SOF's active part of 30 to 33 us); the
+OnBoardDiagnostics.com page "OBD-II Network Standards" (J1850 PWM: the bit
+coding, BUS+ high and BUS- low when active, up to 12 message bytes; it
+gives the SOF as 48 us active, which disagrees with avrobdii's 32 us
+active part of a 48 us SOF, and the program follows avrobdii); the ELM320
+data sheet (page 2, the single bus output and its complement; page 5, the
+IFR acknowledge sent to the receive address, and the default header
+61 6A F1); Intel's "Implementing the J1850 Protocol" (the K bit, IFR types).
+Unchecked, from memory: the transmit tolerances (each nominal +-1 us), the
+IFR's first bit rising 48 us after the last data bit's rise with no
+normalization bit, and that the IFR byte is the responder's physical
+address.
+
+| symbol | transmit nominal (window, +-1 us unchecked) | receive (avrobdii) | program, ticks of 0.5 us | measured on the bus (model, 45.45 MHz) |
+|---|---|---|---|---|
+| 1 | active 8 us (7..9) | 7 to 12 us | sends 16; active at 5 us, passive at 12 us | 7.83 to 7.97 us |
+| 0 | active 16 us (15..17) | 12 to 19.5 us | sends 32; active at 5 and 12, passive at 20 us | 15.84 to 16.06 us |
+| bit | 24 us rise to rise (23..25) | - | 48; next rise 20 to 36 us on | 23.94 to 24.07 us |
+| SOF | active 32 (31..33) of 48 us (47..49) | active 30 to 33 us | 64 of 96; active at 5 and 26, passive at 36 us, first bit by 60 us | 31.86 to 31.90 of 47.88 to 47.97 us |
+| EOD | no rise 24 to 48 us after the last | - | no rise by 36 us | - |
+| IFR | first rise 48 us after the last data rise (47..49) | - | sends at 96; takes 36 to 60 us | 48.01 (model ECU), 48.32 us (chip) |
+| EOF | no rise for 72 us | - | no rise 60 us after the last data rise | - |
+| IFS | 96 us after the last rise | - | 88 us passive before a SOF | - |
+
+The receiver samples the bus three times a bit, at 5, 12 and 20 us after
+the rise it saw (a tick or so late), so it takes a 1 of up to about 11.5
+us and a 0 of at least about 12.5 us, and rejects pulses shorter than about
+5 us or longer than about 19.5 us; the tests drive frames with every pulse
+at avrobdii's window ends (1 of 7 and 11 us, 0 of 13 and 19 us, SOF of 30
+and 33 us, bit periods of 23 and 25 us).
+
+**Host words and reports:** as in the program header (a configuration word
+with the target byte the node acknowledges in 15:8, 0 for none, and its
+IFR byte in 7:0; frames as a count and one byte a word; one report per
+frame sent or received: status, byte count, bytes).
+
+**Limits, against a dedicated J1850 PWM controller.** A node that loses
+arbitration lets go and waits for idle, but does not receive the winner's
+frame, and a node with a frame waiting ignores other frames unless it
+joins one at its SOF. A received bit is classed by three samples, not a
+measured pulse length, so a glitch between samples is not seen (a
+hardware receiver filters and times every edge). The edges come from `OUT`
+in the slot after the deadline (no deadline latch: its pin is an
+immediate, and the shared code picks its pins by thread), so they are 4 to
+11 clocks after their tick. When two nodes transmit together, the one
+whose bit grid is behind follows the earlier rising edge and re-anchors on
+its next tick, so its falling edges can be up to one tick (0.5 us) later
+than the leader's; the measured bus times above include that case. The
+IFR answer checks the target byte and K, not the header type. The two
+nodes share the RX input. The `PUSH` of a report waits for room in
+`OUTQ`: a host that leaves `OUTQ` full holds the node between frames.
+
+**Memory.** 274 words: the code at 0x000-0x0FB and 0x101-0x115 (thread 0's
+section), thread 2's reset vector at 0x100 (`JMP start`), node data at
+0x180 (thread 0) and 0x1C0 (thread 2), 32 words each. Threads 1 and 3 must
+not run. It cannot run beside another program in the 512-word build.
+
+`--strict`: 274 words, 29 deadline pairs, none unbounded or infeasible,
+worst slack 72 clocks at `.tick 22`, one `.bounded` (the `POP` after
+`WAITB INQ_NE`).
+
+**Tests** (`tools/tests/test_fw_j1850pwm.py` with
+`tools/protomodels/j1850pwm.py`, which takes the CRC-8 from
+`tools/protomodels/j1850.py`; all at 45.45 MHz and the real 41.6 kbit/s
+rate except one named 50 MHz scenario): 9 on the model, all passing. On
+the RTL, 3 of 3 passed, 12.19 ms of simulated time, no divergence from the
+model: the chip sends 61 6A F1 01 00 to a model ECU that acknowledges it,
+with every pulse and bit time checked against the windows and BUS-
+checked against BUS+ on every cycle; the chip as a tester receives a good
+and a bad-CRC response, acknowledging only the good one with its IFR,
+whose timing is checked; two Loom nodes on threads 0 and 2 arbitrate (the
+lower header wins at the third bit, the other retries after IFS, both
+frames in the windows). Model only, with the reason in each mark: pulses
+at both ends of avrobdii's receive windows, frames the IFR answer must
+ignore (another target, K = 1), a pulse too long for a bit, arbitration
+lost to a model node, and the request at 50 MHz (`TICK_INT` 25).
+PHY-GL-SDF candidate, not run on the netlist: `test_pwm_tx_gets_ifr` (one
+short frame and a one-byte IFR, every transmitted pulse and bit time
+checked against the windows, about 1.5 ms of bus time).
+
+## OpenTherm: opentherm_master.loom and opentherm_slave.loom
+
+Written on 2026-12-18, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). OpenTherm is the point-to-point
+link between a room thermostat (the master) and a boiler (the slave):
+Manchester (bi-phase-L) at 1000 bit/s, a frame of a start bit 1, 32 bits
+most significant first and a stop bit 1, the 32 bits being an even-parity
+bit, a 3-bit message type, 4 spare bits, an 8-bit data id and a 16-bit
+value. The master sends a request at least once a second, the slave
+answers 20 to 800 ms later, and the master waits 100 ms after an answer
+before its next request. The physical layer is a current loop (the master
+signals with current, the slave with voltage); Loom drives and reads the
+logic side of an interface, with 1 meaning the active state, so a chip in
+reset leaves the line idle. Nothing in Loom was built for OpenTherm.
+`opentherm_master`: first line 23:28 ET on 2026-12-18, assembled clean
+with `--strict` 23:29, green on the model 23:35. `opentherm_slave`: first
+line 23:30, assembled clean 23:31, green on the model 23:35. Both green on
+the RTL at 23:40.
+
+Hardware used, and what it was built for: the bit engine's Manchester
+encoder (slice A, `ENC` = 2, built for the 2 Mbit/s Manchester loopback
+of L3-MANCH) sends every frame, with `INV` so that a 1 is active then
+idle, at eight ticks a half-bit; the per-thread fractional tick (built for
+UART baud rates) makes the 62.5 us tick exact at 45.45 MHz; the proved
+deadline schedule places every edge; `NOW` timestamps every received
+edge; `WAITB INQ_NE` with a deadline (built for the FIFOs) bounds how long
+the slave waits for its host; `PAR` (an M1 ALU instruction) gives the
+parity.
+
+What the firmware does that no hardware does: the 34-bit frame (split over
+three loads of `SR`, each made between the two halves of a bit, off the
+edges), the even parity on both sides, the receive decoder (each interval
+between edges timed with `NOW` and classified as one half-bit, two
+half-bits or a violation, the bit read from the level after each mid-bit
+edge, the frame ended by 22 ticks of idle; `SHI` is not used because it
+samples on the thread's fixed tick grid), the length and stop-bit checks,
+the 100 ms gap, the 800 ms window, the 20 ms minimum before an answer and
+the 750 ms limit on the host.
+
+Sources: the OpenTherm Protocol Specification v2.2 is published to members
+of the OpenTherm Association only (opentherm.eu, checked 2026-12-18), and
+the copies said to circulate could not be fetched, so none of its figures
+was read. Read: the ihormelnyk OpenTherm Arduino library
+(github.com/ihormelnyk/opentherm_library, `src/OpenTherm.cpp`, master
+branch; function names, since the copy read had no line numbers):
+`sendBit` (a 1 is active for 500 us then idle for 500 us),
+`sendRequestAsync` (start bit 1, bits 31 down to 0, stop bit 1), `parity`,
+`buildRequest` and `isValidResponse` (even parity over the 32 bits), the
+frame accessors (parity bit 31, message type bits 30:28, data id 23:16,
+value 15:0), `handleInterrupt` (a mid-bit edge is one more than 750 us
+after the last) and `process` (100 ms after an answer as master, 20 ms as
+slave, a 1 s time-out). The library confirms the bit order, the even
+parity, the 750 us rule and the 100 ms gap; its time-out is 1 s, where the
+programs use the 800 ms recalled from v2.2 (an answer after 800 ms is
+outside the slave's window anyway). Unchecked, from recollection of v2.2
+(section numbers included): the line code and polarity (4.3.1), the bit
+timing used as the test windows (mid-bit transitions 900 to 1150 us
+apart, a boundary transition 400 to 650 us after the mid-bit one, 4.3.1),
+the spare bits and the message-type codes (READ-DATA 0, WRITE-DATA 1,
+INVALID-DATA 2, READ-ACK 4, WRITE-ACK 5, DATA-INVALID 6, UNKNOWN-DATAID 7;
+4.2), the communication timing (a request at least every second, an
+answer 20 to 800 ms after the request, 100 ms after an answer before the
+next request, no answer to a frame with an error; 4.3.2), which edges the
+20 to 800 ms is measured between (taken: from the end of the request's
+stop bit to the answer's first edge), and data id 0's layout (master
+status high byte, slave status low byte; 5.3.1).
+
+### opentherm_master.loom: the thermostat's side
+
+Thread 0, TX = OUT0, RX = IN0. The host queues two words per request
+(bits 31:16, then 15:0; the parity bit is computed, whatever the host
+gave). The request goes out no sooner than 100.06 ms after the end of the
+previous answer (or of the previous window; one tick of margin because
+that end is known to a tick). The master listens 800 ms for a start bit
+and always reports four words: a status (bit 0 PARITY, bit 1 MANCH, bit 2
+TIMEOUT), the answer's two words, and the delay from the end of the
+request to the answer's first edge in ticks, so the host can judge an
+answer earlier than 20 ms. 139 words from 0x000: it spills 11 words into
+thread 1's quarter.
+
+### opentherm_slave.loom: the boiler's side
+
+Thread 0 alone, or thread 2 beside the master on OUT1 and IN1. Each frame
+received gives a three-word record (status, high, low). A good request
+(status 0) must be answered by the host with two words within 750 ms of
+the request's end; the answer goes out on the first tick 322 ticks
+(20.1 ms) or more after that end, or as soon as the words are in. A frame
+with odd parity (PARITY) or a coding error, a wrong length or a missing
+stop bit (MANCH) is reported and not answered, and the line must be idle
+for 2 ms before the next start bit is looked for. A host that misses the
+750 ms gets a MISSED record and no answer goes out; words it queues too
+late are dropped when the next good request arrives. 141 words: it spills
+13 words into the next thread's quarter, so beside the master (thread 0
+at 0x000, the slave thread 2 at 0x100) threads 1 and 3 stay stopped.
+
+### Clocks and timing
+
+At the signed-off 45.45 MHz the host sets `TICK_INT` 2840, `TICK_FRAC` 160
+on each thread (2840.625 clocks, exactly 62.5 us, so a half-bit is exactly
+500 us). Every time in the programs is in ticks. Receive thresholds: 5 to
+10 ticks a half-bit (312.5 to 687.5 us), 11 to 21 two half-bits (687.5 to
+1375 us), 22 ticks idle ends a frame. The deadline pairs are proved for
+ticks of 24 clocks or more (the `.tick` line); 24 also lets the decoder
+loop (at most 24 slots from an edge back to its `WAITE`) finish before the
+shortest half-bit it accepts. Measured on the pins at 45.45 MHz on the
+model: every mid-bit period of the master's request and the slave's
+answer 999.956 to 1000.044 us (one clock of dither on the 4-clock slot
+grid; window 900 to 1150 us, unchecked), every boundary transition
+499.978 to 500.066 us after its mid-bit transition (window 400 to 650 us,
+unchecked), the library receiver's 750 us rule met throughout; the
+slave's answer started 20.17 ms after the request (window 20 to 800 ms);
+the master reported a 25 ms answer as 400 ticks, exactly what the wire
+showed. At the scaled rate (the together test): answers 20.40 ms after
+their requests, the next request 100.35 ms after the answer (at least
+100 ms).
+
+### Weaknesses
+
+- The OpenTherm v2.2 specification was not read: every figure from it,
+  and its section numbers, are unchecked (above), including the bit-timing
+  windows the tests use as limits.
+- The one-second request rate is the host's to keep; the master does not
+  retry.
+- The slave knows no data ids: the host answers everything, including
+  UNKNOWN-DATAID, and must answer within 750 ms.
+- The current-loop and voltage interfaces are external; an interface with
+  the other polarity changes `INV` and the RX levels.
+- Neither program fits a 128-word quarter (the receive decoder alone is
+  41 words, and both programs carry one), so each spills into the next
+  thread's quarter, and the pair runs on threads 0 and 2 with threads 1
+  and 3 stopped.
+- The RTL ran a scaled bit time (below); the real 1000 bit/s ran on the
+  model only.
+
+`--strict`: `opentherm_master` 139 words, 5 deadline pairs, none
+unbounded or infeasible, worst slack 156 clocks, no `.bounded`;
+`opentherm_slave` 141 words, 5 pairs, worst slack 156 clocks, three
+`.bounded` (the three `POP`s after `WAITB INQ_NE, T`); neither has a late
+staged edge.
+
+Reference: `tools/protomodels/opentherm.py` (the frame, the parity, model
+master and boiler nodes, the figures not checked marked). Tests:
+`tools/tests/test_fw_opentherm.py`: 11 on the model, all passing. A 34 ms
+frame at the real rate is about 1.5 million clocks, so the RTL runs the
+whole link on a scaled bit time, TICK 24 (a half-bit of 192 clocks), with
+every time in the model nodes scaled with it, as the module docstring
+says. On the RTL, 3 of 3 passed (412,000 clocks in all), no divergence
+from the model: the master reading a READ-DATA of data id 0 answered by a
+model boiler; the slave answering it from its host and rejecting a
+request with odd parity; the master and the slave together on threads 0
+and 2, two exchanges. Model only, with the reason in each mark: one
+master exchange at the real rate on the 45.45 MHz clock (every half-bit
+within 0.2 us of 500 us), parity and Manchester errors in the answer, the
+800 ms time-out with the gap after it, coding errors in a request, and a
+host that misses its 750 ms. PHY-GL-SDF candidate, not run on the
+netlist: `test_master_reads_the_status_answer` (scaled tick, about 80,000
+clocks: one request with computed parity out through the Manchester
+encoder and one answer through the edge-timing decoder, on one thread).
+
+## TI graphing-calculator link: tilink_node.loom
+
+Written on 2026-12-18, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). Nothing in Loom was built for
+the link port of TI's graphing calculators (the 2.5 mm jack of the TI-82,
+83, 84, 89 and their relatives, sometimes called D-BUS). It has two
+open-drain lines, red (tip) and white (ring), pulled high, and no clock:
+to send a bit the sender pulls one line low (red for a 0, white for a 1),
+the receiver acknowledges by pulling the other, the sender lets go, the
+receiver lets go. Every step waits for the other end; only time-outs
+bound it. Bytes go least significant bit first, with no framing. Above
+the bytes is a packet layer: machine id, command id, a 16-bit little
+endian length, the data and a 16-bit checksum (the low 16 bits of the sum
+of the data bytes), with commands such as RTS, VAR, CTS, DATA, ACK and
+EOT; ACK, CTS, EOT and the checksum error carry no data.
+First line 23:38 ET on 2026-12-18, assembled clean with `--strict` 23:41,
+green on the model 23:44 (four scenarios) and on the RTL 23:49 (3 of 3);
+after the guard below was added, nine on the model at 00:03 on
+2026-12-19 and the RTL again 3 of 3 at 00:07.
+
+Nearest relatives here: the Commodore serial bus (`cbm_iec_host`,
+`cbm_iec_device`), also handshaked on open-drain lines but with a clock
+line and timed bit phases, and Centronics (`centronics_host`,
+`centronics_printer`), a strobe/acknowledge handshake on a parallel bus.
+The TI link is the only fully self-timed one: there is no bit time at
+all.
+
+Sources: [G] T. Singer and R. Lievin, "TI Link Guide" (link_guide, the
+tilp project), sections "Hardware Link Protocol" and "The Texas
+Instruments Hardware Byte-Transfer Protocol" (the lines, the handshake,
+which wire is a 0, LSB first, the abort of about 250 us, a maximum bit
+time of 2 seconds, 16 to 50 kbit/s); [G83] the same guide, TI-83+ "Packet
+formats" (layout, checksum, little endian, command and machine ids); [L]
+libticables (tilibs commit 6dba390), `src/linux/link_par.cc` lines
+118-251 (the handshake as code, both directions, and a 10 us inter-bit
+delay after every bit) and `src/ticables.h` lines 52-53 (1.5 s time-out
+per wait, 10 us delay); [P] libticalcs, `src/dbus_pkt.cc` lines 184-239
+(a packet without data is four bytes with length 0; length 0 with data
+means 65536) and 505-514 (the commands read with data).
+`tools/protomodels/tilink.py` cites them by section and line. Unchecked:
+no source gives a minimum time for any phase of a bit, nor a
+calculator's own time-out ([G]'s 2 s and [L]'s 1.5 s are the computer
+side's); the minimum release time a real calculator needs to see a line
+go high is not stated anywhere read, nor which packets a calculator
+answers with ACK (taken: every packet but ACK and the checksum error, as
+the guide's TI-83+ transfer sequences show).
+
+What it uses: two open-drain BIDIR pins (`OD_MASK`, built for I2C); the IN
+pin group (built for parallel buses such as the HD44780's), so one `IN`
+reads both lines at the same edge, which is how the receiver tells a 0
+from a 1 and both-low from either; `WAITP` with the deadline time-out for
+every wait on the partner, and `NOW` and `TD` read back as a time-out
+test inside the two-line poll, which no single wait instruction can
+express; `WAITB INQ_NE` against a reached deadline as a test, so an idle
+node watches the host and the wire at once; the FIFOs; and the shift
+register `SR`, unused otherwise, as a spare register for a packet's
+command id. What the firmware does that no hardware does: the whole bit
+handshake both ways, the time-outs, packet framing, the checksum and the
+ACK or checksum-error answer.
+
+### tilink_node.loom: one end
+
+Thread 0, TIP = BIDIR0, RING = BIDIR1 (adjacent, TIP first). 212 words:
+the main loop and the bit layer at 0x000-0x077 (120 words), the packet
+layer and the send error path at 0x100-0x15B (92 words, thread 2's
+quarter, so thread 2 must stay stopped). A second node runs in thread 1
+with `.thread 1`, the spill at 0x180 and `--pin TIP=BIDIR2 --pin
+RING=BIDIR3`; the two load together and use all four quarters. The same
+program is either end: a computer's link cable or the calculator side.
+
+The host first writes three words: `TICK_INT`; the time-out per bit in
+ticks (1 to 32767); and the mode: bits 7:0 the machine id the node puts
+on its answers, bit 8 packet mode, bits 15:9 GUARD, the ticks it keeps
+both lines idle after each byte it receives (10 us is [L]'s inter-bit
+delay). Then one word per byte to send, bit 8 set on the last byte of a
+block; the node reports 0x40xx when the block's last byte xx went out.
+Every byte received goes to `OUTQ` as 0x00xx. In packet mode the node
+also frames what it receives: after a packet it reports 0x41cc (good: no
+data, or the checksum matched; cc the command id) or 0x83cc (bad
+checksum), and answers with its machine id, ACK 0x56 or checksum error
+0x5A and length 0, except that it never answers an ACK or a 0x5A. Errors:
+0x81xx, the partner did not acknowledge a bit of byte xx within the
+time-out (lines released, the rest of the block dropped); 0x82nb,
+receiving, the partner stopped after n bits (bits 3:0), or pulled both
+lines (bit 4, the abort of [G]); the node then waits for both lines high.
+A full `OUTQ` stalls the node between bytes, which holds the partner in
+the handshake: nothing is lost if the host reads within the partner's
+time-out.
+
+Where the byte layer ends and the host's job begins: the firmware does
+bits, bytes, time-outs, the framing and checking of received packets and
+the ACK or checksum-error answer. The host builds the packets it sends
+(header, data and checksum: the node sends bytes as given), resends after
+a 0x5A, and runs the transfer sequences above the packets (RTS or VAR,
+CTS, DATA, EOT; the variable headers; silent and manual transfers).
+
+Timing. Nothing on the wire is timed except the time-outs. The time-out
+is armed at the start of each bit and covers the whole bit ([G]'s maximum
+bit time); with `TICK_INT` 45450 (1 ms at 45.45 MHz) a time-out of 2000
+is [G]'s 2 s. Measured on the model at 45.45 MHz (`TICK_INT` 45, a
+partner with [L]'s 10 us delay): as sender the node lets go 12 to 16
+clocks after the acknowledge and starts the next bit 39 to 83 clocks
+after the receiver lets go; as receiver it acknowledges 53 to 125 clocks
+(1.2 to 2.8 us) after the sender pulls. Two Loom threads move 78 clocks a
+bit inside a byte (0.58 Mbit/s) and a ten-byte packet in 11854 clocks
+(0.31 Mbit/s); a calculator runs at 16 to 50 kbit/s ([G]), so it sets
+the pace. Every bit on the wire, in every scenario, goes idle, one line,
+both, the first line released, idle, the order of [G] and [L]
+(`tilink.check` fails any other).
+
+### Weaknesses
+
+- The end of a bit is a released line going high, and the node looks at
+  a line once a slot: a high shorter than 4 clocks (88 ns) can be missed.
+  A partner that lets go of its acknowledge and pulls the same line again
+  for its own first bit within that time makes the node time out on its
+  last bit. [L] waits 10 us after every bit, so a computer never does;
+  the node itself waits GUARD ticks after each byte it receives before it
+  may answer, for the same reason. Found by the tests: the first model
+  calculator turned round in one clock and hung the packet exchange.
+- Polled, not interrupt-driven: the node sees a new bit within a poll of
+  32 clocks (0.7 us), plus its own path; [G]'s calculators take tens of
+  microseconds a bit, so this is far inside them.
+- It never sends the abort (both lines low for about 250 us); it reports
+  one it sees. A both-low inside a bit (a collision) is reported the same
+  way.
+- Half duplex, as the link is: if the host starts a send while the
+  partner starts one, both ends take the other's first line for an
+  acknowledge, as two calculators would. The host must wait for a reply
+  before it sends.
+- After a receive error the node waits for both lines high with no
+  time-out; a partner that holds a line for ever keeps it there (the host
+  resets the thread).
+- The packet layer knows which commands carry data from a table of eight
+  ([P] and [G83]); an unknown command with data is read as a four-byte
+  packet and the rest as new packets. A data packet of length 0 (65536
+  bytes, [P]) is followed but not tested (about 4 M clocks).
+- The send side does not build packets or checksums; the host does.
+- A calculator's own time-outs and minimum phase times are unchecked
+  (above); the tests use a model calculator, not a real one.
+
+`--strict`: no diagnostic, no deadline pair (the link is self-timed; the
+one `WAITD` is a `WAITD 0` on a `TD` written by `CSRW`, the guard, which
+the checker counts as no anchor), no `.bounded`, no `.staged_late`.
+
+Reference: `tools/protomodels/tilink.py` (the bus with both lines and who
+pulls them, a model calculator or computer with acknowledge, hold and
+inter-bit delays, a packet layer that answers ACK or 0x5A, a hang and a
+quit, and the wire checker). Tests: `tools/tests/test_fw_tilink.py`,
+every scenario at 45.45 MHz (22 ns a clock) with a 45-clock tick (0.99
+us) unless named: 9 tests on the model (8 scenarios and the
+`--strict` check), all passing; on the RTL 3 of 3 passed (about 333,000
+clocks in all, no divergence from the model): bytes both ways with a
+model calculator (0x00, 0xFF and mixed bytes, so both lines lead), a
+partner that stops answering (the time-out held 100 ticks, the block's
+rest dropped), and two Loom threads exchanging a good and a bad DATA
+packet with ACK and 0x5A answers. Model only, with the reason in each
+mark: a slow partner (200 us acknowledge, 150 us holds, 100 us gaps,
+every delay checked on the wire), packets with a model TI-83+ (RTS, CTS,
+DATA good and bad, every answer at least GUARD after the bit it answers),
+a partner that stops sending (0x8204, then the next sender is heard), the
+abort, and the time-out on a 1 ms tick. The RTL runs the real link, not
+a scaled one: a self-timed link has no rate to scale; only the time-outs
+are short (100 ticks of 0.99 us instead of [G]'s 2 s, which changes when
+a time-out fires, not what it does). PHY-GL-SDF candidate, not run on
+the netlist: `test_tilink_two_loom_threads_exchange_packets` (both
+directions, both lines leading, the packet layer, the ACK and the
+checksum-error answer, about 155,000 clocks on the RTL).

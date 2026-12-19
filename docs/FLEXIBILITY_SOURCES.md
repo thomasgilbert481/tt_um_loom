@@ -201,9 +201,25 @@ summary at the end of the same file gives 04:31, 04:36, the RTL green
 table uses. The HART RTL scenarios run on 15.05 MHz and 1.90 MHz board
 clocks, not the signed-off 45.45 MHz.
 
+The J1850 PWM, OpenTherm and TI link rows (2026-12-18, inside the 198)
+were added by hand on 2026-12-19 the same way. The J1850 PWM log gives
+the first line as "~23:25" (the table says "about"), the clean assembly
+at 23:33, the model green (9 passed) at 23:36 and the RTL green (3 of 3)
+at 23:42; the 23:33 line gives an earlier word layout than the shipped
+one (the word count, 274, is the same). The OpenTherm log has a
+timestamps list, which the table uses: `opentherm_master` first line
+23:28, clean 23:29, model green 23:35; `opentherm_slave` first line
+23:30, clean 23:31, model green 23:35; both programs' RTL scenarios
+green at 23:40 (3 of 3), on a scaled bit time, not the real 1000 bit/s.
+The TI link log's summary gives the first line at 23:38, the clean
+assembly at 23:41, the model green (four tests) at 23:44 and the RTL
+green (3 of 3) at 23:49; then the guard fix from 23:50 to 00:01, the
+model green (9 of 9) at 00:03 and the RTL again (3 of 3) at 00:07 on
+2026-12-19, which the table gives as the shipped form.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk and OpenTherm) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -860,3 +876,21 @@ file, or (MIDI, the PS/2 device, S.Port and ccTalk) from the timestamps list in 
 | `hart_master` | 2026-12-18 | 04:36 | summary | Timestamps: first line 04:31, --strict clean 04:36, RTL green 04:51, model green 04:54. |
 | `hart_master` | 2026-12-18 | 04:51 | summary | Timestamps: first line 04:31, --strict clean 04:36, RTL green 04:51, model green 04:54. |
 | `hart_master` | 2026-12-18 | 04:54 | summary | Timestamps: first line 04:31, --strict clean 04:36, RTL green 04:51, model green 04:54. |
+| `j1850_pwm` | 2026-12-18 | about 23:25 | log | - ~23:25 first line of firmware/j1850_pwm.loom written. |
+| `j1850_pwm` | 2026-12-18 | 23:33 | log | - 23:33 j1850_pwm.loom assembles --strict clean: 274 words (0x000-0x0FF and 0x101-0x112 thread 0's section, 0x100 thread 2 vector), 29 deadline pairs, 0 unbounded, worst slack 72 clocks, 1 bounded by |
+| `j1850_pwm` | 2026-12-18 | 23:36 | log | - 23:36 [x] B4 model: tools/tests/test_fw_j1850pwm.py 9 passed (model). One model fix on the way (the model ECU decided its IFR between SOF and the first bit). No firmware change was needed. test/test |
+| `j1850_pwm` | 2026-12-18 | 23:42 | log | - 23:42 RTL (Icarus, LOOM_FW_ONLY=test_fw_j1850pwm): TESTS=3 PASS=3 FAIL=0. |
+| `opentherm_master` | 2026-12-18 | 23:28 | timestamps list, not log | - opentherm_master: first line 23:28, assembled clean (--strict) 23:29 (139 words after a trim at about 23:30), model green 23:35 |
+| `opentherm_master` | 2026-12-18 | 23:29 | timestamps list, not log | - opentherm_master: first line 23:28, assembled clean (--strict) 23:29 (139 words after a trim at about 23:30), model green 23:35 |
+| `opentherm_master` | 2026-12-18 | 23:35 | timestamps list, not log | - opentherm_master: first line 23:28, assembled clean (--strict) 23:29 (139 words after a trim at about 23:30), model green 23:35 |
+| `opentherm_master` | 2026-12-18 | 23:40 | timestamps list, not log | - RTL (both programs, 3 scenarios): started 23:36:43, all green 23:40:23 |
+| `opentherm_slave` | 2026-12-18 | 23:30 | timestamps list, not log | - opentherm_slave: first line 23:30, assembled clean (--strict) 23:31, model green 23:35 |
+| `opentherm_slave` | 2026-12-18 | 23:31 | timestamps list, not log | - opentherm_slave: first line 23:30, assembled clean (--strict) 23:31, model green 23:35 |
+| `opentherm_slave` | 2026-12-18 | 23:35 | timestamps list, not log | - opentherm_slave: first line 23:30, assembled clean (--strict) 23:31, model green 23:35 |
+| `opentherm_slave` | 2026-12-18 | 23:40 | timestamps list, not log | - RTL (both programs, 3 scenarios): started 23:36:43, all green 23:40:23 |
+| `tilink_node` | 2026-12-18 | 23:38 | summary | Timestamps (Eastern): start 2026-12-18 23:34; first line 23:38; assembled clean 23:41; model green 23:44 (4 tests); RTL green 23:49 (3/3); guard fix 23:50-00:01; model 9/9 00:03; RTL rerun 3/3 00:07; |
+| `tilink_node` | 2026-12-18 | 23:41 | summary | Timestamps (Eastern): start 2026-12-18 23:34; first line 23:38; assembled clean 23:41; model green 23:44 (4 tests); RTL green 23:49 (3/3); guard fix 23:50-00:01; model 9/9 00:03; RTL rerun 3/3 00:07; |
+| `tilink_node` | 2026-12-18 | 23:44 | summary | Timestamps (Eastern): start 2026-12-18 23:34; first line 23:38; assembled clean 23:41; model green 23:44 (4 tests); RTL green 23:49 (3/3); guard fix 23:50-00:01; model 9/9 00:03; RTL rerun 3/3 00:07; |
+| `tilink_node` | 2026-12-18 | 23:49 | summary | Timestamps (Eastern): start 2026-12-18 23:34; first line 23:38; assembled clean 23:41; model green 23:44 (4 tests); RTL green 23:49 (3/3); guard fix 23:50-00:01; model 9/9 00:03; RTL rerun 3/3 00:07; |
+| `tilink_node` | 2026-12-19 | 00:03 | summary | Timestamps (Eastern): start 2026-12-18 23:34; first line 23:38; assembled clean 23:41; model green 23:44 (4 tests); RTL green 23:49 (3/3); guard fix 23:50-00:01; model 9/9 00:03; RTL rerun 3/3 00:07; |
+| `tilink_node` | 2026-12-19 | 00:07 | summary | Timestamps (Eastern): start 2026-12-18 23:34; first line 23:38; assembled clean 23:41; model green 23:44 (4 tests); RTL green 23:49 (3/3); guard fix 23:50-00:01; model 9/9 00:03; RTL rerun 3/3 00:07; |
