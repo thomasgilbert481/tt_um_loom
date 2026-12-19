@@ -1,0 +1,217 @@
+; psx_pad.loom
+; An original PlayStation game controller: the pad side of the controller
+; port. It follows ATT, shifts CMD in and DAT out LSB first on CLK, pulses
+; /ACK after every byte but the last, and answers the console's read (01h
+; 42h) with the buttons, and in analog mode the sticks, the host put on INQ.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): the PlayStation controller
+; port is in no Loom design document. Sony published no specification;
+; every figure comes from the Nocash PSX specifications (psx-spx,
+; "Controllers and Memory Cards") and the open PsxNewLib, cited by section
+; and by file and line in tools/protomodels/psx.py. The program uses:
+;   - two open-drain BIDIR pins (OD_MASK, D-023), built for I2C, as the
+;     pad's DAT and /ACK: a 1 releases the line to the console's pull-up, a
+;     0 pulls it low, and the pad never drives either line high;
+;   - the bit engine's shift register in manual mode (SHI, SEMANTICS 6.9),
+;     built for the synchronous serial programs, as the CMD sampler: eight
+;     SHIs LSB first leave the console's byte in SR[15:8];
+;   - the pin group write (OUT, SEMANTICS 6.3) with a one-pin group, as the
+;     DAT shifter: OUT drives bit 0 of the reply byte, SHRI brings the next;
+;   - the timed waits (WAITP ... T, SEMANTICS 6.4), built for the
+;     receivers' time-outs, so that a console that lets go of ATT in the
+;     middle of a byte is noticed within a tick.
+; What the firmware does that no hardware does: the address check (only
+; 01h selects the pad; a memory card's 81h leaves DAT and /ACK alone), the
+; command check, the /ACK pulse after each byte, its delay and width, the
+; reply sequence and its length (5 bytes digital, 9 analog), and the button
+; and stick values from the host.
+;
+; Weaker than a real pad, said plainly:
+;   - DAT changes 0.3 to 0.6 us after the CLK fall (the synchroniser, the
+;     slot grid and three slots); the console samples at the rise, a half
+;     period later (2 us at the kernel's 250 kHz), so any half period
+;     longer than about 0.7 us works, 700 kHz;
+;   - while the console holds ATT low the pad does not look at INQ: a new
+;     button word is taken between frames (the kernel polls once a frame);
+;   - only the read command 42h is answered. The DualShock's configuration
+;     commands (43h, 44h, 45h, 4Dh) are not done: analog mode is chosen by
+;     the host, as the pad's ANALOG button would, and the rumble bytes the
+;     console sends are ignored. Any other command ends the pad's part of
+;     the frame without an /ACK, which the console reads as no pad.
+;
+; Pins: DAT = BIDIR0 and /ACK = BIDIR1, open drain (OD_MASK bits 0 and 1,
+; released at start); ATT = IN2, CLK = IN3, CMD = IN4. With psx_host.loom
+; on thread 0 the board wires are OUT0 to IN2 (ATT), OUT1 to IN3 (CLK),
+; OUT2 to IN4 (CMD), BIDIR0 to IN0 (DAT) and BIDIR1 to IN1 (/ACK), with
+; pull-ups on BIDIR0 and BIDIR1.
+;
+; Host words (INQ[1]), one record at a time, taken between frames:
+;     0x0000, B          digital pad (ID 5A41h): B the buttons
+;     0x0001, B, R, L    analog pad (ID 5A73h): B the buttons, R the right
+;                        stick (bits 7:0 X, 15:8 Y), L the left stick
+; B is in psx-spx's layout ("Standard Controllers", halfword 1: bit 0
+; Select, 3 Start, 4 Up, 5 Right, 6 Down, 7 Left, 8 L2, 9 R2, 10 L1,
+; 11 R1, 12 Triangle, 13 Circle, 14 Cross, 15 Square; bits 1 and 2 L3 and
+; R3 in analog mode), with 1 = pressed; the pad sends it inverted, 0 =
+; pressed, as the wire wants. Sticks go out as given (80h centre). The pad
+; starts digital with nothing pressed. No reply.
+;
+; The frame (psx-spx, "Controllers - Communication Sequence"):
+;     console  01h   42h   TAP   MOT   MOT  (analog: 4 more bytes)
+;     pad      Hi-Z  41h   5Ah   swlo  swhi (analog: 73h; RX RY LX LY)
+;     /ACK     yes   yes   yes   yes   no   (analog: yes up to the 8th)
+;
+; Timing: the program sets its own tick, TICK_INT 45 and TICK_FRAC 115,
+; 45.45 clocks, 1.000 us at the signed-off 45.45 MHz. /ACK falls 4 to 5
+; us after the CLK rise that ends a byte (about 1 us to see the rise and
+; get there, then ADLY = 4 ticks, 3 to 4 us: after the kernel's 2 to 3 us
+; of blanking, psx-spx, and far inside its 100 us time-out) and is held
+; 2.9 us (AW = 3 ticks from a SETD a few clocks after a tick: psx-spx asks
+; at least 2 us; "around 100 clk cycles", 2.95 us, is what it says normal
+; devices do). It is released early if the console starts the next byte
+; while it is still low, so the pad never misses that byte's first edge;
+; a console that starts it less than 2 us after the /ACK fall then gets a
+; pulse shorter than psx-spx's 2 us. Every CLK level is waited for
+; in pieces of one tick; between pieces the pad looks at ATT, and ATT high
+; ends the frame (the console has deselected it). The pad keeps no
+; schedule of its own.
+;
+; Registers: r0 the reply byte, next bit in bit 0; r1 the bit count; r2
+; the console's byte, and the record header; r3 the mode (0 digital, 1
+; analog); r4 the right stick; r5 the left stick; r6 the buttons as they
+; go on the wire (0 = pressed); r7 .csr scratch and the 42h compare.
+;
+; Deadline proof: no pair. Every wait is on the console, with a one-tick
+; piece as its time-out; the only WAITD is the transparent WAITD 0 behind
+; the SETD of the /ACK delay.
+;
+; Memory: 115 words, 0x080-0x0F2, thread 1's quarter (.imem 512). With
+; psx_host.loom (93 words in thread 0's) the two load together.
+;
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   DAT = BIDIR0, ACK = BIDIR1, ATT = IN2, CLK = IN3, CMD = IN4
+        .equ    ODBITS = 3              ; DAT and /ACK open drain
+        .equ    TK = 45                 ; 45 + 115/256 clocks: 1.000 us at 45.45 MHz
+        .equ    FRAC = 115
+        .equ    PIECE = 16              ; idle: a look at INQ every 16 us
+        .equ    ADLY = 4                ; /ACK falls 4 to 5 us after the last rise
+        .equ    AW = 3                  ; ... and is held 3 us
+
+; OD_MASK first, read back three slots later (BUGS 14), as adb_device.loom.
+start:  CSRR    r7, OD_MASK
+        ORI     r7, ODBITS
+        CSRW    OD_MASK, r7
+        NOP
+        NOP
+        CSRR    r7, OD_MASK
+        ANDI    r7, ODBITS
+        CMPI    r7, ODBITS
+        BNZ     start                   ; lost to the other thread's write
+        SETP    DAT, 1                  ; both lines released
+        SETP    ACK, 1
+        .csr    TICK_INT, TK
+        .csr    TICK_FRAC, FRAC
+        .csr    OUTGRP, pin(DAT) | (1 << 5) ; OUT drives DAT alone
+        .csr    BE_PINS, pin(CMD) << 5  ; SHI reads CMD; BE_CFG 0: LSB first
+        MOV16   r6, 0xFFFF              ; nothing pressed
+        MOV16   r4, 0x8080              ; sticks centred
+        MOV16   r5, 0x8080
+        LDI     r3, 0                   ; digital
+
+idle:   SETD    0
+        WAITB   INQ_NE, T               ; a test: TD = NOW
+        BNT     take                    ; a record first, then ATT
+        SETD    PIECE
+        WAITP   ATT, 0, T
+        BNT     sel
+        JMP     idle
+take:   POP     r2                      ; the record header
+        POP     r6                      ; the buttons, 1 = pressed
+        NOT     r6, r6                  ; ... 0 = pressed on the wire
+        MOV     r3, r2
+        ANDI    r3, 1
+        BZ      idle                    ; digital: no sticks
+        POP     r4                      ; right stick
+        POP     r5                      ; left stick
+        JMP     idle
+
+; Selected. The address byte goes by with DAT released.
+sel:    LDI     r0, 0xFF
+        CALL    byte
+        CMPI    r2, 0x01
+        BNZ     desel                   ; not a controller address (81h: a card)
+        CALL    ack
+        LDI     r0, 0x41                ; digital ID
+        TEST    r3, r3
+        BZ      id
+        LDI     r0, 0x73                ; analog ID
+id:     CALL    bytea
+        LDI     r7, 0x42
+        CMP     r2, r7
+        BNZ     desel                   ; only the read command is answered
+        CALL    ack
+        LDI     r0, 0x5A
+        CALL    bytea
+        CALL    ack
+        MOV     r0, r6
+        CALL    bytea                   ; swlo
+        CALL    ack
+        SWAP    r0, r6
+        CALL    bytea                   ; swhi
+        TEST    r3, r3
+        BZ      desel                   ; digital: the last byte, no /ACK
+        CALL    ack
+        MOV     r0, r4
+        CALL    bytea                   ; right X
+        CALL    ack
+        SWAP    r0, r4
+        CALL    bytea                   ; right Y
+        CALL    ack
+        MOV     r0, r5
+        CALL    bytea                   ; left X
+        CALL    ack
+        SWAP    r0, r5
+        CALL    bytea                   ; left Y: the last byte, no /ACK
+desel:  SETP    DAT, 1                  ; let go of both lines
+        SETP    ACK, 1
+        WAITP   ATT, 1                  ; until the console deselects
+        JMP     idle
+
+; /ACK: falls ADLY ticks on (4 to 5 us after the rise), is released by bytea.
+ack:    SETP    DAT, 1                  ; between bytes nothing samples DAT: let it go
+        SETD    ADLY
+        WAITD   0                       ; transparent to the checker; waits for TD
+        JP      ATT, 1, desel           ; deselected meanwhile: no /ACK
+        SETP    ACK, 0
+        SETD    AW                      ; bytea's first wait ends here at the latest
+        RET
+
+; One byte both ways: r0 out on DAT, LSB first, at each CLK fall; CMD in at
+; each rise; the console's byte returned in r2. bytea first ends the /ACK
+; pulse, at the console's first fall or at its end, whichever comes first.
+bytea:  LDI     r1, 8
+        WAITP   CLK, 0, T
+        SETP    ACK, 1
+        BNT     fell
+        JP      ATT, 1, desel
+        JMP     bf
+byte:   LDI     r1, 8
+bf:     SETD    1                       ; one-tick pieces: ATT looked at between
+        WAITP   CLK, 0, T
+        BNT     fell
+        JP      ATT, 1, desel           ; deselected mid-byte
+        JMP     bf
+fell:   OUT     r0                      ; this bit on DAT (1 = released)
+        SHRI    r0, 1
+br:     SETD    1
+        WAITP   CLK, 1, T
+        BNT     rose
+        JP      ATT, 1, desel
+        JMP     br
+rose:   SHI                             ; CMD at the rise
+        DJNZ    r1, bf
+        STSR    r2
+        SHRI    r2, 8                   ; SR[15:8]: the byte, LSB first
+        RET

@@ -1,0 +1,195 @@
+; psx_host.loom
+; The console side of the original PlayStation controller port: it selects
+; the pad with ATT, clocks the read command (01h 42h 00h ...) out on CMD and
+; the pad's answer in on DAT, LSB first, waits for the pad's /ACK between
+; bytes with a time-out (no /ACK: no pad), and reports every byte on OUTQ.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): the PlayStation controller
+; port is in no Loom design document. Sony published no specification;
+; every figure comes from the Nocash PSX specifications (psx-spx,
+; "Controllers and Memory Cards") and the open PsxNewLib, cited by section
+; and by file and line in tools/protomodels/psx.py. The program uses:
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10, D-016),
+;     built for the clock-exact bit edges of the serial transmitters: ATT's
+;     fall and every CLK edge land on the exact clock of their tick, so the
+;     select-to-clock delay and both clock halves are exact;
+;   - the bit engine's shift register in manual mode (SHI, SEMANTICS 6.9),
+;     built for the synchronous serial programs, as the DAT sampler: eight
+;     SHIs LSB first leave the pad's byte in SR[15:8];
+;   - the pin group write (OUT, SEMANTICS 6.3) with a one-pin group, as the
+;     CMD shifter;
+;   - the timed waits (WAITP ... T, SEMANTICS 6.4), built for the
+;     receivers' time-outs, as the /ACK time-out.
+; What the firmware does that no hardware does: the frame (select, the
+; address and read command, as many bytes as the pad's ID asks for), the
+; /ACK handshake between bytes and its time-out, the host-set clock speed,
+; and the report. Weaker than the console: it clocks the next byte only
+; after the pad has released /ACK (the console's serial port starts on the
+; /ACK interrupt), which costs a few us a byte and suits every pad. Not
+; done: the DualShock configuration commands (the host cannot send other
+; bytes than the read), the multitap and the memory card.
+;
+; Timing (sources: tools/protomodels/psx.py; ticks of 0.5 us):
+;     CLK      idle high; H ticks low, then H high, per bit (the last
+;              bit's high half runs into the /ACK wait); H = 4 (2 us,
+;              250 kHz, psx-spx's kernel rate) after reset, 2 to 63 by
+;              host command (500 kHz down to 7.9 kHz)
+;     CMD      changes just after each CLK fall (psx-spx: out on the fall,
+;              sampled on the following rise); idle high
+;     DAT      sampled at each CLK rise, through the synchroniser (0.1 to
+;              0.2 us after it; the pad holds it until the next fall)
+;     ATT      falls 50 us before the first CLK fall (PsxNewLib's
+;              ATTN_DELAY), rises H + 1 to H + 3 ticks after the last
+;              rise (a full high half, and the work after the byte)
+;     /ACK     waited for after every byte but the last, from about 1 us
+;              after the byte's last rise (the work after the byte):
+;              low within TMO = 198 ticks (99 us; psx-spx: the kernel
+;              gives up 100 us after the last SCK pulse), then high
+;              within as long; the next byte's first fall comes GAP = 4
+;              ticks (2 us) after /ACK is seen high again. A low /ACK is
+;              taken at once (the kernel ignores one in the first 2 to
+;              3 us; this host is more lenient)
+; The program sets its own tick: TICK_INT 22, TICK_FRAC 186, 22.73 clocks,
+; 0.500 us at the signed-off 45.45 MHz.
+;
+; Pins: ATT = OUT0, CLK = OUT1, CMD = OUT2 (push-pull; ATT, CLK and CMD
+; high at start); DAT = IN0, /ACK = IN1, open-drain lines the board pulls
+; up (with psx_pad.loom on thread 1: BIDIR0 to IN0, BIDIR1 to IN1).
+;
+; Host commands (INQ[0]):
+;     0x4000 | H    the clock half, H ticks (bits 5:0; under 2 taken as 2).
+;                   No reply.
+;     0x8000        POLL: one read frame. 01h 42h 00h, then 00h until the
+;                   frame's length: 3 + 2n bytes, n the low nibble of the
+;                   pad's first ID byte (psx-spx: halfwords that follow,
+;                   0 = 16). The rumble bytes are sent as 00h.
+;     other words   ignored.
+; Reply (OUTQ[0]): one word a byte, every byte of the frame, in order,
+; bits 7:0 the byte the pad sent (the first is the Hi-Z address reply,
+; FFh with the pull-up); bit 8 on the last byte; bit 15 on a byte after
+; which no /ACK came in time: the frame ended there, with ATT high, and
+; 0x80FF as the only word means no pad. Buttons are as the wire has them,
+; 0 = pressed. A digital pad gives FF 41 5A swlo swhi, an analog one
+; FF 73 5A swlo swhi RX RY LX LY. Between two bytes the program pushes the
+; word before it clocks the next one, so a full OUTQ only stretches the
+; gap (the console is the master: the pad waits).
+;
+; Registers: r0 the byte to send, next bit in bit 0; r1 the byte received,
+; and the command; r2 the half counter; r3 H - 1; r4 bytes done; r5 the
+; bit count; r6 the frame length in bytes; r7 .csr scratch.
+;
+; Deadline proof at TICK_INT 22 (the checker takes the integer part, so it
+; is pessimistic): 13 pairs, worst slack 6 clocks. Every staged SETP is
+; at most the 3rd slot after the WAITD before it, so it commits at most
+; 3 + 12 + 2 = 17 clocks after that tick, before the next: the edges are
+; exact.
+;
+; Memory: 93 words, 0x000-0x05C, thread 0's quarter (.imem 512).
+;
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   ATT = OUT0, CLK = OUT1, CMD = OUT2, DAT = IN0, ACK = IN1
+        .equ    TK = 22                 ; 22 + 186/256 clocks: 0.500 us at 45.45 MHz
+        .equ    FRAC = 186
+        .equ    ATTD = 100              ; ATT fall to the first CLK fall, 50 us
+        .equ    TMO = 198               ; /ACK time-out, 99 us
+        .equ    GAP = 4                 ; /ACK high to the next byte, 2 us
+
+start:  SETP    ATT, 1
+        SETP    CLK, 1                  ; CLK idles high
+        SETP    CMD, 1
+        .csr    TICK_INT, TK
+        .csr    TICK_FRAC, FRAC
+        .csr    OUTGRP, pin(CMD) | (1 << 5) ; OUT drives CMD alone
+        .csr    BE_PINS, pin(DAT) << 5  ; SHI reads DAT; BE_CFG 0: LSB first
+        LDI     r3, 3                   ; H = 4: 2 us halves, 250 kHz
+
+cmd:    POP     r1
+        MOV     r0, r1
+        SHRI    r0, 14
+        BZ      cmd                     ; 00: not a command
+        CMPI    r0, 1
+        BNZ     poll                    ; 1x: POLL
+        ANDI    r1, 63                  ; 01: the clock half
+        CMPI    r1, 2
+        BC      hok                     ; C: H >= 2
+        LDI     r1, 2
+hok:    MOV     r3, r1
+        SUBI    r3, 1
+        JMP     cmd
+
+; One frame. ATT and every CLK edge are staged and land on their tick.
+poll:   LDI     r4, 0                   ; no byte done yet
+        LDI     r6, 3                   ; 3 bytes at least, until the ID says
+        LDI     r0, 0x01                ; the controller address
+        SETD    2                       ; anchor (re-anchored after the POP)
+        SETP    ATT, 0, D
+        WAITD   1                       ; ATT falls
+        WAITD   ATTD - 1                ; the first CLK fall comes 1 tick after this
+nb:     CALL    xfer
+        CMPI    r4, 1
+        BNZ     cnt
+        MOV     r6, r1                  ; the first ID byte: n halfwords follow
+        ANDI    r6, 15
+        BNZ     nz
+        LDI     r6, 16                  ; 0 means 16
+nz:     SHLI    r6, 1
+        ADDI    r6, 3                   ; 3 + 2n bytes in all
+cnt:    ADDI    r4, 1
+        CMP     r4, r6
+        BZ      last
+        SETD    TMO                     ; the pad must answer with /ACK
+        WAITP   ACK, 0, T
+        BT      tmo
+        SETD    TMO
+        WAITP   ACK, 1, T
+        BT      tmo
+        PUSH    r1                      ; stalls only while OUTQ is full
+        LDI     r0, 0x00                ; the bytes after the command
+        CMPI    r4, 1
+        BNZ     nx
+        LDI     r0, 0x42                ; the read command
+nx:     SETD    GAP
+        JMP     nb
+
+last:   SETD    1                       ; re-anchor after the work after the byte
+        MOV     r2, r3
+lw:     WAITD   1                       ; H - 1 ticks: the high half ...
+        DJNZ    r2, lw
+        SETP    ATT, 1, D
+        WAITD   1                       ; ... then ATT rises
+        SETP    CMD, 1                  ; CMD idles high
+        LDIH    r1, 0x01                ; bit 8: the last byte
+        PUSH    r1
+        JMP     cmd
+
+tmo:    SETP    ATT, 1                  ; no /ACK: the frame ends here
+        SETP    CMD, 1
+        LDIH    r1, 0x80                ; bit 15: no /ACK after this byte
+        PUSH    r1
+        JMP     cmd
+
+; One byte both ways: r0 out on CMD after each CLK fall, LSB first; DAT in
+; at each rise; the pad's byte returned in r1. Returns about 1 us after
+; the last rise, so the /ACK wait starts there; the high half between two
+; bits is H ticks.
+xfer:   LDI     r5, 8
+xb:     SETP    CLK, 0, D
+        WAITD   1                       ; CLK falls
+        OUT     r0                      ; CMD: this bit
+        SHRI    r0, 1
+        MOV     r2, r3
+xl:     WAITD   1
+        DJNZ    r2, xl
+        SETP    CLK, 1, D
+        WAITD   1                       ; CLK rises: both ends sample
+        SHI                             ; DAT
+        DJNZ    r5, xm
+        STSR    r1
+        SHRI    r1, 8                   ; SR[15:8]: the byte, LSB first
+        RET
+xm:     MOV     r2, r3
+xh:     WAITD   1
+        DJNZ    r2, xh
+        JMP     xb
