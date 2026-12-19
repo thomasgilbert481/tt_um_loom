@@ -15614,8 +15614,9 @@ ticks, and the tests divide every time by the scale and judge it at the
 real rate. Two bodies run at the real rate on the model
 (`test_bell103_orig_real_rate`, `test_bell103_rx_real_rate`).
 
-PHY-GL-SDF candidate, not run on the netlist: `test_bell103_together`
-(0.29 M clocks: both programs, the transmitter's staged edges into the
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-19,
+group q28, on the scaled tick, 6.47 ms simulated, 95 min, docs/VERIFICATION.md L5):
+`test_bell103_together` (0.29 M clocks: both programs, the transmitter's staged edges into the
 receiver's edge timing).
 
 Written 2026-12-19 (Eastern): `bell103_orig` first line 03:47, clean
@@ -15701,7 +15702,8 @@ at the scaled bit of 256 clocks (a tick of 32 clocks, the program's floor:
 `test_df1_at_19200_baud` (the real rate), `test_df1_gives_up_after_the_retries`,
 and `test_df1_crc_and_framing_from_the_sources` (no chip).
 
-PHY-GL-SDF candidate, not run on the netlist:
+PHY-GL-SDF candidate (passed on the gate-level netlist on 2026-12-19,
+group q29, on the scaled bit, 3.38 ms simulated, 47 min, docs/VERIFICATION.md L5):
 `test_df1_acks_a_good_message_and_naks_a_bad_one` (3.38 ms simulated on
 the RTL: a message with DLEs received, the CRC checked through the bit
 engine, DLE ACK sent; a bad CRC NAKed; ENQ answered).

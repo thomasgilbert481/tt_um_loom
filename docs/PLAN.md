@@ -1655,14 +1655,14 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   new protocol (with gate 7, 90 groups and 153 scenarios, none failing;
   dbadf41, 6120109, 9206d7c, 4e669cc).
 - 2026-12-18/19 night: the chip was not touched; the packaged netlist,
-  GDS and LEF on main still hash to the submitted values. Twenty
-  programs for twelve new protocols went to main in firmware: SAE
+  GDS and LEF on main still hash to the submitted values. Twenty-one
+  programs for thirteen new protocols went to main in firmware: SAE
   J1850 PWM (1d260c7), OpenTherm (961b155), the TI calculator link
   (f25bf1f), AS-Interface (30714e6), the PlayStation controller link
   (7069c27), rotary pulse dialing (a726022), Somfy RTS (fb2750a), the
   Macintosh M0110 keyboard link (8ad549c), a Microchip UPDI programmer
-  (22d3ac6), Oregon Scientific v2.1 (3168148), Bell 103 (3a5ab61) and
-  Allen-Bradley DF1 (2513e18), each assembled with `--strict`, tested on
+  (22d3ac6), Oregon Scientific v2.1 (3168148), Bell 103 (3a5ab61),
+  Allen-Bradley DF1 (2513e18) and a WWVB time code generator (819dd09), each assembled with `--strict`, tested on
   the model and the RTL, and re-run on the RTL after each merge. A source
   check of the shipped MBP pair found its frame check written from memory
   with the wrong polynomial; it was corrected to the IEC 61158-2 CRC
@@ -1670,11 +1670,12 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   a scenario name and CI's test job failed at collection on 4cde6b9; the
   AS-i scenario was renamed (1b5a3d5) and every push since checks that
   `test/test_fw.py` loads all modules. Write-ups and counts went with them
-  (8dcab5a, 4cde6b9, 70d7fdb, 4785424, fd4de94): 233 programs, 214 for
-  protocols Loom was not designed for, 125 protocols. Gate level on the
+  (8dcab5a, 4cde6b9, 70d7fdb, 4785424, fd4de94, 2a6e6c7): 234 programs, 215
+  for protocols Loom was not designed for, 126 protocols. Gate level on the
   submitted netlist with the submitted build's typical-corner cell
-  delays, on this laptop: q17 to q27 passed, one group for each new
-  protocol up to Oregon plus the corrected MBP pair (with gate 7, 101
-  groups and 164 scenario runs, none failing); Bell 103 and DF1 were
-  still running at the end of the night. The README summary's gate-level
+  delays, on this laptop: q17 to q29 passed, one group for each new
+  protocol up to DF1 plus the corrected MBP pair (with gate 7, 103
+  groups and 166 scenario runs, none failing); WWVB's group was still
+  running at the end of the night. An HP-IL loop device was written and
+  tested but held back: its pulse timing has no source yet. The README summary's gate-level
   count and the block diagram's clock note were also corrected (32d0264).

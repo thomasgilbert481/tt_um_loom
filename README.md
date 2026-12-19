@@ -42,11 +42,11 @@ and receive 10 Mbit Ethernet (10BASE-T).
   is compared with the RTL on every clock of random programs. Formal
   proofs cover the scheduler, thread isolation and both Ethernet blocks,
   and mutation testing scores the tests. On the submitted chip's
-  gate-level netlist, with typical-corner cell delays, all 164 firmware
-  scenario runs there passed (137 in the sign-off run, 27 added since,
+  gate-level netlist, with typical-corner cell delays, all 166 firmware
+  scenario runs there passed (137 in the sign-off run, 29 added since,
   one of them a second run of a sign-off scenario on corrected
-  firmware). Bell 103, DF1 and WWVB, written last, have not run there
-  yet: their runs are pending.
+  firmware). WWVB, written last, has not run there yet: its run is
+  pending.
 - **It has not met silicon yet.** Nothing has run on hardware, and no
   Ethernet board front end was built. The chip is signed off at every
   corner at 45 MHz.
@@ -521,8 +521,8 @@ reyanvaldes/Df1, cited by function, and are unchecked against the
 manual. The one-byte BCC check is not built, one thread cannot watch
 the line while it sends, and duplicate detection is left to the host.
 The model ran 8 tests (one with no chip), one at 19200 baud; the RTL ran 5 on a
-scaled bit of 256 clocks. Neither protocol has run on the gate-level
-netlist yet: those runs are pending. That makes 214 programs for 115
+scaled bit of 256 clocks. Both have since passed on the gate-level
+netlist (groups q28 and q29). That makes 214 programs for 115
 protocols.
 
 One more was written last on 2026-12-19, on the same RTL: a program for
@@ -624,7 +624,7 @@ build it.
 | What | Result | Where |
 |---|---|---|
 | Hardened, 8x4 tiles | the hardware of `main` 033939f, Hazel job 2790134 (LibreLane 3.1.0.dev8, the IHP cmos5l PDK with Tiny Tapeout's configuration, a 22 ns clock, 19.7 h on 20 CPUs): 50,136 standard cells and the SRAM macro, 57.7 % utilisation; LVS 0 errors, routing DRC 0, antenna 0; setup and hold met at all three corners with no violation (sign-off also lists 4 max-slew and 1 max-fanout design-rule violations, not fixed; `docs/VERIFICATION.md` L5); the hosted precheck on the packaged GDS passed (`gds` run 49629084110) | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
-| Firmware scenarios with cell delays | every protocol but three has a scenario run on the gate-level netlist with typical-corner cell delays. The three are Bell 103, Allen-Bradley DF1 and WWVB, written last on 2026-12-19: their runs are pending, and none of them has run on the gate-level netlist yet. Up to 2026-12-15 in gate 7; the sixteen groups added on 2026-12-18 (CRSF, the S/PDIF receiver, MIDI, ISO/IEC 7816-3, the PS/2 device, FrSky S.Port, ccTalk, Atari SIO, M-Bus, the Amiga keyboard link, PROFIBUS DP, LocoNet, the IBM PC/XT keyboard, Maerklin-Motorola, PJON, HART) and the eleven on 2026-12-19 (OpenTherm, SAE J1850 PWM, the TI calculator link, AS-Interface, the PlayStation controller link, pulse dialing, MBP again on its corrected frame check, Somfy RTS, the Macintosh M0110 keyboard link, the UPDI programmer and the Oregon Scientific v2.1 receiver), run on this laptop with the same netlist and the submitted build's typical-corner SDF (cells only): 27 of 27 passed. Submitted netlist (SHA-256 9dcb8c94...d143): PHY-GL-SDF: 137 firmware scenarios in 74 groups with typical-corner cell delays, all passed, the receiver's included (Hazel job 2790176). This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
+| Firmware scenarios with cell delays | every protocol but one has a scenario run on the gate-level netlist with typical-corner cell delays. The one is WWVB, written last on 2026-12-19: its run is pending, and it has not run on the gate-level netlist yet. Up to 2026-12-15 in gate 7; the sixteen groups added on 2026-12-18 (CRSF, the S/PDIF receiver, MIDI, ISO/IEC 7816-3, the PS/2 device, FrSky S.Port, ccTalk, Atari SIO, M-Bus, the Amiga keyboard link, PROFIBUS DP, LocoNet, the IBM PC/XT keyboard, Maerklin-Motorola, PJON, HART) and the thirteen on 2026-12-19 (OpenTherm, SAE J1850 PWM, the TI calculator link, AS-Interface, the PlayStation controller link, pulse dialing, MBP again on its corrected frame check, Somfy RTS, the Macintosh M0110 keyboard link, the UPDI programmer, the Oregon Scientific v2.1 receiver, Bell 103 and Allen-Bradley DF1), run on this laptop with the same netlist and the submitted build's typical-corner SDF (cells only): 29 of 29 passed. Submitted netlist (SHA-256 9dcb8c94...d143): PHY-GL-SDF: 137 firmware scenarios in 74 groups with typical-corner cell delays, all passed, the receiver's included (Hazel job 2790176). This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
 | Earlier hardenings | 19a5513 (the serializer, no receiver, built in CI), 060094f and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): setup at the slow corner (1.08 V, 125 C) has +0.363 ns; typical +6.679 ns, fast +6.574 ns. The sign-off timing file `src/loom.sdc` declares one path false for setup, from the instruction memory's output to the host's debug-read register (16 flops), and a formal proof on the whole chip shows that path cannot carry a value in one cycle (`formal/dbgfp.sby`, explained in `docs/AREA.md`). 50 MHz (`info.yaml`) holds at the typical corner with about 4.7 ns to spare. Ethernet's 40 MHz is slower than the signed-off clock | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
 | Protocols | 234 programs in `firmware/`. 15 were written with the hardware. 215 were written after it, for protocols Loom was not designed for: 157 on fdd16ef's RTL, 10 on 19a5513's (two each for MFM floppy, EPC Gen2 RFID, IEEE 802.15.4, RDS and NFC-A), and 48 on the submitted RTL (two each for CRSF, MIDI, ISO 7816-3, FrSky S.Port, ccTalk, Atari SIO, the Amiga keyboard link, M-Bus, PROFIBUS DP, the IBM PC/XT keyboard link, Maerklin-Motorola, OpenTherm, AS-Interface, the PlayStation controller link, pulse dialing, Somfy RTS, the Macintosh M0110 keyboard link, Oregon Scientific v2.1 and Bell 103, one each for the S/PDIF receiver, the LocoNet node, the PJON node, the HART master, the SAE J1850 PWM node, the TI graphing-calculator link, the UPDI programmer, the DF1 node, the WWVB generator and the PS/2 device, whose host side is a design target). 3 drive the Ethernet blocks and were written with them (`eth_tx`, `eth_rx`, `eth_echo`), and 1 is the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |

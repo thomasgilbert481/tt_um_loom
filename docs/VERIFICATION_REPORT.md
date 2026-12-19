@@ -152,11 +152,11 @@ measured, with its date.
   false on the whole chip (DBG-FP); route DRC 0, LVS 0 errors, antenna
   0. Gate level with typical-corner cell delays on the submitted
   netlist (Hazel 2790176): 74 of 74 groups, 137 of 137 scenarios; 16
-  groups added on 2026-12-18 and 11 on 2026-12-19 on the same netlist and
-  SDF, 27 of 27, so 101 groups and 164 scenario runs in all (163
+  groups added on 2026-12-18 and 13 on 2026-12-19 on the same netlist and
+  SDF, 29 of 29, so 103 groups and 166 scenario runs in all (165
   distinct: one 2026-12-19 group re-runs a gate 7 scenario on the
-  corrected MBP firmware), none failing; the Bell 103, DF1 and WWVB
-  programs have not run at gate level yet. The
+  corrected MBP firmware), none failing; the WWVB program has not run
+  at gate level yet. The
   hosted precheck passed on the packaged files (erx run 49607293025,
   main run 49629084110), whose SHA-256 equal the build's.
 - L5 physical, earlier netlists: DRC, LVS and antenna clean; precheck clean; `gl_test` 109 of
@@ -487,7 +487,7 @@ from `docs/FLEXIBILITY.md`.
 | rows in `docs/BUGS.md` | 15 | 819dd09 (row 15 added 2026-12-19) |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), and 27 of 27 in 27 groups added on 2026-12-18 (16) and 2026-12-19 (11) with the same netlist and SDF: 164 scenario runs in 101 groups, 163 distinct scenarios (one 2026-12-19 group re-runs a gate 7 scenario on the corrected MBP firmware); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing; the Bell 103 and DF1 groups (q28, q29) and the WWVB group are pending | `docs/VERIFICATION.md` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), and 29 of 29 in 29 groups added on 2026-12-18 (16) and 2026-12-19 (13) with the same netlist and SDF: 166 scenario runs in 103 groups, 165 distinct scenarios (one 2026-12-19 group re-runs a gate 7 scenario on the corrected MBP firmware); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing; the WWVB group (q30) is pending | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 126 (10 design targets, 116 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
