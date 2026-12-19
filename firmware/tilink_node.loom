@@ -1,0 +1,361 @@
+; tilink_node.loom
+;
+; One end of a TI graphing-calculator link (the 2.5 mm "D-BUS" jack of the
+; TI-82/83/84/89 and their relatives): sends the host's bytes and receives
+; the partner's, bit by bit with the two-wire handshake, both lines open
+; drain, with a time-out when the partner stops answering. In packet mode
+; it also frames every packet it receives (machine id, command id, 16-bit
+; length, data, 16-bit checksum), checks the checksum and answers with ACK
+; (or with the checksum-error packet) as a calculator does. The same
+; program is either end: a computer's link cable or the calculator side.
+;
+; Written on 2026-12-18, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): the TI link is in no Loom
+; design document. The program uses:
+;   - two open-drain BIDIR pins (OD_MASK, SEMANTICS 3 and 6.3), built for
+;     I2C, for the two lines (tip/red and ring/white);
+;   - the IN pin group (INGRP, 6.3), built for parallel buses such as the
+;     HD44780's: one IN reads both lines at the same edge, which is what
+;     tells a 0 from a 1 (which line went low first) and both low (abort);
+;   - WAITP with the deadline time-out (6.4) for every wait on the
+;     partner, and NOW and TD read back as a time-out test inside the
+;     two-line poll, which no single wait instruction can express;
+;   - WAITB INQ_NE with a deadline already reached, as a test, so an idle
+;     node watches the host and the wire at once; and the FIFOs (6.7).
+; What the firmware does that no hardware does: the whole bit handshake
+; both ways, LSB first, the time-outs, the packet framing, the checksum
+; and the ACK. There is no clock and no deadline schedule: the link is
+; self-timed, every step waits for the other end, so the program has no
+; deadline pair, by design (its one WAITD is a WAITD 0 on a TD written by
+; CSRW, the guard below, which the checker counts as no anchor). Weaker
+; than a calculator's link
+; port: the two lines are polled every 32 clocks while the node waits for
+; a bit (0.7 us at 45.45 MHz), not watched by an interrupt, and the node
+; does not send the abort (both lines low for about 250 us); it reports
+; one it sees. The end of a bit is a line going high, so each end must
+; keep a released line high long enough for the other to see it: the
+; node sees any high of 4 clocks (88 ns; WAITP looks every slot), and
+; after a byte it receives it keeps both lines idle GUARD ticks before it
+; may answer, as [L] waits its inter-bit delay (link_par.cc lines 178-181
+; and 241-244); a partner that releases and pulls the same line again
+; within 4 clocks can make the node miss the end of its last bit and time
+; out. It is half duplex as the link is: if the host starts a send
+; while the partner starts one, both ends take the other's first line for
+; an acknowledge, as two calculators would.
+;
+; Sources: [G] T. Singer and R. Lievin, "TI Link Guide" (link_guide, the
+; tilp project), section "Hardware Link Protocol" and "The Texas
+; Instruments Hardware Byte-Transfer Protocol": both lines pulled up, open
+; drain; the sender pulls one line, the receiver acknowledges on the
+; other, the sender releases, the receiver releases; a 0 is the red wire
+; first, a 1 the white wire first; least significant bit first; both lines
+; low about 250 us is an abort; "maximum bit time of 2 seconds". [G83]
+; the same guide, TI-83+ "Packet formats": machine id, command id, 16-bit
+; length, data, checksum (low 16 bits of the sum of the data bytes), all
+; 2-byte integers little endian; ACK 0x56 and checksum error 0x5A carry no
+; data. [L] libticables (tilp, tilibs commit 6dba390), src/linux/
+; link_par.cc lines 118-251: the same bit handshake as code (the receiver
+; releases its acknowledge after the sender let go); src/ticables.h line
+; 52: default time-out 1.5 s. [P] libticalcs, src/dbus_pkt.cc lines
+; 214-239: a packet without data is sent as four bytes with length 0;
+; lines 505-514: the commands that carry data (VAR 0x06, DATA 0x15,
+; SKIP/EXIT 0x36, 0x47, REQ 0xA2, 0xB7, RTS 0xC9); [G83] adds DEL 0x88. A
+; length of 0 on a data packet means 65536 ([P] line 188).
+;
+; Timing: none on the wire but time-outs. The host gives the tick and the
+; time-out per bit; [G] gives 2 s for a bit, [L] waits 1.5 s for each
+; edge. With TICK_INT 45450 (1 ms at 45.45 MHz) a time-out of 2000 ticks
+; is [G]'s. Measured on the model at 45.45 MHz: the node answers a
+; partner's edge in 12 to 16 clocks while it sends, and acknowledges a
+; bit 53 to 125 clocks after it starts (1.2 to 2.8 us) while it receives;
+; so the slower end sets the speed: a calculator (16 to 50 kbit/s, [G])
+; or another Loom thread (78 clocks a bit inside a byte, 0.58 Mbit/s; a
+; ten-byte packet in 11854 clocks, 0.31 Mbit/s with the FIFO work).
+;
+; Pins: TIP (red) = BIDIR0, RING (white) = BIDIR1, open drain, pulled up
+; on the board. They must be adjacent, TIP first (one IN reads both). A
+; second node in another thread is this source with .thread and SPILL
+; moved (thread 1 and 0x180) and both pins moved with --pin (the tests run
+; one on BIDIR2/BIDIR3); the bench joins the lines. The two load together.
+;
+; Host words (FIFO space, the program's thread).
+;   INQ, at start: TICK_INT (clocks per tick); the time-out per bit in
+;   ticks (1 to 32767); the mode: bits 7:0 the machine id this node puts on
+;   its ACK, bit 8 set for packet mode (0 = bytes only), bits 15:9 GUARD,
+;   the ticks the node leaves both lines idle after every byte it receives
+;   (0 to 127; 10 us is [L]'s inter-bit delay, ticables.h line 53).
+;   INQ, then: one word per byte to send, the byte in bits 7:0; bit 8 set
+;   on the last byte of a block (a packet, say).
+;   OUTQ:
+;     0x00xx  a byte received (every byte, in both modes);
+;     0x40xx  sent: the last byte xx of a block went out;
+;     0x41cc  packet mode: a packet ended and was good (no data, or the
+;             checksum matched); its command id cc; the ACK follows on the
+;             wire unless cc is ACK or checksum error;
+;     0x83cc  packet mode: a data packet with a bad checksum, command cc;
+;             the checksum-error packet (0x5A) follows on the wire;
+;     0x81xx  the partner did not acknowledge a bit of byte xx within the
+;             time-out: both lines let go, the rest of the block dropped;
+;     0x82nb  receiving, after n bits of a byte (bits 3:0): the partner
+;             did not go on within the time-out (b = 0) or pulled both
+;             lines (b = bit 4, an abort): the bytes so far stay with the
+;             host, the node waits for both lines high again.
+;   The PUSHes stall while OUTQ is full, which holds the partner (it waits
+;   for the acknowledge): nothing is lost if the host empties OUTQ within
+;   the partner's time-out.
+;
+; Memory: the main loop and the bit layer in the thread's quarter, the
+; packet layer in the quarter two threads on (SPILL: thread 0 uses thread
+; 2's, a second node in thread 1 thread 3's), as cbm_iec_host does.
+;
+; Registers: r0 the byte or word, r1 bits done, r2 the lines or the bits
+; to send, r3 the checksum sum (or the command id of a packet without
+; data), r4 the time-out, r5 the mode word, r6 the length, r7 scratch. The
+; shift register SR (6.9), which nothing else here uses, keeps the command
+; id of a data packet.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TIP = BIDIR0, RING = BIDIR1
+        .equ    ODBITS = (1 << pin(TIP)) | (1 << pin(RING))
+        .equ    SPILL = 0x100           ; thread 2's quarter
+        .equ    SENT = 0x4000
+        .equ    GOOD = 0x4100
+        .equ    E_SEND = 0x8100
+        .equ    E_RECV = 0x8200
+        .equ    E_SUM = 0x8300
+        .equ    BOTH = 0x10             ; in E_RECV: both lines were low
+        .equ    LAST = 0x100            ; host word: last byte of a block
+        .equ    C_ACK = 0x56            ; [G83] Acknowledge
+        .equ    C_ERR = 0x5A            ; [G83] Checksum error
+
+start:  CSRR    r7, OD_MASK
+        ORI     r7, ODBITS
+        CSRW    OD_MASK, r7             ; TIP, RING open drain
+        NOP
+        NOP
+        CSRR    r7, OD_MASK             ; three slots later: still ours?
+        ANDI    r7, ODBITS
+        CMPI    r7, ODBITS
+        BNZ     start                   ; lost to another thread's write
+        .csr    INGRP, (2 << 5) | pin(TIP)   ; IN: bit 0 TIP, bit 1 RING
+        SETP    TIP, 1
+        SETP    RING, 1                 ; both released
+        POP     r7
+        CSRW    TICK_INT, r7
+        POP     r4                      ; time-out per bit, in ticks
+        POP     r5                      ; mode: ACK machine id, packet bit
+
+; Idle: the host's next byte, or the partner's first bit.
+idle:   SETD    0                       ; TD reached: the WAITB is a test
+        WAITB   INQ_NE, T
+        BNT     tx
+        IN      r2
+        CMPI    r2, 3
+        BZ      idle                    ; both lines high: nothing
+        MOV     r7, r5
+        SHRI    r7, 8
+        ANDI    r7, 1
+        BZ      rx                      ; bytes only
+        JMP     pkt                     ; packet mode
+rx:     CALL    recv                    ; pushes the byte
+        JMP     idle
+
+tx:     POP     r0
+        CALL    send
+        MOV     r7, r0
+        SHRI    r7, 8
+        BZ      idle                    ; not the last of a block
+        MOV     r7, r0
+        SHLI    r7, 8
+        SHRI    r7, 8                   ; the byte
+        MOV16   r6, SENT
+        OR      r7, r7, r6
+        PUSH    r7
+        JMP     idle
+
+; Receiving failed: report the bits done (and BOTH), wait for a quiet line.
+rx_err: MOV16   r7, E_RECV
+        OR      r7, r7, r1
+        PUSH    r7
+settle: SETP    TIP, 1
+        SETP    RING, 1
+        WAITP   TIP, 1
+        WAITP   RING, 1
+        JMP     idle
+
+; Send r0 bits 7:0, LSB first ([G], [L] par_put). r0 is kept. A time-out
+; leaves through tx_err (the return address is abandoned: idle re-enters
+; with a fresh CALL).
+send:   MOV     r2, r0
+        LDI     r1, 8
+s_bit:  CSRR    r7, NOW
+        ADD     r7, r7, r4
+        CSRW    TD, r7                  ; this bit's time-out
+        SHRI    r2, 1                   ; C = the bit
+        BC      s_one
+        SETP    TIP, 0                  ; a 0: red first
+        WAITP   RING, 0, T              ; acknowledged on white
+        BT      s_tmo
+        SETP    TIP, 1                  ; let go
+        WAITP   RING, 1, T              ; the receiver lets go
+        BT      s_tmo
+        DJNZ    r1, s_bit
+        RET
+s_one:  SETP    RING, 0                 ; a 1: white first
+        WAITP   TIP, 0, T               ; acknowledged on red
+        BT      s_tmo
+        SETP    RING, 1
+        WAITP   TIP, 1, T
+        BT      s_tmo
+        DJNZ    r1, s_bit
+        RET
+s_tmo:  JMP     tx_err
+
+; Receive a byte into r0, LSB first ([G], [L] par_get), and push it. A
+; time-out or both lines low leaves through rx_err with r1 = bits done.
+recv:   LDI     r0, 0
+        LDI     r1, 0
+r_bit:  CSRR    r7, NOW
+        ADD     r7, r7, r4
+        CSRW    TD, r7                  ; this bit's time-out
+r_poll: IN      r2                      ; both lines at one edge
+        CMPI    r2, 3
+        BNZ     r_got
+        CSRR    r7, NOW
+        CSRR    r2, TD
+        SUB     r7, r7, r2
+        SHRI    r7, 15                  ; Z: NOW has reached TD (SEMANTICS 4)
+        BNZ     r_poll
+        JMP     rx_err
+r_got:  CMPI    r2, 0
+        BZ      r_both
+        SHRI    r0, 1                   ; the new bit goes in at bit 7
+        CMPI    r2, 1                   ; RING low, TIP high: a 1
+        BNZ     r_zero
+        LDI     r7, 0x80
+        OR      r0, r0, r7
+        SETP    TIP, 0                  ; acknowledge on red
+        WAITP   RING, 1, T              ; the sender lets go
+        BT      r_tmo
+        SETP    TIP, 1                  ; and so do we
+        JMP     r_next
+r_zero: SETP    RING, 0                 ; acknowledge on white
+        WAITP   TIP, 1, T
+        BT      r_tmo
+        SETP    RING, 1
+r_next: ADDI    r1, 1
+        CMPI    r1, 8
+        BNZ     r_bit
+        MOV     r7, r5                  ; the guard: both lines left idle
+        SHRI    r7, 9                   ; GUARD ticks after every byte, so
+        CSRR    r1, NOW                 ; a partner sees our release before
+        ADD     r1, r1, r7              ; we may answer on the same line
+        CSRW    TD, r1
+        WAITD   0                       ; (TD rewritten: no schedule)
+        PUSH    r0
+        RET
+r_both: ORI     r1, BOTH
+r_tmo:  JMP     rx_err
+
+; ---------------------------------------------------------- packet layer
+        .org    SPILL
+
+; A packet ([G83], [P]): machine id, command id, length (little endian);
+; then, for a command that carries data, the data and the checksum.
+pkt:    CALL    recv                    ; machine id
+        CALL    recv                    ; command id
+        MOV     r3, r0
+        CALL    recv
+        MOV     r6, r0                  ; length, low byte
+        CALL    recv
+        SHLI    r0, 8
+        OR      r6, r6, r0              ; length
+        LDI     r7, 0x06                ; VAR
+        CMP     r3, r7
+        BZ      p_data
+        LDI     r7, 0x15                ; DATA
+        CMP     r3, r7
+        BZ      p_data
+        LDI     r7, 0x36                ; SKIP/EXIT
+        CMP     r3, r7
+        BZ      p_data
+        LDI     r7, 0x47
+        CMP     r3, r7
+        BZ      p_data
+        LDI     r7, 0x88                ; DEL ([G83])
+        CMP     r3, r7
+        BZ      p_data
+        LDI     r7, 0xA2                ; REQ
+        CMP     r3, r7
+        BZ      p_data
+        LDI     r7, 0xB7
+        CMP     r3, r7
+        BZ      p_data
+        LDI     r7, 0xC9                ; RTS
+        CMP     r3, r7
+        BZ      p_data
+; No data: report it; answer with ACK unless it is an ACK or an error.
+        MOV16   r7, GOOD
+        OR      r7, r7, r3
+        PUSH    r7
+        LDI     r7, C_ACK
+        CMP     r3, r7
+        BZ      p_done
+        LDI     r7, C_ERR
+        CMP     r3, r7
+        BZ      p_done
+        LDI     r3, C_ACK
+        JMP     reply
+p_done: JMP     idle
+
+; Data: the length in bytes (0 is 65536, [P]), then the checksum.
+p_data: LDSR    r3                      ; SR keeps the command id
+        LDI     r3, 0                   ; the sum
+p_byte: CALL    recv
+        ADD     r3, r3, r0              ; low 16 bits of the sum ([G83])
+        DJNZ    r6, p_byte
+        CALL    recv
+        MOV     r6, r0                  ; checksum, low byte
+        CALL    recv
+        SHLI    r0, 8
+        OR      r6, r6, r0
+        STSR    r7                      ; the command id
+        CMP     r6, r3
+        BNZ     p_bad
+        MOV16   r6, GOOD
+        OR      r7, r7, r6
+        PUSH    r7
+        LDI     r3, C_ACK
+        JMP     reply
+p_bad:  MOV16   r6, E_SUM
+        OR      r7, r7, r6
+        PUSH    r7
+        LDI     r3, C_ERR
+
+; Answer: this node's machine id, command r3, length 0 ([P] short packet).
+; Every word has bit 8 set, so a failed answer drops no host word.
+reply:  MOV     r0, r5                  ; machine id, bit 8 (packet mode) set
+        CALL    send
+        MOV     r0, r3
+        LDIH    r0, 1
+        CALL    send
+        LDI     r0, 0
+        LDIH    r0, 1
+        CALL    send
+        CALL    send
+        JMP     idle
+
+; Sending failed: report the byte, let go, drop the rest of the block.
+tx_err: MOV     r7, r0
+        SHLI    r7, 8
+        SHRI    r7, 8
+        MOV16   r6, E_SEND
+        OR      r7, r7, r6
+        PUSH    r7
+tx_drop: MOV    r7, r0
+        SHRI    r7, 8
+        BZ      d_pop
+        JMP     settle                  ; that was the block's last word
+d_pop:  POP     r0                      ; the host sends whole blocks
+        JMP     tx_drop
