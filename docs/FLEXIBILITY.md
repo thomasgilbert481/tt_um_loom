@@ -8,7 +8,7 @@ protocols it was not designed for. The hardware was declared complete on
 `src/` did not change from it until the Ethernet serializer was merged on
 2026-11-13 (D-036). Every program below was written after that, for a
 protocol named in no design document (D-035), with no change to `src/`.
-There are 198 programs for protocols Loom was not designed for: 157
+There are 204 programs for protocols Loom was not designed for: 157
 written on fdd16ef's RTL (counted by `tools/counts.py`,
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
@@ -45,9 +45,13 @@ Bell 202 FSK). Four more were written the same way late on 2026-12-18
 on the same RTL: `j1850_pwm` (an SAE J1850 PWM node, Ford's OBD-II bus),
 `opentherm_master` and `opentherm_slave` (OpenTherm, the thermostat to
 boiler link) and `tilink_node` (one end of the TI graphing-calculator
-link).
+link). Six more were written the same way after midnight on 2026-12-19
+on the same RTL: `asi_master` and `asi_slave` (AS-Interface, the
+actuator-sensor bus), `psx_pad` and `psx_host` (the PlayStation
+controller link) and `pulse_dial_tx` and `pulse_dial_rx` (rotary pulse
+dialing).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 198.
+judge-style trial, which is not one of the 204.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -262,7 +266,13 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `opentherm_master` | 2026-12-18 | 23:28 | 23:29 | 23:40 (model 23:35), the RTL on a scaled bit time (a 192-clock half bit) | 12 min | 139 | 961b155 |
 | `opentherm_slave` | 2026-12-18 | 23:30 | 23:31 | 23:40 (model 23:35), the RTL on the scaled bit time | 10 min | 141 | 961b155 |
 | `tilink_node` | 2026-12-18 | 23:38 | 23:41 | 23:49 (model 23:44); after the guard fix, model 00:03 and RTL again 00:07 on 2026-12-19 | 11 min to the first RTL pass, 29 min to the shipped one | 212 | f25bf1f |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 198, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `asi_master` | 2026-12-19 | 00:19 | 00:20 | 00:32 (model 00:27) | 13 min | 101 | 30714e6 |
+| `asi_slave` | 2026-12-19 | 00:20 | 00:21 | 00:32 (model 00:27) | 12 min | 95 | 30714e6 |
+| `psx_pad` | 2026-12-19 | 00:20 | 00:22 | 00:53 on both backends (a first RTL pass at 00:37, before the fixes the model tests found) | 33 min | 115 | 7069c27 |
+| `psx_host` | 2026-12-19 | 00:23 | 00:24 | 00:53 on both backends (a first RTL pass at 00:37, as `psx_pad`) | 30 min | 93 | 7069c27 |
+| `pulse_dial_tx` | 2026-12-19 | 00:47 | 00:52 | 01:09 (model 01:08), the RTL on a scaled tick (80 clocks for 1 ms) | 22 min | 61 | a726022 |
+| `pulse_dial_rx` | 2026-12-19 | 00:54 | 00:57 | 01:09 (model 01:08), the RTL on the scaled tick | 15 min | 57 | a726022 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 204, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -451,6 +461,21 @@ Programs written in later nights are added here as they are integrated.
   link is self-timed, so its RTL runs the real link at 45.45 MHz. Each
   agent ran only the tools-suite files its program touches; the rest of
   the suite was left to the merge. The three agents shared the machine.
+- After midnight on 2026-12-19 (AS-Interface, the PlayStation controller
+  link and pulse dialing; the first two agents started at 00:12, the
+  third at 00:44) took 12 to 33 minutes a program from its first line to
+  green on both backends. The AS-i pair passed 10 of 10 on the model at
+  00:27 and 3 of 3 on the RTL at 00:32, every scenario at the real
+  166.7 kbit/s. The PlayStation pair passed 4 of 4 on the RTL at 00:37;
+  the model tests then found faults in both programs (the pad's record
+  and /ACK handling, and the console missing /ACK at its slowest clock),
+  and the fixed programs passed 4 of 4 on the RTL again at 00:53, at the
+  real 250 kHz; the table counts to 00:53. The pulse dialing pair passed
+  14 of 14 on the model at 01:08 and 3 of 3 on the RTL at 01:09; one
+  break at the real 1 ms tick ran on the model only, and the RTL ran a
+  scaled tick of 80 clocks. Each agent ran only the tools-suite files
+  its program touches; the rest of the suite was left to the merge. The
+  agents' times overlapped.
 
 ## Three time measures
 
@@ -533,7 +558,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 198) and
+(ten of the 204) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -542,7 +567,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm and TI link rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller and pulse dialing rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -561,9 +586,11 @@ abfb6fa and 82db5ed), the Amiga keyboard and M-Bus rows (2026-12-17,
 commits cdbcb95 and c95914e), the PROFIBUS DP and LocoNet rows
 (2026-12-17, commits 763f54e and 1f9cfea), the IBM PC/XT keyboard
 and Maerklin-Motorola rows (2026-12-18, commits 63939c5 and 1cfe920)
-the PJON and HART rows (2026-12-18, commits 24b9914 and 5f3a91e)
-and the J1850 PWM, OpenTherm and TI link rows (2026-12-18, commits
-1d260c7, 961b155 and f25bf1f) were written on that RTL: `src/` at those commits
+the PJON and HART rows (2026-12-18, commits 24b9914 and 5f3a91e),
+the J1850 PWM, OpenTherm and TI link rows (2026-12-18, commits
+1d260c7, 961b155 and f25bf1f) and the AS-Interface, PlayStation
+controller and pulse dialing rows (2026-12-19, commits 30714e6, 7069c27
+and a726022) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

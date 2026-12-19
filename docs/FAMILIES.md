@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 217 programs: the 213 counted on this page, and
+`firmware/` holds 223 programs: the 219 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -33,7 +33,8 @@ program that needed a new idiom and what the later members reused.
   PROFIBUS DP programs, the LocoNet node, two Maerklin-Motorola and two
   IBM PC/XT keyboard link programs, the PJON node, the HART master, the
   J1850 PWM node, two OpenTherm programs and the TI link node on
-  2026-12-18.
+  2026-12-18, and the two AS-Interface, two PlayStation controller and
+  two pulse dialing programs on 2026-12-19.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -47,20 +48,20 @@ program that needed a new idiom and what the later members reused.
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 43 (4 / 39) | 21 (1 / 20) | `lin_master`, `lin_slave` | 2026-10-25 |
-| F2 | Synchronous serial with a separate clock line | 22 (4 / 18) | 13 (3 / 10) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F2 | Synchronous serial with a separate clock line | 24 (4 / 20) | 14 (3 / 11) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 15 (3 / 12) | 8 (2 / 6) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 31 (2 / 29) | 17 (2 / 15) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 31 (1 / 30) | 16 (1 / 15) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 33 (2 / 31) | 18 (2 / 16) | `hdlc_loopback` | 2026-10-27 |
+| F6 | Pulse width, pulse distance and pulse position | 33 (1 / 32) | 17 (1 / 16) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 20 (0 / 20) | 13 (0 / 13) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 12 (1 / 11) | 10 (1 / 9) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **213 (15 / 198)** | **116 (10 / 106)** | | |
+| | **Total** | **219 (15 / 204)** | **119 (10 / 109)** | | |
 
-In one line: **12 families, 116 protocols (106 of them post-hardware), 213
+In one line: **12 families, 119 protocols (109 of them post-hardware), 219
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -176,6 +177,7 @@ recovers timing.
 | SNES pad | `snes_host`, `snes_pad` | 2026-11-07 |
 | EnDat 2.2 | `endat_master`, `endat_encoder` | 2026-11-07 |
 | XY2-100 | `xy2_ctrl`, `xy2_rx` | 2026-11-07 |
+| PlayStation controller link (five lines, an /ACK handshake per byte) | `psx_pad`, `psx_host` | 2026-12-19 |
 
 - **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
 - **Idiom it needed first:** a data line that changes direction inside
@@ -191,6 +193,20 @@ recovers timing.
   the late staged edge with short fractional ticks
   (`firmware/PORTING.md` section 5). `endat_master` cites `biss_master`;
   `ds1302_host` cites `spi_master`.
+- `psx_pad` and `psx_host` (the PlayStation controller link,
+  2026-12-19) look like SPI (bytes LSB first, the clock idle high, out on
+  the fall and in on the rise) and use the bit engine's `SHI` as the
+  sampler on both sides, as the SPI programs do. What SPI does not have
+  is the handshake between bytes: the pad pulls an open-drain /ACK low
+  (`OD_MASK`, built for I2C) after every byte but the last, the console
+  waits for it with a timed `WAITP` and reads its absence as an empty
+  port, and the frame's length comes from the pad's ID byte. The pad
+  keeps no schedule: it follows the console's clock in one-tick waits,
+  so it works up to about 700 kHz. Its nearest relative is the SNES pad
+  (`snes_host`, `snes_pad`), a shift register with a latch and no answer
+  from the console's side. Only the read command 42h is done, and the
+  pad's /ACK delay has no source (headers of `psx_pad.loom` and
+  `psx_host.loom`).
 
 ## F3. Open-drain two-wire clocked bus
 
@@ -323,6 +339,7 @@ on transitions.
 | EPC Gen2 UHF RFID (ISO/IEC 18000-63), at baseband | `gen2_tag`, `gen2_reader` | 2026-11-25 |
 | RDS/RBDS (NRSC-4-A, ITU-R BS.643-3), at baseband | `rds_enc`, `rds_dec` | 2026-11-26 |
 | OpenTherm (Manchester at 1000 bit/s) | `opentherm_master`, `opentherm_slave` | 2026-12-18 |
+| AS-Interface (Manchester-II at 166.7 kbit/s, at a modem's logic side) | `asi_master`, `asi_slave` | 2026-12-19 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -391,6 +408,18 @@ on transitions.
   specification is for members only and was not read, so its figures
   are unchecked (headers of `opentherm_master.loom` and
   `opentherm_slave.loom`).
+- `asi_master` and `asi_slave` (AS-Interface, the actuator-sensor bus,
+  2026-12-19) take `manchester_loopback`'s idioms: the slice-A
+  Manchester encoder and decoder, with `INV` for the modem's pin
+  polarity, send a whole request from one load of the shift register
+  and read each bit from two samples, and a `TICK_INT` write
+  hard-synchronises the receiver on a telegram's first edge. The new
+  work is the frame and its pauses: even parity with `PAR`, the answer
+  window of up to 10 bit times, the length check (a quiet bit time after
+  the end bit), the slave's answer 3 bit times after the request and the
+  master's next request in the slave pause. The standard was not read;
+  the master pause of 3 to 10 bit times and the fields' order on the
+  wire are unchecked (headers of `asi_master.loom` and `asi_slave.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -416,6 +445,7 @@ places edges on exact ticks.
 | DCF77 | `dcf77_gen`, `dcf77_rx` | 2026-11-07 |
 | 10BASE-T link pulses (NLP, auto-negotiation FLP bursts) | `tenbaset_link`, `tenbaset_link_rx` | 2026-11-08 |
 | Maerklin-Motorola (MM1 and MM2), model-railway track signal | `mm_central`, `mm_decoder` | 2026-12-18 |
+| Rotary pulse dialing (loop breaks) | `pulse_dial_tx`, `pulse_dial_rx` | 2026-12-19 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -447,6 +477,15 @@ places edges on exact ticks.
   the decoder times high parts with `WAITE` and `NOW`, the edge time
   stamps of `sent_rx`, and keeps the first copy in data memory (headers of
   `mm_central.loom` and `mm_decoder.loom`).
+  `pulse_dial_tx` and `pulse_dial_rx` (rotary pulse dialing,
+  2026-12-19) carry a digit as a count of loop breaks of about 60 ms, at
+  about 10 a second. The dial places every break and make edge with the
+  deadline-latched write on a 1 ms tick, as the IR transmitters place
+  theirs; the receiver samples once a tick, debounces over 5 samples,
+  times each break against a window (30 to 130 ms counted, from CEPT
+  T/CS 49-02's limits) and ends a digit on a 200 ms make. No source read
+  gives the pause between digits or a bounce figure (headers of
+  `pulse_dial_tx.loom` and `pulse_dial_rx.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -916,3 +955,16 @@ submission, 033939f (`src/` unchanged at 1d260c7, 961b155 and f25bf1f),
 under the same rules as the 157, so they count: 198 post-hardware
 programs, 157 on fdd16ef's RTL, ten on 19a5513's and 31 on 033939f's.
 217 files, 213 of them in exactly one row.
+
+Added 2026-12-19 at 30714e6, 7069c27 and a726022 (six programs, three
+new protocols, in the count): `asi_master` and `asi_slave` (F5:
+AS-Interface, the actuator-sensor bus), `psx_pad` and `psx_host` (F2:
+the PlayStation controller link) and `pulse_dial_tx` and
+`pulse_dial_rx` (F6: rotary pulse dialing). Written on 2026-12-19 on
+the RTL of the submission, 033939f (`src/` unchanged at 30714e6,
+7069c27 and a726022), under the same rules as the 157, so they count:
+204 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and
+37 on 033939f's. 223 files, 219 of them in exactly one row. The same
+night 7e69c73 corrected the frame check of `mbp_tx` and `mbp_rx` (F5,
+IEC 61158-2 MBP) from CRC-CCITT to the IEC 61158-2 polynomial 0x1DCF;
+no program was added and their row is unchanged.

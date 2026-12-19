@@ -217,9 +217,24 @@ green (3 of 3) at 23:49; then the guard fix from 23:50 to 00:01, the
 model green (9 of 9) at 00:03 and the RTL again (3 of 3) at 00:07 on
 2026-12-19, which the table gives as the shipped form.
 
+The AS-Interface, PlayStation controller and pulse dialing rows
+(2026-12-19, inside the 204) were added by hand on 2026-12-19 the same
+way. The AS-i times come from the agent's draft write-up, which gives
+both programs' first lines and clean assemblies, the model green at
+00:27 and the RTL green at 00:32 (three scenarios, all at the real
+rate); its log agrees. The PlayStation log has a timestamps list, which
+the table uses: `psx_pad` first line 00:20, clean 00:22, `psx_host`
+first line 00:23, clean 00:24, both green on both backends at 00:53;
+its log adds a first RTL pass (4 of 4) at 00:37, before the fixes the
+model tests found, and the RTL pass on the final instructions at 00:53.
+The pulse dialing log has a timestamps list too: `pulse_dial_tx` first
+line 00:47, clean 00:52; `pulse_dial_rx` first line 00:54, clean 00:57;
+both green on the model at 01:08 and on the RTL at 01:09, on a scaled
+tick of 80 clocks for 1 ms.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port, ccTalk and OpenTherm) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus and AS-Interface) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -894,3 +909,27 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk and OpenTherm) from the timestam
 | `tilink_node` | 2026-12-18 | 23:49 | summary | Timestamps (Eastern): start 2026-12-18 23:34; first line 23:38; assembled clean 23:41; model green 23:44 (4 tests); RTL green 23:49 (3/3); guard fix 23:50-00:01; model 9/9 00:03; RTL rerun 3/3 00:07; |
 | `tilink_node` | 2026-12-19 | 00:03 | summary | Timestamps (Eastern): start 2026-12-18 23:34; first line 23:38; assembled clean 23:41; model green 23:44 (4 tests); RTL green 23:49 (3/3); guard fix 23:50-00:01; model 9/9 00:03; RTL rerun 3/3 00:07; |
 | `tilink_node` | 2026-12-19 | 00:07 | summary | Timestamps (Eastern): start 2026-12-18 23:34; first line 23:38; assembled clean 23:41; model green 23:44 (4 tests); RTL green 23:49 (3/3); guard fix 23:50-00:01; model 9/9 00:03; RTL rerun 3/3 00:07; |
+| `asi_master` | 2026-12-19 | 00:19 | draft write-up | Timestamps (Eastern, 2026-12-19): asi_master first line 00:19, assembled clean (--strict) 00:20; asi_slave first line 00:20, clean 00:21; both green on the model 00:27; both green on the RTL 00:32 (th |
+| `asi_master` | 2026-12-19 | 00:20 | draft write-up | Timestamps (Eastern, 2026-12-19): asi_master first line 00:19, assembled clean (--strict) 00:20; asi_slave first line 00:20, clean 00:21; both green on the model 00:27; both green on the RTL 00:32 (th |
+| `asi_master` | 2026-12-19 | 00:27 | draft write-up | Timestamps (Eastern, 2026-12-19): asi_master first line 00:19, assembled clean (--strict) 00:20; asi_slave first line 00:20, clean 00:21; both green on the model 00:27; both green on the RTL 00:32 (th |
+| `asi_master` | 2026-12-19 | 00:32 | draft write-up | Timestamps (Eastern, 2026-12-19): asi_master first line 00:19, assembled clean (--strict) 00:20; asi_slave first line 00:20, clean 00:21; both green on the model 00:27; both green on the RTL 00:32 (th |
+| `asi_slave` | 2026-12-19 | 00:20 | draft write-up | Timestamps (Eastern, 2026-12-19): asi_master first line 00:19, assembled clean (--strict) 00:20; asi_slave first line 00:20, clean 00:21; both green on the model 00:27; both green on the RTL 00:32 (th |
+| `asi_slave` | 2026-12-19 | 00:21 | draft write-up | Timestamps (Eastern, 2026-12-19): asi_master first line 00:19, assembled clean (--strict) 00:20; asi_slave first line 00:20, clean 00:21; both green on the model 00:27; both green on the RTL 00:32 (th |
+| `asi_slave` | 2026-12-19 | 00:27 | draft write-up | Timestamps (Eastern, 2026-12-19): asi_master first line 00:19, assembled clean (--strict) 00:20; asi_slave first line 00:20, clean 00:21; both green on the model 00:27; both green on the RTL 00:32 (th |
+| `asi_slave` | 2026-12-19 | 00:32 | draft write-up | Timestamps (Eastern, 2026-12-19): asi_master first line 00:19, assembled clean (--strict) 00:20; asi_slave first line 00:20, clean 00:21; both green on the model 00:27; both green on the RTL 00:32 (th |
+| `psx_pad` | 2026-12-19 | 00:20 | timestamps list, not log | - psx_pad: first line 00:20, assembled clean 00:22, green on both backends 00:53. |
+| `psx_pad` | 2026-12-19 | 00:22 | timestamps list, not log | - psx_pad: first line 00:20, assembled clean 00:22, green on both backends 00:53. |
+| `psx_pad` | 2026-12-19 | 00:37 | log | - 00:37 B4/B5: first RTL run 4/4 PASS. |
+| `psx_pad` | 2026-12-19 | 00:53 | timestamps list, not log | - psx_pad: first line 00:20, assembled clean 00:22, green on both backends 00:53. |
+| `psx_host` | 2026-12-19 | 00:23 | timestamps list, not log | - psx_host: first line 00:23, assembled clean 00:24, green on both backends 00:53. |
+| `psx_host` | 2026-12-19 | 00:24 | timestamps list, not log | - psx_host: first line 00:23, assembled clean 00:24, green on both backends 00:53. |
+| `psx_host` | 2026-12-19 | 00:37 | log | - 00:37 B4/B5: first RTL run 4/4 PASS. |
+| `psx_host` | 2026-12-19 | 00:53 | timestamps list, not log | - psx_host: first line 00:23, assembled clean 00:24, green on both backends 00:53. |
+| `pulse_dial_tx` | 2026-12-19 | 00:47 | timestamps list, not log | - pulse_dial_tx: first line 00:47, assembled clean 00:52, green model 01:08, RTL 01:09. |
+| `pulse_dial_tx` | 2026-12-19 | 00:52 | timestamps list, not log | - pulse_dial_tx: first line 00:47, assembled clean 00:52, green model 01:08, RTL 01:09. |
+| `pulse_dial_tx` | 2026-12-19 | 01:08 | timestamps list, not log | - pulse_dial_tx: first line 00:47, assembled clean 00:52, green model 01:08, RTL 01:09. |
+| `pulse_dial_tx` | 2026-12-19 | 01:09 | timestamps list, not log | - pulse_dial_tx: first line 00:47, assembled clean 00:52, green model 01:08, RTL 01:09. |
+| `pulse_dial_rx` | 2026-12-19 | 00:54 | timestamps list, not log | - pulse_dial_rx: first line 00:54, assembled clean 00:57, green model 01:08, RTL 01:09. |
+| `pulse_dial_rx` | 2026-12-19 | 00:57 | timestamps list, not log | - pulse_dial_rx: first line 00:54, assembled clean 00:57, green model 01:08, RTL 01:09. |
+| `pulse_dial_rx` | 2026-12-19 | 01:08 | timestamps list, not log | - pulse_dial_rx: first line 00:54, assembled clean 00:57, green model 01:08, RTL 01:09. |
+| `pulse_dial_rx` | 2026-12-19 | 01:09 | timestamps list, not log | - pulse_dial_rx: first line 00:54, assembled clean 00:57, green model 01:08, RTL 01:09. |

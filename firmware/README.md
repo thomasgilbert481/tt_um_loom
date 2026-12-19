@@ -168,6 +168,9 @@
 - [SAE J1850 PWM: j1850_pwm.loom](#sae-j1850-pwm-j1850_pwmloom)
 - [OpenTherm: opentherm_master.loom and opentherm_slave.loom](#opentherm-opentherm_masterloom-and-opentherm_slaveloom)
 - [TI graphing-calculator link: tilink_node.loom](#ti-graphing-calculator-link-tilink_nodeloom)
+- [AS-Interface: asi_master.loom and asi_slave.loom](#as-interface-asi_masterloom-and-asi_slaveloom)
+- [PlayStation controller: psx_pad.loom and psx_host.loom](#playstation-controller-psx_padloom-and-psx_hostloom)
+- [Pulse dialing: pulse_dial_tx.loom and pulse_dial_rx.loom](#pulse-dialing-pulse_dial_txloom-and-pulse_dial_rxloom)
 
 </details>
 
@@ -366,8 +369,8 @@ own from the bit rate it measures on every sync byte.
 | `kline_tester.loom` | TX = OUT0, RX = IN0 (to a K-line transceiver such as the L9637) | 152 (149 in the RTL build; runs 24 words into thread 1's quarter, to 0x097) | 25 clocks proved (the program writes its own ticks: 1 ms = 50000 clocks for the 5-baud and W/P times, half a bit = 2403 + 218/256 for 10400 bit/s) | 0 clocks (the `SETD 0; WAITD 1` that puts the 5-baud address on the ms grid; one `.bounded` PUSH) | 5-baud init, 10400 bit/s, mode 1 PID 0; ms tick scaled 1/100 (model) and 1/2000 with a 300-clock bit (RTL); real time once on the model |
 | `kline_ecu.loom` | TX = OUT1, RX = IN1 (thread 2; OUT0, IN0 for the tester beside it) | 210 (206 in the RTL build; thread 2, runs 82 words into thread 3's quarter, to 0x1D1), an 8-word request buffer at 0x1D7 and a 33-word table at 0x1DF | as `kline_tester` | 17 clocks | as `kline_tester`; keys 0x08 0x08, answers from a 4-entry host table |
 | `bridge_nmea_lcd.loom` | thread 0: D4..D7 = BIDIR0..3, RS = OUT0, R/W = OUT1, E = OUT2; thread 1: RX = IN0 (the GPS's TX) | 423 in all: thread 0 101 at 0x000 and 106 at 0x180 (code, PUB, CUR, SCR, field table, layout); thread 1 94 at 0x080 and 122 at 0x100 (spill, three 26-word buffers) | thread 0: 50 clocks (1 us); thread 1: 16 clocks per tick, 8 ticks per bit | thread 0: 38 clocks; thread 1: 48 clocks | 57600 baud at 25 MHz (434 clocks a bit, the hardest rate tested: the parser's longest path is 220 clocks against a 217-clock half bit); 9600 baud in a 12 MHz build; LCD at 350 and 190 kHz |
-| `mbp_tx.loom` | TX = OUT0, TXE = OUT1 (to an MBP media attachment unit) | 97 | 100 clocks per tick, a quarter bit (host-set; 400 at 50 MHz) | 136 clocks (one `.bounded` POP) | 31.25 kbit/s at 50 MHz (TICK 400) and on a 12.5 MHz board (TICK 100): preamble 1, 2 and 8 octets, every edge on its half-bit grid, FCS checked by the reference decoder; a host underrun |
-| `mbp_rx.loom` | RX = IN0 (from the MAU) | 127 | 100 clocks per tick, a quarter bit (host-set; 400 at 50 MHz) | 16 clocks (one `.bounded` PUSH) | 31.25 kbit/s: a sender +-0.2 % off with +-1.0 us jitter, 64 octets at 50 MHz; +-3.2 us jitter; bad FCS, a corrupted SD and ED, OUTQ overrun; with `mbp_tx` through the MAU echo |
+| `mbp_tx.loom` | TX = OUT0, TXE = OUT1 (to an MBP media attachment unit) | 97 | 100 clocks per tick, a quarter bit (host-set; 400 at 50 MHz) | 136 clocks (one `.bounded` POP) | 31.25 kbit/s at 50 MHz (TICK 400) and on a 12.5 MHz board (TICK 100): preamble 1, 2 and 8 octets, every edge on its half-bit grid, FCS checked by the reference decoder; a host underrun; at the signed-off 45.45 MHz: TICK 364, 31.219 kbit/s (-0.10 %) on the model, TICK 120 (the same frame, scaled) on the RTL |
+| `mbp_rx.loom` | RX = IN0 (from the MAU) | 127 | 100 clocks per tick, a quarter bit (host-set; 400 at 50 MHz) | 16 clocks (one `.bounded` PUSH) | 31.25 kbit/s: a sender +-0.2 % off with +-1.0 us jitter, 64 octets at 50 MHz; +-3.2 us jitter; bad FCS, a corrupted SD and ED, OUTQ overrun; with `mbp_tx` through the MAU echo; at 45.45 MHz (TICK 364) from a sender at exactly 31.25 kbit/s with +-1.0 us jitter (model), and with `mbp_tx` at TICK 120 (RTL) |
 | `magstripe_reader.loom` | 0; RX = IN0 (level toggling per flux transition) | 192 (184 code, 8 data; spills 64 into thread 1's quarter) + a 40-word bit buffer the host places (tests: 192..231) | no WAITD (`.tick 8`, nothing to prove) | ISO/IEC 7811 F2F reader: cell time from the clocking zeros, followed through a hand swipe; start sentinel, odd parity, end sentinel, LRC; either direction; track 2 or track 1 by host settings; characters as ASCII then a status word to OUTQ |
 | `magstripe_emu.loom` | any; TX = OUT0 (coil-current direction as a level) | 107 (65 code, 42 data) | 80 clocks a half cell, 27 pairs proved, no `.bounded` | plays a host-given track 2 as one swipe at a set speed: clocking zeros, `;`, characters LSB first with odd parity, `?`, LRC, zeros |
 | `wspr_tx.loom` | TONE = OUT0, SYM = OUT1 (TONE + 1), PTT = OUT2 | 248 (0x000..0x0F7; 226 emitted, 22 data words written before they are read) | 152 clocks per sample (144 proves every deadline; 149 needed for the exact PTT edge) | 8 clocks | 152 clocks/sample (14.6 MHz board at 96 kHz); 520 + 213/256 (50 MHz, 96 kHz) by arithmetic only |
@@ -428,6 +431,12 @@ own from the bit rate it measures on every sync byte.
 | `opentherm_master.loom` | TX = OUT0 (to an OpenTherm interface's transmit input; 1 = active), RX = IN0 (from its receive output) | 139: 0x000-0x08A (11 words into thread 1's quarter, so thread 1 must not run) | 62.5 us, from the host (2840 + 160/256 at 45.45 MHz, exact); proved down to 24 clocks | 156 clocks (5 pairs); no `.bounded` | 45.45 MHz at the real 1000 bit/s: one exchange, every half-bit within 0.2 us of 500 us (model); a scaled bit time, TICK 24 (a 192-clock half-bit): a request answered by a model boiler, and the master and slave together on threads 0 and 2 (RTL and model); parity and Manchester errors in the answer, the 800 ms time-out and the gap after it (model) |
 | `opentherm_slave.loom` | TX = OUT0, RX = IN0 (on thread 0; OUT1 and IN1 on thread 2 beside the master) | 141: from 0x000, or from 0x100 beside the master (13 words into the next quarter, so threads 1 and 3 stop) | as the master's | 156 clocks (5 pairs); 3 `.bounded` (the `POP`s after `WAITB INQ_NE`) | TICK 24: a request answered from the host and one with odd parity rejected, and the pair together (RTL and model); coding errors in a request, a host that misses its 750 ms (model) |
 | `tilink_node.loom` | TIP (red) = BIDIR0, RING (white) = BIDIR1 (open drain, `OD_MASK`; board pull-ups; adjacent, so one `IN` reads both) | 212: 120 at 0x000-0x077 (thread 0's quarter), 92 at 0x100-0x15B (thread 2's quarter, so thread 2 must not be started); a second copy runs in thread 1 with its spill at 0x180 | from the host (45 clocks in the tests; 45450, 1 ms, for real time-outs) | no deadline pairs (self-timed; its one `WAITD` is a `WAITD 0` on a `TD` written by `CSRW`, the guard); no `.bounded` | 45.45 MHz, the real link (a self-timed link has no rate to scale; only the time-outs are short): bytes both ways with a model calculator, a partner that stops answering, two Loom threads exchanging a good and a bad DATA packet (RTL and model); a slow partner, packets with a model TI-83+, a partner that stops sending, the abort, the time-out on a 1 ms tick (model) |
+| `asi_master.loom` | TX = OUT0 (to an AS-i master modem's logic-side transmit input; active high, so a chip in reset leaves the line idle), RX = IN0 (its receive output) | 101: thread 0, 0x000-0x064 (with `asi_slave`: 196 words, each in its own quarter) | 1.5 us, a quarter bit, from the host (68 + 45/256 at 45.45 MHz); proved down to 68 clocks | 124 clocks (8 pairs); no `.bounded` | 45.45 MHz at the real 166.7 kbit/s: a good exchange with the next request queued, a parity error, no answer, and with `asi_slave` on thread 2 (RTL and model); Manchester and length errors, the answer window at 10 and 11 bit times (model) |
+| `asi_slave.loom` | TX = OUT0, RX = IN0 (OUT1, IN1 on thread 2 beside the master) | 95: from 0x000, or from 0x100 on thread 2 beside the master | as the master's | 124 clocks (9 pairs); 2 `.bounded` (the `POP` after `WAITB INQ_NE`, the `PUSH` after `WAITB OUTQ_NF`) | 45.45 MHz at the real rate: an answer, a parity error, a Manchester error, another address, a write parameter, new input bits, and beside the master (RTL and model); a long request and a bad end bit (model) |
+| `psx_pad.loom` | DAT = BIDIR0, /ACK = BIDIR1 (both open drain, `OD_MASK` bits 0 and 1 by read-modify-write; the console side pulls up); ATT = IN2, CLK = IN3, CMD = IN4 | 115: thread 1, 0x080-0x0F2 (with `psx_host`: 208 words, each in its own quarter) | 45 + 115/256 clocks (set by the program: 1.000 us at 45.45 MHz); no deadline pair (every wait is on the console, in one-tick pieces) | no pair; no `.bounded` | 250 kHz at 45.45 MHz, the real rate: a digital read with every edge measured, a memory card's address ignored, new buttons between frames (RTL and model); analog mode with `psx_host` on two threads (RTL and model); 667 kHz, a console that does not wait for the /ACK release, the 43h command, a frame cut short (model) |
+| `psx_host.loom` | ATT = OUT0, CLK = OUT1, CMD = OUT2 (push-pull); DAT = IN0, /ACK = IN1 | 93: thread 0, 0x000-0x05C | 22 + 186/256 clocks (set by the program: 0.500 us at 45.45 MHz); `.tick` 22 proved | 6 clocks (13 pairs); no `.bounded` (each `PUSH` is followed by a `SETD`) | 250 kHz at 45.45 MHz: a digital read from a model pad with every edge measured, no pad (the 100 us time-out) (RTL and model); with `psx_pad` on two threads, analog and digital (RTL and model); 500 kHz and 7.9 kHz, a pad that stops acknowledging (model) |
+| `pulse_dial_tx.loom` | BRK = OUT0 (1 opens the telephone loop through a relay or transistor; 0 leaves it made) | 61: 0x000-0x03C, thread 0's quarter | 1 ms, from the host (45450 at 45.45 MHz, exact); proved down to 80 clocks | 12 clocks (20 pairs); 2 `.bounded` (the `POP` after `WAITB INQ_NE`, the `PUSH` after `WAITB OUTQ_NF`); no late staged edge | 45.45 MHz at 1 ms a tick: one break of exactly 60.000 ms (model); a scaled tick of 80 clocks: 3 1 dialed into the receiver on thread 1 (RTL and model), 9 0 at 8, 10 and 12 pulses a second (model) |
+| `pulse_dial_rx.loom` | LOOP = IN0 (from a loop-current detector; 1 = current flows) | 57: 0x000-0x038 (0x080-0x0B8 on thread 1 beside the sender) | 1 ms, as the sender's; proved down to 80 clocks | 4 clocks (5 pairs); 1 `.bounded` (the `PUSH` after `WAITB OUTQ_NF`) | tick 80: a bouncing dial at 12 pulses a second, 66/33, and breaks out of the window (RTL and model); 8, 10 and 12 pulses a second at 60/40 and 66/33, on-hook and a full OUTQ (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -435,8 +444,8 @@ own from the bit rate it measures on every sync byte.
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
 none is unbounded (the M2 five in `tools/tests/test_fw_build.py`, every
-later program in its own test module). Across all programs there are 143
-`.bounded` declarations in 87 programs at b3a4e25 (`python -m tools.counts`
+later program in its own test module). Across all programs there are 148
+`.bounded` declarations in 90 programs at ca7e188 (`python -m tools.counts`
 measures them); each one states its argument in the program, and the
 table above gives each program's. Of the programs written with the
 hardware, each fits in thread 0's quarter of the 512-word memory of D-020,
@@ -9701,8 +9710,38 @@ runs failed only in the test's line decoder, see PROGRESS.md).
   Sources are secondary (the standard is not free): Fisher-Rosemount
   US 7,694,061 B2 for the frame (preamble, SD, ED, N+ and N-, 32 us bits)
   and Kuphaldt, *Lessons in Industrial Instrumentation*, for the
-  polarity. The FCS and the timing tolerances are from memory and marked
-  unchecked (QUESTIONS below).
+  polarity. Checked on 2026-12-19 against two open drafts from 1992 that
+  were filed with IEEE 802.11: the ISA-dS50.02 Part 2 physical layer
+  draft (ISA/SP50-1992-236P, the precursor of IEC 61158-2; document
+  P802.11-92/73) and Draft 10 of the IEC/ISA fieldbus data link
+  specification as quoted in P802.11-92/96. The first confirms the
+  preamble, the SD, the ED, MSB-first octets and that a receiver may see
+  as few as four preamble bits; the second gives the FCS. The rate and
+  jitter tolerances are still unchecked.
+- **Correction, 2026-12-19: the frame check.** The programs shipped on
+  2026-11-07 with CRC-CCITT (polynomial 0x1021, receiver residue 0x1D0F),
+  written from memory and marked unchecked. That was wrong. The data
+  link draft (7.1.1, Eq. 5, Eq. 10 and NOTE 4) gives the polynomial
+  0x1DCF (x^16+x^12+x^11+x^10+x^8+x^7+x^6+x^3+x^2+x+1), an all-ones
+  preset, the complement sent, MSB first, and the receiver's constant
+  remainder 0xE394; the RevEng CRC catalogue's CRC-16/PROFIBUS (alias
+  CRC-16/IEC-61158-2) has the same parameters, with the check value
+  0xA819 for "123456789", which a model test now checks. The fix is
+  commit 7e69c73. Only two constants changed (`CRC_POLY` in both
+  programs, and the receiver's residue): the bit engine's serial CRC
+  takes any 16-bit polynomial (SEMANTICS 6.9), so no word was added and
+  the programs are still 97 and 127 words. Before the fix a frame from
+  `mbp_tx` would have failed a real receiver's check, and `mbp_rx` would
+  have rejected a real sender's frame. The tests did not catch it: they
+  take the FCS from the reference model (`tools/protomodels/mbp.py`),
+  which had the same polynomial.
+- **Polarity, where the sources disagree.** The 1992 ISA draft (Table 5
+  and Figure 6) and the patent make a 1 a high-to-low mid-bit transition;
+  Kuphaldt makes it low-to-high. At the logic side the MAU may invert the
+  line anyway, so polarity is a setting: `POL = 0` (Kuphaldt) as shipped,
+  `POL = 1` (the draft and the patent) the other; the delimiter patterns
+  follow it. `POL` is an assembly-time constant, the same in both
+  programs: the host cannot flip it at run time, only by reassembling.
 - **The point for Loom.** A PhPDU is a preamble (`10101010`, one to eight
   octets), a start delimiter `1 N+ N- 1 0 N- N+ 0`, the octets, a 16-bit
   FCS and an end delimiter `1 N+ N- N+ N- 1 0 1`. N+ and N- are a level
@@ -9728,8 +9767,8 @@ runs failed only in the test's line decoder, see PROGRESS.md).
     match is exact, against all sixteen half-bits.
 - **Hardware reused**: the bit engine's Manchester encoder and decoder
   (built for a generic IEEE 802.3 line), its NRZ shift mode (built for SPI
-  and UART), its serial CRC (built for USB's CRC16) with the CCITT
-  polynomial, the tick restart on a `TICK_INT` write (built for the UART
+  and UART), its serial CRC (built for USB's CRC16) with the IEC 61158-2
+  polynomial 0x1DCF (CRC-CCITT before the 2026-12-19 correction), the tick restart on a `TICK_INT` write (built for the UART
   and Manchester receivers) on every mid-bit edge, and `WAITB ... T` as a
   non-blocking FIFO test inside the frame. What no hardware does:
   preamble, delimiters, the N+/N- versus coding-error decision, preamble
@@ -9772,6 +9811,22 @@ runs failed only in the test's line decoder, see PROGRESS.md).
   preamble length sent (8, 16 and 64 bits). The receiver takes frames from
   a sender at +0.2 % and -0.2 % with +-1.0 us jitter (RTL, 4 octets; model,
   64 octets at 50 MHz) and at +-3.2 us (model).
+- **At the signed-off clock, 45.45 MHz** (added 2026-12-19). A quarter
+  bit (8 us) is 363.6 clocks; TICK 364, a multiple of the 4-clock slot,
+  makes a bit 1456 clocks: 31.219 kbit/s, -0.0999 % (1e9/22 / (1456 x
+  31250) - 1), inside the +-0.2 % tolerance (itself unchecked). On the
+  model, both programs through the MAU echo send and take a four-octet
+  frame with a two-octet preamble: every TX edge is a whole number of
+  728-clock half-bits from the first (0 clocks off the grid), the fitted
+  rate error is the -0.0999 % above, and the reference decoder reads the
+  frame with its FCS. The receiver at TICK 364 then takes a frame from
+  the reference source at exactly 31.25 kbit/s with +-1.0 us of jitter,
+  so the sender is 0.1 % faster than the receiver's grid. The RTL runs
+  the same clock on a scaled tick, 120 (a bit is 480 clocks, 94.70
+  kbit/s, 3.03 times the real rate): the frame in clocks is the
+  real-rate frame scaled by 120/364, and the nominal rate is scaled the
+  same way, so the rate error is again -0.0999 % (`test_mbp_45mhz_real_rate`
+  on the model, `test_mbp_45mhz_scaled_tick` on both backends).
 - **Wall clock** (2026-11-07, Eastern): `mbp_tx` first line 18:07,
   assembled clean before 18:14; `mbp_rx` first line after that, assembled
   clean before 18:14; model green 18:14 (12 fast scenarios) and 18:17 (the
@@ -9779,20 +9834,29 @@ runs failed only in the test's line decoder, see PROGRESS.md).
 - **Weaker than a dedicated MAU/MAC pair**: the receiver needs four
   preamble bits to lock (a repeater may shorten a preamble); the receive
   report counts octets up to 255; frames are not checked for the
-  inter-frame gap or for jabber; the polarity, bit order and FCS are the
-  readings in QUESTIONS.md, each one constant to change.
+  inter-frame gap or for jabber; the polarity and the FCS are each one
+  constant to change, and the FCS is read from a 1992 draft and a
+  catalogue, not from IEC 61158 itself.
 - **PHY-GL-SDF candidate**: `test_mbp_tx_and_rx_together` on the 12.5 MHz
   board (one three-octet frame through the MAU echo, about 30,000 clocks
-  after the load).
+  after the load); for a run at the signed-off clock instead,
+  `test_mbp_45mhz_scaled_tick` (45.45 MHz, TICK 120, one three-octet
+  frame through the MAU echo).
 
-### Questions (copied from QUESTIONS.md, short)
+### Open points (updated 2026-12-19)
 
-1. Polarity: the two secondary sources disagree; `POL = 0` takes
-   Kuphaldt's (low-to-high is a 1).
-2. FCS from memory (CRC-16 CCITT, init 0xFFFF, complemented, residue
-   0x1D0F); unchecked.
-3. Octet bit order MSB first; unchecked.
-4. 0.2 %, 1.0 us, 3.2 us; from memory, unchecked.
+1. Polarity: Kuphaldt makes a 1 low-to-high (`POL = 0`, kept); the
+   patent and the 1992 ISA draft (Table 5: a 1 is a high-to-low mid-bit
+   transition) say the opposite. The MAU may invert at the logic side, so
+   `POL` stays an assembly-time setting (one `.equ` in each program).
+2. FCS: answered and corrected on 2026-12-19 (polynomial 0x1DCF, residue
+   0xE394; see above). Still a reading of a 1992 draft and a catalogue,
+   not of IEC 61158 itself. It was CRC-16 CCITT (residue 0x1D0F) from
+   memory until then.
+3. Octet bit order MSB first: confirmed by the 1992 ISA draft, clause 7.
+4. 0.2 %, 1.0 us, 3.2 us: still unchecked (the draft copy read leaves out
+   its 31.25 kbit/s MAU clause; the Fieldbus Foundation wiring and
+   installation guide AG-140 gives no timing figures).
 
 ## Magnetic stripe
 
@@ -11209,7 +11273,7 @@ period, `eth_rx` at the jitter limit, with a bad FCS and with overflow, and
 `tools/tests/test_fw_uart.py`, `test_fw_spi.py`, `test_fw_spi_slave.py`,
 `test_fw_i2c.py`, `test_fw_ws2812.py`, `test_fw_ps2.py`, `test_fw_jtag.py`,
 `test_fw_swd.py`, `test_fw_i2c_slave.py`, `test_fw_can.py`,
-`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_profibus.py`, `test_fw_loconet.py`, `test_fw_xtkbd.py`, `test_fw_mm.py`, `test_fw_pjon.py`, `test_fw_hart.py`, `test_fw_j1850pwm.py`, `test_fw_opentherm.py`, `test_fw_tilink.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
+`test_fw_manchester.py`, `test_fw_ir_nec.py`, `test_fw_onewire.py`, `test_fw_lin.py`, `test_fw_hdlc.py`, `test_fw_wiegand.py`, `test_fw_dmx.py`, `test_fw_dshot.py` `test_fw_sent.py`, `test_fw_bridge_uart_dmx.py`, `test_fw_dali.py`, `test_fw_dcc.py`, `test_fw_ir_rc.py`, `test_fw_hot_swap.py`, `test_fw_modbus.py`, `test_fw_sdi12.py`, `test_fw_quadrature.py`, `test_fw_mdio.py`, `test_fw_audio.py`, `test_fw_bridge_wiegand_uart.py`, `test_fw_bridge_ir_ws2812.py`, `test_fw_bridge_dshot_uart.py`, `test_fw_arinc429.py`, `test_fw_mil1553.py`, `test_fw_biss.py`, `test_fw_sbus.py`, `test_fw_dht22.py`, `test_fw_hx711.py`, `test_fw_tm1637.py`, `test_fw_ir_sirc.py`, `test_fw_knx.py`, `test_fw_iolink.py`, `test_fw_adb.py`, `test_fw_irda.py`, `test_fw_hdq.py`, `test_fw_joybus.py`, `test_fw_cec.py`, `test_fw_hd44780.py`, `test_fw_psi5.py`, `test_fw_cppm.py`, `test_fw_bell202.py`, `test_fw_ds1302.py`, `test_fw_morse.py`, `test_fw_microwire.py`, `test_fw_baudot.py`, `test_fw_x10.py`, `test_fw_padctl.py`, `test_fw_em4100.py`, `test_fw_ax25.py`, `test_fw_pocsag.py`, `test_fw_hub75.py`, `test_fw_vga.py`, `test_fw_lego_pf.py`, `test_fw_iec62056.py`, `test_fw_dtmf.py`, `test_fw_swim.py`, `test_fw_centronics.py`, `test_fw_gpib.py`, `test_fw_zxtape.py`, `test_fw_cbm_iec.py`, `test_fw_irig.py`, `test_fw_dcf77.py`, `test_fw_kcs.py`, `test_fw_j1708.py`, `test_fw_bldc.py`, `test_fw_j1850.py`, `test_fw_callerid.py`, `test_fw_lanc.py`, `test_fw_rdm.py`, `test_fw_ltc.py`, `test_fw_endat.py`, `test_fw_mdb.py`, `test_fw_kline.py`, `test_fw_nmea.py`, `test_fw_mbp.py`, `test_fw_magstripe.py`, `test_fw_wspr.py`, `test_fw_psk31.py`, `test_fw_unio.py`, `test_fw_tlc5940.py`, `test_fw_feldhell.py`, `test_fw_sstv.py`, `test_fw_xy2.py`, `test_fw_mstp.py`, `test_fw_tenbaset_link.py`, `test_fw_composite.py`, `test_fw_spdif.py`, `test_fw_i3c.py`, `test_fw_stepper.py`, `test_fw_eth_tx.py`, `test_fw_eth_rx.py`, `test_fw_eth_echo.py`, `test_fw_hc595_seg7.py`, `test_fw_mfm.py`, `test_fw_gen2.py`, `test_fw_ieee802154.py`, `test_fw_rds.py`, `test_fw_iso14443a.py`, `test_fw_crsf.py`, `test_fw_spdif_rx.py`, `test_fw_midi.py`, `test_fw_iso7816.py`, `test_fw_ps2dev.py`, `test_fw_sport.py`, `test_fw_cctalk.py`, `test_fw_atari_sio.py`, `test_fw_amiga_kbd.py`, `test_fw_mbus.py`, `test_fw_profibus.py`, `test_fw_loconet.py`, `test_fw_xtkbd.py`, `test_fw_mm.py`, `test_fw_pjon.py`, `test_fw_hart.py`, `test_fw_j1850pwm.py`, `test_fw_opentherm.py`, `test_fw_tilink.py`, `test_fw_asi.py`, `test_fw_psx.py`, `test_fw_pulse_dial.py`, `test_fw_four_at_once.py` and `test_fw_four_at_once_d035.py` (several programs on one chip), `test_fw_pmod.py` (shipped programs on Tiny Tapeout's Pmod pinouts), and `test_fw_usb.py` (with `tools.protomodels.usb.UsbHost`,
 a low-speed host that checks every device packet against the USB 2.0
 timing limits) run each program end to end, loaded, configured and fed
 through `tools.loomhost.Loom` (every host access is SPI bytes, 64 clocks
@@ -14331,3 +14395,498 @@ a time-out fires, not what it does). PHY-GL-SDF candidate, not run on
 the netlist: `test_tilink_two_loom_threads_exchange_packets` (both
 directions, both lines leading, the packet layer, the ACK and the
 checksum-error answer, about 155,000 clocks on the RTL).
+
+## AS-Interface: asi_master.loom and asi_slave.loom
+
+Written on 2026-12-19, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). AS-Interface (AS-i, EN 50295 /
+IEC 62026-2) is the actuator-sensor bus: a master polls up to 31 slaves
+(62 with A/B addressing) on an unshielded two-wire cable that also carries
+their power, about every 5 ms. A bit is 6 us (166.7 kbit/s). On the cable
+every transition of a Manchester-II signal becomes a current pulse
+(alternating pulse modulation); at the logic side of an AS-i modem (an
+ASI4U or SAP5 in master mode, for example) it is the Manchester-II signal
+itself: idle high, a falling transition in the middle of a 0, a rising one
+in the middle of a 1. A master request is 14 bits (start 0, control bit,
+5-bit address, 5-bit information, even parity, end 1), a slave answer 7
+(start, 4 data bits, parity, end). Loom drives and reads the modem's logic
+side; the analog side (pulse shaping, the powered cable, the slave's
+supply) is the modem's. Nothing in Loom was built for AS-i.
+`asi_master`: first line 00:19 ET on 2026-12-19, assembled clean with
+`--strict` 00:20; `asi_slave`: first line 00:20, clean 00:21; both green
+on the model 00:27 and on the RTL 00:32.
+
+Hardware used, and what it was built for: the bit engine's Manchester
+encoder and decoder (slice A, `ENC = 2`, built for the 2 Mbit/s
+Manchester loopback): IEEE 802.3's Manchester is AS-i's Manchester-II, so
+`SHO` sends a whole request from one load of SR and `SHI` reads each bit
+from two samples and flags a bit with no mid-bit transition (`T`); `INV`
+turns it into the modem's active-high pin polarity, so that a chip in
+reset leaves the line idle. The fractional tick (built for UART baud
+rates) makes the 1.5 us quarter-bit tick at 45.45 MHz; the `TICK_INT`
+write-back that clears the tick accumulator (SEMANTICS 4) hard-synchronises
+the receiver to the first edge of a telegram, as `manchester_loopback`
+does; the proved deadline schedule places every edge and every sample;
+timed `WAITE` gives the answer window and the length check; `PAR` (an M1
+ALU instruction) gives the parity; `WAITB INQ_NE` and `OUTQ_NF` with a
+reached deadline (built for the FIFOs) let the slave take a new setting
+and report without ever blocking.
+
+What the firmware does that no hardware does: the start and end bits and
+the even parity on both sides, the address match and the data exchange
+decode, the answer window (a master pause of up to 10 bit times), the
+length check (the bit time after an end bit must be quiet, as the ASI4U's
+receiver checks), the 3-bit-time master pause before the slave's answer,
+the slave pause before the next request, the wait for a quiet line after
+a bad telegram, and the result and report words.
+
+### asi_master.loom: the master
+
+Thread 0, TX = OUT0, RX = IN0. The host queues one word per request, bits
+10:0 = CB, A4..A0, I4..I0 (a data exchange to slave a with outputs d is
+(a << 5) | d); the firmware adds ST, PB and EB. The request goes out from
+one load of SR, one `SHO` a slot after each half-bit's tick. The master
+then waits until 44 ticks (66 us) after the end of the request's end bit
+for the middle of the answer's start bit (a pause of 10 bit times puts it
+at 42), restarts its tick grid on that edge, samples the six remaining
+bits a quarter bit either side of their middles, checks that the next bit
+time is quiet, the end bit is 1 and the parity even, and reports two
+words: the status (bits 3:0 the answer's data, bit 4 its parity bit, bit 8
+PARITY, bit 9 MANCH, bit 10 NONE) and the delay from the end of the
+request to the middle of the answer's start bit in ticks (the master
+pause is the delay less 2 ticks). A request the host queued in time goes
+7 ticks (10.5 us) after the end of the answer, inside the slave pause of
+1.5 to 2 bit times; after a bad answer the master first waits for 8 quiet
+ticks. 101 words, 0x000 to 0x064.
+
+### asi_slave.loom: one slave
+
+Thread 0 alone, or thread 2 beside the master (OUT1, IN1, from 0x100).
+The host's first word (bits 8:4 the address, 3:0 the input bits) starts
+it; a later word is taken after the next valid request, before the answer
+is made. Every request is received as the master's answer is, checked
+(Manchester, end bit, the quiet bit time after it, parity) and reported in
+one word: bits 10:0 CB, A4..A0, I4..I0, bit 13 ANSWERED, bit 14 PARITY,
+bit 15 MANCH. A valid data exchange (CB = 0, I4 = 0) to its address is
+answered with the input bits and their parity, the answer's start bit 12
+ticks (3 bit times, 18 us) after the end of the request: inside the
+master pause, and after the three quiet bit times that a slave not yet
+synchronised checks. A report that finds OUTQ full is dropped rather than
+block the receiver. 95 words. Master and slave together leave threads 1
+and 3 free; neither spills, and neither uses data memory.
+
+### Clocks and timing
+
+At the signed-off 45.45 MHz the host writes `TICK_INT` 68, `TICK_FRAC` 45
+(68.176 clocks, a tick of 1.50002 us, a bit of 272.7 clocks): the real
+AS-i rate. A whole exchange is about 7,000 clocks, so every scenario runs
+at the real rate on the RTL too; no scaled bit time is needed. The
+deadline pairs are proved for ticks of 68 clocks or more.
+
+Measured on the pins by the model at 45.45 MHz, against the ASI4U windows
+(the RTL scenarios check the same windows): every edge of every request
+and answer the chip sent lay within -0.08 / +0.07 us of its multiple of
+3 us (window -0.875 / +1.5 us); a request's first to last edge 77.98 to
+78.06 us (78), an answer's 36.00 us (36); the master pause of the chip
+slave 18.39 to 18.44 us (3 to 10 bit times, 18 to 60 us, unchecked; the
+0.4 us is the receiver's restart lag); the slave pause of the chip master
+11.00 us (about 9 to 12 us); the master's delay word read 14 ticks (21 us)
+for an answer whose start bit began 18 us after the request.
+
+### Sources
+
+The standard and the AS-International Complete Specification are not
+free; no figure was read in them and none of their section numbers is
+cited. Read: the IDT ASI4U / ASI4U-E / ASI4U-F data sheet (26 January
+2016, renesas.com) section 4.12.1 (the receiver's checks: pulses at
+multiples of 3 us after the first within -0.875 / +1.5 us, the end pulse
+at 78 us in a request and 36 us in an answer, the length check), section
+4.12.2 (the logic-side Manchester-II and its -1.0 / +2.0 us mid-bit
+window), Table 3.2 (the fields of the request and the answer), Tables 4.6
+and 4.21 (pin polarity); the IDT SAP5 data sheet (the same length rule);
+the Lenze E84DGFCA AS-i manual section 7.1 (6 us bit, 14 and 7 bits, a
+master pause of typically 16 us for a synchronised slave, a slave pause of
+about 9 to 12 us); Wikipedia's AS-Interface article (5 ms for 31 slaves).
+Unchecked: the master pause of 3 to 10 bit times (no open source gave it;
+its lower end agrees with the ASI4U's length check for a slave that is not
+yet synchronised, and the Lenze typical 16 us is under it), and that the
+field order of Table 3.2 (a field list, not a timing diagram) is the order
+on the wire. Also open: whether the slave pause is measured from the end
+of the answer's end bit (as here) or from its last edge, and whether a
+master modem's receive output repeats the master's own request (the
+master listens only from the end of its request, so an echo delayed by
+less than a half-bit does no harm).
+
+### Weaknesses
+
+- The master polls nothing by itself: the host gives every request, so
+  the cycle, the list of slaves, repeats and the management phases are
+  the host's.
+- The receivers sample each bit at its quarter points rather than check
+  every pulse's timing as the ASI4U does (the master modem's receive
+  output is re-synchronised, which is what makes sampling enough).
+- The slave answers only data exchange: write parameter (a real slave
+  echoes its parameter), the addressing, reset, ID and status calls and
+  A/B addressing are not done, and it has no watchdog.
+- A slave report that finds OUTQ full is dropped.
+- The programs use the modem's active-high pin setting; a board using the
+  A2SI-compatible active-low default changes `INV`, the idle `SETP` and
+  the receive edge.
+
+`--strict`: `asi_master` 101 words, 8 deadline pairs, none unbounded or
+infeasible, worst slack 124 clocks, no `.bounded`; `asi_slave` 95 words,
+9 pairs, worst slack 124 clocks, two `.bounded` (the `POP` after
+`WAITB INQ_NE, T` and the `PUSH` after `WAITB OUTQ_NF, T`); no late staged
+edge in either.
+
+Reference: `tools/protomodels/asi.py`. Tests: `tools/tests/test_fw_asi.py`,
+10 on the model, all at the real rate and all passing. On the RTL 3 of 3
+passed (242,585 clocks in all), no divergence from the model:
+`test_master_exchange_parity_and_no_answer` (a good exchange with the next
+request queued, a parity error, no answer), `test_slave_answers_and_rejects`
+(an answer, a parity error, a Manchester error, another address, a write
+parameter, new input bits) and `test_master_and_slave_together` (thread 0
+and thread 2, three requests, one to an absent slave). Model only, with
+the reason in each mark: the master's Manchester and length errors, the
+answer window's edge at 10 and 11 bit times, and the slave's length and
+end-bit errors. PHY-GL-SDF candidate, not run on the netlist:
+`test_master_exchange_parity_and_no_answer` (the real rate, 65,620 clocks
+on the RTL).
+
+## PlayStation controller: psx_pad.loom and psx_host.loom
+
+Written on 2026-12-19, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035): no design document names the
+PlayStation controller port. It is a synchronous serial link with five
+lines: ATT (select, active low), CLK (about 250 kHz, idle high) and CMD
+from the console; DAT and /ACK from the pad, both open drain with the
+pull-ups on the console side. Bytes go least significant bit first; each
+end changes its data line on the falling clock edge and the other samples
+it on the following rise. After every byte but the last the pad pulls
+/ACK low for at least 2 us to ask for the next one; a console that sees
+no /ACK within 100 us of the last clock pulse decides there is no pad. A
+read is 01h (the controller's address; the pad answers nothing), 42h
+(read; the pad answers its ID, 41h digital or 73h analog), then 5Ah and
+the two button bytes, 0 = pressed, and in analog mode four stick bytes.
+`psx_pad`: first line 00:20 ET on 2026-12-19, assembled clean with
+`--strict` 00:22, green on both backends 00:53; `psx_host`: first line
+00:23, assembled clean 00:24, green on both backends 00:53.
+
+Why it is its own protocol and not SPI (`spi_master.loom`,
+`spi_slave.loom`): the bytes are LSB first with the clock idle high, but
+what makes the link is the handshake between bytes, the pad's /ACK pulse:
+it has a delay and a width the console checks, it is missing after the
+last byte, and its absence is how a console finds an empty port. The
+frame's length comes from the pad's own ID byte. Nor is it the SNES link
+(`snes_pad.loom`): that is a shift register with a latch and no answer
+from the console's side.
+
+Hardware it borrows: the M2 core (pins, deadlines on a tick, `INQ` and
+`OUTQ`, `WAITP` with a time-out, `WAITB INQ_NE` as a test on a reached
+deadline), the open-drain pin mode (`OD_MASK`, built for I2C) for the
+pad's DAT and /ACK, the deadline-latched pin write (`SETP ... D`, built
+for the serial transmitters' exact edges) for the console's ATT and CLK,
+the bit engine's shift register in manual mode (`SHI`, built for the
+synchronous serial programs) as the sampler on both sides, and `OUT`
+with a one-pin group to shift a byte onto CMD and DAT. In a PlayStation
+the console side is the SIO0 serial port with an /ACK interrupt and the
+pad is a small microcontroller. No hardware in Loom knows this link: the
+address and command checks, the /ACK pulse and its timing, the frame
+length from the ID, the time-out, and the reply are all firmware.
+
+### psx_pad.loom: the controller
+
+Thread 1. Pins: DAT on BIDIR0 and /ACK on BIDIR1, both open drain
+(`OD_MASK` bits 0 and 1, set by a read-modify-write and read back); ATT
+on IN2, CLK on IN3, CMD on IN4. 115 words at 0x080-0x0F2. Tick 1.000 us,
+set by the program (`TICK_INT` 45, `TICK_FRAC` 115). It keeps no
+schedule: every CLK level is waited for in one-tick pieces, and between
+pieces it looks at ATT, so a console that deselects it in the middle of a
+byte is noticed within about a microsecond. On ATT low it lets the
+address byte go by with DAT released; only 01h selects it (a memory
+card's 81h does not). It answers 41h or 73h while it reads the command;
+only 42h is answered further. Each fall puts the next reply bit on DAT
+(`OUT` of bit 0, then `SHRI`), each rise samples CMD (`SHI`). After a
+byte it lets DAT go (nothing samples it between bytes), waits 4 ticks
+and pulls /ACK low, and lets it go 3 ticks later or at the console's next
+fall, whichever is first. After the last byte (the fifth, or the ninth in
+analog mode) it sends no /ACK. Host words: `INQ[1]`, a record taken
+between frames: 0x0000 and the buttons (digital, ID 5A41h), or 0x0001,
+the buttons and the two sticks (analog, ID 5A73h), buttons 1 = pressed in
+psx-spx's bit layout, sent inverted as the wire wants. Nothing to `OUTQ`.
+
+### psx_host.loom: the console
+
+Thread 0. Pins: ATT on OUT0, CLK on OUT1, CMD on OUT2, push-pull and high
+at start; DAT on IN0 and /ACK on IN1 (the board pulls them up). 93 words
+at 0x000-0x05C. Tick 0.500 us, set by the program (`TICK_INT` 22,
+`TICK_FRAC` 186). A host word 0x8000 runs one read: ATT falls (a staged
+edge), 50 us later the first CLK fall, then each bit H ticks low and H
+ticks high (H = 4, 250 kHz, after reset; 0x4000 | H sets 2 to 63, 500 kHz
+to 7.9 kHz), every CLK edge staged on its tick, CMD put out with `OUT`
+just after the fall and DAT sampled by `SHI` just after the rise. After
+every byte but the last it waits up to 99 us for /ACK low and as long for
+/ACK high, pushes the byte, and starts the next byte 2 us after the
+release. The frame is 3 + 2n bytes, n from the pad's ID. Reply: one word
+a byte on `OUTQ[0]`, the byte in bits 7:0, bit 8 on the last, bit 15 on
+a byte after which no /ACK came (the frame ends there with ATT high;
+0x80FF alone means no pad).
+
+**Together.** The console on thread 0, the controller on thread 1, wired
+by the board (OUT0 to IN2, OUT1 to IN3, OUT2 to IN4, BIDIR0 to IN0,
+BIDIR1 to IN1; pull-ups on BIDIR0 and BIDIR1). 208 words in quarters 0
+and 1. Only the controller sets `OD_MASK`.
+
+### Clocks and timing
+
+Every scenario runs at 45.45 MHz (22 ns a clock) and the real rate: a
+read frame is about 0.3 ms, cheap enough for the RTL. Measured on the
+pins by the model against the sources (the RTL scenarios check the same
+bands): the console's CLK halves 1.98 to 2.00 us (2 us, about 250 kHz);
+ATT to the first fall 50.01 us (50 us, PsxNewLib); CMD changes 0.13 to
+0.20 us after the fall (out on the fall); ATT rises 3.0 to 3.5 us after
+the last rise; with no pad ATT rises 99.8 us after the address byte's
+last rise (100 us). The controller's DAT changes 0.29 to 0.46 us after
+the fall (out on the fall; 1.5 us of set-up before the rise at 250 kHz);
+/ACK falls 4.36 to 5.02 us after the byte's last rise (after the 2 to
+3 us blanking, well inside 100 us; no source gives a figure) and is
+2.90 us wide (at least 2 us; "around 100 clk cycles", 2.95 us); no /ACK
+after the last byte.
+
+### Sources
+
+Sony published no specification; both sources are secondary. The Nocash
+PSX specifications (psx-spx), chapter "Controllers and Memory Cards":
+"Controller and Memory Card Signals" (LSB first, about 250 kHz, CPOL=1,
+out on the fall and sampled on the rise, /ACK at least 2 us, none after
+the last byte, the kernel's 100 us time-out and 2 to 3 us blanking,
+devices wait for the address), "Controllers - Communication Sequence"
+(the frame, the ID's low nibble as the number of halfwords that follow,
+0 meaning 16), "Standard Controllers" (the button bits and the analog
+bytes) and the Mouse section ("around 100 clk cycles" of /ACK, 2.95 us);
+and PsxNewLib, an open driver that ignores /ACK (`src/PsxControllerBitBang.h`
+line 9, 50 us from ATT to the first clock; line 16, a 40 us clock period;
+lines 52 to 74, the bit loop; `src/PsxNewLib.h` line 43, 50 us between
+bytes; line 165, the poll command; lines 75 to 91, the button bits).
+`tools/protomodels/psx.py` cites them figure by figure. Unchecked, and
+marked so in the model: the pad's /ACK delay (no source gives one; the
+model uses 4 us, after the blanking), the console's gap from /ACK to the
+next byte (10 us in the model; not found), the pad's DAT delay, and the
+2 us the checker allows a pad to let DAT go after ATT rises. What a
+digital pad does with a command other than 42h is not in the sources
+read; the program's reading is no /ACK after the command byte.
+
+### Weaknesses
+
+- Neither source is Sony's; psx-spx is a reverse-engineered reference
+  and PsxNewLib an open driver that ignores /ACK. The pad's /ACK delay
+  has no source (unchecked), only the window it must fall in.
+- The controller answers only the read command 42h. The DualShock's
+  configuration commands (43h config mode, 44h analog on/off, 45h, 4Dh
+  rumble) are not done: analog mode is chosen by the host word, as the
+  pad's ANALOG button would, and the console's rumble bytes are ignored.
+  Any other command ends the pad's part of the frame with no /ACK, which
+  a console reads as a digital pad that does not know the command.
+- The controller follows CLK in software: DAT changes up to about 0.6 us
+  after the fall, so it works up to about 700 kHz (tested at 667 kHz). A
+  console that clocks the next byte less than 2 us after the /ACK fall
+  gets the pulse cut at that byte's first fall, shorter than psx-spx's
+  2 us (tested: no bit is lost; the checker reports the widths).
+- While ATT is low the controller does not look at `INQ`: new buttons are
+  taken between frames (the kernel polls once a video frame).
+- The console program clocks the next byte only after the pad has let
+  /ACK go (2 us after), which costs a few microseconds a byte and suits
+  every pad; it takes an /ACK at once, where the kernel ignores one in
+  the first 2 to 3 us. It sends only the read; the multitap, the memory
+  card and the configuration commands are not done.
+
+`--strict`: `psx_pad` 115 words, no deadline pair (every wait is on the
+console), no `.bounded`; `psx_host` 93 words, 13 deadline pairs, none
+unbounded or infeasible, worst slack 6 clocks, no `.bounded`, no late
+staged edge.
+
+Reference: `tools/protomodels/psx.py` (a model console, a model pad, the
+five wires, and `psx.check`, which decodes every frame from the five
+lines and fails any edge outside the sources' windows). Tests:
+`tools/tests/test_fw_psx.py`, 9 on the model (8 scenarios and the
+`--strict` check), all passing. On the RTL 4 of 4 passed (4.92 ms
+simulated), no divergence from the model: the controller against a model
+console (two reads and a memory-card address, every edge checked); the
+console against a model pad; the console with no pad (the time-out); and
+both programs on two threads, analog then digital. Model only, with the
+reason in each mark: a console that does not wait for the /ACK release;
+the 43h command, a frame cut short and a 667 kHz console; the console at
+500 kHz and 7.9 kHz; a pad that stops acknowledging.
+PHY-GL-SDF candidate, not run on the netlist:
+`test_psx_host_and_pad_on_two_loom_threads` (both programs, an analog and
+a digital read, every edge of both sides checked; 1.91 ms simulated on
+the RTL).
+
+## Pulse dialing: pulse_dial_tx.loom and pulse_dial_rx.loom
+
+Written on 2026-12-19, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). A rotary telephone dials by
+breaking the line's loop: digit n is n breaks, 0 is ten, at about 10 a
+second with the loop open for about 60 % of each period (66 % in the UK
+and much of Europe), and a pause of several hundred milliseconds between
+digits. The exchange, or a line interface, counts the breaks, rejects any
+too short or too long to be a dial pulse, and ends a digit on the pause.
+Loom works at logic level: one output that opens the loop through a relay
+or a transistor, and one input from a loop-current detector. Nothing in
+Loom was built for pulse dialing. `pulse_dial_tx`: first line 00:47 ET on
+2026-12-19, assembled clean with `--strict` 00:52, green on the model
+01:08, on the RTL 01:09. `pulse_dial_rx`: first line 00:54, assembled
+clean 00:57, green on the model 01:08, on the RTL 01:09.
+
+Hardware used, and what it was built for: the per-thread tick (built for
+UART baud rates) as a 1 ms time base, exact at 45.45 MHz; the proved
+deadline schedule (`WAITD 1` every tick); the deadline-latched pin write
+(`SETP ... D`, D-016, built so that UART and SPI edges land on the exact
+tick) for every break and make edge; the input synchroniser and `JP` for
+the loop-current samples; the FIFOs with `WAITB` for the digits in and the
+reports out. Both programs use only the M2 core.
+
+What the firmware does that no hardware does: the digit-to-pulse mapping,
+the break, make and pause timing, the host's timing words (sender); the
+debounce, the measurement of each break, the acceptance window, the end of
+a digit on the pause, the flags and the report (receiver).
+
+### pulse_dial_tx.loom: the dial
+
+Thread 0, BRK = OUT0. The host queues one word per digit (0x0000 | d: 1
+to 9 breaks that many times, 0 ten times, 10 to 15 that many) and, at any
+point, timing words: 0x4000 | n the break, 0x8000 | n the make between
+breaks, 0xC000 | n the pause after a digit, each n ticks (1 to 16383).
+The defaults are 60, 40 and 750 ticks: at 1 ms a tick, 10 pulses a second
+at 60/40 with a 750 ms pause. Every edge is a staged write that lands on
+its tick, so a break is exactly its count of ticks and so are the make and
+the pause; a digit's first break starts when the pause has run and the
+digit is queued. The digit word is pushed back to OUTQ when its last break
+ends. Timing words are read between digits in queue order, each adding
+one tick to the pause it is read in; a pause of 1 tick is 2. A chip in
+reset or halted leaves the loop made, as a dial at rest does; the hook
+switch is the board's. 61 words.
+
+### pulse_dial_rx.loom: the exchange's side
+
+Thread 0 alone, or thread 1 beside the sender (with its own LOOP pin; the
+test wires the sender's BRK through a model loop to the receiver's LOOP).
+One sample a tick. A new level counts after 5 samples in a row (contact
+bounce and glitches shorter than that are ignored either way) and is
+dated from the first of them. A break of 30 to 130 ms is a dial pulse and
+is counted; 5 to 29 ms sets SHORT and 131 ms or more sets LONG, and
+neither is counted. A make of 200 ms ends the digit: one OUTQ word, bits
+7:0 the breaks counted (stopping at 63), bit 8 SHORT, bit 9 LONG, bit 10
+LOST (an earlier word was dropped because OUTQ was full). A digit is good
+with bits 10:8 clear and a count of 1 to 10 (10 is the digit 0). A loop
+held open longer than a break (on hook, or a hook flash) reads as a count
+of 0 with LONG when it closes. 57 words. The sender and the receiver
+together take 118 words in two quarters.
+
+### Clocks and timing
+
+Both programs count ticks of 1 ms; the host sets `TICK_INT` 45450 on each
+thread at the signed-off 45.45 MHz (exact; 50000 at 50 MHz). The deadline
+pairs are proved for ticks of 80 clocks or more. Measured on the pins on
+the model at 45.45 MHz: a break of the default 60 ms was 2,727,000 clocks,
+60.000 ms exactly (CEPT Table 2 at 10 pulses a second: 45 to 71 ms; 60 %
+of the 100 ms period, inside 2.2 (b)'s 58 to 66 %). At the scaled rate (80
+clocks a tick, RTL and model) every break, make and pause was exactly its
+count of ticks, with no clock of dither, because every edge is a staged
+write: 60/40 ms at the defaults with a 750 ms pause (inside 2.2 (b) and
+Table 2, and longer than DAHDI's 250 ms digit end); 83/42 ms (8.000
+pulses a second, 66.4 %, inside the UK's unchecked 7 to 12 and 63 to
+72 %, and Table 2's 45 to 96.5 ms interpolated at 8); 50/33 ms (12.05
+pulses a second, 60.2 %, inside Table 2's 45 to 52 ms at 12). The
+receiver's windows, measured on the model by sweeping one break in 1 ms
+steps, with and without 2.5 ms of chatter at both ends: 4 ms or less
+ignored, 5 to 29 ms SHORT, 30 to 130 ms counted, 131 ms or more LONG,
+exactly the constants; CEPT Table 3 asks 35 to 122 ms accepted and under
+25 ms rejected, so the window holds 5 ms of margin below and 8 ms above.
+Dials at 8, 10 and 12 pulses a second at 60/40 and 66/33 (breaks 50 to
+83 ms, makes 28 to 50 ms) were all read without a flag.
+
+### Sources
+
+Read: CEPT Recommendation T/CS 49-02 (1979, revised 1982 and 1984;
+edition of 15 May 1986), "System L1 decadic pulsing interregister
+signalling", free from ETSI. It is written for dial pulses carried
+between a PABX and the network as tone-on pulses, but its limits are on
+the break periods of the dial pulses: section 2.1 (the inter-digit pause
+is not specified and is agreed between the parties); 2.2 and Table 2,
+sending (break 45 to 112 ms at 7 pulses a second, 45 to 81 at 9, 45 to 61
+at 11, 45 to 52 at 12; digits made in a PABX at 10 +- 0.5 pulses a second
+with a 60 to 68 % break, or 10 +- 1 with 58 to 66 %); 2.3 and Table 3,
+detecting (breaks of 35 to 122 ms at 7, 35 to 91 at 9, 35 to 71 at 11 and
+35 to 62 at 12 shall be accepted, adjacent pulses may differ, breaks
+under 25 ms shall not be accepted; the persistence time before a level is
+recognised is not given). The tables have four columns; between them the
+model interpolates the maximum linearly, which is the author's reading.
+Read: the Linux DAHDI driver (github.com/asterisk/dahdi-linux, master),
+an open-source exchange-side implementation: `include/dahdi/kernel.h`
+lines 664 to 666 (sender defaults: 50 ms break, 50 ms make, 750 ms after
+a digit) and 668 to 676 (a break is counted if 15 to 200 ms; the digit
+timer is 200 + 50); `drivers/dahdi/dahdi-base.c` lines 3813 to 3818 (0 is
+ten breaks), 8544 to 8556 (a break is measured when the loop closes and
+counted inside the window; longer is a flash) and 10204 to 10223 (the
+digit ends when the timer runs out; 10 breaks are 0, 11 and 12 are * and
+#). That the timer counts milliseconds is a reading of the receive path,
+unchecked. Unchecked, from Wikipedia's "Pulse dialing" (a secondary
+source): 10 pulses a second in most systems, the Bell System's 9.5 to
+10.5 for dials and 8 to 11 for switches, the UK Post Office's 10 pulses a
+second (7 to 12) with a 66 % break (63 to 72 %). Unchecked: the US 60/40
+ratio, and any figure for a dial contact's bounce (the model's 2.5 ms of
+chatter is a deliberately harsh choice). No free primary source for the
+subscriber-line figures of a national network was read; the inter-digit
+pause has no figure in any source read, so the sender takes DAHDI's
+750 ms as its default and the receiver ends a digit on a 200 ms make
+(above the longest make Table 3 allows, about 108 ms at 7 pulses a second
+with a 35 ms break, and below DAHDI's 250 ms).
+
+### Weaknesses
+
+- No free primary source for the subscriber line itself was read: CEPT
+  T/CS 49-02 sets the break limits for decadic pulsing carried between a
+  PABX and the network, and the UK and US figures are from Wikipedia or
+  recollection, unchecked. No source read gives an inter-digit pause or
+  a dial's bounce.
+- Every length the receiver measures is known to 1 ms (one sample a
+  tick), and its windows are constants of the source, not set by the host.
+- The receiver does not detect hanging up while it happens: a long break
+  is reported as LONG with a count of 0 when the loop closes again.
+- A report can be dropped if the host leaves OUTQ full for four digits;
+  the next report then carries LOST.
+- The sender drives one logic pin: the relay or transistor, the hook
+  switch and the line current are the board's, and it cannot see whether
+  the exchange counted its breaks. Timing words are read only between
+  digits, each adding a tick to the pause it is read in.
+- The RTL ran a scaled tick (80 clocks for 1 ms); the real tick ran on
+  the model only, for one break.
+
+`--strict`: `pulse_dial_tx` 61 words, 20 deadline pairs, none unbounded or
+infeasible, worst slack 12 clocks, two `.bounded` (the `POP` after
+`WAITB INQ_NE, T` and the `PUSH` after `WAITB OUTQ_NF, T`), no late staged
+edge; `pulse_dial_rx` 57 words, 5 pairs, worst slack 4 clocks, one
+`.bounded` (the `PUSH` after `WAITB OUTQ_NF, T`). Together 118 words on
+threads 0 and 1, each in its own quarter.
+
+Reference: `tools/protomodels/pulse_dial.py` (CEPT's tables and limits,
+DAHDI's figures, a model dial with a settable rate, ratio and contact
+bounce, the loop and its detector, the train analysis, a reference
+receiver; the figures not checked marked). Tests:
+`tools/tests/test_fw_pulse_dial.py`: 14 on the model, all passing. One
+dial pulse at the real rate is 4.5 million clocks, so the RTL runs at a
+scaled tick of 80 clocks for 1 ms, with every time in the model dial
+scaled with it, as the module docstring says. On the RTL, 3 of 3 passed
+(about 378,000 clocks in all, image loads included), no divergence from
+the model: the sender dialing 3 1 into the receiver on thread 1 over the
+loop; the receiver reading 3 1 from a bouncing dial at 12 pulses a second,
+66/33; the receiver flagging a 15 ms break SHORT, a 160 ms break LONG and
+ignoring a 3 ms one. Model only, with the reason in each mark: one break
+at the real 1 ms tick on the 45.45 MHz clock, the sender at 8, 10 and 12
+pulses a second, the receiver at 8, 10 and 12 pulses a second at 60/40
+and 66/33, and the on-hook and full-OUTQ flags.
+PHY-GL-SDF candidate, not run on the netlist:
+`test_receiver_reads_a_bouncing_dial` (about 92,000
+clocks: the synchroniser, the debounce through 2.5 ms of chatter, the
+break window and a FIFO report, on one thread).

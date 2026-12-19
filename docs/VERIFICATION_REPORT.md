@@ -100,19 +100,19 @@ measured, with its date.
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 1,793 scenarios on the model and 717 of them on the RTL in
-  every CI run, in 131 test modules over 217 programs (counted at b3a4e25,
-  main 32d0264 with 1d260c7, 961b155 and f25bf1f merged, on 2026-12-19 by
-  `tools/counts.py`; 217 includes `eth_tx`,
+- L3 protocol: 1,827 scenarios on the model and 728 of them on the RTL in
+  every CI run, in 134 test modules over 223 programs (counted at ca7e188,
+  main 8dcab5a with 30714e6, 7069c27, a726022 and 7e69c73 merged, on
+  2026-12-19 by `tools/counts.py`; 223 includes `eth_tx`,
   `eth_rx` and `eth_echo`, the three programs for new hardware, and
   `hc595_seg7`, the 2026-11-19 judge-style trial;
   15 written with the
-  hardware, two of them small UART demos, and 198 after it was complete for protocols Loom was not designed
+  hardware, two of them small UART demos, and 204 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
   with design targets, `test_fw_four_at_once_d035` with post-hardware
-  programs only: ISO-1 on the pins). The 1,076 left out of the routine RTL
+  programs only: ISO-1 on the pins). The 1,099 left out of the routine RTL
   run are slow cases, each marked with the reason: 115200-baud UART reception, most of the SPI mode
   sweep, the longest PS/2 frames, the USB host at +-0.25 per cent of the bit
   rate, the 257-byte EEPROM read, and the long cases of the later programs;
@@ -199,7 +199,8 @@ measured, with its date.
 
 ## 5. What verification found
 
-The ledger in `docs/BUGS.md` has fourteen rows (the last 2026-11-03); the formal
+The ledger in `docs/BUGS.md` has fifteen rows (the last 2026-12-19, the
+IEC 61158-2 MBP programs' frame check, shipped wrong and corrected); the formal
 findings are F-1 to F-7 in `formal/README.md`; the M2 mutation pass found
 eight holes in the test suite and the freeze-time run eleven more and one
 bug. Per layer:
@@ -431,11 +432,12 @@ before it was merged, so they are not rows in `docs/BUGS.md`
 (`docs/writeup/AI_USE.md`, "The receiver").
 
 **METH-2, the bug ledger by what found each bug** (`docs/BUGS.md`, 14 rows
-on 2026-11-05, still 14 at 15c77bd): a firmware author's question about the checker, 4 (T-1 and
+on 2026-11-05, still 14 at 15c77bd, 15 since 2026-12-19): a firmware author's question about the checker, 4 (T-1 and
 the three faults it exposed); review, 3 (the RTL implementation review, the
 ISO-1 miter's author, the review of the organisers' common settings);
 gate-level simulation, 2; lint, 1; formal, 1; mutation, 1; a protocol test,
-1; an audit, 1.
+1; an audit, 1; a check of a program's figures against its sources, 1
+(row 15, the MBP frame check).
 
 ## 9. Reproducing the numbers
 
@@ -456,33 +458,34 @@ script, `python -m tools.counts`, which measures the tree; the rows marked
 marked "measured, 2026-12-15" were re-counted on the submission's tree
 (`win` at ab4c70f, which holds main 033939f's `firmware/`, `test/` and
 `docs/BUGS.md`) with `ls` and `grep` using the script's rules; the rows
-marked "b3a4e25" were measured on 2026-12-19 with `python -m tools.counts`
-at b3a4e25 (main 32d0264 with the J1850 PWM commit 1d260c7, the OpenTherm
-commit 961b155 and the TI link commit f25bf1f merged), after the ten programs of
-2026-12-15/16, the eight of 2026-12-17 and the thirteen of 2026-12-18 were
-added (its `src/` is the submission's). The script counts every program
+marked "ca7e188" were measured on 2026-12-19 with `python -m tools.counts`
+at ca7e188 (main 8dcab5a with the AS-Interface commit 30714e6, the
+PlayStation controller commit 7069c27, the pulse dialing commit a726022
+and the MBP frame-check fix 7e69c73 merged), after the ten programs of
+2026-12-15/16, the eight of 2026-12-17, the thirteen of 2026-12-18 and
+the six of 2026-12-19 were added (its `src/` is the submission's). The script counts every program
 that is not one of the fifteen design targets as written after the
-hardware (202); the 198 for protocols Loom was not designed for are those minus
+hardware (208); the 204 for protocols Loom was not designed for are those minus
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, a split made by hand
 from `docs/FLEXIBILITY.md`.
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 217 | b3a4e25 |
-| written with the hardware (13 design targets and two M1 UART demos) | 15 | b3a4e25 |
-| written after the hardware was complete | 202 in all: 198 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL; `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513; and `crsf_rx`, `crsf_tx`, `spdif_rx`, `midi_in`, `midi_out`, `iso7816_card`, `iso7816_reader`, `sport_sensor`, `sport_poller`, `ps2_device`, `cctalk_host`, `cctalk_device`, `sio_device`, `sio_computer`, `amiga_kbd`, `amiga_host`, `mbus_master`, `mbus_meter`, `profibus_master`, `profibus_slave`, `loconet_node`, `mm_central`, `mm_decoder`, `xt_kbd`, `xt_host`, `pjon_node`, `hart_master`, `j1850_pwm`, `opentherm_master`, `opentherm_slave` and `tilink_node` on the submitted RTL; `ps2_device` is the device side of the design-target PS/2 protocol), plus `eth_tx` for the Ethernet serializer, `eth_rx` and `eth_echo` for the receiver, and `hc595_seg7`, the 2026-11-19 judge-style trial | b3a4e25 |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 131 | b3a4e25 |
-| L3 scenarios on the model | 1,793 | b3a4e25 |
-| of them on the RTL in every CI run | 717 | b3a4e25 |
-| on the model only (`model_only`, each with its reason) | 1,076 | b3a4e25 |
-| `.bounded` declarations | 143 | b3a4e25 |
-| programs using `.bounded` | 87 | b3a4e25 |
+| `.loom` programs in `firmware/` | 223 | ca7e188 |
+| written with the hardware (13 design targets and two M1 UART demos) | 15 | ca7e188 |
+| written after the hardware was complete | 208 in all: 204 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL; `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513; and `crsf_rx`, `crsf_tx`, `spdif_rx`, `midi_in`, `midi_out`, `iso7816_card`, `iso7816_reader`, `sport_sensor`, `sport_poller`, `ps2_device`, `cctalk_host`, `cctalk_device`, `sio_device`, `sio_computer`, `amiga_kbd`, `amiga_host`, `mbus_master`, `mbus_meter`, `profibus_master`, `profibus_slave`, `loconet_node`, `mm_central`, `mm_decoder`, `xt_kbd`, `xt_host`, `pjon_node`, `hart_master`, `j1850_pwm`, `opentherm_master`, `opentherm_slave`, `tilink_node`, `asi_master`, `asi_slave`, `psx_pad`, `psx_host`, `pulse_dial_tx` and `pulse_dial_rx` on the submitted RTL; `ps2_device` is the device side of the design-target PS/2 protocol), plus `eth_tx` for the Ethernet serializer, `eth_rx` and `eth_echo` for the receiver, and `hc595_seg7`, the 2026-11-19 judge-style trial | ca7e188 |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 134 | ca7e188 |
+| L3 scenarios on the model | 1,827 | ca7e188 |
+| of them on the RTL in every CI run | 728 | ca7e188 |
+| on the model only (`model_only`, each with its reason) | 1,099 | ca7e188 |
+| `.bounded` declarations | 148 | ca7e188 |
+| programs using `.bounded` | 90 | ca7e188 |
 | `.staged_late` declarations (one a program) | 19 | measured, 2026-12-15 |
-| rows in `docs/BUGS.md` | 14 | measured, 2026-12-15 |
+| rows in `docs/BUGS.md` | 15 | ca7e188 with row 15 added (2026-12-19) |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), and 16 of 16 in 16 groups added on 2026-12-18 with the same netlist and SDF: 153 in 90 groups; before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
-| protocols (a transmitter and its receiver count once) | 116 (10 design targets, 106 post-hardware) | `docs/FAMILIES.md`, by hand |
+| protocols (a transmitter and its receiver count once) | 119 (10 design targets, 109 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
 ## 10. Changelog
