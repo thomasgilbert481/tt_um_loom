@@ -1,0 +1,348 @@
+; df1_node.loom
+;
+; A node of the Allen-Bradley DF1 full-duplex link layer, the serial link of
+; SLC 500, MicroLogix and PLC-5 controllers. It sends the host's messages
+; framed as DLE STX, the data with every DLE doubled, DLE ETX and a
+; CRC-16, waits for DLE ACK or DLE NAK with a time-out, sends the message
+; again after a NAK and DLE ENQ after a time-out; it receives messages,
+; removes the doubled DLEs, checks the CRC, answers DLE ACK or DLE
+; NAK, reports good messages on OUTQ, and answers DLE ENQ with its last
+; response.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core (pins,
+; deadlines, timed waits, the FIFOs), LD/ST of slice B (SEMANTICS 6.11,
+; built for the I2C EEPROM's array) for the message buffers, and the bit
+; engine in manual mode (SEMANTICS 6.9): SHI samples each data bit and SHO
+; sends it, and its CRC unit, built for USB's data CRC16 (poly 0x8005),
+; computes DF1's CRC on the bits as they cross the pin. Bits go LSB first,
+; so the register holds the bit-reversal of the reflected CRC (CRC-16/ARC:
+; poly 0x8005 reflected, init 0, no final XOR, check 0xBB3D in the RevEng
+; catalogue): REV turns it into DF1's CRC, and a received message that ends
+; with its own CRC leaves the register 0. No hardware knows DF1 or a UART:
+; the characters, the DLE framing and doubling, which bytes the check
+; covers (the CRC unit runs on every bit, so the program saves the register
+; before each DLE that is not data and puts it back after), the
+; ACK, NAK and ENQ handshake, the time-out and the retry counts are all
+; firmware.
+;
+; Sources: Rockwell's "DF1 Protocol and Command Set Reference Manual"
+; (publication 1770-6.5.16) could not be fetched when this was written, so
+; no section of it is cited; the rules below follow the open DF1 driver
+; github.com/reyanvaldes/Df1 (src/df1.h, src/df1.c: send_DF1, rcv_DF1,
+; get_symbol, calc_crc) and the RevEng CRC catalogue (CRC-16/ARC).
+; tools/protomodels/df1.py is the reference model and says which figures
+; are checked and which are not.
+;
+; Pins: RX = IN0, TX = OUT0 (idle high: mark). Both move with --pin.
+; Character: 8N1, LSB first. Rate: eight ticks a bit; the host sets
+; TICK_INT/TICK_FRAC to one eighth of a bit before RUN: at 45.45 MHz,
+; 19200 baud is TICK_INT 295, TICK_FRAC 230 (295.90 clocks, 0.002 % slow).
+; The pairs are proved for ticks of 32 clocks or more (.tick below), so the
+; fastest rate is 177 kbaud at 45.45 MHz.
+;
+; DF1's other check, the one-byte BCC, is not built: with it the code
+; would not leave room for a second node's copy and buffers (below).
+;
+; Memory: 202 words of code, 0x000 .. 0x0C9, spilling over thread 1's
+; quarter, then B = data (0x0CA), 52 words of settings and buffers, up to
+; 0x0FD; a second node is the same source with .thread 2 and other pins,
+; at 0x100 .. 0x1FD. Threads 1 and 3 must not run (their quarters hold
+; code and data). The host loads the settings with the image, before RUN:
+;     B + 0    ACK time-out, in units of 64 ticks (eight bit times), 1 .. 65535
+;     B + 1    NAK retries: how often a NAKed message is sent again
+;     B + 2    ENQ retries: how many DLE ENQ follow time-outs
+; and the node keeps: B + 3 its last response (ACK or NAK; NAK after RUN),
+; B + 4 and B + 5 the NAK and ENQ retries left, B + 6 the message's length,
+; B + 8 .. B + 31 the received message (24 bytes), B + 32 .. B + 51 the
+; message being sent (20 bytes). Both are the application layer's header
+; (6 bytes) and its data: short commands, not DF1's longest messages.
+;
+; Host words (INQ): a message to send is its length n (1 .. 20), then n
+; words, one byte each (bits 7:0): DST, SRC, CMD, STS, TNS and the data of
+; the application layer, which the node sends as given. One message at a
+; time: the node pops the next one after the last one's outcome.
+; Report (OUTQ), PUSH, which waits for room: the host must drain it:
+;     0x8000 | n, then n bytes    a message received, checked and ACKed
+;     0x9000 | n (n mod 256)      a message NAKed: a bad CRC, more
+;                                 than 24 bytes, or DLE and a symbol that
+;                                 has no place in a message
+;     0xC000                      the message sent was ACKed
+;     0xC001                      NAKed more often than the NAK retries
+;     0xC002                      no answer after the ENQ retries
+;
+; Time-out: the ACK time-out counts 64-tick periods in which no character
+; starts; a message or a symbol from the other node that comes while an
+; answer is awaited starts it again, so it is never shorter than set. A
+; message that stops in the middle for one time-out is dropped unanswered.
+;
+; Weaker than a dedicated DF1 interface: one thread both sends and
+; receives, so the node is full duplex on the wire but not inside: while it
+; sends a message or a symbol it does not watch RX, and a message the other
+; node starts then is lost (the other node's ACK time-out and ENQ recover
+; it). It never embeds an ACK or NAK in a message it is sending, and it
+; leaves duplicate detection (same SRC, CMD and TNS) to the host, which
+; gets every byte. Stop bits are not checked: a damaged character fails
+; the CRC.
+;
+; Registers: r0 the byte, r1 scratch and counts, r2 a buffer pointer, r3 1
+; while an answer to the node's message is awaited, r4 scratch, r5 the CRC
+; register saved before a received byte, r6 the time-out left in 64-tick
+; units, r7 B.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0, TX = OUT0
+        .tick   32                      ; the shortest tick the pairs are proved for
+        .equ    OVS = 8                 ; ticks per bit
+        .equ    CHUNK = 64              ; the time-out unit, in ticks
+        .equ    DLE = 0x10
+        .equ    STX = 0x02
+        .equ    ETX = 0x03
+        .equ    ENQ = 0x05
+        .equ    ACK = 0x06
+        .equ    NAK = 0x15
+        .equ    ACKT = 0                ; B + 0 .. 7: settings and state
+        .equ    NAKR = 1
+        .equ    ENQR = 2
+        .equ    LAST = 3
+        .equ    NAKC = 4
+        .equ    ENQC = 5
+        .equ    TXLEN = 6
+        .equ    RXB = 8                 ; the received message
+        .equ    RXEND = RXB + 24
+        .equ    TXB = RXEND             ; the message being sent, 20 bytes
+
+start:  SETP    TX, 1                   ; mark
+        .csr    BE_PINS, (pin(RX) << 5) | pin(TX)
+        .csr    BE_CFG, 0x200           ; NRZ, LSB first, CRC_EN
+        .csr    CRC_POLY, 0x8005        ; x^16 + x^15 + x^2 + 1 (CRC_INIT: 0 from reset)
+        MOV16   r7, data                ; B
+        LDI     r0, NAK
+        ST      r0, r7, LAST            ; the last response: NAK
+
+; ------------------------------------------------------------- the loop
+; Idle: watch the line for 64 ticks, then look at INQ. Awaiting an answer:
+; watch it until the time-out runs out, then send DLE ENQ.
+main:   TEST    r3, r3
+        BNZ     waitr
+        LDI     r6, 1
+        CALL    rxbyte
+        BNZ     sym
+        WAITB   INQ_NE, T               ; TD has passed: T = 1 only if INQ is empty
+        BT      main
+        .bounded "the WAITB INQ_NE, T just before completed by its condition"
+        POP     r1                      ; a message: its length, then its bytes
+        ST      r1, r7, TXLEN
+        MOV     r2, r7
+        ADDI    r2, TXB
+load:   POP     r0
+        ST      r0, r2, 0
+        INC     r2
+        DJNZ    r1, load
+        LD      r0, r7, NAKR
+        ST      r0, r7, NAKC
+        LD      r0, r7, ENQR
+        ST      r0, r7, ENQC
+
+; Send the message: DLE STX, the bytes with each DLE doubled, DLE ETX, the
+; CRC, low byte first. The DLEs that are not data go out with the CRC unit
+; off (txctl); ETX goes through it.
+send:   SETD    1
+        LDI     r0, DLE
+        CALL    txctl
+        LDI     r0, STX
+        CALL    txctl
+        CRCI
+        LD      r1, r7, TXLEN
+        MOV     r2, r7
+        ADDI    r2, TXB
+sloop:  LD      r0, r2, 0
+        INC     r2
+        CMPI    r0, DLE
+        BNZ     snorm
+        CALL    txctl                   ; the doubling DLE
+        LDI     r0, DLE
+snorm:  CALL    txbyte
+        DJNZ    r1, sloop
+        LDI     r0, DLE
+        CALL    txctl
+        LDI     r0, ETX
+        CALL    txbyte
+        STCRC   r0
+        REV     r0, r0                  ; the CRC-16/ARC value (header)
+        MOV     r1, r0
+        CALL    txbyte                  ; low byte (SHO sends bits 7:0)
+        MOV     r0, r1
+        SHRI    r0, 8
+        CALL    txbyte                  ; high byte
+        LDI     r3, 1
+arm:    LD      r6, r7, ACKT
+        JMP     main
+
+; The time-out ran out: DLE ENQ asks for the last answer again.
+waitr:  CALL    rxbyte
+        BNZ     sym
+        LD      r1, r7, ENQC
+        TEST    r1, r1
+        BZ      fail2
+        SUBI    r1, 1
+        ST      r1, r7, ENQC
+        SETD    1
+        LDI     r0, ENQ
+        CALL    txsym
+        JMP     arm
+fail2:  LDI     r1, 2                   ; no answer
+done:   LDIH    r1, 0xC0
+        PUSH    r1
+        LDI     r3, 0
+        JMP     main
+
+; ------------------------------------------------------------ a symbol
+; A byte came in: DLE and a symbol. ACK and NAK answer the node's message
+; and mean nothing when none is awaited; ENQ asks for the last response.
+sym:    CMPI    r0, DLE
+        BNZ     arm                     ; not a symbol: ignored
+        CALL    rxnext
+        BZ      arm
+        CMPI    r0, STX
+        BZ      msg
+        CMPI    r0, ENQ
+        BZ      genq
+        TEST    r3, r3
+        BZ      arm
+        CMPI    r0, ACK
+        BZ      gack
+        CMPI    r0, NAK
+        BNZ     arm
+        LD      r1, r7, NAKC            ; NAK: send it again, if retries are left
+        TEST    r1, r1
+        BZ      fail1
+        SUBI    r1, 1
+        ST      r1, r7, NAKC
+        JMP     send
+fail1:  LDI     r1, 1
+        JMP     done
+gack:   LDI     r1, 0
+        JMP     done
+genq:   LD      r0, r7, LAST
+        CALL    resp
+        JMP     arm
+
+; ------------------------------------------------------------ a message
+; DLE STX came in: bytes until DLE ETX, DLE DLE one data byte 0x10, the
+; DLE outside the CRC (its register is put back), ETX inside it, then the
+; two CRC bytes, which are not doubled. A message that stops for a
+; time-out is dropped without an answer.
+msg:    CRCI
+        MOV     r2, r7
+        ADDI    r2, RXB
+mloop:  CALL    rxnext
+        BZ      arm
+        CMPI    r0, DLE
+        BZ      mdle
+mdata:  SUB     r1, r2, r7
+        CMPI    r1, RXEND               ; C = the buffer is full: counted, not kept
+        BC      mfull
+        ST      r0, r2, 0
+mfull:  INC     r2
+        JMP     mloop
+mdle:   CSRW    CRC, r5                 ; this DLE is not in the CRC
+        CALL    rxnext
+        BZ      arm
+        CMPI    r0, DLE
+        BZ      mdata
+        CMPI    r0, ETX
+        BNZ     mnak                    ; DLE and a symbol that has no place here
+        CALL    rxnext                  ; CRC low byte
+        BZ      arm
+        CALL    rxnext                  ; CRC high byte
+        BZ      arm
+        STCRC   r1                      ; 0 after a message and its own CRC
+        TEST    r1, r1
+        BNZ     mnak
+        SUB     r1, r2, r7
+        CMPI    r1, RXEND + 1           ; C = more bytes than the buffer holds
+        BC      mnak
+        LDI     r0, ACK
+        CALL    resp
+        SUBI    r1, RXB                 ; n; Z: an empty message
+        MOV     r4, r1
+        LDIH    r4, 0x80
+        PUSH    r4                      ; MOV, LDIH and PUSH leave Z alone
+        BZ      arm
+        MOV     r2, r7
+        ADDI    r2, RXB
+rep:    LD      r0, r2, 0
+        INC     r2
+        PUSH    r0
+        DJNZ    r1, rep
+        JMP     arm
+mnak:   LDI     r0, NAK
+        CALL    resp
+        SUB     r1, r2, r7
+        SUBI    r1, RXB
+        LDIH    r1, 0x90
+        PUSH    r1
+        JMP     arm
+
+; ------------------------------------------------------------ characters
+; rxnext: rxbyte with the whole ACK time-out. rxbyte: wait up to r6
+; periods of CHUNK ticks for a start bit, then receive one character into
+; r0, bits 15:8 zero; Z = 1 on return when none came. Like uart_rx, WAITP
+; finds the start bit (a level, so one that came while the last byte was
+; being handled is not lost), SETD 0 anchors on it and SHI samples each
+; bit OVS / 2 ticks into it. The CRC register is saved in r5 before the
+; first data bit. The stop bit is not checked: a damaged character fails
+; the CRC.
+rxnext: LD      r6, r7, ACKT
+rxbyte: SETD    CHUNK
+        WAITP   RX, 0, T
+        BNT     rxgo
+        DJNZ    r6, rxbyte
+        TEST    r6, r6                  ; Z = 1: timed out
+        RET
+rxgo:   SETD    0                       ; anchor on the start edge
+        STCRC   r5
+        WAITD   OVS / 2                 ; the middle of the start bit
+        JP      RX, 1, rxbyte           ; high again: not a start bit
+        LDI     r0, 8
+        CSRW    CNT, r0
+rxbit:  WAITD   OVS
+        SHI                             ; a data bit into SR and the CRC
+        BNZ     rxbit
+        STSR    r0
+        SHRI    r0, 8                   ; the byte (SR 15:8)
+        WAITD   OVS                     ; the middle of the stop bit
+        TEST    r6, r6                  ; Z = 0: a byte (r6 >= 1)
+        RET
+
+; resp: DLE and the response in r0, kept as the last response. txsym: DLE
+; and the symbol in r0 (r4 is clobbered), outside any message, so the CRC
+; does not matter. txctl: txbyte with the CRC unit off, for a DLE that is
+; not data. txbyte: one character of the byte in bits 7:0 of r0, its
+; start bit OVS ticks after TD; the data bits go through SHO, so into the
+; CRC. Each clobbers r0 and r5 and leaves CRC_EN on.
+resp:   ST      r0, r7, LAST
+        SETD    1
+txsym:  MOV     r4, r0
+        LDI     r0, DLE
+        CALL    txbyte
+        MOV     r0, r4
+        JMP     txbyte
+txctl:  LDI     r5, 0
+        CSRW    BE_CFG, r5              ; CRC_EN off: SHO leaves the CRC alone
+txbyte: LDSR    r0
+        LDI     r0, 8
+        CSRW    CNT, r0
+        WAITD   OVS
+        SETP    TX, 0                   ; start bit
+tbit:   WAITD   OVS
+        SHO                             ; a data bit, LSB first, into the CRC
+        BNZ     tbit
+        WAITD   OVS
+        SETP    TX, 1                   ; the stop bit
+        .csr    BE_CFG, 0x200, r5       ; CRC_EN on again
+        RET
+
+data:                                   ; B: 52 words of settings and buffers
