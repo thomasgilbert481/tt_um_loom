@@ -1,0 +1,147 @@
+; pulse_dial_tx.loom
+;
+; A rotary-dial pulse sender (loop-disconnect, decadic dialing): for each
+; digit the host queues it breaks the telephone line's loop that many times
+; (ten for 0) at a host-set break and make time, then holds the loop made
+; for a host-set inter-digit pause before the next digit.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): pulse dialing is in no design
+; document, and nothing in Loom was built for it. Hardware reused: the M2
+; core only, that is the per-thread tick (TICK_INT, built for UART baud
+; rates) as a 1 ms time base, the deadline schedule (WAITD, proved by the
+; checker), the deadline-latched pin write (SETP ... D, D-016, built so
+; that UART and SPI edges land on the exact tick) for every break and make
+; edge, and the FIFOs with WAITB. No hardware knows dialing: the digit to
+; pulse count mapping, the break, make and pause timing and the host
+; protocol are firmware. It is a small, slow protocol: an edge every few
+; tens of milliseconds, which any of the four threads keeps exactly.
+;
+; Pin: BRK = OUT0, 1 opens the loop (a relay or a transistor in series with
+; the line, as a dial's pulse contacts are), 0 leaves it made. A chip in
+; reset or halted leaves the loop made, as a dial at rest does; the hook
+; switch is not this program's business.
+;
+; Sources (as tools/protomodels/pulse_dial.py cites them): CEPT
+; Recommendation T/CS 49-02 (1984), section 2.2 and its Table 2, the
+; sending limits of decadic pulsing: at 10 +- 1 pulses a second a break of
+; 58 to 66 % of the period (or 60 to 68 % at 10 +- 0.5), and the inter-digit
+; pause left to agreement between the parties; the Linux DAHDI telephony
+; driver (dahdi-linux, include/dahdi/kernel.h lines 664 to 666), whose
+; sender uses a 50 ms break, a 50 ms make and a 750 ms pause after a digit;
+; and the Wikipedia article "Pulse dialing", which gives 10 pulses a second
+; and the UK's 66 % break (63 to 72 %, 7 to 12 pulses a second, not checked
+; against a primary source).
+;
+; Host interface. INQ[0], one word each:
+;   0x0000 | d    a digit: d = 1..9 breaks that many times, 0 ten times;
+;                 10..15 break 10..15 times (bits 13:4 are ignored)
+;   0x4000 | n    break time, n ticks (1 to 16383; 0 acts as 1)
+;   0x8000 | n    make time between the breaks of a digit, n ticks
+;   0xC000 | n    inter-digit pause, n ticks, counted from the end of a
+;                 digit's last break to the start of the next digit's first
+; Defaults at start: break 60, make 40, pause 750 ticks, which at 1 ms a
+; tick is 10 pulses a second at 60/40 with DAHDI's 750 ms pause.
+; OUTQ[0]: the digit word, pushed back when the digit's last break has
+; ended (dropped if the host has left OUTQ full).
+;
+; Timing. Every edge is a staged write landing on its tick exactly: a break
+; is exactly its count of ticks, a make and a pause likewise. A digit's
+; first break starts when the pause has run and the digit is in INQ, on the
+; first tick after it arrives if the queue ran dry. Time words are read
+; between digits in queue order, so each applies from the next digit after
+; it, and each adds one tick to the pause it is read in. A pause of 1 tick
+; is 2 (every other time is exact down to 1 tick).
+;
+; Rate: the host sets the tick. 1 ms is TICK_INT 45450 at the signed-off
+; 45.45 MHz (exact), 50000 at 50 MHz. The deadline pairs are proved for
+; ticks of 80 clocks or more (the tests run a scaled time base on the RTL).
+;
+; Memory: 61 words, thread 0's quarter, no data memory.
+;
+; Weaker than a dedicated pulse-dialing chip: it drives one logic pin, so
+; the relay or transistor, the hook switch and the line current are the
+; board's; and it cannot see whether the exchange counted its breaks. In
+; timing it is not weaker: every edge is on its millisecond tick.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   BRK = OUT0
+        .tick   80                      ; the fastest tick supported (header)
+        .equ    TB = 60                 ; default break, make, pause (ticks)
+        .equ    TM = 40
+        .equ    TP = 750
+
+; Registers: r0 the digit word, r1 ticks left in this break or make, r2 the
+; break time, r3 breaks left in the digit, r4 scratch, r5 the make time,
+; r6 the pause.
+
+start:  SETP    BRK, 0                  ; the loop made
+        LDI     r2, TB
+        LDI     r5, TM
+        MOV16   r6, TP
+        LDI     r1, 1
+        SETD    1                       ; anchor the schedule
+
+; ---------------------------------------- the pause after a digit, and idle:
+; r1 ticks to go before the next digit's first break may start
+ploop:  CMPI    r1, 2                   ; C = (r1 >= 2)
+        BNC     plast
+        DEC     r1
+        WAITD   1
+        JMP     ploop
+plast:  WAITB   INQ_NE, T               ; TD reached: a test, not a wait
+        BT      idle
+        .bounded "guarded by the WAITB INQ_NE above; only this thread pops INQ"
+        POP     r0
+        MOV     r4, r0
+        SHRI    r4, 14                  ; the word's type
+        BNZ     cfg
+        MOV     r3, r0                  ; a digit: r3 breaks to make
+        ANDI    r3, 15
+        BNZ     go
+        LDI     r3, 10                  ; 0 is ten breaks
+
+; ------------------------------------------------------------ one pulse
+go:     DEC     r3
+        SETP    BRK, 1, D
+        WAITD   1                       ; the break starts on this tick
+        MOV     r1, r2
+bloop:  CMPI    r1, 2
+        BNC     blast
+        DEC     r1
+        WAITD   1
+        JMP     bloop
+blast:  SETP    BRK, 0, D
+        WAITD   1                       ; the make starts on this tick
+        MOV     r1, r5
+        TEST    r3, r3
+        BZ      done
+mloop:  CMPI    r1, 2                   ; the make between two breaks
+        BNC     go
+        DEC     r1
+        WAITD   1
+        JMP     mloop
+done:   MOV     r1, r6                  ; the digit is done: the pause
+        WAITB   OUTQ_NF, T              ; TD reached: a test, not a wait
+        BT      pwait                   ; OUTQ full: the report is dropped
+        .bounded "guarded by the WAITB OUTQ_NF above; only the host pops OUTQ"
+        PUSH    r0
+pwait:  DEC     r1                      ; the pause's first tick (so a pause
+        WAITD   1                       ; of 1 tick is 2)
+        JMP     ploop
+
+; ------------------------------------------------- idle, and time words
+idle:   WAITD   1                       ; r1 stays 1: look again next tick
+        JMP     plast
+cfg:    SHLI    r0, 2
+        SHRI    r0, 2                   ; the time, bits 13:0
+        CMPI    r4, 2                   ; 1 break, 2 make, 3 pause
+        BC      cfg2
+        MOV     r2, r0
+        JMP     idle
+cfg2:   BNZ     cfgp
+        MOV     r5, r0
+        JMP     idle
+cfgp:   MOV     r6, r0
+        JMP     idle
