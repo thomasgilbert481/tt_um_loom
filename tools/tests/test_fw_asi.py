@@ -253,7 +253,7 @@ def together_image():
     return words
 
 
-def test_master_and_slave_together(backend):
+def test_asi_master_and_slave_together(backend):
     """The master on thread 0 and the slave (address 12, inputs 0xB) on
     thread 2, each with its own pins, the bench wiring master TX to slave
     RX and slave TX to master RX. Three requests queued at once: data
