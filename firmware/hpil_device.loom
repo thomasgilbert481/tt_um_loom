@@ -1,0 +1,233 @@
+; hpil_device.loom
+;
+; An HP-IL (Hewlett-Packard Interface Loop) device, at the logic side of the
+; line interface: it receives every frame on two pulse inputs, decodes its 11
+; bits, reports it on OUTQ[0], and retransmits it on two pulse outputs, so the
+; frame goes on round the loop to the next device and back to the controller.
+; It answers one command: AUTO ADDRESS (AAD), when it has no address yet.
+;
+; Written on 2026-12-19, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): HP-IL is in no design document.
+; The program uses:
+;   - JP on a pin, the M1 branch built for bit-banged polling: a look at
+;     both pulse inputs is two JP and a DJNZ, 12 clocks;
+;   - WAITP with its timeout, the level wait built for handshakes such as
+;     I2C's clock stretching: it waits for a pulse's end and flags one that
+;     is too long;
+;   - the OUT pin group (OUTGRP), built for parallel buses such as the
+;     HD44780's: one OUT sets both pulse outputs at one edge, so a positive
+;     pulse ends exactly where the negative one starts;
+;   - the deadline schedule (WAITD) for the retransmitted pulses, and the
+;     FIFOs for the reports.
+; What the firmware does that no hardware does: the whole receiver (the
+; pulse-pair decoder, the sync bit, the checks), the frame classes, the AAD
+; answer and the retransmitter. Weaker than the HP 1LB3 interface chip: the
+; receiver needs a pulse of at least about 0.7 us (it spends up to 36 clocks
+; seeing and recording one before it waits for its end; the tests pass at
+; 0.7 us and fail at 0.6 us), and a frame is retransmitted only after the
+; line has been quiet for TGAP looks: its first pulse goes out about 22 us
+; after the last pulse received (10.6 us of quiet, then the checks).
+; Nothing here does the line transformers' work: the bench's pulse lines
+; stand for the outputs of a line receiver.
+;
+; Frame (Kane, Harper and Ushijima, "The HP-IL System"; HP "HP-IL Interface
+; Specification": not read for this program, see tools/protomodels/hpil.py):
+; 11 bits, C2 C1 C0 then D7..D0, most significant first. The frame classes
+; are those of pyILPer, pyilper/pildevbase.py, process() lines 256-261: DOE
+; when bit 10 is 0, CMD 0x400-0x4FF, RDY 0x500-0x5FF, IDY 0x600-0x7FF.
+; Pulses, as this program reads the line (unchecked against the scans):
+;   a 1 is a positive pulse then a negative pulse, a 0 the reverse, each
+;   pulse about 1 us; the first bit (the sync bit, carrying C2) sends its
+;   pulse pair twice. Between bits the lines rest.
+;
+; Pins: RXP = IN0, RXN = IN1 (positive and negative pulses in, high while a
+; pulse lasts), TXP = OUT0, TXN = OUT1 (the same, out, idle low).
+;
+; Receive. A pulse is a high on RXP or RXN. The receiver records each pulse
+; as one bit (1 positive) and waits for its end with a timeout of PMAX ticks
+; from shortly after its start (a pulse longer than about 4 us is
+; malformed). The frame ends when TGAP looks (about 10.6 us) see no pulse;
+; it must then be 24 pulses: the sync bit a b a b (a, b the two
+; polarities), then ten pairs a b. Anything else (a missing or extra pulse,
+; a wrong polarity, a pulse on both lines, which reads as one pulse short)
+; is malformed; the receiver then waits for TGAP looks with no pulse before
+; it looks for the next frame. A malformed frame is not retransmitted: the
+; controller sees the loop break, as it would for a device that lost it.
+;
+; AAD (pyILPer pildevbase.py __do_rdy__: a RDY frame with its low byte in
+; 0x80..0x9E, taken when the device has no address): the device keeps the
+; byte as its address (r7, 0 = none) and retransmits the frame plus 1, so the
+; next device takes the next address. Every other frame goes on unchanged.
+;
+; OUTQ[0], one word a frame:
+;   good:      bits 10:0 the frame as received, bit 14 set if this device
+;              took the address (it sent the frame plus 1);
+;   malformed: 0x8001 a pulse too long, 0x8002 any other fault.
+; A full OUTQ stalls the device before it retransmits: the host must read.
+;
+; Rate: the program writes TICK_INT 45 (0.99 us at the signed-off
+; 45.45 MHz); one tick is one transmitted pulse. Transmitted bits are three
+; ticks (pulse, pulse, rest), the sync bit five. The receiver keeps no clock
+; of its own: it follows the pulses, whatever the rest between bits.
+;
+; Words: 128, all of thread 0's quarter; threads 1 to 3 are free.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RXP = IN0, RXN = IN1, TXP = OUT0, TXN = OUT1
+        .tick   45                      ; one pulse, 0.99 us
+        .equ    OGRP = pin(TXP) | (2 << 5)      ; OUT r: bit 0 TXP, bit 1 TXN
+        .equ    TGAP = 40               ; looks for the next pulse (12 clocks each)
+        .equ    PMAX = 4                ; ticks: a pulse longer is malformed
+        .equ    AAD_LO = 0x580          ; RDY 0x80: AAD with address 0
+
+start:  .csr    OUTGRP, OGRP            ; the outputs reset low (SEMANTICS 5)
+        LDI     r0, 45
+        CSRW    TICK_INT, r0            ; one tick, 45 clocks: 0.99 us
+        LDI     r7, 0                   ; no address yet
+
+; ----------------------------------------------------------------- receive
+; Every pulse is one bit, 1 for positive, shifted into r5 behind a sentinel
+; 1: when the sentinel leaves bit 15 (C after SHLI) the sixteen pulses move
+; to r2 and r4 counts the move. A frame is 24 pulses: r4 = 1, r5 = 0x1nn.
+hunt:   LDI     r5, 1                   ; the sentinel
+        LDI     r4, 0
+                                        ; r3 is 0 at every entry (reset, or a
+                                        ; look loop run out): 65536 looks
+look:   JP      RXP, 1, gp              ; one look: 3 slots, 12 clocks
+        JP      RXN, 1, gn
+        DJNZ    r3, look
+        JMP     quiet                   ; TGAP looks with no pulse
+
+gp:     SHLI    r5, 1                   ; a positive pulse
+        BC      pov
+        ORI     r5, 1
+pend:   SETD    PMAX
+        LDI     r3, TGAP
+        WAITP   RXP, 0, T               ; its end, or too long
+        BT      long
+        JMP     look
+pov:    ORI     r5, 1                   ; the sixteenth pulse: move them
+        MOV     r2, r5
+        LDI     r5, 1
+        INC     r4
+        JMP     pend
+
+gn:     SHLI    r5, 1                   ; a negative pulse
+        BC      nov
+nend:   SETD    PMAX
+        LDI     r3, TGAP
+        WAITP   RXN, 0, T
+        BT      long
+        JMP     look
+nov:    MOV     r2, r5
+        LDI     r5, 1
+        INC     r4
+        JMP     nend
+
+quiet:  CMPI    r4, 1                   ; the line is quiet: a frame?
+        BZ      frame
+        BC      shape                   ; more than 31 pulses
+        CMPI    r5, 1
+        BZ      hunt                    ; nothing came
+        JMP     shape                   ; fewer than 16 pulses
+
+; 24 pulses: r2 holds pulses 1..16 (bit 15 first), r5 pulses 17..24.
+frame:  MOV     r0, r5
+        SHRI    r0, 8
+        CMPI    r0, 1                   ; exactly 24: the sentinel 8 up
+        BNZ     shape
+        MOV     r0, r5                  ; the last four pairs: a then not a
+        SHRI    r0, 1
+        XOR     r0, r0, r5
+        LDI     r1, 0x55
+        AND     r0, r0, r1
+        CMP     r0, r1
+        BNZ     shape
+        MOV     r0, r2                  ; the first eight pairs, the same
+        SHRI    r0, 1
+        XOR     r0, r0, r2
+        LDIH    r1, 0x55                ; 0x5555
+        AND     r0, r0, r1
+        CMP     r0, r1
+        BNZ     shape
+        MOV     r0, r2                  ; the sync bit: its pair twice, so
+        SHLI    r0, 2                   ; pulse 3 = pulse 1
+        XOR     r0, r0, r2
+        SHRI    r0, 15
+        BNZ     shape
+        LDI     r6, 0                   ; the bits: each pair's first pulse
+        MOV     r0, r2
+        LDI     r1, 1
+        CALL    pairs                   ; C2, from the sync bit
+        SHLI    r0, 2                   ; its repeated pair
+        LDI     r1, 6
+        CALL    pairs                   ; C1 C0 D7..D4
+        MOV     r0, r5
+        SHLI    r0, 8
+        LDI     r1, 4
+        CALL    pairs                   ; D3..D0
+        MOV     r5, r6                  ; the frame
+
+; ------------------------------------------------- a whole frame: AAD, report
+        LDI     r2, 0                   ; report flags
+        CMPI    r7, 0
+        BNZ     rep                     ; an address already: pass AAD on
+        MOV16   r0, AAD_LO
+        SUB     r0, r5, r0              ; frame - RDY 0x80, unsigned
+        CMPI    r0, 31                  ; C = not AAD 0..30
+        BC      rep
+        LDI     r1, 0x80
+        OR      r7, r0, r1              ; the address byte, 0x80..0x9E
+        LDIH    r2, 0x40                ; the flag, 0x4000
+rep:    OR      r0, r5, r2
+        PUSH    r0                      ; the frame as received, and the flag
+        SHRI    r2, 14
+        ADD     r5, r5, r2              ; AAD taken: the next device gets n + 1
+
+; ------------------------------------------------------------- retransmit
+; Bit 10 first. Each pulse is one tick from WAITD; the sync bit's pair goes
+; twice (r6 = 2), a data bit's once; one tick of rest ends every bit. r3 is
+; 0 here (the look loop ran it out) and stands for the rest level.
+send:   LDI     r4, 11
+        SHLI    r5, 5                   ; bit 10 to bit 15
+        LDI     r6, 2
+        SETD    1
+txbit:  LDI     r1, 2                   ; a 0: negative first
+        SHLI    r5, 1                   ; C = the bit
+        BNC     txab
+        LDI     r1, 1                   ; a 1: positive first
+txab:   LDI     r2, 3
+        SUB     r2, r2, r1
+txpair: WAITD   1
+        OUT     r1                      ; first pulse
+        WAITD   1
+        OUT     r2                      ; second pulse
+        DJNZ    r6, txpair              ; the sync bit: the pair again
+        WAITD   1
+        OUT     r3                      ; rest
+        LDI     r6, 1
+        DJNZ    r4, txbit
+        JMP     hunt
+
+; A malformed frame: report it, then wait for the loop to go quiet.
+long:   LDI     r0, 1                   ; 0x8001: a pulse too long
+        BRA     bad
+shape:  LDI     r0, 2                   ; 0x8002: wrong polarity, sync or count
+bad:    LDIH    r0, 0x80
+        PUSH    r0
+quiet2: LDI     r3, TGAP
+qlook:  JP      RXP, 1, quiet2          ; a pulse: start the count again
+        JP      RXN, 1, quiet2
+        DJNZ    r3, qlook
+        JMP     hunt
+
+; pairs: r1 pulse pairs from the top of r0 into r6, one bit each (the first
+; pulse of the pair: 1 for positive); r0 shifts on past them.
+pairs:  SHLI    r6, 1
+        SHLI    r0, 1                   ; C = the pair's first pulse
+        BNC     pz
+        ORI     r6, 1
+pz:     SHLI    r0, 1                   ; its second
+        DJNZ    r1, pairs
+        RET
