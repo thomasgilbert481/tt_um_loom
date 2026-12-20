@@ -7,11 +7,13 @@ Every date and commit below is from `docs/PLAN.md`'s session log, `git log`
 or `docs/BUGS.md`, unless a line names another source. Written 2026-11-02
 and completed 2026-11-07. The sections on Thomas's share, scale, prompts
 and the AI judge were added 2026-11-08. Later events were added as they
-happened. The last update is 2026-12-15: the receiver's section, after
-it was adopted (D-037), the judge passes to that date, and the commit
-count. December's events are from D-037 in `docs/DECISIONS.md`, the
-director's night log and the receiver's records; where a line rests on
-a record outside the repository, it says so.
+happened. The receiver's section was added on 2026-12-15, after it was
+adopted (D-037). The last update is 2026-12-19: the section on the four
+nights after the submission (2026-12-15/16 to 2026-12-18/19), the judge
+passes to 2026-12-20, and the commit count. December's events are from
+D-037 in `docs/DECISIONS.md`, the director's night log and the
+receiver's records; where a line rests on a record outside the
+repository, it says so.
 
 In one paragraph: Claude models wrote almost all of Loom (architecture,
 RTL, golden model, assembler, tests, formal properties, firmware and
@@ -61,8 +63,8 @@ model, no assembler code, no test and no firmware program; in particular,
 none of the programs written after the hardware was complete. No line
 in the repository is recorded as written or edited by him, and the
 sources do not record a file he reviewed line by line or an agent output
-he rejected. `git log` cannot show the split either way: all 577 commits
-reachable from this branch's ab4c70f (2026-09-17 to 2026-12-15) are under his account, because
+he rejected. `git log` cannot show the split either way: all 679 commits
+reachable from `main` at 77be7cf (2026-09-17 to 2026-12-19) are under his account, because
 the director session commits as him and his standing rule forbids AI
 attribution trailers. So git authorship is not evidence of hand work.
 
@@ -382,6 +384,131 @@ These findings were made and fixed on the receiver's branch before the
 merge, so they are not rows in `docs/BUGS.md`, which records bugs found
 on `main` (see "Bug ledger" below).
 
+## After the submission: four nights of firmware (2026-12-15/16 to 2026-12-18/19)
+
+The chip did not change. Every night the director session checked that
+the netlist, GDS and LEF on `main` still had the submitted SHA-256
+values, and they did. The work was firmware, gate-level runs and the
+write-up. From `docs/PLAN.md`'s session log, `git log` and the night
+log:
+
+**What AI agents did.**
+
+- **New firmware.** 48 programs were added on the submitted RTL
+  (README.md, Counts table), for 28 protocols Loom was not designed for
+  (102 protocols after the first of the four nights, 126 after the
+  last; `docs/PLAN.md`). By night: 7 programs for CRSF, an S/PDIF
+  receiver, MIDI and ISO/IEC 7816-3 (2026-12-15/16); 11 for the PS/2
+  device side, FrSky S.Port, ccTalk, Atari SIO, M-Bus and the Amiga
+  keyboard link (2026-12-16/17); 9 for PROFIBUS DP, LocoNet, the IBM
+  PC/XT keyboard link, Maerklin-Motorola, PJON and a HART master
+  (2026-12-17/18); 21 for 13 protocols, from SAE J1850 PWM to a WWVB
+  time code generator (2026-12-18/19). Each protocol was one background
+  agent in its own git worktree, two or three at once, each with a
+  brief and a shared rules file written by the director. The night log
+  records 31 such agents: 29 whose programs were merged, one sent to
+  check an older program (below), and one held.
+- **Gate-level runs.** The 30 new groups in `scripts/gl/sdf_groups.txt`,
+  q1 to q30 in `docs/VERIFICATION.md`, were run on the submitted netlist
+  with the submitted build's typical-corner cell delays, on this laptop
+  and not on the Hazel cluster: q1 to q16 on 2026-12-18, q17 to q30 on
+  2026-12-19. Each group is one scenario: for a new program, the one its
+  agent named for this run; the MBP group re-ran gate 7's scenario.
+  The director session started the runs, up to five at a time; each took
+  18 to 151 minutes of wall time. All 30 passed. With gate 7 that is 104
+  groups and 167 scenario runs (`docs/VERIFICATION.md`). Agents then
+  wrote the results into the docs.
+- **Write-up fixes.** 23 more agents, each on named files, did the
+  write-up: the hash table that maps every commit and build to the
+  submission (`hardening/README.md`, `docs/VERIFICATION.md`), the
+  receiver's pin labels in `info.yaml` (the `gds` run on that change,
+  49717847542, re-packaged the chip with the three hashes unchanged),
+  the README front page, the Ethernet pages, the gate 7 review trail in
+  `docs/reviews/`, the removal of working-directory paths from the
+  prose, and,
+  after each batch of firmware, the rows, sections and counts on every
+  page, counted with `tools/counts.py`.
+- **The receiver try-it script.** One agent wrote `scripts/try_eth_rx.sh`
+  (main e77f058), which runs the receiver firmware on the golden model,
+  or on the RTL, with one frame and prints the decoded frame. The
+  director re-ran it before committing (length 64, status 0x0010, CRC
+  match) and the 2026-12-16 judge pass ran it as documented.
+
+**How each piece was reviewed before it reached `main`.** No agent
+committed to `main` or pushed. For each program the director read the
+agent's diff and report, fixed header wording where it was wrong (the
+S.Port dates, and that `ps2_device` adds a program, not a protocol,
+since the host side is a design target), and re-ran the checks itself
+on the merge: `loomasm --strict` on every program touched, the model
+tests, and the RTL scenarios of the new module and the module merged
+with it. From 2026-12-19 it also loaded `test/test_fw.py` with every
+module before pushing (see the duplicate name below). Before each push
+it checked that no chip file (`src/`, `macro/`, `gds/`, `lef/`,
+`verilog/`, the hardening scripts) had changed and scanned
+the diff for personal details. After each push CI ran its test, lint
+and docs jobs. The night log records every one of these runs on the
+pushes of the four nights as passing, except the one below and one test
+run cancelled because the next push replaced it; the last, on 77be7cf,
+are test 50479032433, lint 50479032493 and docs 50479032582.
+
+**What a person did.** No program, test or document line from these
+four nights is recorded as Thomas's. On 2026-12-15 he agreed to the nightly
+instructions being rewritten for the write-up phase ("Yes, update
+nightly"), and on 2026-12-16 he chose to publish the write-up branch on
+`main` ("Yes, publish win"). A day session with him worked on the
+video, and found two stale lines (the README's gate-level count and the
+block diagram's clock note, fixed in 32d0264). The video and one
+protocol written by a person without AI are still listed as his to do.
+
+**What went wrong, and what caught it.**
+
+- **A duplicate test name turned CI red.** OpenTherm and AS-i each
+  defined an RTL scenario called `test_master_and_slave_together`.
+  The director's merge checks ran one module at a time and could not
+  see it; CI's test job loads every module and failed at collection on
+  4cde6b9 (run 50454348036). The AS-i scenario was renamed (1b5a3d5),
+  the director added the check that loads every module, and the shared
+  rules now tell agents to start test names with the protocol's name.
+  The same lesson had been learned on 2026-11-07 (section "What went
+  wrong in the method"); the merge check had not kept it.
+- **A shipped program had the wrong frame check.** The director briefed
+  an agent to write FOUNDATION Fieldbus H1 framing, which already
+  shipped as `mbp_tx` and `mbp_rx` (2026-11-07). The agent noticed and
+  stopped; the brief was the director's error. It was sent to check the
+  shipped pair's figures against open sources instead, and found that
+  the frame check used CRC-CCITT (0x1021), written from memory, where
+  IEC 61158-2 uses 0x1DCF. The model had the same polynomial, so every
+  test passed. The director checked the catalogue values itself, the
+  fix went in as 7e69c73 with a test against the catalogue's check
+  value, the pair's gate-level scenario was re-run on the fix, and it
+  is `docs/BUGS.md` row 15. The same source check found that a draft of
+  the standard and a patent disagree with the shipped Manchester
+  polarity; that was left as it is and the disagreement recorded.
+- **A program held back.** An HP-IL loop device passed its model and RTL
+  tests, but its pulse width, polarity order, sync shape and spacing
+  came from the director's brief, not from an HP document. It was not merged (branch
+  `fw22-hpil`, 4845cd9). A later source check found HP's interface
+  specification and four points where the program or its model test
+  disagrees with it, such as a rest between bits that is too short; it
+  is still held while those are fixed.
+- **A claim ahead of the evidence.** From 2026-12-16 the README's
+  cell-delay row still said every protocol had a gate-level scenario,
+  though the protocols added since had none. The director found it on
+  the 2026-12-16/17 night and corrected it (8fc2be6). After q1 to q30
+  the docs said it again, and the 2026-12-20 judge pass found it still too
+  strong: the PDM microphone and the Sega 6-button pad sit in test
+  modules whose other protocols ran at gate level, but their own
+  scenarios did not.
+- **Agents' own bugs, caught by their own tests.** The AS-i agent found
+  a parity bit being overwritten, and the UPDI agent a BREAK staging
+  fault that showed in 1 case of 50 (it added a test of 20 phases).
+  Each fixed it before handing over.
+- **Smaller slips.** Two agents' files had Windows line endings, which
+  the director normalized before committing. One agent stalled after
+  its runs had finished and had to be nudged. The Atari SIO agent found
+  a limit in the deadline checker (a loop made of alternating calls has
+  no anchor); it worked around it, and the checker was not changed.
+
 ## Reprogramming for protocols it was not designed for
 
 After the hardware was complete (D-032), D-035 asked AI agents to write
@@ -414,8 +541,8 @@ The nightly routine, as it ran from 2026-11-02:
   section "The weekly AI judge" below says how it is briefed and what it
   changed.
 - Up to six background agents work at once, one item each, in their own
-  git worktree, from a brief (archived unchanged in
-  [agent-briefs/](agent-briefs/)). They may not change `src/`,
+  git worktree, from a brief (those to 2026-11-08 archived unchanged in
+  [agent-briefs/](agent-briefs/); see "Prompts" for the later ones). They may not change `src/`,
   `info.yaml`, `macro/`, the assembler or the golden model, make no git
   state changes and never push.
 - The director reviews each finished item (every timing must cite a
@@ -499,7 +626,16 @@ shown, architecture, and design and verification:
 - **2026-12-15: 34 of 40** (9, 9, 8, 8). AI-use write-up 8; the 10BASE-T
   story as written 4 of 10. Run after the receiver was merged, it found
   the write-up still describing 19a5513 and a chip that only transmits
-  (section "The receiver" above).
+  (section "The receiver" above). Two more passes the same day, after
+  the rewrite, gave 35 and 36 of 40, with the AI-use write-up at 9.
+- **2026-12-16: 35 of 40** (9, 9, 8, 9). AI-use write-up 9; a stranger's
+  path 8 of 10. Its brief added asks of its own (the receiver try-it
+  script and the hash map), so it is not a blind pass.
+- **2026-12-20** (run late on 2026-12-19, on `main` 77be7cf): **35 of
+  40** (9, 9, 8, 9). AI-use write-up 8: this page stopped at 2026-12-15,
+  which the section "After the submission" above answers. It found the
+  claim that every protocol has a gate-level scenario too strong for
+  two protocols.
 
 Two cautions. An AI judge is not a human judge: it shares the authors'
 training and habits, so it may reward what an AI finds convincing and
@@ -509,7 +645,7 @@ earlier passes, not only how good it is.
 
 ## Scale
 
-Measured on 2026-11-08 by a script over the agents' `PROGRESS.md` files,
+The first four items were measured on 2026-11-08 by a script over the agents' `PROGRESS.md` files,
 which log Eastern times (W-111 in the working scratch directory: script
 `scale.py`, per-item table `scale_out.md`). It covers the post-hardware
 items: the two D-035 batches and backlog items W-001 to W-101.
@@ -531,13 +667,21 @@ items: the two D-035 batches and backlog items W-001 to W-101.
   three nightly sessions (2026-10-24 to 2026-10-29) and one day session
   (2026-10-11). `docs/PLAN.md`'s session log has 34 director entries from
   2026-09-14 to 2026-11-07, some covering two days.
-- **Commits.** 577 reachable from `win` at ab4c70f (2026-12-15, after
-  main 033939f with the receiver's branch was merged in), on 59 dates
-  (466 to 2026-12-07, ca3fa39, on 52 dates; 417 to 2026-11-24, 965f1ca,
-  on 40 dates; 372 to 2026-11-14, 2151ec0, on 31 dates). Counted with `git rev-list --count` and the distinct
+- **Commits.** 679 reachable from `main` at 77be7cf (2026-12-19), on 63
+  dates; 102 of them came after ab4c70f. Earlier counts: 577 reachable
+  from `win` at ab4c70f (2026-12-15, after main 033939f with the
+  receiver's branch was merged in), on 59 dates; 466 to 2026-12-07, ca3fa39, on 52 dates; 417 to 2026-11-24, 965f1ca,
+  on 40 dates; 372 to 2026-11-14, 2151ec0, on 31 dates. Counted with `git rev-list --count` and the distinct
   author dates in `git log`. All are under Thomas's
   account (see above), so they measure the director's integrations, not
   a human share.
+- **After the submission (2026-12-15/16 to 2026-12-18/19), counted from
+  the night log, not by the script above.** 31 firmware agents, two or
+  three at once, and 24 other agents (23 on the write-up, one on the
+  receiver try-it script), over four nights. They added 48 programs for
+  28 protocols, bringing `firmware/` to 234 programs and the entry to
+  126 protocols (README.md), and the director ran 30 gate-level groups.
+  Their hours were not measured.
 
 Not measured: the director sessions' own hours (the session log gives
 dates, not times), the agent hours before the hardware was complete
@@ -549,7 +693,8 @@ dates, not times), the agent hours before the hardware was complete
   [agent-briefs/](agent-briefs/): the shared rules, both D-035 batches and
   every backlog item with a brief (to W-058 on 2026-11-07, the rest on
   2026-11-08), the day and night addenda, and how the judge pass is
-  briefed (`JUDGE.md`).
+  briefed (`JUDGE.md`). Briefs written after 2026-11-08 are not
+  archived, because they name paths on the development laptop.
 - **Core RTL and model work.** `docs/PLAN.md`'s session log records how
   it was prompted but not the prompts. On 2026-09-17 the director (Fable
   5.1) wrote `docs/SEMANTICS.md` itself, then launched four Opus agents,
@@ -578,7 +723,10 @@ Recounted on 2026-12-13 (branch `win`): still 14 rows, the last added
 (19a5513, 2026-11-19). The late staged edge (W-124) was a gap in the
 deadline checker, not a design bug; it is under "What went wrong in the
 method", not in the ledger. Recounted on 2026-12-15 after the receiver's
-merge: still 14 rows. The ledger records bugs found on `main` and its
+merge: still 14 rows. Recounted on 2026-12-19: 15 rows. Row 15
+(2026-12-19) is the MBP frame check written from memory with the wrong
+polynomial, found by a source check and fixed in 7e69c73 (section
+"After the submission"). The ledger records bugs found on `main` and its
 release branches. The receiver's own findings (two RTL bugs found by its
 unit tests, and the formal finding F-8) were found and fixed on its
 branch before the merge, so they are listed in "The receiver" above and

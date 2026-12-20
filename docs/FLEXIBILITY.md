@@ -6,10 +6,15 @@ The judges' first question is whether Loom can be reprogrammed for
 protocols it was not designed for. The hardware was declared complete on
 2026-09-27 (D-032); the freeze candidate fdd16ef is from 2026-10-06, and
 `src/` did not change from it until the Ethernet serializer was merged on
-2026-11-13 (D-036). Every program below was written after that, for a
-protocol named in no design document (D-035), with no change to `src/`.
-There are 215 programs for protocols Loom was not designed for: 157
-written on fdd16ef's RTL (counted by `tools/counts.py`,
+2026-11-13 (D-036). Every program below was written after that, with no
+change to `src/`, and all but one for a protocol named in no design
+document (D-035); the one is `ps2_device`, below.
+There are 215 programs written after the hardware froze (214 for
+protocols Loom was not designed for, plus `ps2_device`): 157
+written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
+the 219 `.loom` files that are not design targets, which include
+`eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
+which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
 the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
 EPC Gen2 UHF RFID, IEEE 802.15.4 868 MHz, RDS/RBDS and NFC-A, one pair

@@ -39,14 +39,14 @@ built, and earlier drafts are named only where a result came from them.
 |---|---|---|
 | Line coding (Manchester) | chip: the serializer codes every bit as two half bits | chip: the receiver decodes every bit from samples either side of its middle |
 | CRC-32 | chip: the serializer computes the FCS and appends it | chip: the receiver checks the FCS and reports good or bad; firmware drops the four FCS octets |
-| Clock recovery | not needed: the chip sends on its own clock | chip: a phase-tracking loop locks to the preamble and follows the sender's phase and rate through the frame. The board supplies three delayed copies of the line |
+| Clock recovery | not needed: the chip sends on its own clock | chip: a phase-tracking loop locks to the preamble and follows the sender's phase and rate through the frame. The board's delay line only gives the loop finer samples: its three taps are three delayed copies of RXD (IN2 to IN4) |
 | Framing: preamble and SFD | chip: sends them | chip: finds the preamble, then searches for the SFD |
 | Framing: end of frame | chip: sends TP_IDL | chip: detects the missing transition at TP_IDL, or loss of carrier, and writes an end word that says how the frame ended |
 | Frame contents | firmware: feeds 16-bit words with `CSRW ETX_DATA` and pads short frames to 60 bytes | chip: delivers 16-bit words through a 4-entry FIFO; firmware copies them to memory and keeps the length |
 | Interframe gap | firmware: waits 9.6 us | chip: waits 400 ns of quiet before it hunts for the next preamble |
 | Link pulses | firmware (`tenbaset_link`); the serializer hands the pins back between frames | firmware (`tenbaset_link_rx`) checks them |
 | Errors | firmware: detects and reports an underrun | chip: bad CRC, FIFO overflow, bits after the last whole octet, too long, false start. Firmware sorts a bad frame into an alignment error or an FCS error |
-| What the board must add | line driver, the 10BASE-T filter, magnetics, termination | magnetics, termination, receive filter, a data comparator (RXD), a carrier comparator (RXC), and a delay line with three taps |
+| What the board must add | line driver, the 10BASE-T filter, magnetics, termination | magnetics, termination, receive filter, a data comparator (RXD), a carrier comparator (RXC), and a delay line with three taps (RXD1 to RXD3 on IN2 to IN4) |
 | Clock | a 40 MHz oscillator within 100 ppm, shared by both directions | same |
 
 In the organisers' words, "the more of the protocol work the chip does
@@ -189,8 +189,9 @@ samples a clock, 3.125 ns apart, 32 to a bit:
              |<--->|  each step 3.125 ns: 8 a clock, 32 a bit
 ```
 
-The board does part of the clock recovery this way, with a cheap passive
-delay line instead of a fast clock on the chip. The order of the samples
+The board helps with the sampling this way, with a cheap passive delay
+line instead of a fast clock on the chip; the clock recovery itself, the
+loop below, is the chip's. The order of the samples
 stays right for any taps between zero and the clock's high and low times;
 the figures below are for a clock at 45 to 55 % duty and each tap within
 +-1 ns of nominal. The cell library has no falling-edge flop, so

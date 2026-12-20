@@ -4,10 +4,11 @@
 `18d9a515d1bb8b2a0720358b18c64ccec46ce529ff641b11b27afd0f6905718c`, LEF
 `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`, netlist
 `9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143` (all three in `SHA256SUMS`),
-packaged and prechecked by `gds` run 49629084110. Later `main` commits leave these three files
+first packaged and prechecked by `gds` run 49629084110. Later `main` commits leave these three files
 unchanged; check with `sha256sum gds/tt_um_loom.gds lef/tt_um_loom.lef verilog/tt_um_loom.nl.v`
 against `hardening/SHA256SUMS`. Commit 83e361d changed only the pin labels in `info.yaml`, which
-starts a new `gds` run; a later `gds` run repackages the same files.
+starts a new `gds` run: `gds` run 49717847542 on `main` e77f058 repackaged the same files, with
+the same three SHA-256 values (second row of the table below). Both runs package identical files.
 
 This is the gate 6 build of the D-037 design: its GDS `gds/tt_um_loom.gds`, LEF
 `lef/tt_um_loom.lef` and gate-level netlist `verilog/tt_um_loom.nl.v` are the submission (the
@@ -16,12 +17,13 @@ and hold with no violation.
 
 ## Which hash names what
 
-This is the one copy of this table; other pages link here. The first row is the submission; the
-rows after it are the chain that built it, in order.
+This is the one copy of this table; other pages link here. The first row is the submission and
+the second its later repackaging; the rows after them are the chain that built it, in order.
 
 | Name | What it is |
 |---|---|
-| 033939f | **The submission.** `main` after merging erx 634bd41. `gds` run 49629084110 (custom GDS packaging, hosted ttihp27a precheck, viewer) passed; test run 49629084090 passed 808 of 808. |
+| 033939f | **The submission.** `main` after merging erx 634bd41. `gds` run 49629084110 (custom GDS packaging, hosted ttihp27a precheck, viewer) passed, the first packaging run of the submitted files; test run 49629084090 passed 808 of 808. |
+| e77f058 | `main` after 83e361d, which changed only the pin labels in `info.yaml` (text, no design file). `gds/`, `lef/` and `verilog/` are the same as at 033939f. `gds` run 49717847542 repackaged the same files: gds, precheck and viewer passed, and its packaged `tt_um_loom.v` (`9dcb8c94...d143`), `.gds` (`18d9a515...718c`) and `.lef` (`2589f507...6f79`) have the same SHA-256 as 033939f's run (checked by downloading the run's `tt_submission` artifact on 2026-12-16). The two runs package identical files. |
 | 1fba210 | The RTL source of the submitted build. Its `src/*.v` files are identical to 033939f's. |
 | b406b54 | erx commit with the build's configuration: `src/config.json` and the sign-off timing file `src/loom.sdc` (one setup false path). |
 | Hazel 2790134 | The build itself ("v16") on NC State's Hazel cluster: 1fba210 with b406b54's configuration, LibreLane 3.1.0.dev8, 19.7 h on 20 CPUs. It produced the submitted GDS, LEF and netlist. |

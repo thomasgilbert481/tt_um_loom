@@ -70,31 +70,32 @@ covers by construction.
 
 ## 4. Evidence by layer
 
-The state on 2026-11-05 at main 6e230f7, from the tables in
-`docs/VERIFICATION.md`, with the L1, L3 and L4 counts refreshed on
-2026-11-15 for the Ethernet merge (060094f); the L1 total and the L3 counts were measured that
-night (CI run 42014684558 and `tools/tests/fw_backend.py`'s `scenarios`
-over `test/test_fw.py`'s `MODULES`). This replaces the 2026-09-22 draft,
-whose L1 (70), L2 (553 bins) and L4 (19 properties) counts had gone stale,
-and resolves the contradictions a reviewer found between this report, the
-README and `docs/PLAN.md`: where they differed, the number here is the one
-measured, with its date.
+The state at the submission (main 033939f, built as Hazel 2790134) and
+at main 77be7cf (2026-12-19), which adds firmware, tests and documents
+but leaves `src/` as it was at 033939f. The counts in this section are
+those of section 9's Counts table, which gives each one's source and
+date: some are measured with `python -m tools.counts`, some are given
+from a CI run or a local run, and some are counted by hand. Where a
+layer below keeps an older figure (the L2 coverage bins, the earlier
+mutation passes), its date is given with it. This section was first
+written on 2026-11-05 at main 6e230f7 and refreshed on 2026-11-15; its
+counts from then (739 cocotb tests, 3,527 Python tests) are replaced
+here.
 
 - L0 static: Verilator `-Wall` lint on the TT top and the generated decoder;
   Yosys synthesis sanity; generated-file freshness; interface lists checked.
-- L1 unit: CI's `test` job ran 739 cocotb tests on the Ethernet RTL
-  (branch `eth` 069eea9, run 42643952634), 739 passed: the 716 of main
-  f3935ae (run 42507885699, 2026-11-08, 3 h 07 min), 6 more firmware
-  scenarios, and the 17 of `test_etx`. Of the 716: 114 in the unit and integration modules (`test_alu`,
-  `test_be`, `test_ctrl`, `test_fifo`, `test_flops`, `test_host`,
-  `test_irq`, `test_mem`, `test_pins`, `test_setpd`, `test_timing`,
-  `test_uart`), 3 co-simulation and 599 firmware scenarios. The tools and
-  the golden model have 3,527 Python tests that passed, 1 skipped, at 0462a35 on
-  2026-11-27 (eight shards, run in a git worktree, where one more test fails
-  only because it runs in a git worktree); 3,381 passed, 1 skipped, in eight
-  shards on main 060094f on 2026-11-13 (3,197 on 2026-11-08, with the composite video and S/PDIF modules; the
-  I3C module's 7 passed beside it). Every count in this report comes from `python -m tools.counts`
-  (section 9, Counts).
+- L1 unit: CI's `test` job runs every cocotb test on the RTL: the unit
+  and integration modules (`test_alu`, `test_be`, `test_ctrl`,
+  `test_fifo`, `test_flops`, `test_host`, `test_irq`, `test_mem`,
+  `test_pins`, `test_setpd`, `test_timing`, `test_uart`), the
+  co-simulation tests, the firmware scenarios and the Ethernet
+  serializer's and receiver's chip tests. On the submission, 808 of 808
+  passed (run 49629084090, main 033939f); on main 77be7cf, 909 of 909
+  passed (run 50479032433, 2026-12-19). The tools and the golden model
+  have 3,726 Python tests that passed, 1 skipped, on 033939f before the
+  push (eight shards; one more fails only when run in a git worktree and
+  passes from the main checkout). Section 9 (Counts) gives the source of
+  each of these numbers.
 - L2 co-simulation: lockstep on every cycle (retire record, pads, `HOST_IRQ`,
   guard registers, periodic full state), both sides built from `CTRL.CAPS`
   so every built feature is exercised; 578 coverage bins, 33 empty with a
@@ -123,7 +124,9 @@ measured, with its date.
   a missing ACK, USB retries and STALL). The USB device meets every USB 2.0
   low-speed timing limit it is checked against in the bit engine's manual
   mode.
-- L4 formal: 29 properties: the 22 before D-036 and the Ethernet
+- L4 formal: 29 properties before the Ethernet receiver, and the
+  receiver's ERX properties and DBG-FP on top (the receiver bullet below;
+  `formal/README.md`). The 29 are the 22 before D-036 and the Ethernet
   serializer's 7 (ETX-1 to ETX-5, ETX-READ, SCHED-ETX, proved 2026-11-08;
   `formal/README.md` has engine, depth and time per property); SCHED-1..3, FIFO-1B and SPI-1A..C proved unbounded by `abc pdr`,
   the rest by k-induction or exhaustively; every group has cover points
@@ -485,7 +488,7 @@ from `docs/FLEXIBILITY.md`.
 | programs using `.bounded` | 94 | 819dd09 |
 | `.staged_late` declarations (one a program) | 19 | measured, 2026-12-15 |
 | rows in `docs/BUGS.md` | 15 | 819dd09 (row 15 added 2026-12-19) |
-| cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f | given |
+| cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f; 909 of 909 in CI `test` run 50479032433 on main 77be7cf (2026-12-19, the run's `TESTS=909 PASS=909 FAIL=0 SKIP=0` line), which holds every program counted at 819dd09 | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
 | PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), and 30 of 30 in 30 groups added on 2026-12-18 (16) and 2026-12-19 (14) with the same netlist and SDF: 167 scenario runs in 104 groups, 166 distinct scenarios (one 2026-12-19 group re-runs a gate 7 scenario on the corrected MBP firmware); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 126 (10 design targets, 116 post-hardware) | `docs/FAMILIES.md`, by hand |

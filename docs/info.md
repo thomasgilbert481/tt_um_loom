@@ -81,8 +81,9 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-215 more were written after the hardware was complete, for protocols
-Loom was not designed for: 157 with no change to the RTL, ten (an
+215 more were written after the hardware was complete (214 for
+protocols Loom was not designed for, plus the PS/2 device below): 157
+with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
 IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
 decoder, and an NFC-A card and reader) later, on the RTL of 19a5513 (with

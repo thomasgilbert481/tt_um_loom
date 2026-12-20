@@ -106,3 +106,5 @@ q27	test_fw	test_fw_oregon	test_oregon_rx_decodes_the_captured_frame$
 q28	test_fw	test_fw_bell103	test_bell103_together$
 q29	test_fw	test_fw_df1	test_df1_acks_a_good_message_and_naks_a_bad_one$
 q30	test_fw	test_fw_wwvb	test_wwvb_gen_example_minute$
+q31	test_fw	test_fw_audio	test_pdm_tone_is_recovered$
+q32	test_fw	test_fw_padctl	test_sega6_host_and_pad_on_two_threads$

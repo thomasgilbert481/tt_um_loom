@@ -1236,7 +1236,11 @@ is false, not slow).
 
 Outcome, 2026-12-15: **adopted**. The submission is main 033939f, which
 is main 0de5295 with branch `erx` (head 634bd41) merged by `git merge
---no-ff`; gds run 49629084110 packaged it. 19a5513 stays as the tag
+--no-ff`; gds run 49629084110 was the first packaging run of the
+submitted files. Later, gds run 49717847542 (main e77f058) repackaged the
+same files after a text-only `info.yaml` change (pin labels, 83e361d);
+its packaged netlist, GDS and LEF have the same SHA-256 (checked on
+2026-12-16; `hardening/README.md`). 19a5513 stays as the tag
 `fallback-19a5513`. Every gate passed before 2026-12-20. Gate 1: SEMANTICS
 6.13 to draft 0.12, eight reviews by a different model (Fable 5.2), 23
 must-fix problems (4 in draft 0.1, which stopped that design; 19 in drafts 0.4 to 0.12, all

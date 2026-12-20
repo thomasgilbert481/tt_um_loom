@@ -374,8 +374,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7) | 30 of 30 groups (q1 to q30), 30 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q30 on 2026-12-19 | below |
-| PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main run 49629084110; packaged files equal the build's (SHA-256) | below |
+| PHY-GL-SDF (programs added after gate 7) | 30 of 30 groups (q1 to q30), 30 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q30 on 2026-12-19 | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
 - PHY-STA: no setup or hold violations on the final netlist at every
@@ -482,7 +482,11 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   at its fastest tick, 0.73 ms, 8 minutes): 2 of 2. 13 of 13 for the
   programs of 2026-11-02/03 that ran (`bridge_ir_ws2812` and
   `test_fw_four_at_once_d035`, 754 k clocks on
-  the RTL, are not yet run at gate level).
+  the RTL, were not yet run at gate level on that day; superseded: both
+  ran and passed later on the same netlist, `bridge_ir_ws2812` on
+  2026-11-05 and `test_fw_four_at_once_d035` on 2026-11-05/06, a few
+  paragraphs below, and both are in gate 7 on the submitted netlist,
+  `docs/reviews/d037-gate7-results.txt`).
   Extended 2026-11-05 for the fourth batch, same netlist and SDF:
   `sbus_rx` `test_sbus_rx_takes_frames_and_counts_frame_lost` and
   `dht22_host` with `dht22_sensor` `test_host_and_sensor_together` (the
@@ -755,7 +759,12 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
     and AX.25 remain.
   - 2026-11-23 day: the 48 remaining groups, AX.25 first, were submitted
     to NC State's Hazel cluster as one Slurm job (2057496, 20 cores,
-    24 h limit). Results not yet collected.
+    24 h limit). Results were not yet collected that day; superseded:
+    the job's results are two items below (2026-11-24, 48 of 48 groups
+    passed), and the current gate-level record on the submitted netlist
+    is gate 7 and the groups after it (PHY-GL-SDF below,
+    `docs/reviews/d037-gate7-results.txt`,
+    `docs/reviews/d037-q-results.txt`).
   - 2026-11-24, with the group list and runner now in the repository
     (`scripts/gl/sdf_groups.txt`, `scripts/gl/sdf_groups.sh`, main
     009ca96), same netlist and SDF, locally: the new `hc595_seg7`
@@ -832,7 +841,11 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   cell delays with `scripts/gl/sdf_filter.py --cells-only` (SHA-256
   `b61efeec84465bd5f7f88262c312e28db20cbcdc7275ed61451c9b8949d4d53c`, the
   2790134 file listed in [`reviews/d037-gate7.md`](reviews/d037-gate7.md));
-  the same three IHP cell-model files as gate 7. Sixteen new groups in
+  the IHP cell-model files were not all gate 7's: `sg13cmos5l_udp.v` is
+  the same file, but `sg13cmos5l_stdcell.v` and `sg13cmos5l_io.v` are
+  a local copy of unrecorded origin, not the files of the build's PDK e73adb40 that gate 7
+  used (hashes and one line per group in
+  [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt)). Sixteen new groups in
   `scripts/gl/sdf_groups.txt`, each the PHY-GL-SDF candidate the
   program's author named, run with `scripts/gl/sdf_groups.sh`, five at a
   time (q13 and q14 two at a time, then q15 and q16 one at a time, later
@@ -896,13 +909,16 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   - erx 634bd41, gds run 49607293025: packaging, precheck and viewer
     passed.
   - main 033939f, gds run 49629084110: packaging, precheck and viewer
-    passed. This is the submission run.
+    passed. This was the first packaging run of the submitted files.
   - main e77f058, gds run 49717847542: the workflow runs when
     `info.yaml` changes, and 83e361d changed its pin labels. `gds/`,
     `lef/` and `verilog/` are the same as at 033939f
     (`git diff 033939f e77f058`). Packaging, precheck
     and viewer passed, and the packaged files hash to the same three
-    SHA-256 values (checked on the run's `tt_submission` artifact).
+    SHA-256 values (checked on the run's `tt_submission` artifact on
+    2026-12-16). This run repackaged the same files after a text-only
+    `info.yaml` change, so the two runs package identical files
+    (`hardening/README.md` lists both).
   - In all three runs the packaged `tt_um_loom.v`, `.gds` and `.lef` have the
     same SHA-256 as Hazel 2790134's final files (`9dcb8c94...d143`,
     `18d9a515...718c`, `2589f507...6f79`; `hardening/SHA256SUMS`).
