@@ -1679,3 +1679,27 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   gate level. An HP-IL loop device was written and
   tested but held back: its pulse timing has no source yet. The README summary's gate-level
   count and the block diagram's clock note were also corrected (32d0264).
+- 2026-12-19/20 night: the chip was not touched; the packaged netlist,
+  GDS and LEF on main still hash to the submitted values. A judge pass on
+  a clean checkout of main (77be7cf) scored 35 of 40. It found the
+  gate-level claim too strong: the PDM microphone, the Sega 6-button pad
+  and four bridges had no scenario of their own on the netlist. Hashing
+  the files for a gate-level results record showed that the runs of
+  groups q1 to q30 had used standard-cell and I/O model files that are
+  not the build PDK's. Every q group was run again with the files gate 7
+  used (IHP-Open-PDK e73adb40), with new groups for the PDM microphone,
+  the Sega pad, HP-IL and the four bridges: 37 of 37 passed, so with gate
+  7 there are 111 groups and 174 scenario runs, and every protocol row
+  has a passing scenario (docs/reviews/d037-q-results.txt; e904ae4). The
+  held HP-IL program was checked against HP's interface specification
+  (82166-90017): its rest between bits was below the 1.9 us minimum, a
+  ringing pulse was rejected and a frame ended on a quiet gap. It was
+  corrected to frame by the sync and ignore a ringing pulse (7362eb3),
+  tested on the model and the RTL, and merged (43cfdb5): 235 programs,
+  127 protocols. Nine scenario names were defined in two modules, so
+  `LOOM_FW_SET=all` did not load; the uncited copies were renamed
+  (444ef07). From the judge's list: a "Ten to look at first" table
+  replaced the README's dated batch tables, the Ethernet wording now
+  agrees with ETHERNET.md, the later gds run 49717847542 is in the hash
+  table, CI test run 50479032433 (909 of 909) is cited, and AI_USE.md
+  covers 2026-12-16 to 12-19 (0922bc4).
