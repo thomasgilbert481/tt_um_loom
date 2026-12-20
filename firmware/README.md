@@ -178,6 +178,7 @@
 - [Bell 103 FSK modem: bell103_orig.loom and bell103_answer_rx.loom](#bell-103-fsk-modem-bell103_origloom-and-bell103_answer_rxloom)
 - [Allen-Bradley DF1: df1_node.loom](#allen-bradley-df1-df1_nodeloom)
 - [WWVB time code](#wwvb-time-code)
+- [HP-IL loop device: hpil_device.loom](#hp-il-loop-device-hpil_deviceloom)
 
 </details>
 
@@ -455,6 +456,7 @@ own from the bit rate it measures on every sync byte.
 | `bell103_answer_rx.loom` | RX = IN0 (a comparator's output: the zero crossings) | 47: thread 0, 0x000-0x02E, or thread 1, 0x080-0x0AE beside the sender | 1/512 of a bit, as the unit of its time stamps (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz) | no deadline pairs (edge-driven) | 300 baud originate band, 8N1, from a source 12 Hz fast and 12 Hz slow (V.21's receiver tolerance), with up to +-20 us of edge jitter; a framing error reported; at the real rate (model); and from `bell103_orig` on the same chip (RTL and model) |
 | `df1_node.loom` | RX = IN0, TX = OUT0 (8N1, idle high); the second copy in the tests: RX = IN1, TX = OUT1 | 254: code 0x000-0x0C9, settings and buffers 0x0CA-0x0FD (thread 1's quarter, so thread 1 must not run); the same source with `.thread 2` fills 0x100-0x1FD, so threads 1 and 3 must not run | an eighth of a bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz for 19200 baud: 295.90 clocks, 0.002 % slow); proved down to 32 clocks | 92 clocks (13 pairs); 1 `.bounded` (the `POP` after `WAITB INQ_NE, T`); no late staged edge | 19200 baud at 45.45 MHz: a message each way, every edge on the 19200 grid (model); a scaled bit of 256 clocks: a message with DLEs sent, CRC and framing checked; a message received and ACKed, a bad CRC NAKed, ENQ answered with the last response; a NAK and the retry; an ACK time-out, DLE ENQ and the retry; two nodes on threads 0 and 2 (RTL and model); the NAK and ENQ retry limits (model) |
 | `wwvb_gen.loom` | WWVB = OUT0 | 128 (the whole quarter) | 2 clocks per tick (1 ms) | 260 clocks (11 pairs, 4 `.bounded` POPs) | scaled: TICK 2 (a minute in 120 k clocks, RTL and model); real seconds: TICK 8 on an 8 kHz board (model); TICK 45450 at 45.45 MHz by the header, not simulated |
+| `hpil_device.loom` | RXP = IN0, RXN = IN1 (positive and negative pulses in, high while a pulse lasts); TXP = OUT0, TXN = OUT1 (the same, out, idle low); the two-line pin model is an inference | 103: thread 0, 0x000-0x066 (threads 1 to 3 free) | 48 clocks, one pulse (1.056 us at 45.45 MHz; set by the program) | 20 clocks (6 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real rate, no scaled tick: six data, command and ready frames passed on at the 1.9 us minimum idle, AUTO ADDRESS, a ringing pulse ignored (RTL and model); pulses of 0.95, 1.0 and 1.5 us with idles of 1.9, 2.0 and 10 us, six malformed frames, a frame 5 us after a cut one (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -15803,3 +15805,125 @@ Written 2026-12-19 (Eastern): first line 03:50, clean under `--strict`
 
 No WWVB receiver was written: the generator came first and took the
 time.
+
+## HP-IL loop device: hpil_device.loom
+
+- **Written** 2026-12-19, after the hardware was complete (D-032), as a
+  protocol Loom was not designed for (D-035): HP-IL, the Hewlett-Packard
+  Interface Loop, in no design document. The program is one device in
+  the loop, at the logic side of the line interface (where HP's 1LB3
+  chip has its pulse inputs and outputs). It receives every frame on two
+  pulse inputs, decodes its 11 bits, reports it to the host and
+  retransmits it on two pulse outputs, so the frame goes on round the
+  loop to the next device and back to the controller. It answers one
+  command, AUTO ADDRESS (AAD), when it has no address yet. Hardware
+  reused: `JP` on a pin (the M1 branch built for polling: one look at
+  both inputs is two `JP` and a `DJNZ`, 12 clocks); `WAITP` with its
+  timeout (the level wait built for handshakes such as I2C clock
+  stretching), to wait for a pulse's end and catch one that is too long;
+  the OUT pin group (built for parallel buses such as the HD44780's), so
+  one `OUT` sets both outputs at one edge and a positive pulse ends
+  exactly where the negative one starts; the deadline schedule (`WAITD`)
+  for the pulses sent; and the FIFOs. No hardware knows HP-IL: the pulse
+  pairs, the sync bit, framing by the sync, the ringing filter, the
+  checks, the frame classes, the AAD answer and the retransmitter are
+  firmware.
+- **The line**, from HP's specification: a frame is 11 bits, C2 C1 C0
+  then D7..D0, most significant first. A 1 is a positive pulse then a
+  negative pulse, a 0 the reverse, the two back to back. The first bit,
+  the sync bit, carries C2 as four back-to-back pulses (H L H L for a 1,
+  L H L H for a 0). A pulse (TW) is 950 to 1500 ns, nominally 1 us; the
+  idle from a bit's last pulse to the next bit (TI) is 1.9 to 10 us;
+  frames are at least 5 us apart. One extra ringing pulse after a bit is
+  ignored (H L H reads as 1, L H L as 0).
+- **Pins** (an inference, not a stated fact): the 1LB3 has two receive
+  inputs and two transmit outputs, and its inputs are fed by a pulse
+  transformer. This program reads the two polarities as two logic lines,
+  each high while its pulse lasts. Nothing here does the transformer's
+  work.
+- **Receive**: a pulse that starts within two looks (about 0.9 us) of
+  the last one's end belongs to the same bit and must have the other
+  polarity. A bit of 2 or 3 pulses is a data bit, one of 4 or 5 a sync
+  bit (the third or fifth pulse is the ringing pulse); its value is the
+  polarity of its first pulse. A frame is a sync bit and the ten data
+  bits after it: it ends at its eleventh bit, so no quiet time ends a
+  frame and a 10 us idle never cuts one. A sync inside a frame, a bit of
+  1 or 6 or more pulses, two pulses of one polarity back to back, a data
+  bit with no sync before it, and an idle of more than 13.6 us before
+  the eleventh bit are reported as malformed, and a pulse longer than
+  3.2 to 4.2 us as too long; a malformed frame is not retransmitted, so
+  the controller sees the loop break.
+- **AAD and the other frames**: the frame classes and AAD follow pyILPer
+  (`pyilper/pildevbase.py`): DOE when bit 10 is 0, CMD 0x400-0x4FF, RDY
+  0x500-0x5FF, IDY 0x600-0x7FF; AAD is a RDY frame with its low byte in
+  0x80..0x9E. A device with no address keeps the byte and sends the
+  frame plus 1, so the next device takes the next address. Every other
+  frame goes on unchanged.
+- **Host words** (OUTQ[0], one a frame): the frame as received in bits
+  10:0, bit 14 set if this device took the address; 0x8001 for a pulse
+  too long, 0x8002 for any other fault. A full OUTQ stalls the device
+  before it retransmits. Nothing goes in.
+- **Transmit**: the program sets a tick of 48 clocks, 1.056 us at the
+  signed-off 45.45 MHz, one pulse (inside TW, with 0 to 3 clocks of
+  lateness on each edge). Three ticks of rest (3.17 us, inside TI)
+  follow every bit. A frame is 57.0 us from its first pulse's start to
+  its last pulse's end.
+- **How it was checked, and corrected**: the program was first written
+  on 2026-12-19 from secondary summaries; HP's documents had not been
+  read, and it passed its own tests, written from the same figures. It
+  was held off `main` until HP's specification had been read. The
+  specification showed three faults: the rest between bits was 0.99 us,
+  below the 1.9 us minimum; a ringing pulse, which the specification
+  says to ignore, was rejected; and a frame ended after about 10.6 us of
+  quiet instead of at its sync bit (0.6 us above the 10 us longest
+  idle, so two frames 5 to 10.6 us apart would have run together). All
+  three were corrected the same day (commit 7362eb3): the rest is now
+  3.17 us, a ringing pulse is ignored and the receiver frames by the
+  sync. The program went from 128 words to 103.
+- **Measured** (model and RTL): every retransmitted frame is held to the
+  specification's TW and TI and to the program's grid (a pulse a tick,
+  three ticks of rest after every bit, every edge within 4 clocks);
+  frames sent with pulses of 0.95, 1.0 and 1.5 us and idles of 1.9, 2.0
+  and 10 us are all decoded and passed on (model); the retransmitted
+  frame starts 4.9 to 5.8 us after the last pulse received ends (model).
+- **Weaker than the 1LB3**: HP's specification wants data, identify and
+  command frames retransmitted at once, with no figure given; this
+  device starts 4.9 to 5.8 us after the frame ends. It does not listen
+  while it retransmits (about 60 us), so a frame that arrives then is
+  lost; the tests send frames 250 us apart, start to start. It does not
+  check a received pulse's width against TW, only that it ends within
+  3.2 to 4.2 us, nor that a frame's pulses are within 10 % of their
+  mean. A pulse on both lines at once reads as positive. It answers only
+  AAD.
+- **Choices with no source**: the 0.2 us tolerance for two pulses back
+  to back in the model's check of the frames sent, and the 2 us typical
+  idle the controller uses, derived from the specification's typical
+  4 us bit.
+- **Sources**: HP, "The HP-IL Interface Specification", 82166-90017
+  (1982): the frame (section 3.2, figure 3-2), the bits (section 1.3 and
+  figure 3-1), the sync bit (figure 3-1 and section 3.3), the timing
+  (figure 3-3 and section 3.3.1), the ringing filter (section 3.4.4,
+  figure 3-10) and the retransmission (sections 2.3 and 2.4); HP's 1LB3
+  HP-IL integrated circuit user's manual (the pins, table 4-1; a sync
+  inside a frame is an error); HP's 82166C HP-IL Interface Kit Technical
+  Guide (the pulse transformer, figure 1); pyILPer for the frame classes
+  and AAD.
+- **Tests**: model 21 passed (`test_hpil_assembles_strict_with_no_diagnostic`,
+  `test_hpil_model_answers_from_the_source`, which checks the reference
+  model alone, `test_hpil_frames_pass_through`, `test_hpil_auto_address`,
+  `test_hpil_ringing_pulse_ignored`, and on the model only nine
+  `test_hpil_every_width_and_rest`, six `test_hpil_malformed_frame_flagged`
+  and `test_hpil_frame_after_cut_frame_5us`); RTL 3 passed
+  (`test_hpil_frames_pass_through`, `test_hpil_auto_address` and
+  `test_hpil_ringing_pulse_ignored`, 319 s), at the signed-off clock with
+  no scaled tick.
+- **PHY-GL-SDF candidate**: `test_hpil_frames_pass_through` (six frames,
+  data, command and ready, at the 1.9 us minimum idle; every edge on the
+  program's grid). Gate-level run: group q33 in `scripts/gl/sdf_groups.txt`, not yet recorded as run.
+- **Timestamps** (Eastern, 2026-12-19): the first version's first line
+  04:34; assembled `--strict` clean 04:37 (first receiver) and 04:46
+  (final form, 128 words); green on the model 04:47 and on the RTL 04:51.
+  The correction 23:22 to 23:47 (103 words; the model 21 passed, the RTL
+  3 of 3), committed at 23:55 (7362eb3).
+
+Only the device side was written: no HP-IL controller program.

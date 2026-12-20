@@ -211,7 +211,7 @@ ERRORS = {
 
 @model_only(MODEL_ONLY % "error injection")
 @pytest.mark.parametrize("case", sorted(ERRORS))
-def test_host_reports_a_bad_reply(backend, case):
+def test_joybus_host_reports_a_bad_reply(backend, case):
     """A device that is silent or too late (past 64 us), leaves out its stop
     bit or holds it, makes a glitch-short low, or stops
     after two bytes: the error code, the words received whole (an error
@@ -421,7 +421,7 @@ def _phase(p, order):
 @model_only(MODEL_ONLY % "twelve starts")
 @pytest.mark.parametrize("order", ["one_run", "host_first", "device_first"])
 @pytest.mark.parametrize("p", [0, 1, 2, 3])
-def test_together_at_every_start_phase(backend, p, order):
+def test_joybus_together_at_every_start_phase(backend, p, order):
     """BUGS 14: both programs set their OD_MASK bit first. Under one RUN at
     each phase of the slot grid, and each started p clocks after the other
     in both orders, the poll is read right."""

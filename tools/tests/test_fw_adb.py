@@ -259,7 +259,7 @@ ERRORS = {
 
 @model_only(SCALED % "one bad reply a case")
 @pytest.mark.parametrize("case", sorted(ERRORS))
-def test_host_reports_a_bad_reply(backend, case):
+def test_adb_host_reports_a_bad_reply(backend, case):
     """A device whose 0 cells are 95 us low (past any device's 84.5 us) and
     one that leaves out its stop bit (8 N + 1 cells): error, N = 0. The
     thread goes on: a good Talk follows."""
@@ -530,7 +530,7 @@ def _phase(p, order):
 @model_only(SCALED % "twelve starts")
 @pytest.mark.parametrize("order", ["one_run", "host_first", "device_first"])
 @pytest.mark.parametrize("p", [0, 1, 2, 3])
-def test_together_at_every_start_phase(backend, p, order):
+def test_adb_together_at_every_start_phase(backend, p, order):
     """BUGS 14: both programs set their OD_MASK bit first. Under one RUN at
     each phase of the slot grid, and each started p clocks after the other
     in both orders, a Talk register 3 and a Talk register 0 come back

@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 234 programs: the 230 counted on this page, and
+`firmware/` holds 235 programs: the 231 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -36,8 +36,8 @@ program that needed a new idiom and what the later members reused.
   2026-12-18, and the two AS-Interface, two PlayStation controller and
   two pulse dialing, two Somfy RTS and two Macintosh M0110 keyboard
   link programs, the UPDI programmer, two Oregon Scientific v2.1
-  programs, two Bell 103 programs, the DF1 node and the WWVB
-  generator on 2026-12-19.
+  programs, two Bell 103 programs, the DF1 node, the WWVB
+  generator and the HP-IL loop device on 2026-12-19.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -54,7 +54,7 @@ program that needed a new idiom and what the later members reused.
 | F2 | Synchronous serial with a separate clock line | 24 (4 / 20) | 14 (3 / 11) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 37 (2 / 35) | 20 (2 / 18) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 38 (2 / 36) | 21 (2 / 19) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 34 (1 / 33) | 18 (1 / 17) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 22 (0 / 22) | 14 (0 / 14) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
@@ -62,9 +62,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 12 (1 / 11) | 10 (1 / 9) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **230 (15 / 215)** | **126 (10 / 116)** | | |
+| | **Total** | **231 (15 / 216)** | **127 (10 / 117)** | | |
 
-In one line: **12 families, 126 protocols (116 of them post-hardware), 230
+In one line: **12 families, 127 protocols (117 of them post-hardware), 231
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -393,6 +393,7 @@ on transitions.
 | AS-Interface (Manchester-II at 166.7 kbit/s, at a modem's logic side) | `asi_master`, `asi_slave` | 2026-12-19 |
 | Somfy RTS (Manchester with syncs, at baseband) | `somfy_tx`, `somfy_rx` | 2026-12-19 |
 | Oregon Scientific v2.1 (Manchester with every bit doubled, at baseband) | `oregon_tx`, `oregon_rx` | 2026-12-19 |
+| HP-IL, the Hewlett-Packard Interface Loop (pulse pairs, at the line interface's logic side) | `hpil_device` | 2026-12-19 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -505,6 +506,26 @@ on transitions.
   a real sensor's capture), and the receiver has no glitch filter and
   takes one message length (headers of `oregon_tx.loom` and
   `oregon_rx.loom`).
+- `hpil_device` (HP-IL, the Hewlett-Packard Interface Loop, 2026-12-19)
+  is one device in the loop. Each bit carries its own timing: a 1 is a
+  positive pulse then a negative one, a 0 the reverse, about 1 us each,
+  and a frame of 11 bits starts with a sync bit of four pulses. The
+  program reads the two polarities as two input lines and sends them on
+  two output lines; that pin model is an inference from HP's chip
+  manual, not a stated fact. It is placed here because the bit is a
+  polarity order, as in Manchester; ARINC 429 (F6) is the other line
+  with two pins of opposite polarity. No coder of the bit engine is
+  used. The receiver looks at both inputs with `JP` on a pin (built for
+  polling), times each pulse's end with `WAITP` and its timeout (built
+  for I2C clock stretching), ignores one ringing pulse after a bit as
+  HP's specification asks, and frames by the sync bit, not by a quiet
+  gap. The sender sets both outputs at one edge through the OUT pin
+  group (built for the HD44780's parallel bus) on deadline-latched
+  ticks. The device passes every frame on round the loop and answers
+  AUTO ADDRESS. It is deaf while it retransmits, and it retransmits
+  4.9 to 5.8 us after a frame's last pulse, where HP's specification
+  asks for data, identify and command frames to go on at once (header
+  of `hpil_device.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -1118,3 +1139,11 @@ the RTL of the submission, 033939f (`src/` unchanged at 819dd09), under
 the same rules as the 157, so it counts: 215 post-hardware programs, 157
 on fdd16ef's RTL, ten on 19a5513's and 48 on 033939f's. 234 files, 230
 of them in exactly one row.
+
+Added 2026-12-19 at 4845cd9, corrected at 7362eb3 (one program, one new
+protocol, in the count): `hpil_device` (F5: HP-IL, the Hewlett-Packard
+Interface Loop). Written on 2026-12-19 on the RTL of the submission,
+033939f (`src/` unchanged at 7362eb3), under the same rules as the 157,
+so it counts: 216 post-hardware programs, 157 on fdd16ef's RTL, ten on
+19a5513's and 49 on 033939f's. 235 files, 231 of them in exactly one
+row.

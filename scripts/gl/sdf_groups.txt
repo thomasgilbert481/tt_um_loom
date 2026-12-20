@@ -108,3 +108,4 @@ q29	test_fw	test_fw_df1	test_df1_acks_a_good_message_and_naks_a_bad_one$
 q30	test_fw	test_fw_wwvb	test_wwvb_gen_example_minute$
 q31	test_fw	test_fw_audio	test_pdm_tone_is_recovered$
 q32	test_fw	test_fw_padctl	test_sega6_host_and_pad_on_two_threads$
+q33	test_fw	test_fw_hpil	test_hpil_frames_pass_through$

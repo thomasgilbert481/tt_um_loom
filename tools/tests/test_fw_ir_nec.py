@@ -185,7 +185,7 @@ def test_tx_frame_and_repeat(backend):
 
 
 @model_only("two frames and two dropped repeat words, 280 ms: a minute of RTL")
-def test_tx_chain_rules(backend):
+def test_nec_tx_chain_rules(backend):
     """A repeat word with no frame before it is dropped; a frame queued
     behind a frame goes out on the next slot, 192 units after the first;
     a frame whose address word comes after its slot starts when the word
@@ -394,7 +394,7 @@ ERRORS = [
 
 
 @model_only("thirteen faulty frames, a minute of RTL")
-def test_rx_errors_and_recovery(backend):
+def test_nec_rx_errors_and_recovery(backend):
     """Each fault is one error word saying where it was and what; a good
     frame after them all is received."""
     bench, loom, src = rx_setup(backend, B1824)
@@ -456,7 +456,7 @@ def test_together_frame_and_repeat(backend):
 
 @model_only("a frame and a repeat code per receiver module, 30 s of RTL each")
 @pytest.mark.parametrize("td,delta", [(7, -5), (15, 6)])
-def test_together_receiver_module_limits(backend, td, delta):
+def test_nec_together_receiver_module_limits(backend, td, delta):
     """A receiver module at the TSOP382.. datasheet's short limits (td 7
     carrier periods, output pulses 5 periods short) and beyond its long
     ones (td 15 and pulses 6 periods long, the older TSOP18238 sheet's
@@ -472,7 +472,7 @@ def test_together_receiver_module_limits(backend, td, delta):
 # ------------------------------------------------------- at 50 MHz, the rest
 @model_only("0.7 M clocks at 50 MHz, two minutes of RTL; the 1.824 MHz "
             "frame runs there")
-def test_rx_at_50mhz(backend):
+def test_nec_rx_at_50mhz(backend):
     """The receiver at its 50 MHz tick (1757 + 208/256 clocks; a glitch
     filter of 874 + 4 slots): a frame with every mark and space at the short
     edge of its window, cut after bit 3's mark, gives the timeout at bit 3."""

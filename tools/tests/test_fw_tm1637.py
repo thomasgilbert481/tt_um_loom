@@ -431,7 +431,7 @@ def _phase(p, order):
 @model_only("twelve starts, about 30000 clocks each")
 @pytest.mark.parametrize("order", ["one_run", "controller_first", "device_first"])
 @pytest.mark.parametrize("p", [0, 1, 2, 3])
-def test_together_at_every_start_phase(backend, p, order):
+def test_tm1637_together_at_every_start_phase(backend, p, order):
     """BUGS 14: both programs set their OD_MASK bits first. Under one RUN at
     each of the four phases of the slot grid, and each started p clocks
     after the other in both orders, the transfer is right: the read-back and
@@ -450,7 +450,7 @@ _NO_RETRY = {
 
 @model_only("the race itself, without the fix")
 @pytest.mark.parametrize("p", [0, 1, 2, 3])
-def test_without_the_read_back_one_run_loses_a_bit(backend, p):
+def test_tm1637_without_the_read_back_one_run_loses_a_bit(backend, p):
     """Why the read-back is there (BUGS 14): the same two programs with the
     retry branch replaced by a NOP, under one RUN. The two plain
     read-modify-writes overlap and the controller's write, last, drops the

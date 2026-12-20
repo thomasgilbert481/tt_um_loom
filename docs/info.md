@@ -71,9 +71,9 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-234 programs come with the design (the `.loom` files in `firmware/` at
-819dd09, main c6ed22a with the WWVB time code generator commit 819dd09
-on top, whose `src/` is the submitted 033939f's), each with a test whose bodies run both
+235 programs come with the design (the `.loom` files in `firmware/` at
+43cfdb5, main 0922bc4 with the HP-IL loop device merged (commit
+7362eb3), whose `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -81,7 +81,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-215 more were written after the hardware was complete (214 for
+216 more were written after the hardware was complete (215 for
 protocols Loom was not designed for, plus the PS/2 device below): 157
 with no change to the RTL, ten (an
 MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
@@ -112,7 +112,9 @@ programmer, and an Oregon Scientific v2.1 sensor and receiver at
 baseband), and three more on the same RTL at the end of that night (a
 Bell 103 originate transmitter and answer-side receiver, and an
 Allen-Bradley DF1 full-duplex node), and one more last (a WWVB time
-code generator). One more program,
+code generator), and one more after it (an HP-IL loop device, kept
+off `main` until it had been checked against HP's specification, and
+corrected the same day). One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
@@ -120,7 +122,7 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 215 (the repository's
+serializer and with the receiver and still pass. Among the 216 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -196,7 +198,13 @@ serializer and with the receiver and still pass. Among the 215 (the repository's
   timings are Apple's as quoted on the TMK keyboard firmware's wiki,
   the command codes from TMK's code, all unchecked against Apple; the
   quarter-second Inquiry wait ran on the model only, on a 4.545 MHz
-  board).
+  board), and HP-IL, the Hewlett-Packard Interface Loop, one device in the loop at the
+  logic side of the line interface (pulse pairs of about 1 us, framed by
+  a sync bit; every frame passed on and AUTO ADDRESS answered; timing
+  from HP's interface specification, read after a first version from
+  secondary summaries broke three of its rules; the two-line pin model
+  is an inference; deaf while it retransmits; the RTL and the model run
+  the real rate at the signed-off clock).
 - Telephone: rotary pulse dialing, a dial and the exchange's side
   (break limits from CEPT T/CS 49-02; no source read gives the pause
   between digits or a bounce figure; one break ran at the real 1 ms

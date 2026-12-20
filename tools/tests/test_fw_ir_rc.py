@@ -242,7 +242,7 @@ def test_tx_rc6_repeat(backend):
 
 
 @model_only("four frames, 400 ms: three minutes of RTL")
-def test_tx_chain_rules(backend):
+def test_rc_tx_chain_rules(backend):
     """A repeat word with no frame before it is dropped; an RC-6 frame
     queued behind an RC-5 frame goes out on the RC-5 period's slot with the
     toggle flipped; a frame whose address word comes after its slot starts
@@ -277,7 +277,7 @@ def test_tx_chain_rules(backend):
 
 @model_only("1.2 M clocks at 50 MHz, three minutes of RTL; the 1.728 MHz "
             "twin of the frame runs there")
-def test_tx_carrier_at_50mhz(backend):
+def test_rc_tx_carrier_at_50mhz(backend):
     """The fractional tick at 50 MHz over the RC-6 leader and the start and
     mode bits: the carrier within 1 % of 36 kHz over every burst (35,999.85
     Hz over the leader), a 1/3 duty, every edge on a clock edge, so a high
@@ -498,7 +498,7 @@ def errors():
 
 
 @model_only("nine faulty frames, a minute and a half of RTL")
-def test_rx_errors_and_recovery(backend):
+def test_rc_rx_errors_and_recovery(backend):
     """Each fault is one error word saying where it was and what; a good
     RC-5 and a good RC-6 frame after them all are received."""
     bench, loom, src = rx_setup(backend, B1728)
@@ -561,7 +561,7 @@ def test_together_rc5_frame_and_repeat(backend):
 
 @model_only("three frames per receiver module, two minutes of RTL each")
 @pytest.mark.parametrize("td,delta", [(7, -5), (13, 5)])
-def test_together_receiver_module_limits(backend, td, delta):
+def test_rc_together_receiver_module_limits(backend, td, delta):
     """A receiver module at the TSOP382.. datasheet's limits (td 7 or 13
     carrier periods, output pulses 5 periods short or long), 10 us of
     jitter: an RC-6 frame, its repeat, and an extended RC-5 frame with the

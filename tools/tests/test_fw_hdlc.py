@@ -366,7 +366,7 @@ def test_node_frames_at_the_offset_limits(backend, rate, offset):
     node_frames(bench, loom, node, streams)
 
 
-def test_loopback_back_to_back(backend):
+def test_hdlc_loopback_back_to_back(backend):
     """Two frames queued at once go out with one idle flag between the
     closing flag and the next opening flag (the program header), and thread
     1, which pushes the first report and hunts again inside that idle flag,

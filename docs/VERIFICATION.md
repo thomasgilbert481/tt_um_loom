@@ -901,8 +901,9 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   scenarios run their scaled bit times or ticks, as on the RTL. With
   gate 7 that is 104 groups and 167 scenario runs on the submitted
   netlist (166 distinct scenarios: q23 is a second run of one of gate
-  7's), none failing. Every protocol now has a scenario run on the
-  netlist.
+  7's), none failing. Every protocol but three has a scenario run on the
+  netlist: the PDM microphone, the Sega 6-button pad and HP-IL (groups
+  q31 to q33 in `scripts/gl/sdf_groups.txt`) are not yet recorded as run.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

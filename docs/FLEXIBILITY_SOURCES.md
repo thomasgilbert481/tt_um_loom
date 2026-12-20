@@ -270,6 +270,17 @@ The WWVB row (2026-12-19, inside the 215) was added by hand on
 clean at 128 words 04:43, the model 6 passed at 04:45, the RTL 2
 passed at 04:50).
 
+The HP-IL row (2026-12-19, inside the 216) was added by hand on
+2026-12-20 the same way. The first version's times come from its log
+(first line 04:34, the first receiver clean at 04:37, the final form
+clean at 128 words at 04:46, the model green at 04:47, the RTL green at
+04:51) and from the timestamps list in its summary. That version was
+held off `main` until HP's specification had been read. The
+correction's start and end (23:22 and 23:47 on 2026-12-19) are the
+director's record of the correcting agent's run; no log line of that
+run was kept. Its result is in commit 7362eb3 (23:55): 103 words, the
+model 21 passed, the RTL 3 of 3.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line and two Oregon Scientific lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
@@ -1019,3 +1030,8 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `wwvb_gen` | 2026-12-19 | 04:43 | log | - 04:43 assembled --strict clean at 128 words (first draft 162). |
 | `wwvb_gen` | 2026-12-19 | 04:45 | log | - 04:45 model 6 passed; RTL and shard started. |
 | `wwvb_gen` | 2026-12-19 | 04:50 | log | - 04:50 RTL 2 passed. 04:52 summary written; stopping. |
+| `hpil_device` | 2026-12-19 | 04:34 | log | - 04:33 started. 04:34 program first line. 04:37 first assembly clean. |
+| `hpil_device` | 2026-12-19 | 04:37 | log | - 04:33 started. 04:34 program first line. 04:37 first assembly clean. |
+| `hpil_device` | 2026-12-19 | 04:46 | log | - 04:40 first receiver too slow (all frames 0x8000); rewritten with a JP look loop and pulse bits behind a sentinel. 04:46 clean at 128 words. 04:47 model green. 04:48 RTL started. 04:51 RTL green. |
+| `hpil_device` | 2026-12-19 | 04:47 | log | - 04:40 first receiver too slow (all frames 0x8000); rewritten with a JP look loop and pulse bits behind a sentinel. 04:46 clean at 128 words. 04:47 model green. 04:48 RTL started. 04:51 RTL green. |
+| `hpil_device` | 2026-12-19 | 04:51 | summary | Timestamps (ET, 2026-12-19): start 04:33; first line 04:34; assembled clean 04:37 (first receiver), 04:46 (final); green model 04:47; green RTL 04:51; summary 04:55. |

@@ -347,7 +347,7 @@ def test_rx_low_time(backend, low):
 
 @model_only("two frames at 50 MHz, 80,000 clocks; the 16 MHz runs prove the "
             "same decoding in units")
-def test_rx_at_50mhz(backend):
+def test_sent_rx_at_50mhz(backend):
     """The 50 MHz measuring tick, 9 + 96/256 clocks, at a +20 % and a -20 %
     transmitter."""
     bench, loom, src = rx_setup(backend, B50, 6)
