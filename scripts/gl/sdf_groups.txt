@@ -109,3 +109,7 @@ q30	test_fw	test_fw_wwvb	test_wwvb_gen_example_minute$
 q31	test_fw	test_fw_audio	test_pdm_tone_is_recovered$
 q32	test_fw	test_fw_padctl	test_sega6_host_and_pad_on_two_threads$
 q33	test_fw	test_fw_hpil	test_hpil_frames_pass_through$
+q34	test_fw	test_fw_sbus	test_bridge_drives_14_servos_from_one_sbus_frame$
+q35	test_fw	test_fw_irda	test_bridge_uart_to_sir_at_115200$
+q36	test_fw	test_fw_hd44780	test_bridge_shows_two_lines_from_the_uart$
+q37	test_fw	test_fw_baudot	test_baudot_bridge_mixed$

@@ -635,7 +635,12 @@ shown, architecture, and design and verification:
   40** (9, 9, 8, 9). AI-use write-up 8: this page stopped at 2026-12-15,
   which the section "After the submission" above answers. It found the
   claim that every protocol has a gate-level scenario too strong for
-  two protocols.
+  two protocols. The gap was closed the same night: groups q31 to q37
+  ran the PDM microphone, the Sega 6-button pad, HP-IL and four bridges
+  that also had no scenario of their own, all passing. Hashing the files
+  for the q runs' record had found that q1 to q30 used cell-model files
+  that were not the build PDK's, so all of them ran again that night on
+  gate 7's files and passed (`docs/reviews/d037-q-results.txt`).
 
 Two cautions. An AI judge is not a human judge: it shares the authors'
 training and habits, so it may reward what an AI finds convincing and

@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7) | 30 of 30 groups (q1 to q30), 30 scenarios, run locally: q1 to q16 on 2026-12-18, q17 to q30 on 2026-12-19 | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 37 groups (q1 to q37), one scenario each, run locally on 2026-12-20 with gate 7's cell-model files: 37 of 37 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -835,75 +835,83 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   one line that holds the file's creation date. So the typical-corner
   delays gate 7 used are the submitted build's delays. The GDS bytes
   differ between the two builds; the LEF is identical.
-- Gate level for the programs added after gate 7 (2026-12-18 and
-  2026-12-19, run on this laptop, not on Hazel). Same netlist (SHA-256 `9dcb8c94...d143`); the
-  delays are the submitted build 2790134's typical-corner SDF reduced to
-  cell delays with `scripts/gl/sdf_filter.py --cells-only` (SHA-256
+- Gate level for the programs added after gate 7, and for two
+  protocols and four bridges written earlier whose own scenarios had not
+  run at gate level (2026-12-20, run on this laptop, not on Hazel).
+  Same netlist (SHA-256 `9dcb8c94...d143`);
+  the delays are the submitted build 2790134's typical-corner SDF reduced
+  to cell delays with `scripts/gl/sdf_filter.py --cells-only` (SHA-256
   `b61efeec84465bd5f7f88262c312e28db20cbcdc7275ed61451c9b8949d4d53c`, the
   2790134 file listed in [`reviews/d037-gate7.md`](reviews/d037-gate7.md));
-  the IHP cell-model files were not all gate 7's: `sg13cmos5l_udp.v` is
-  the same file, but `sg13cmos5l_stdcell.v` and `sg13cmos5l_io.v` are
-  a local copy of unrecorded origin, not the files of the build's PDK e73adb40 that gate 7
-  used (hashes and one line per group in
-  [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt)). Sixteen new groups in
-  `scripts/gl/sdf_groups.txt`, each the PHY-GL-SDF candidate the
-  program's author named, run with `scripts/gl/sdf_groups.sh`, five at a
-  time (q13 and q14 two at a time, then q15 and q16 one at a time, later
-  the same night). **16 of 16 passed, none failing.** Seven more groups,
-  q17 to q23, were run the same way on 2026-12-19 for the programs
-  written late on 2026-12-18 and on 2026-12-19, and for the corrected
-  MBP frame check (q23 re-runs gate 7's MBP scenario, which group a6 ran
-  on the firmware before the fix in 7e69c73). **7 of 7 passed, none
-  failing.** Three more, q24 to q26, were run the same way later on
-  2026-12-19 for Somfy RTS, the Macintosh M0110 keyboard link and the
-  UPDI programmer. **3 of 3 passed, none failing.** One more, q27, was
-  run the same way later still on 2026-12-19 for the Oregon Scientific
-  v2.1 receiver. **It passed.** Two more, q28 and q29, were run the
-  same way later still on 2026-12-19 for Bell 103 and DF1. **2 of 2
-  passed, none failing.** One more, q30, was run the same way last on
-  2026-12-19 for the WWVB generator. **It passed.**
+  the IHP cell-model files are gate 7's, those of the build's PDK
+  (IHP-Open-PDK e73adb40: `sg13cmos5l_stdcell.v`, `sg13cmos5l_udp.v` and
+  `sg13cmos5l_io.v`, hashes and one line per group in
+  [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt)). 37 groups
+  in `scripts/gl/sdf_groups.txt`, one scenario each, each the PHY-GL-SDF
+  candidate the program's author named or another of its RTL
+  scenarios, run with `scripts/gl/sdf_groups.sh`: q1 to q32 ten at a
+  time, q33 alone, q34 to q37 four at a time, the three runs overlapping.
+  q1 to q30 are the programs written from 2026-12-15 to 2026-12-19 and
+  the corrected MBP frame check (q23 re-runs gate 7's MBP scenario,
+  which group a6 ran on the firmware before the fix in 7e69c73); q31 and
+  q32 the PDM microphone and the Sega 6-button pad, whose test modules
+  gate 7 ran only for their I2S and SNES scenarios; q33 HP-IL; q34 to
+  q37 the four bridges that had no gate-level scenario of their own.
+  **37 of 37 passed, none failing.** q1 to q30 had first run on 2026-12-18
+  and 2026-12-19 with cell-model files that were not the build PDK's
+  (a `sg13cmos5l_stdcell.v` and `sg13cmos5l_io.v` of unrecorded origin);
+  they passed then too, with the same simulated times, and those runs
+  are kept in the second section of `reviews/d037-q-results.txt`. The
+  wall times below are those of the 2026-12-20 runs.
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
-| q1 | CRSF receiver (`test_crsf_rx_takes_rc_frames_back_to_back_with_telemetry`) | 3.27 ms | 88 min |
-| q2 | MIDI out (`test_out_running_status_rules_and_every_edge_in_its_window`) | 4.00 ms | 109 min |
-| q3 | ISO/IEC 7816-3 card (`test_card_parity_errors_both_ways`) | 3.70 ms | 90 min |
-| q4 | FrSky S.Port sensor (`test_sensor_answers_a_poll_with_stuffing`) | 2.68 ms | 75 min |
-| q5 | ccTalk host and device (`test_cctalk_host_and_device_together_poll`) | 1.67 ms | 46 min |
-| q6 | Atari SIO device (`test_device_answers_status`) | 8.89 ms | 151 min |
-| q7 | M-Bus meter (`test_mbus_meter_acks_snd_nke`) | 1.25 ms | 49 min |
-| q8 | Amiga keyboard link (`test_amiga_host_key_down_and_up`) | 1.95 ms | 49 min |
-| q9 | PS/2 device (`test_ps2dev_receives_a_command_and_acks`) | 1.84 ms | 46 min |
-| q10 | S/PDIF receiver (`test_spdif_rx_audio`) | 1.62 ms | 33 min |
-| q11 | PROFIBUS DP slave (`test_profibus_slave_answers_fdl_status`) | 1.07 ms | 18 min |
-| q12 | LocoNet node (`test_loconet_sends_gpon_and_speed_fast`) | 2.94 ms | 34 min |
-| q13 | IBM PC/XT keyboard (`test_xt_kbd_make_and_break`) | 2.30 ms | 24 min |
-| q14 | Maerklin-Motorola central (`test_mm_central_sends_a_packet_twice`) | 1.88 ms | 22 min |
-| q15 | PJON node (`test_pjon_receives_with_ack_fast`) | 2.99 ms | 26 min |
-| q16 | HART master, receive side (`test_hart_answer_bad_check_flagged`, 1.90 MHz board clock) | 5.48 ms | 44 min |
-| q17 | OpenTherm master (`test_master_reads_the_status_answer`, scaled bit time) | 1.60 ms | 29 min |
-| q18 | SAE J1850 PWM (`test_pwm_tx_gets_ifr`) | 3.09 ms | 47 min |
-| q19 | TI calculator link (`test_tilink_two_loom_threads_exchange_packets`) | 3.10 ms | 46 min |
-| q20 | AS-Interface master (`test_master_exchange_parity_and_no_answer`) | 1.31 ms | 27 min |
-| q21 | PlayStation host and pad (`test_psx_host_and_pad_on_two_loom_threads`) | 1.91 ms | 37 min |
-| q22 | pulse dialing receiver (`test_receiver_reads_a_bouncing_dial`, scaled tick) | 1.85 ms | 37 min |
-| q23 | MBP, re-run on the corrected frame check (`test_mbp_tx_and_rx_together`) | 2.51 ms | 45 min |
-| q24 | Somfy RTS receiver (`test_somfy_rx_decodes_the_rtl433_capture`, scaled tick) | 1.15 ms | 18 min |
-| q25 | Macintosh M0110 keyboard (`test_m0110_kbd_inquiry_with_a_key_waiting`) | 5.69 ms | 61 min |
-| q26 | UPDI programmer (`test_updi_writes_a_byte_with_sts_and_reads_it_back`) | 2.35 ms | 27 min |
-| q27 | Oregon Scientific v2.1 receiver (`test_oregon_rx_decodes_the_captured_frame`, scaled tick) | 1.60 ms | 19 min |
-| q28 | Bell 103 originate into answer receiver (`test_bell103_together`, scaled tick) | 6.47 ms | 95 min |
-| q29 | DF1 node (`test_df1_acks_a_good_message_and_naks_a_bad_one`, scaled bit) | 3.38 ms | 47 min |
-| q30 | WWVB generator (`test_wwvb_gen_example_minute`, scaled tick) | 3.30 ms | 42 min |
+| q1 | CRSF receiver (`test_crsf_rx_takes_rc_frames_back_to_back_with_telemetry`) | 3.27 ms | 99 min |
+| q2 | MIDI out (`test_out_running_status_rules_and_every_edge_in_its_window`) | 4.00 ms | 113 min |
+| q3 | ISO/IEC 7816-3 card (`test_card_parity_errors_both_ways`) | 3.70 ms | 102 min |
+| q4 | FrSky S.Port sensor (`test_sensor_answers_a_poll_with_stuffing`) | 2.68 ms | 90 min |
+| q5 | ccTalk host and device (`test_cctalk_host_and_device_together_poll`) | 1.67 ms | 63 min |
+| q6 | Atari SIO device (`test_device_answers_status`) | 8.89 ms | 243 min |
+| q7 | M-Bus meter (`test_mbus_meter_acks_snd_nke`) | 1.25 ms | 46 min |
+| q8 | Amiga keyboard link (`test_amiga_host_key_down_and_up`) | 1.95 ms | 58 min |
+| q9 | PS/2 device (`test_ps2dev_receives_a_command_and_acks`) | 1.84 ms | 65 min |
+| q10 | S/PDIF receiver (`test_spdif_rx_audio`) | 1.62 ms | 47 min |
+| q11 | PROFIBUS DP slave (`test_profibus_slave_answers_fdl_status`) | 1.07 ms | 45 min |
+| q12 | LocoNet node (`test_loconet_sends_gpon_and_speed_fast`) | 2.94 ms | 104 min |
+| q13 | IBM PC/XT keyboard (`test_xt_kbd_make_and_break`) | 2.30 ms | 77 min |
+| q14 | Maerklin-Motorola central (`test_mm_central_sends_a_packet_twice`) | 1.88 ms | 65 min |
+| q15 | PJON node (`test_pjon_receives_with_ack_fast`) | 2.99 ms | 82 min |
+| q16 | HART master, receive side (`test_hart_answer_bad_check_flagged`, 1.90 MHz board clock) | 5.48 ms | 161 min |
+| q17 | OpenTherm master (`test_master_reads_the_status_answer`, scaled bit time) | 1.60 ms | 65 min |
+| q18 | SAE J1850 PWM (`test_pwm_tx_gets_ifr`) | 3.09 ms | 91 min |
+| q19 | TI calculator link (`test_tilink_two_loom_threads_exchange_packets`) | 3.10 ms | 87 min |
+| q20 | AS-Interface master (`test_master_exchange_parity_and_no_answer`) | 1.31 ms | 55 min |
+| q21 | PlayStation host and pad (`test_psx_host_and_pad_on_two_loom_threads`) | 1.91 ms | 75 min |
+| q22 | pulse dialing receiver (`test_receiver_reads_a_bouncing_dial`, scaled tick) | 1.85 ms | 74 min |
+| q23 | MBP, re-run on the corrected frame check (`test_mbp_tx_and_rx_together`) | 2.51 ms | 90 min |
+| q24 | Somfy RTS receiver (`test_somfy_rx_decodes_the_rtl433_capture`, scaled tick) | 1.15 ms | 46 min |
+| q25 | Macintosh M0110 keyboard (`test_m0110_kbd_inquiry_with_a_key_waiting`) | 5.69 ms | 147 min |
+| q26 | UPDI programmer (`test_updi_writes_a_byte_with_sts_and_reads_it_back`) | 2.35 ms | 85 min |
+| q27 | Oregon Scientific v2.1 receiver (`test_oregon_rx_decodes_the_captured_frame`, scaled tick) | 1.60 ms | 52 min |
+| q28 | Bell 103 originate into answer receiver (`test_bell103_together`, scaled tick) | 6.47 ms | 210 min |
+| q29 | DF1 node (`test_df1_acks_a_good_message_and_naks_a_bad_one`, scaled bit) | 3.38 ms | 92 min |
+| q30 | WWVB generator (`test_wwvb_gen_example_minute`, scaled tick) | 3.30 ms | 115 min |
+| q31 | PDM microphone receiver (`test_pdm_tone_is_recovered`) | 1.97 ms | 70 min |
+| q32 | Sega 6-button host and pad (`test_sega6_host_and_pad_on_two_threads`) | 1.23 ms | 49 min |
+| q33 | HP-IL device (`test_hpil_frames_pass_through`) | 1.96 ms | 62 min |
+| q34 | S.BUS to servos bridge (`test_bridge_drives_14_servos_from_one_sbus_frame`) | 6.67 ms | 170 min |
+| q35 | UART to IrDA SIR bridge (`test_bridge_uart_to_sir_at_115200`) | 1.67 ms | 77 min |
+| q36 | UART to LCD bridge (`test_bridge_shows_two_lines_from_the_uart`) | 6.28 ms | 164 min |
+| q37 | UART to Baudot bridge (`test_baudot_bridge_mixed`) | 3.45 ms | 121 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1 and WWVB
   scenarios run their scaled bit times or ticks, as on the RTL. With
-  gate 7 that is 104 groups and 167 scenario runs on the submitted
-  netlist (166 distinct scenarios: q23 is a second run of one of gate
-  7's), none failing. Every protocol but three has a scenario run on the
-  netlist: the PDM microphone, the Sega 6-button pad and HP-IL (groups
-  q31 to q33 in `scripts/gl/sdf_groups.txt`) are not yet recorded as run.
+  gate 7 that is 111 groups and 174 scenario runs on the submitted
+  netlist (173 distinct scenarios: q23 is a second run of one
+  of gate 7's), none failing. Of the 127 rows of the README's
+  post-hardware protocol table, every one has a scenario that passed on
+  the netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

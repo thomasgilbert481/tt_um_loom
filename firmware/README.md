@@ -5500,7 +5500,9 @@ sits in its cell is not in either: unchecked (QUESTIONS.md).
   at half rate the first 17 bytes all go out and every byte not sent is
   reported, in order (model).
 - **PHY-GL-SDF candidate**: none beyond `irda_sir_tx`'s; the bridge's SIR
-  side is the same code.
+  side is the same code. Gate-level run: `test_bridge_uart_to_sir_at_115200`,
+  group q35 in `scripts/gl/sdf_groups.txt`, passed on the submitted
+  netlist on 2026-12-20 (`docs/reviews/d037-q-results.txt`).
 
 ### L3 scenarios (tools/tests/test_fw_irda.py)
 
@@ -15919,7 +15921,9 @@ time.
   no scaled tick.
 - **PHY-GL-SDF candidate**: `test_hpil_frames_pass_through` (six frames,
   data, command and ready, at the 1.9 us minimum idle; every edge on the
-  program's grid). Gate-level run: group q33 in `scripts/gl/sdf_groups.txt`, not yet recorded as run.
+  program's grid). Gate-level run: group q33 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-20 with gate 7's cell-model
+  files (`docs/reviews/d037-q-results.txt`).
 - **Timestamps** (Eastern, 2026-12-19): the first version's first line
   04:34; assembled `--strict` clean 04:37 (first receiver) and 04:46
   (final form, 128 words); green on the model 04:47 and on the RTL 04:51.

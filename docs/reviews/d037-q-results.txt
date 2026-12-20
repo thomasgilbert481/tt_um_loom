@@ -1,13 +1,16 @@
-# PHY-GL-SDF groups q1 to q30: the programs added after gate 7 of D-037, on the submitted netlist,
-# typical-corner cell delays
+# PHY-GL-SDF groups q1 to q37: the programs added after gate 7 of D-037, on the submitted netlist,
+# typical-corner cell delays, with the build PDK's cell models
 #
 # Run with scripts/gl/sdf_groups.sh on a local machine (WSL on a Windows laptop, Icarus Verilog and
-# cocotb), not on Hazel. Several invocations, some overlapping in time; each ran the groups named on
-# its command line, at most five at a time.
-#   q1 to q16:  started 2026-12-18 04:15:36 UTC, last one ended 2026-12-18 11:16:54 UTC.
-#   q17 to q30: started 2026-12-19 04:53:22 UTC, last one ended 2026-12-19 10:56:32 UTC.
-# The commit of the test bench is not recorded in the run logs. Each group's scenario is the one
-# named in scripts/gl/sdf_groups.txt (main 77be7cf).
+# cocotb), not on Hazel. Three invocations, overlapping in time; each ran the groups named on its
+# command line, N at a time:
+#   q1 to q32:  10 at a time, started 2026-12-20 04:29:47 UTC, last one ended 2026-12-20 09:33:47 UTC.
+#   q33:        alone, started 2026-12-20 05:09:41 UTC, ended 2026-12-20 06:14:36 UTC.
+#   q34 to q37: 4 at a time, started 2026-12-20 07:05:31 UTC, last one ended 2026-12-20 09:59:13 UTC.
+# The run logs do not record the commit of the test bench. The working tree moved from 77be7cf to
+# 444ef07 while the runs went on (the group lines q34 to q37 not yet committed); between those two
+# commits no test module, model or program that q1 to q32 load changed. Each group's scenario is
+# the one named in scripts/gl/sdf_groups.txt, and each group's log names the same scenario.
 # Netlist SHA-256 9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143
 #   (the packaged netlist of Hazel build 2790134, the submission; equal to verilog/tt_um_loom.nl.v
 #   and to hardening/SHA256SUMS).
@@ -15,15 +18,18 @@
 #   = scripts/gl/sdf_filter.py --cells-only of build 2790134's full typical-corner SDF
 #   (SHA-256 89164341cfcbe54f5f28a59db72a905bb4fe43c145a3895f4eee90b313504666), the 2790134 file
 #   listed in docs/reviews/d037-gate7-results.txt and docs/reviews/d037-gate7.md.
-# Cell models: not all the same files as gate 7.
-#   sg13cmos5l_udp.v 5491a3edf7468792b5222e7abe057e0583a407c01b2086d4fd44a55b6cf88055 (same as gate 7),
-#   sg13cmos5l_stdcell.v b0adbc84c8f78feb01c3d8d9d55e9818ee6502347d336f3a1f846e6a5d64e0a2,
-#   sg13cmos5l_io.v 204e15c480c16215bbf3eec9edba94104924a28fb81075ed63041f907c514ff9.
-#   The stdcell and io files were a local copy of unrecorded origin: they are neither the files of
-#   the build's PDK e73adb4045731ddec21634146d536380057f6a26 that gate 7 used nor those of 89d42ee on GitHub.
+# Cell models: the build's PDK, IHP-Open-PDK commit e73adb4045731ddec21634146d536380057f6a26, the
+#   same files gate 7 used (docs/reviews/d037-gate7-results.txt), downloaded from the IHP-Open-PDK
+#   repository on GitHub at that commit and hashed:
+#   sg13cmos5l_stdcell.v 485945f1b167daa68354548f46c95bdbff7d931516fc5b4edd47f2e2cd555735,
+#   sg13cmos5l_udp.v 5491a3edf7468792b5222e7abe057e0583a407c01b2086d4fd44a55b6cf88055,
+#   sg13cmos5l_io.v ae986803821a9d6c3af9c221c33c3aa58ca23c283d3ad93ed4b3a2c45d6ccb4d.
 #
-# Totals: 30 groups, 30 PASS, 0 FAIL. Scenarios: 30 run, 30 passed, 0 failed, 0 skipped.
+# Totals: 37 groups, 37 PASS, 0 FAIL. Scenarios: 37 run, 37 passed, 0 failed, 0 skipped.
 # Group q23 re-runs a gate 7 scenario (group a6) on the corrected MBP firmware (7e69c73).
+# q31 to q33 are the PDM microphone, the Sega 6-button pad and HP-IL; q34 to q37 are the four
+# bridges that had no gate-level scenario of their own (S.BUS to servos, UART to IrDA SIR, UART to
+# LCD, UART to Baudot).
 #
 # One line a group, in the order of scripts/gl/sdf_groups.txt. Columns:
 #   tag       the group's tag in scripts/gl/sdf_groups.txt
@@ -35,6 +41,59 @@
 #   exit      exit code of the group's run
 #   date      UTC date of the run
 #   then the name of the scenario that ran and passed (cocotb test name)
+#
+q1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3266  real_s 5934.71  exit 0  2026-12-20  test_crsf_rx_takes_rc_frames_back_to_back_with_telemetry
+q2    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3997  real_s 6768.27  exit 0  2026-12-20  test_out_running_status_rules_and_every_edge_in_its_window
+q3    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3702  real_s 6111.04  exit 0  2026-12-20  test_card_parity_errors_both_ways
+q4    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2684  real_s 5420.56  exit 0  2026-12-20  test_sensor_answers_a_poll_with_stuffing
+q5    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1669  real_s 3758.30  exit 0  2026-12-20  test_cctalk_host_and_device_together_poll
+q6    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 8893  real_s 14600.43  exit 0  2026-12-20  test_device_answers_status
+q7    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1253  real_s 2747.67  exit 0  2026-12-20  test_mbus_meter_acks_snd_nke
+q8    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1951  real_s 3480.66  exit 0  2026-12-20  test_amiga_host_key_down_and_up
+q9    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1835  real_s 3919.26  exit 0  2026-12-20  test_ps2dev_receives_a_command_and_acks
+q10   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1615  real_s 2827.58  exit 0  2026-12-20  test_spdif_rx_audio
+q11   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1071  real_s 2721.51  exit 0  2026-12-20  test_profibus_slave_answers_fdl_status
+q12   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2943  real_s 6237.84  exit 0  2026-12-20  test_loconet_sends_gpon_and_speed_fast
+q13   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2295  real_s 4634.45  exit 0  2026-12-20  test_xt_kbd_make_and_break
+q14   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1875  real_s 3887.66  exit 0  2026-12-20  test_mm_central_sends_a_packet_twice
+q15   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2994  real_s 4935.97  exit 0  2026-12-20  test_pjon_receives_with_ack_fast
+q16   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 5477  real_s 9665.08  exit 0  2026-12-20  test_hart_answer_bad_check_flagged
+q17   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1597  real_s 3905.57  exit 0  2026-12-20  test_master_reads_the_status_answer
+q18   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3091  real_s 5485.04  exit 0  2026-12-20  test_pwm_tx_gets_ifr
+q19   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3101  real_s 5207.01  exit 0  2026-12-20  test_tilink_two_loom_threads_exchange_packets
+q20   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1312  real_s 3307.92  exit 0  2026-12-20  test_master_exchange_parity_and_no_answer
+q21   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1910  real_s 4490.54  exit 0  2026-12-20  test_psx_host_and_pad_on_two_loom_threads
+q22   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1849  real_s 4434.57  exit 0  2026-12-20  test_receiver_reads_a_bouncing_dial
+q23   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2508  real_s 5387.63  exit 0  2026-12-20  test_mbp_tx_and_rx_together
+q24   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1153  real_s 2730.88  exit 0  2026-12-20  test_somfy_rx_decodes_the_rtl433_capture
+q25   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 5690  real_s 8802.96  exit 0  2026-12-20  test_m0110_kbd_inquiry_with_a_key_waiting
+q26   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2349  real_s 5112.06  exit 0  2026-12-20  test_updi_writes_a_byte_with_sts_and_reads_it_back
+q27   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1602  real_s 3112.83  exit 0  2026-12-20  test_oregon_rx_decodes_the_captured_frame
+q28   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 6467  real_s 12623.80  exit 0  2026-12-20  test_bell103_together
+q29   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3377  real_s 5524.70  exit 0  2026-12-20  test_df1_acks_a_good_message_and_naks_a_bad_one
+q30   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3299  real_s 6891.62  exit 0  2026-12-20  test_wwvb_gen_example_minute
+q31   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1970  real_s 4177.27  exit 0  2026-12-20  test_pdm_tone_is_recovered
+q32   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1230  real_s 2948.53  exit 0  2026-12-20  test_sega6_host_and_pad_on_two_threads
+q33   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1961  real_s 3738.52  exit 0  2026-12-20  test_hpil_frames_pass_through
+q34   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 6673  real_s 10209.47  exit 0  2026-12-20  test_bridge_drives_14_servos_from_one_sbus_frame
+q35   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1670  real_s 4592.03  exit 0  2026-12-20  test_bridge_uart_to_sir_at_115200
+q36   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 6284  real_s 9831.08  exit 0  2026-12-20  test_bridge_shows_two_lines_from_the_uart
+q37   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3448  real_s 7238.67  exit 0  2026-12-20  test_baudot_bridge_mixed
+
+# Earlier runs, other cell-model files (2026-12-18 and 2026-12-19). Superseded by the runs above;
+# kept so nothing is lost.
+#
+# q1 to q30 were first run the same way, at most five at a time:
+#   q1 to q16:  started 2026-12-18 04:15:36 UTC, last one ended 2026-12-18 11:16:54 UTC.
+#   q17 to q30: started 2026-12-19 04:53:22 UTC, last one ended 2026-12-19 10:56:32 UTC.
+# Same netlist and SDF as above. The cell-model files were not all the build PDK's:
+#   sg13cmos5l_udp.v 5491a3edf7468792b5222e7abe057e0583a407c01b2086d4fd44a55b6cf88055 (same as gate 7),
+#   sg13cmos5l_stdcell.v b0adbc84c8f78feb01c3d8d9d55e9818ee6502347d336f3a1f846e6a5d64e0a2,
+#   sg13cmos5l_io.v 204e15c480c16215bbf3eec9edba94104924a28fb81075ed63041f907c514ff9.
+#   The stdcell and io files were a local copy of unrecorded origin: they are neither the files of
+#   the build's PDK e73adb4045731ddec21634146d536380057f6a26 that gate 7 used nor those of 89d42ee on GitHub.
+# Totals then: 30 groups, 30 PASS, 0 FAIL. Each group's simulated time is the same in both runs.
+# Same columns as above.
 #
 q1    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3266  real_s 5257.78  exit 0  2026-12-18  test_crsf_rx_takes_rc_frames_back_to_back_with_telemetry
 q2    PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3997  real_s 6542.53  exit 0  2026-12-18  test_out_running_status_rules_and_every_edge_in_its_window
