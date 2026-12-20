@@ -3,16 +3,26 @@ interface: a model controller around the loop, for firmware/hpil_device.loom.
 
 Written from the protocol's sources, not from the firmware.
 
-Sources.
+Sources. [IS] is HP, "The HP-IL Interface Specification", 82166-90017
+(1982); [UM] the HP 1LB3 HP-IL integrated circuit user's manual; [TG] the
+HP 82166C HP-IL Interface Kit Technical Guide.
 
 * Frame: 11 bits, three control bits C2 C1 C0 then eight data bits, most
-  significant first; the first bit is the sync bit. From the brief's summary
-  of Kane, Harper and Ushijima, "The HP-IL System" (Osborne/McGraw-Hill 1982)
-  and HP's "HP-IL Interface Specification" (82166-90017, 1982). Neither scan
-  was read for this model (the HP Journal of January 1983, Quick and Harper,
-  "HP-IL: A Low-Cost Digital Interface for Portable Applications", was too
-  large to fetch): the frame layout is consistent with the open
-  implementation below, the pulse figures are UNCHECKED.
+  significant first; the first bit is the sync bit. [IS] section 3.2,
+  figure 3-2, p. 3-3.
+* Bits: a 1 is a positive pulse then a negative pulse, a 0 the reverse, the
+  two back to back ([IS] section 1.3, p. 1-8; figure 3-1, p. 3-2). The sync
+  bit is four back-to-back pulses, H L H L for a 1 and L H L H for a 0
+  ([IS] figure 3-1; section 3.3, p. 3-3).
+* Timing: [IS] figure 3-3, p. 3-4, and section 3.3.1, p. 3-5. A pulse (TW)
+  is 950 to 1500 ns, nominally 1 us, and within a frame no pulse is more
+  than 10% from the frame's mean width. The idle (TI) from a bit's last
+  pulse to the next bit is 1.9 to 10 us. Frames are at least 5 us apart.
+  :data:`REST_US` sweeps both ends of TI and the typical 2 us (a 4 us bit,
+  [IS] p. 1-9).
+* Input filtering: [IS] section 3.4.4, figure 3-10, p. 3-14: one extra
+  ringing pulse after a bit is ignored, H L H reads as 1, L H L as 0. The
+  ``ring`` fault of :func:`pulses` sends one.
 * Frame classes: pyILPer, ``pyilper/pildevbase.py``, ``process()`` lines
   256-261: DOE when ``frame & 0x400 == 0``, CMD when ``frame & 0x700 ==
   0x400``, RDY when it is ``0x500``; IDY is ``0x600`` (line 274, a comment).
@@ -20,16 +30,15 @@ Sources.
   ``n`` is above 127 and below ``0x80 + 31`` is AAD; a device with no
   address keeps ``n`` as its address and returns ``frame + 1``. Every
   other frame an unaddressed device returns unchanged (``return(frame)``).
-* Pulses (UNCHECKED, from the brief's summary of the HP sources): a 1 is a
-  positive pulse then a negative pulse, a 0 the reverse, each pulse about
-  1 us; the sync bit sends its pulse pair twice (this model's reading of "a
-  double pulse"); frames are spaced so the loop carries a few kilobytes a
-  second. The rest between bits is not in what was read: the model sends
-  bits with a rest that the tests sweep (:data:`REST_US`).
 
-At the logic side of an interface chip (the HP 1LB3) the two polarities are
-two lines, high while a pulse lasts: :class:`HpilLoop` drives the chip's two
-inputs and records its two outputs.
+At the logic side of the 1LB3 the two polarities are taken as two lines,
+high while a pulse lasts: :class:`HpilLoop` drives the chip's two inputs and
+records its two outputs. That is an inference: [UM] table 4-1, p. 4-4,
+gives the chip two receive inputs and two transmit outputs, and [TG]
+figure 1 feeds the inputs from a pulse transformer; neither states the
+logic levels this model uses.
+
+:func:`spec_faults` holds what the chip sends to TW and TI.
 """
 
 from __future__ import annotations
@@ -40,10 +49,12 @@ from typing import List, Optional, Sequence, Tuple
 from tools.protomodels.bench import Drive, Lines, Model, PinSpec, pad_of
 
 CLOCK_HZ = 45_450_000       # the signed-off clock
-PULSE_US = 1.0              # a pulse, about 1 us (UNCHECKED)
-REST_US = (0.5, 1.0, 4.25)  # rests between bits the tests sweep (UNCHECKED)
-FRAME_GAP_US = 250.0        # frame start to frame start: 4 kframe/s, "a few
-                            # kilobytes a second" (UNCHECKED)
+PULSE_US = 1.0              # TW nominal ([IS] figure 3-3)
+TW_US = (0.95, 1.5)         # TW minimum and maximum ([IS] figure 3-3)
+TI_US = (1.9, 10.0)         # TI minimum and maximum ([IS] figure 3-3)
+REST_US = (1.9, 2.0, 10.0)  # TI swept: both ends and the typical 2 us
+FRAME_GAP_US = 250.0        # frame start to frame start: 4 kframe/s, inside
+                            # the 3-5 kbyte/s typical of [IS] p. 1-9
 POS, NEG = 1, 2             # the two polarities, as line numbers
 
 DOE, CMD, RDY, IDY = "DOE", "CMD", "RDY", "IDY"
@@ -76,7 +87,9 @@ def pulses(frame: int, *, fault: Optional[Tuple[str, int]] = None
     ``("same", k)`` bit k's second pulse has the first one's polarity;
     ``("nosync", 0)`` the sync bit sends its pair once; ``("cut", k)`` the
     frame stops after bit k - 1; ``("both", k)`` bit k's first pulse is on
-    both lines at once (polarity 3)."""
+    both lines at once (polarity 3); ``("ring", k)`` bit k is followed back
+    to back by one ringing pulse of its first pulse's polarity ([IS] 3.4.4:
+    not a fault, the bit reads as before)."""
     out = []
     for i, b in enumerate(bits(frame)):
         a = POS if b else NEG
@@ -92,6 +105,8 @@ def pulses(frame: int, *, fault: Optional[Tuple[str, int]] = None
             out = out[:k]
         elif kind == "both":
             out[k][0] = 3
+        elif kind == "ring":
+            out[k].append(out[k][0])
         else:
             raise ValueError(kind)
     return out
@@ -143,6 +158,39 @@ def read_frames(pulses: Sequence[Pulse], gap: int) -> List[Frame]:
     return out
 
 
+def spec_faults(frame: "Frame", clock_hz: int = CLOCK_HZ) -> List[str]:
+    """What a sent frame breaks of [IS] figure 3-3: every pulse within TW,
+    within 10% of the frame's mean width, the pulses of a bit back to back
+    (a gap under 0.2 us), the idle after every bit but the last within TI,
+    and bits of four pulses (the sync, first) then two. Empty when the frame
+    keeps them all."""
+    us = 1e6 / clock_hz
+    ps = frame.pulses
+    out = []
+    mean = sum(p.width for p in ps) / len(ps)
+    for i, p in enumerate(ps):
+        w = p.width * us
+        if not TW_US[0] <= w <= TW_US[1]:
+            out.append("pulse %d is %.3f us, outside TW" % (i, w))
+        if abs(p.width - mean) > 0.1 * mean:
+            out.append("pulse %d is more than 10%% from the mean" % i)
+    bitlens, n = [], 1
+    for a, b in zip(ps, ps[1:]):
+        gap = (b.start - a.end) * us
+        if gap < 0.2:
+            n += 1
+            continue
+        bitlens.append(n)
+        n = 1
+        if not TI_US[0] <= gap <= TI_US[1]:
+            out.append("idle %.3f us after bit %d, outside TI"
+                       % (gap, len(bitlens) - 1))
+    bitlens.append(n)
+    if bitlens != [4] + [2] * 10:
+        out.append("bits of %s pulses" % bitlens)
+    return out
+
+
 class HpilLoop(Model):
     """The loop around the chip: a controller sends frames into RXP/RXN, and
     every pulse on TXP/TXN is recorded. ``send`` queues one frame's pulses
@@ -164,7 +212,7 @@ class HpilLoop(Model):
         return round(us * self.clock_hz / 1e6)
 
     def send(self, frame: int, at: int, *, pulse_us: float = PULSE_US,
-             rest_us: float = 1.0, fault=None) -> int:
+             rest_us: float = 2.0, fault=None) -> int:
         """Queue a frame; returns the cycle its last pulse ends."""
         t = at
         w = self.clocks(pulse_us)
