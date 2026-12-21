@@ -468,8 +468,12 @@ the `model_only` ones on the RTL too, when you have the time.
   was built for, and every timing cites its source;
 - the model is written from the specification, never from the firmware,
   and the tests' expected values come from the specification too;
-- scenario names start with the protocol's name, since CI loads every
-  module together and refuses a duplicate;
+- a new scenario's name starts with the protocol's name, since CI loads
+  every module together and refuses a duplicate (the rule dates from
+  2026-12-19; older names such as `test_device_answers_status` (SIO)
+  were kept, because the gate-level records cite them; they are still
+  unique, since `test/test_fw.py` stops with an error when two
+  scenarios share a name);
 - two Loom threads never share one pin as a wired-AND: give each thread
   its own pin and let the bench wire them.
 

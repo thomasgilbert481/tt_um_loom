@@ -81,40 +81,45 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-216 more were written after the hardware was complete (215 for
-protocols Loom was not designed for, plus the PS/2 device below): 157
-with no change to the RTL, ten (an
-MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader, an
-IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
-decoder, and an NFC-A card and reader) later, on the RTL of 19a5513 (with
-the serializer, before the receiver), and ten (a CRSF receiver and
-transmitter, an S/PDIF receiver, a MIDI receiver and sender, an
-ISO/IEC 7816-3 smart card and reader, a FrSky S.Port sensor and poller,
-and a PS/2 device, the keyboard side of the PS/2 host above) on the
-submitted RTL, on 2026-12-15/16, and eight more on the same RTL on
-2026-12-17 (a ccTalk host and device, an Atari 8-bit SIO peripheral
-and computer side, an Amiga keyboard and the computer's side of its
-link, and an M-Bus master and meter), and three more on the same RTL
-on the night of 2026-12-17/18 (a PROFIBUS DP master and slave, and a
-LocoNet node), and six more on the same RTL on 2026-12-18 (an IBM
-PC/XT keyboard and the computer's side of its link, a
-Maerklin-Motorola central and locomotive decoder, a PJON
-SoftwareBitBang node and a HART master), and four more on the same RTL
-late on 2026-12-18 (an SAE J1850 PWM node, an OpenTherm master and
-slave, and one end of the TI graphing-calculator link), and six more on
-the same RTL after midnight on 2026-12-19 (an AS-Interface master and
-slave, a PlayStation controller and console, and a rotary-dial pulse
-sender and receiver), and four more on the same RTL later on
-2026-12-19 (a Somfy RTS remote and receiver at baseband, and the
-keyboard and the Mac's side of the Macintosh M0110 keyboard link), and
-three more on the same RTL later still on 2026-12-19 (a Microchip UPDI
-programmer, and an Oregon Scientific v2.1 sensor and receiver at
-baseband), and three more on the same RTL at the end of that night (a
-Bell 103 originate transmitter and answer-side receiver, and an
-Allen-Bradley DF1 full-duplex node), and one more last (a WWVB time
-code generator), and one more after it (an HP-IL loop device, kept
-off `main` until it had been checked against HP's specification, and
-corrected the same day). One more program,
+216 more were written after the hardware was complete: 215 for
+protocols Loom was not designed for, plus the PS/2 device (the keyboard
+side of the PS/2 host above). By date and RTL:
+
+- 157 with no change to the RTL.
+- 10 on the RTL of 19a5513 (with the serializer, before the receiver):
+  an MFM floppy writer and reader, an EPC Gen2 UHF RFID tag and reader,
+  an IEEE 802.15.4 868 MHz transmitter and receiver, an RDS encoder and
+  decoder, and an NFC-A card and reader.
+- 10 on the submitted RTL, 2026-12-15/16: a CRSF receiver and
+  transmitter, an S/PDIF receiver, a MIDI receiver and sender, an
+  ISO/IEC 7816-3 smart card and reader, a FrSky S.Port sensor and
+  poller, and the PS/2 device.
+- 8 on 2026-12-17: a ccTalk host and device, an Atari 8-bit SIO
+  peripheral and computer side, an Amiga keyboard and the computer's
+  side of its link, and an M-Bus master and meter.
+- 3 on the night of 2026-12-17/18: a PROFIBUS DP master and slave, and
+  a LocoNet node.
+- 6 on 2026-12-18: an IBM PC/XT keyboard and the computer's side of its
+  link, a Maerklin-Motorola central and locomotive decoder, a PJON
+  SoftwareBitBang node and a HART master.
+- 4 late on 2026-12-18: an SAE J1850 PWM node, an OpenTherm master and
+  slave, and one end of the TI graphing-calculator link.
+- 13 on 2026-12-19: an AS-Interface master and slave, a PlayStation
+  controller and console, a rotary-dial pulse sender and receiver, a
+  Somfy RTS remote and receiver at baseband, the keyboard and the Mac's
+  side of the Macintosh M0110 keyboard link, a Microchip UPDI
+  programmer, and an Oregon Scientific v2.1 sensor and receiver at
+  baseband.
+- 4 at the end of that night: a Bell 103 originate transmitter and
+  answer-side receiver, an Allen-Bradley DF1 full-duplex node and a
+  WWVB time code generator.
+- 1 on 2026-12-19/20: an HP-IL loop device, kept off `main` until it
+  had been checked against HP's specification, and corrected the same
+  day.
+
+Everything from the 2026-12-15/16 line on was written on the submitted RTL.
+
+One more program,
 `eth_tx`, drives the Ethernet serializer added after the 157; it was written
 with the block it drives, and two more, `eth_rx` and `eth_echo`, drive
 the Ethernet receiver: `eth_rx` keeps each frame in data memory and
