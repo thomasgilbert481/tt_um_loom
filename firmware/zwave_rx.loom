@@ -1,0 +1,153 @@
+; zwave_rx.loom
+; Z-Wave (ITU-T G.9959) frame receiver at baseband, data rates R2 (40
+; kbit/s NRZ) and R1 (9.6 kbit/s Manchester): it recovers the symbol clock
+; from the data line of an FSK radio module on IN1, finds the preamble and
+; start of frame, reads the MPDU as far as its length field says, checks
+; the 8-bit checksum and hands the octets and a status word to the host.
+; The receive side of zwave_tx.loom: wire OUT0 to IN1.
+;
+; Written on 2026-12-20, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - the edge wait with a timeout (WAITE ANY, T) and the tick restart on
+;     a TICK_INT write (SEMANTICS 4), built for UART start bits: the
+;     symbol clock recovery of zb868_rx.loom and pocsag_rx.loom, at an
+;     eighth of a symbol;
+;   - the bit engine's shift register and bit counter (6.9), built for
+;     USB, CAN and the serial buses: SHI samples IN1 MSB first, SR holds
+;     the last 16 symbols for the start-of-frame match and assembles the
+;     octets, CNT counts their bits;
+;   - for R1, the engine's Manchester decoder (6.9.1, built for 10BASE-T
+;     style Manchester, IEEE 802.3 polarity) with INV set: G.9959 draws a 1
+;     high then low (Figure 7-5), the inverse of 802.3, so inverting the
+;     pin makes the engine's decoder G.9959's;
+;   - OUTQ for the octets and the reports.
+; What the firmware does that no hardware does: the start-of-frame search,
+; the switch from raw symbols to Manchester decoding on the frame's first
+; bit boundary (R1), the length field and its range check, the checksum of
+; 8.1.3.8 (an XOR of every octet from 0xFF, which leaves 0 over a good MPDU
+; with its checksum) and the frame logic.
+;
+; Out of scope: the radio and its slicer (IN1 takes the logical waveform of
+; Figures 7-5 and 7-6, a 1 high), carrier sense, the MAC's address filter
+; and acknowledgement (the program reports every MPDU, the promiscuous
+; mode of 8.1.3.6), and R3. R1 Manchester violations inside the MPDU are
+; not flagged: the timed edge wait leaves the engine's T flag set at every
+; sample, so a violation decodes as its second half and the checksum is
+; what catches it. The EOF (7.1.3.5) is not needed: the length field ends
+; the frame.
+;
+; Standard: Recommendation ITU-T G.9959 (01/2015); tools/protomodels/
+; zwave.py gives the clauses.
+;
+; Symbol clock (tick = 1/8 symbol): an edge restarts the tick grid and puts
+; the sample 4 ticks later (about half a symbol plus the 5 slots of
+; detection and restart). The sample's work runs to 2 ticks after the
+; sample; from there to the next sample (6 ticks) WAITE ANY, T watches IN1,
+; and with no edge the sample free-runs a symbol after the last. An edge
+; more than 1/4 symbol early is missed. R2 is NRZ, so a run of equal bits
+; has no edge: the longest run an MPDU can hold is about 54 octets of 0x00
+; or 0xFF, 432 bits; at the 27 ppm of Table 7-2 on both ends and the tick's
+; own 10 ppm that drifts 0.03 of a bit. R1 has an edge every bit.
+;
+; Tick (set by the host before RUN): 1/8 symbol. R2: TICK_INT 142,
+; TICK_FRAC 12 at 45.45 MHz (142.047 clocks, 10 ppm long). R1 (19.2
+; kbaud): TICK_INT 295, TICK_FRAC 238 (295.930, 6 ppm long).
+;
+; Host words (FIFO space, thread 1):
+;   INQ: one word before the first frame, the rate: 0 for R2, 1 for R1.
+;   OUTQ, for each frame: an octet word per MPDU octet as it is in (bits
+;     7:0, 15:8 = 0), the checksum included; then a report: bit 15 = 1
+;     (never set in an octet word); bit 14 bad checksum; bit 13 bad length
+;     (the length field outside 10..64, Table 7-27 and 8.1.3.4: the frame
+;     ends after it, 8 octets reported); bit 12 overflow (OUTQ was full and
+;     octets were dropped; the checksum still covers them); bits 7:0 the
+;     length field. All of 14:12 clear: a good frame.
+;   The report waits for room, and the receiver does not hunt again until
+;   it is in.
+;
+; Registers: r0 the state, r1 8 (CNT reload), r2 scratch, r3 the rate (0
+; R2), r4 octets left, r5 the checksum, r6 the start-of-frame pattern while
+; hunting, then the report's low bits, r7 scratch.
+
+        .imem   512
+        .thread 1
+        .pins   RX = IN1
+        .tick   142                     ; the shortest tick (1/8 symbol) proved
+        .equ    RAW = 1 << 1            ; BE_CFG: MSB first, NRZ: raw symbols
+        .equ    MAN = 1 << 1 | 2 << 3 | 1 << 7 ; MSB first, Manchester, INV
+        .equ    HUNT = 0                ; r0: looking for the start of frame
+        .equ    HDR = 1                 ;   up to the length field
+        .equ    DATA = 2                ;   the rest of the MPDU
+        .equ    SYNC2 = 0x55F0          ; R2: a preamble octet and the SOF
+        .equ    SYNC1 = 0xAA55          ; R1: the SOF's 16 symbols (Figure 7-5)
+
+start:  .csr    BE_PINS, pin(RX) << 5 | 13 ; SHI reads RX; SHO (unused) to no pin
+        POP     r3                      ; the rate: 0 R2, 1 R1
+        LDI     r1, 8
+rearm:  .csr    BE_CFG, RAW             ; raw symbols; clears the Manchester phase
+        LDI     r0, HUNT
+        LDI     r7, 0
+        LDSR    r7
+        CSRW    CNT, r7                 ; CNT 0: every hunting sample compares
+        MOV16   r6, SYNC2
+        TEST    r3, r3
+        BZ      arm
+        MOV16   r6, SYNC1
+arm:    WAITE   RX, ANY                 ; the first edge
+edge:   CSRR    r7, TICK_INT            ; restart the tick grid on the edge
+        CSRW    TICK_INT, r7
+        SETD    4                       ; and sample half a symbol later
+wait:   WAITE   RX, ANY, T              ; an edge, or the sample time
+        SETD    0                       ; TD = NOW: one slot after, same tick
+        BNT     edge
+smp:    SHI                             ; the symbol (R1 in a frame: a half)
+        BNZ     nxt                     ; in a frame, CNT > 0: mid-octet
+        TEST    r0, r0
+        BZ      hunt
+        STSR    r7                      ; an octet is in, SR[7:0]
+        SHLI    r7, 8
+        SHRI    r7, 8
+        XOR     r5, r5, r7              ; CheckSum ^= octet
+        CSRW    CNT, r1
+        WAITB   OUTQ_NF, T              ; a test: TD is reached
+        BT      ovf
+        .bounded "the WAITB above completed with T = 0, so OUTQ had room in that slot's X cycle; only this thread pushes OUTQ[1] (SEMANTICS 6.7)"
+        PUSH    r7
+ocnt:   DJNZ    r4, nxt
+        CMPI    r0, HDR
+        BZ      len
+        MOV16   r7, 0x8000              ; the last octet: the checksum
+        TEST    r5, r5
+        BZ      report
+        MOV16   r7, 0xC000              ; bad checksum
+report: OR      r7, r7, r6
+        PUSH    r7                      ; waits for room; outside any deadline
+        JMP     rearm
+len:    OR      r6, r6, r7              ; the length field, for the report
+        MOV     r4, r7
+        SUBI    r4, 10
+        CMPI    r4, 55                  ; L - 10 in 0..54?
+        BC      badlen
+        ADDI    r4, 2                   ; octets after the length field: L - 8
+        LDI     r0, DATA
+        JMP     nxt
+badlen: MOV16   r7, 0xA000
+        JMP     report
+ovf:    MOV16   r2, 0x1000              ; OUTQ full: the octet is dropped
+        OR      r6, r6, r2
+        JMP     ocnt
+hunt:   STSR    r7                      ; the last 16 symbols
+        CMP     r7, r6
+        BNZ     nxt
+        TEST    r3, r3                  ; the start of frame: the MPDU's
+        BZ      go                      ; first bit starts at the next symbol
+        .csr    BE_CFG, MAN             ; R1: decode Manchester from here
+go:     CSRW    CNT, r1
+        LDI     r0, HDR
+        LDI     r4, 8                   ; HomeID, source, frame control, length
+        LDI     r5, 0xFF                ; CheckSum = 0xFF (8.1.3.8)
+        LDI     r6, 0
+nxt:    WAITD   2                       ; the sample's work fits in 2/8 symbol
+        SETD    6                       ; the next sample, a symbol after this one
+        JMP     wait

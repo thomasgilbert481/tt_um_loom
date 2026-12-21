@@ -1,0 +1,162 @@
+; zwave_tx.loom
+; Z-Wave (ITU-T G.9959) frame transmitter at baseband, data rates R2
+; (40 kbit/s NRZ) and R1 (9.6 kbit/s Manchester): a singlecast MPDU from
+; the host goes out on OUT0 as the data line of an FSK radio module takes
+; it, with its preamble, start of frame, the length field and the 8-bit
+; checksum filled in by the program. The transmit side of zwave_rx.loom:
+; wire OUT0 to IN1.
+;
+; Written on 2026-12-20, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): Z-Wave is in no design
+; document. The hardware it uses, and what that hardware was built for:
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10, D-016),
+;     built for clock-exact edges of any period (WS2812, the NEC carrier):
+;     every symbol edge lands on its tick's exact clock;
+;   - the fractional tick (SEMANTICS 4), built for UART baud rates: one
+;     symbol is one tick, 1136 + 93/256 clocks at 45.45 MHz for R2;
+;   - INQ for the frame, OUTQ for the report.
+; What the firmware does that no hardware does: the whole PPDU (preamble
+; octets, SOF, MPDU, G.9959 7.1.3), the MSB-first bit order, the length
+; field, the checksum of 8.1.3.8 (an XOR of every octet from 0xFF), and
+; for R1 the Manchester symbols of Figure 7-5 (a 1 high then low, the
+; reverse of the bit engine's IEEE 802.3 Manchester, so the program writes
+; each half itself) and the EOF of 7.1.3.5. The bit engine is not used:
+; G.9959's checksum is not a CRC, and two staged writes a bit are all R1
+; needs.
+;
+; Out of scope: the radio (FSK modulation, the tones of Tables 7-4 to 7-6,
+; listen-before-talk, 7.1.2.5.4), the MAC's acknowledgement and
+; retransmission (8.1), routing and multicast framing, and R3 (100 kbit/s,
+; GFSK, CRC-16). OUT0 idles low between frames, as the logical waveform
+; of Figures 7-5 and 7-6 has it (a 1 high); a module that keys on the
+; data line, or inverts it, needs its own enable and inversion.
+;
+; Standard: Recommendation ITU-T G.9959 (01/2015); tools/protomodels/
+; zwave.py gives the clauses. Preamble 0x55 octets (7.1.3.2; at least 10
+; for a singlecast at R1 and R2, Table 7-10), SOF 0xF0 (Table 7-11), the
+; MPDU (Figure 8-5), all MSB first (7.1.3). R1 ends with 8 bit times with
+; no transition (7.1.3.5), sent low as Figure 7-7 draws them.
+;
+; Tick (set by the host before RUN): one symbol. R2 (40 kbaud): TICK_INT
+; 1136, TICK_FRAC 93 at 45.45 MHz (0.3 ppm short; Table 7-2 allows 27
+; ppm). R1 (19.2 kbaud, two symbols a bit): TICK_INT 2367, TICK_FRAC 109
+; (0.7 ppm long).
+;
+; Host words (FIFO space, thread 0):
+;   INQ: a header word: bit 15 = 1 for R1, 0 for R2; bits 14:8 the
+;     preamble octets (fewer than 10, 0 included, give 10); bits 7:0 L,
+;     the MPDU length with the checksum (10..64, Table 7-27 and 8.1.3.4);
+;     then the L - 2 octets of the MPDU without its length field and
+;     checksum, one a word (bits 7:0): HomeID (4, MSB first), source,
+;     frame control (2), destination, payload. The program sends L as the
+;     length field after the seventh and appends the checksum. The octets
+;     must keep up: INQ holds 4, an octet goes out every 8 bits.
+;   OUTQ, one word a frame, after its last symbol (R1: after the EOF): L
+;     when it went out whole; 0xC000 | the host octets sent, when INQ was
+;     empty at an octet boundary (an underrun: the line goes low at the end
+;     of that bit and the frame is cut short); 0xA000 for an L outside
+;     10..64, refused, nothing sent (send no octets after it).
+;
+; Registers: r0 octets to the length field, r1 bits left, r2 preamble
+; octets then host octets left, r3 the rate (0 R2, 1 R1), r4 L, r5 the
+; octet, r6 the checksum, r7 scratch.
+
+        .imem   512
+        .thread 0
+        .pins   ZW = OUT0
+        .tick   100                     ; the shortest tick (one symbol) proved
+        .equ    PRE = 0x55              ; 7.1.3.2: "01010101"
+        .equ    SOFV = 0xF0             ; Table 7-11
+        .equ    MINPRE = 10             ; Table 7-10, singlecast R1 and R2
+
+start:  SETP    ZW, 0
+idle:   POP     r4                      ; the header word: waits for the host
+        MOV     r3, r4
+        SHRI    r3, 15                  ; r3: 1 for R1
+        MOV     r2, r4
+        SHLI    r2, 1
+        SHRI    r2, 9                   ; r2: bits 14:8, the preamble octets
+        CMPI    r2, MINPRE
+        BC      pok
+        LDI     r2, MINPRE
+pok:    SHLI    r4, 8
+        SHRI    r4, 8                   ; r4: L
+        MOV     r7, r4
+        SUBI    r7, 10
+        CMPI    r7, 55                  ; L - 10 in 0..54?
+        BNC     lok
+        MOV16   r7, 0xA000
+        PUSH    r7                      ; refused
+        JMP     idle
+lok:    LDI     r6, 0xFF                ; CheckSum = 0xFF (8.1.3.8)
+        SETD    2                       ; anchor: the first symbol 3 ticks on
+pre:    LDI     r5, PRE
+        CALL    send8
+        DJNZ    r2, pre
+        LDI     r5, SOFV
+        CALL    send8
+        MOV     r2, r4
+        SUBI    r2, 2                   ; host octets: L - 2
+        LDI     r0, 8                   ; the length field goes out 8th
+oct:    DJNZ    r0, host
+        MOV     r5, r4                  ; the length field (8.1.3.4)
+        JMP     put
+host:   WAITB   INQ_NE, T               ; a test: TD (this bit) is reached
+        BT      under
+        .bounded "the WAITB above completed with T = 0, so INQ[0] held a word in that slot's X cycle; only this thread pops it (SEMANTICS 6.7)"
+        POP     r5
+        DEC     r2
+put:    XOR     r6, r6, r5              ; CheckSum ^= octet
+        CALL    send8
+        TEST    r2, r2
+        BNZ     oct
+        MOV     r5, r6                  ; the checksum, last (Figure 8-5)
+        CALL    send8
+        SETP    ZW, 0, D                ; low at the end of the last bit
+        WAITD   1
+        TEST    r3, r3
+        BZ      fin
+        WAITD   15                      ; R1: the EOF, 8 bits low (7.1.3.5)
+fin:    PUSH    r4                      ; sent whole
+        JMP     idle
+under:  SETP    ZW, 0, D                ; INQ empty: cut short at this bit's end
+        WAITD   1
+        MOV     r7, r4
+        SUBI    r7, 2
+        SUB     r7, r7, r2              ; host octets sent
+        MOV16   r5, 0xC000
+        OR      r7, r7, r5
+        PUSH    r7
+        JMP     idle
+
+; One octet in r5, MSB first (7.1.3), one symbol a tick. Entered and left
+; in the tick after a WAITD (or after the SETD anchor): the next bit's
+; first symbol is staged inside that tick.
+send8:  SHLI    r5, 8                   ; the octet in bits 15:8
+        LDI     r1, 8
+        TEST    r3, r3
+        BNZ     man
+nrz:    SHLI    r5, 1                   ; C = the bit
+        BC      n1
+        SETP    ZW, 0, D                ; R2: the level is the bit (Figure 7-6)
+        WAITD   1
+        DJNZ    r1, nrz
+        RET
+n1:     SETP    ZW, 1, D
+        WAITD   1
+        DJNZ    r1, nrz
+        RET
+man:    SHLI    r5, 1
+        BC      m1
+        SETP    ZW, 0, D                ; R1: a 0 is low then high (Figure 7-5)
+        WAITD   1
+        SETP    ZW, 1, D
+        WAITD   1
+        DJNZ    r1, man
+        RET
+m1:     SETP    ZW, 1, D                ;     a 1 is high then low
+        WAITD   1
+        SETP    ZW, 0, D
+        WAITD   1
+        DJNZ    r1, man
+        RET
