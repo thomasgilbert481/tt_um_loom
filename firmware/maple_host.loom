@@ -1,0 +1,459 @@
+; maple_host.loom
+; A Dreamcast-side host for the Sega Maple bus: one host-given command
+; frame (header, up to 7 parameter words, the XOR checksum) sent to a
+; peripheral with the start pattern and the end pattern, then the
+; peripheral's reply captured bit by bit, its length and checksum checked;
+; the reply halfwords and a status word go to the host.
+;
+; Written on 2026-12-20, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): it is in no design document.
+; Sega published no specification; the figures come from Marcus Comstedt's
+; Maple bus pages (mc.pp.se/dc/maplewire.html and maplebus.html), cited
+; with the other sources (dreamcast.wiki, the Linux driver
+; drivers/sh/maple/maple.c, DreamcastControllerUsbPico) in
+; tools/protomodels/maple.py, which marks what is unchecked. Nothing in Loom
+; was built for Maple. The program uses:
+;   - the IN and OUT pin groups (INGRP, OUTGRP), built for parallel buses
+;     (HD44780, Centronics): IN reads both lines in one sample, so the data
+;     line is read in the same sample that shows the clock line low, and one
+;     OUT sets both lines at the start of each phase;
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10), built for
+;     clock-exact edges (ws2812): every clock fall of the frame is staged
+;     and lands on its deadline;
+;   - the timed waits (WAITE, WAITP with T, SEMANTICS 6.4), built for the
+;     receivers' frame timeouts: every edge the peripheral makes is waited
+;     for with a deadline, so a missing or dead peripheral cannot hang it;
+;   - LD/ST (SEMANTICS 6.11), built for device emulation, as the transmit
+;     table and the reply buffer: the reply is captured whole before the
+;     first PUSH, so a host slow to pop cannot cost a bit;
+;   - ROR, SWAP and the two-entry return stack, from the base ISA.
+; What the firmware does that no hardware does: the two lines taking turns
+; as clock and data, the start pattern (SDCKA low, four SDCKB pulses), the
+; end pattern (bits 1, 0, 0 in phases 2, 1, 1), the byte order of the wire
+; (each 32-bit group's bytes reversed), the checksum, the turnaround and
+; the reply's framing by length.
+;
+; Weaker than a dedicated peripheral, and the reason this is a finding as
+; well as a program: Loom sees an edge through the two-flop synchroniser on
+; the thread's 4-clock slot grid, so the reply's data line is read 4 to 7
+; clocks after the pad sees the clock line fall (88 to 154 ns at 45.45 MHz,
+; up to one clock more for where the edge falls in the clock). Comstedt
+; gives the data at least 0.25 us after the fall, which this meets.
+; dreamcast.wiki reports about 125 ns between edges of the two lines and
+; about 250 ns phases from real controllers (measured, unchecked): Loom's
+; read can come too late for that worst case, and the receive loop needs
+; at least 20 clocks (440 ns) between successive clock falls (one segment
+; has 5 slots between waits, see "Receiving"). So this host reads a
+; peripheral that keeps Comstedt's 0.5 us phases (a Loom device, a
+; programmable one) and may misread a real Sega controller.
+;
+; Pins: SDCKA = BIDIR0 (Comstedt's pin 1), SDCKB = BIDIR1 (pin 5),
+; consecutive because IN and OUT take them as a two-pin group. Push-pull
+; while the host sends, released (OE 0) otherwise: the board's pull-ups
+; (dreamcast.wiki: both lines weakly pulled up) hold an idle bus high.
+;
+; Host words (FIFO space, thread 1).
+;   INQ: 1. bits 15:8 the command, bits 7:0 the recipient address (Comstedt:
+;           bits 7:6 the port, bit 5 the main peripheral); the sender is the
+;           Dreamcast on that port (the recipient's bits 7:6, the rest 0);
+;        2. bits 2:0 N, the parameter words (0..7), the rest ignored;
+;        3. 2N halfwords of parameters in wire order: each word as the four
+;           bytes the bus sends, the first in bits 15:8 of the first
+;           halfword (Comstedt's big-endian word reversed: get condition's
+;           function 0x00000001 is 0x0100 then 0x0000).
+;     Examples: Device Request to port A's controller 0x0120, 0x0000; Get
+;     Condition 0x0920, 0x0001, 0x0100, 0x0000.
+;   OUTQ: the reply as received, two bytes a word, the first byte on the
+;     wire in bits 15:8 (so its header is length << 8 | sender, then
+;     recipient << 8 | command), H words with H the halfwords received
+;     whole (at most 64: the buffer), then status: bits 7:0 H (mod 256),
+;     bits 11:8 the error code, bits 15:12 zero. Error codes:
+;          0 none: H = 2 * (length + 1) and the checksum matches
+;          1 E_NORESP  no SDCKA fall within 1.31 ms (the Linux driver's
+;                      MAPLE_TIMEOUT(0xFFFF), 20 ns units)
+;          2 E_SYNC    SDCKA fell but four SDCKB falls did not follow
+;          3 E_LEN     H differs from the header's length (a cut or
+;                      garbled frame), or more than 64 halfwords
+;          4 E_CSUM    the checksum byte differs from the XOR of the bytes
+;     The PUSHes come after the frame and block while OUTQ is full.
+;
+; Sending: the tick is TK = 4 clocks (88 ns at 45.45 MHz), the slot
+; period, and a phase is PH = 6 ticks, 24 clocks, 528 ns (Comstedt: 0.5
+; us; 1.89 Mbit/s). Each phase: its clock line falls on the deadline
+; (staged), then 3 slots later one OUT raises the next phase's clock line
+; and puts the next bit on its data line. So every bit is held 12 to 17
+; clocks (264 to 374 ns, Comstedt: at least 0.25 us) after its clock fall
+; and set up 7 to 12 clocks (154 to 264 ns) before the next. The bits are
+; prepared before the start pattern: each halfword becomes two table words
+; of eight 2-bit OUT values (phase j in bits 2j+1:2j: SDCKA in the low bit,
+; SDCKB in the high bit), rotated right by 2 after each OUT. Start pattern:
+; SDCKA low, SDCKB low and high four times, 3 ticks a level (a pulse is a
+; 528 ns cycle, "about as long as a normal phase"), SDCKA high, then the
+; fifth SDCKB fall 6 ticks later, the clock fall before phase 1. The end
+; pattern is the same phases with fixed values, then SDCKB rises and both
+; lines are released.
+;
+; Every phase uses all 6 of its slots, so a staged fall's WAITD has no
+; slack and the fall may land on the WAITD's commit instead of on its tick
+; (the .staged_late below). The tick is the slot period, so the thread's
+; place on the tick grid never moves: each fall lands at the same point
+; after its tick in every phase and the falls stay exactly 24 clocks apart;
+; the windows above already take the late case (hold from 12 clocks).
+;
+; Receiving (tick 64 clocks, 1.41 us: only the timeouts use it): IN reads
+; both lines; after SDCKA falls the sample is SDCKB << 1, after SDCKB falls
+; it is SDCKA, so each phase is one IN and one OR. A halfword is eight
+; cycles unrolled; the halfword bookkeeping (store, pointer, checksum,
+; count, timeout) sits in the slots between the waits, at most 4 slots
+; between one wait's completion and the next wait, except the store (ST,
+; two slots), 5. A wait has to be issued no later than 4 clocks after the
+; pad sees its edge, and the earlier one completes up to 4 clocks after
+; its own, so k slots between waits need 4k clocks between the two falls:
+; 20 clocks (440 ns) for the store's segment, 16 for the rest; Comstedt's
+; phase is 22.7. Every wait has a timeout (SETD 255 a halfword, 359 us,
+; longer than the 110 to 130 us gaps dreamcast.wiki reports between a
+; controller's 4-word chunks). The end pattern is found by its effect: its
+; last phase-1 bit is followed by no SDCKB fall, so the fifth cycle's
+; SDCKB wait of the halfword after the checksum times out.
+;
+; Memory: 341 words. A 64-word buffer at 0x000..0x03F (thread 0's quarter;
+; it is the transmit table, then the reply ring), then 277 words of code:
+; 0x080..0x0ED in thread 1's quarter (set-up, start pattern, the table
+; loop, end pattern) and 0x100..0x1A6 from SPILL (the receiver, the
+; report, the command and the packing), as lin_slave and onewire_master
+; spill. Threads 0, 2 and 3 must not be started while it is loaded; it
+; fills more than half the memory, so it runs alone.
+;
+; Registers, sending: r0 the first host word, r1 the parameter count,
+; r2 the halfword being packed, r3 the pair count then the table words,
+; r4 the checksum then the next table word, r5 the table word on the
+; line, r6 the table pointer, r7 scratch, the `.csr` scratch and the
+; rotate amount 2. Receiving: r0 the halfword being received, r1 the IN
+; sample and the error code, r2 the last halfword, r3 the halfwords
+; received, r4 their XOR, r5 and r7 scratch, r6 the ring pointer.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .equ    BUF = 0x000             ; the table and the ring (header, Memory)
+        .equ    SPILL = 0x100           ; thread 2's quarter
+        .pins   SDCKA = BIDIR0, SDCKB = BIDIR1
+        .equ    GRP = (2 << 5) | pin(SDCKA)     ; IN and OUT: SDCKA bit 0, SDCKB bit 1
+        .equ    TK = 4                  ; clocks a transmit tick (the slot period)
+        .equ    PH = 6                  ; ticks a phase: 24 clocks, 528 ns
+        .equ    SY = 3                  ; ticks a start-pattern level: 12 clocks
+        .equ    RTK = 64                ; clocks a receive tick, 1.41 us
+        .equ    NORESP = 233            ; 4 x 233 receive ticks: 1.31 ms
+        .equ    HWTO = 255              ; a halfword's timeout: 359 us
+        .equ    E_NORESP = 1
+        .equ    E_SYNC = 2
+        .equ    E_LEN = 3
+        .equ    E_CSUM = 4
+
+        .thread 1
+        .org    BUF
+buf:    .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+
+        .org    0x080                   ; thread 1's reset vector
+        .staged_late 5, "tick = slot period: each staged fall lands at one fixed point after its tick, every phase 24 clocks, hold from 12 clocks (header)"
+start:  SETP    SDCKA, 1                ; idle levels before any drive
+        SETP    SDCKB, 1
+        OEP     SDCKA, 0                ; released: the pull-ups hold the bus
+        OEP     SDCKB, 0
+        LDI     r7, GRP
+        CSRW    INGRP, r7
+        CSRW    OUTGRP, r7
+        LDI     r7, 0
+        CSRW    TICK_FRAC, r7
+
+        JMP     cmd                     ; (in the spill)
+
+; The start pattern, then the table: every clock fall staged on a deadline.
+send:   .csr    TICK_INT, TK            ; restarts the tick grid; the checker's .tick
+        LDI     r6, BUF
+        LD      r5, r6, 0               ; the first table word
+        LDI     r6, BUF + 1
+        LDI     r7, 2                   ; the rotate amount
+        OEP     SDCKA, 1                ; drive both lines, high
+        OEP     SDCKB, 1
+        SETD    1
+        SETP    SDCKA, 0, D
+        WAITD   SY                      ; SDCKA falls
+        LDI     r1, 4
+sync:   SETP    SDCKB, 0, D
+        WAITD   SY                      ; SDCKB falls ...
+        SETP    SDCKB, 1, D
+        NOP                             ; every pair full: 3 slots (header)
+        WAITD   SY                      ; ... and rises, four times
+        DJNZ    r1, sync
+        SETP    SDCKA, 1, D
+        WAITD   SY                      ; SDCKA back high
+        SETP    SDCKB, 0, D             ; the fifth SDCKB fall opens phase 1
+        NOP
+        NOP
+        NOP
+        NOP
+
+; One table word: eight phases (odd: SDCKA clocks, even: SDCKB clocks).
+; Each segment: the deadline (the last phase's staged fall lands), then
+; the OUT in its third slot, then this phase's fall staged.
+blk:    WAITD   PH
+        LD      r4, r6, 0               ; the next table word (two slots)
+        OUT     r5                      ; phase 1: SDCKA high, SDCKB the bit
+        ROR     r5, r5, r7
+        SETP    SDCKA, 0, D
+        WAITD   PH
+        ADDI    r6, 1
+        SETP    SDCKB, 0, D
+        OUT     r5                      ; phase 2: SDCKB high, SDCKA the bit
+        ROR     r5, r5, r7
+        NOP                             ; every segment 6 slots (header)
+        WAITD   PH
+        SETP    SDCKA, 0, D
+        NOP
+        OUT     r5                      ; phase 3
+        ROR     r5, r5, r7
+        NOP                             ; every segment 6 slots (header)
+        WAITD   PH
+        SETP    SDCKB, 0, D
+        NOP
+        OUT     r5                      ; phase 4
+        ROR     r5, r5, r7
+        NOP                             ; every segment 6 slots (header)
+        WAITD   PH
+        SETP    SDCKA, 0, D
+        NOP
+        OUT     r5                      ; phase 5
+        ROR     r5, r5, r7
+        NOP                             ; every segment 6 slots (header)
+        WAITD   PH
+        SETP    SDCKB, 0, D
+        NOP
+        OUT     r5                      ; phase 6
+        ROR     r5, r5, r7
+        NOP                             ; every segment 6 slots (header)
+        WAITD   PH
+        SETP    SDCKA, 0, D
+        NOP
+        OUT     r5                      ; phase 7
+        ROR     r5, r5, r7
+        NOP                             ; every segment 6 slots (header)
+        WAITD   PH
+        SETP    SDCKB, 0, D
+        NOP
+        OUT     r5                      ; phase 8
+        MOV     r5, r4
+        DJNZ    r3, blk
+
+; The end pattern: bits 1, 0, 0 in phases 2, 1, 1, then SDCKB up; every
+; segment 6 slots like the data's, so the falls keep their 24 clocks.
+        WAITD   PH                      ; the last data bit's SDCKB fall
+        SETP    SDCKB, 0, D
+        NOP
+        SETP    SDCKA, 1                ; the 1 on SDCKA ...
+        SETP    SDCKB, 1                ; ... under SDCKB high
+        NOP
+        WAITD   PH                      ; SDCKB falls: the 1
+        SETP    SDCKA, 0, D
+        NOP
+        NOP                             ; SDCKA is high already, SDCKB low
+        NOP
+        NOP
+        WAITD   PH                      ; SDCKA falls: a 0 (SDCKB low)
+        NOP
+        NOP
+        SETP    SDCKA, 1
+        SETP    SDCKA, 0, D
+        NOP
+        WAITD   PH                      ; SDCKA falls again: the second 0
+        NOP
+        NOP
+        SETP    SDCKA, 1
+        SETP    SDCKB, 1, D
+        NOP
+        WAITD   PH                      ; SDCKB up: the bus is idle
+        OEP     SDCKA, 0                ; released for the reply
+        OEP     SDCKB, 0
+        JMP     recv
+
+; The rest spills into thread 2's quarter (header, Memory).
+        .org    SPILL
+
+; The reply: its start pattern within 1.31 ms, then halfwords until the end.
+recv:   LDI     r7, RTK
+        CSRW    TICK_INT, r7            ; 1.41 us ticks: timeouts only
+        LDI     r0, 0                   ; so the first "last halfword" is 0
+        LDI     r3, 0
+        LDI     r4, 0
+        LDI     r6, BUF + 63            ; the first store is that 0, at the end
+        LDI     r2, 4
+        LDI     r1, E_NORESP
+wait:   SETD    NORESP
+        WAITP   SDCKA, 0, T             ; the start pattern's SDCKA fall
+        BNT     syn
+        DJNZ    r2, wait
+        JMP     report
+syn:    SETD    HWTO
+        LDI     r2, 4
+        LDI     r1, E_SYNC
+syn1:   WAITE   SDCKB, FALL, T          ; four SDCKB falls
+        BT      report
+        DJNZ    r2, syn1
+hw:     WAITE   SDCKA, FALL, T          ; cycle 1, phase 1
+        IN      r1                      ; SDCKB << 1
+        MOV     r2, r0                  ; the last halfword
+        MOV     r0, r1                  ; this one starts
+        WAITE   SDCKB, FALL, T          ; cycle 1, phase 2
+        IN      r1                      ; SDCKA
+        OR      r0, r0, r1
+        ST      r2, r6, 0               ; the last halfword stored (two slots)
+        WAITE   SDCKA, FALL, T          ; cycle 2, phase 1
+        IN      r1                      ; SDCKB << 1
+        SHLI    r0, 2
+        OR      r0, r0, r1
+        WAITE   SDCKB, FALL, T          ; cycle 2, phase 2
+        IN      r1                      ; SDCKA
+        OR      r0, r0, r1
+        ADDI    r6, 1
+        WAITE   SDCKA, FALL, T          ; cycle 3, phase 1
+        IN      r1                      ; SDCKB << 1
+        SHLI    r0, 2
+        OR      r0, r0, r1
+        WAITE   SDCKB, FALL, T          ; cycle 3, phase 2
+        IN      r1                      ; SDCKA
+        OR      r0, r0, r1
+        ANDI    r6, 63                  ; the ring
+        WAITE   SDCKA, FALL, T          ; cycle 4, phase 1
+        IN      r1                      ; SDCKB << 1
+        SHLI    r0, 2
+        OR      r0, r0, r1
+        WAITE   SDCKB, FALL, T          ; cycle 4, phase 2
+        IN      r1                      ; SDCKA
+        OR      r0, r0, r1
+        XOR     r4, r4, r2              ; the checksum
+        WAITE   SDCKA, FALL, T          ; cycle 5, phase 1
+        IN      r1                      ; SDCKB << 1
+        SHLI    r0, 2
+        OR      r0, r0, r1
+        WAITE   SDCKB, FALL, T          ; cycle 5, phase 2
+        IN      r1                      ; SDCKA
+        BT      rend                    ; no SDCKB fall: the end pattern
+        OR      r0, r0, r1
+        WAITE   SDCKA, FALL, T          ; cycle 6, phase 1
+        IN      r1                      ; SDCKB << 1
+        SHLI    r0, 2
+        OR      r0, r0, r1
+        WAITE   SDCKB, FALL, T          ; cycle 6, phase 2
+        IN      r1                      ; SDCKA
+        OR      r0, r0, r1
+        ADDI    r3, 1                   ; one more halfword whole
+        WAITE   SDCKA, FALL, T          ; cycle 7, phase 1
+        IN      r1                      ; SDCKB << 1
+        SHLI    r0, 2
+        OR      r0, r0, r1
+        WAITE   SDCKB, FALL, T          ; cycle 7, phase 2
+        IN      r1                      ; SDCKA
+        OR      r0, r0, r1
+        SETD    HWTO                    ; the next halfword's timeout
+        WAITE   SDCKA, FALL, T          ; cycle 8, phase 1
+        IN      r1                      ; SDCKB << 1
+        SHLI    r0, 2
+        OR      r0, r0, r1
+        WAITE   SDCKB, FALL, T          ; cycle 8, phase 2
+        IN      r1                      ; SDCKA
+        OR      r0, r0, r1
+        JMP     hw
+
+; The end: r0 holds the checksum byte over the end pattern's 0 (bits 9:2).
+rend:   LDI     r7, 0xFF
+        SHRI    r0, 2
+        AND     r0, r0, r7              ; the checksum received
+        LDI     r1, E_LEN
+        LDI     r5, 65
+        CMP     r3, r5
+        BC      report                  ; more than the ring holds
+        LDI     r6, BUF
+        LD      r5, r6, 0               ; the header's first halfword
+        SHRI    r5, 8                   ; its length
+        ADD     r5, r5, r5
+        ADDI    r5, 2                   ; the halfwords due
+        CMP     r5, r3
+        BNZ     report
+        LDI     r1, E_CSUM
+        MOV     r5, r4
+        SHRI    r5, 8
+        XOR     r5, r5, r4
+        AND     r5, r5, r7              ; the XOR of every byte received
+        CMP     r5, r0
+        BNZ     report
+        LDI     r1, 0
+
+; The report: min(H, 64) halfwords from the ring, then status.
+report: MOV     r2, r3
+        LDI     r5, 64
+        CMP     r2, r5
+        BNC     rcnt
+        MOV     r2, r5
+rcnt:   LDI     r6, BUF
+        TEST    r2, r2
+        BZ      rstat
+rword:  LD      r5, r6, 0
+        PUSH    r5
+        ADDI    r6, 1
+        DJNZ    r2, rword
+rstat:  LDI     r7, 0xFF
+        AND     r5, r3, r7
+        SHLI    r1, 8
+        OR      r1, r1, r5
+        PUSH    r1
+        JMP     cmd
+
+; One transaction: the frame into the table (two table words a halfword).
+cmd:    POP     r0                      ; command << 8 | recipient (blocks)
+        POP     r1
+        ANDI    r1, 7                   ; N parameter words
+        LDI     r6, BUF
+        LDI     r4, 0                   ; the checksum, a halfword's XOR
+        MOV     r2, r1
+        SHLI    r2, 8                   ; length on top ...
+        LDI     r7, 0xC0
+        AND     r7, r0, r7
+        OR      r2, r2, r7              ; ... the sender (the port) under it
+        CALL    put
+        SWAP    r2, r0                  ; recipient << 8 | command
+        CALL    put
+        ADD     r1, r1, r1              ; 2N parameter halfwords
+        BZ      csum
+par:    POP     r2
+        CALL    put
+        DJNZ    r1, par
+csum:   MOV     r2, r4
+        SHRI    r2, 8
+        XOR     r2, r2, r4              ; low byte: the XOR of every byte
+        SHLI    r2, 8
+        CALL    pack                    ; one table word: the checksum byte
+        MOV     r3, r6                  ; the table words to send
+        JMP     send
+
+; put: r2 into the checksum and two table words; pack: r2's top byte into
+; one (four pairs, a nibble each: phase 1's value low, phase 2's above).
+put:    XOR     r4, r4, r2
+        CALL    pack
+        CALL    pack
+        RET
+pack:   LDI     r3, 4
+pk:     SHRI    r5, 4
+        LDI     r7, 9                   ; SDCKA 1 in phase 1, SDCKB 1 in phase 2
+        SHLI    r2, 1                   ; C = the phase-1 bit (on SDCKB)
+        BNC     pk1
+        ORI     r7, 2
+pk1:    SHLI    r2, 1                   ; C = the phase-2 bit (on SDCKA)
+        BNC     pk2
+        ORI     r7, 4
+pk2:    SHLI    r7, 12
+        OR      r5, r5, r7
+        DJNZ    r3, pk
+        ST      r5, r6, 0
+        ADDI    r6, 1
+        RET
