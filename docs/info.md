@@ -71,9 +71,9 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-241 programs come with the design (the `.loom` files in `firmware/` at
-2ef0fe0, with the HP-IL loop device and the LocalTalk, Maple bus and
-Z-Wave programs merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
+244 programs come with the design (the `.loom` files in `firmware/` at
+ac3e128, with the HP-IL loop device and the LocalTalk, Maple bus,
+Z-Wave, SD card and Disk II programs merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -81,7 +81,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-222 more were written after the hardware was complete: 221 for
+225 more were written after the hardware was complete: 224 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -116,9 +116,10 @@ side of the PS/2 host above). By date and RTL:
 - 1 on 2026-12-19/20: an HP-IL loop device, kept off `main` until it
   had been checked against HP's specification, and corrected the same
   day.
-- 6 on 2026-12-20/21: an Apple LocalTalk node and sender, a Sega
-  Dreamcast Maple bus host and controller, and a Z-Wave transmitter and
-  receiver at baseband.
+- 9 on 2026-12-20/21: an Apple LocalTalk node and sender, a Sega
+  Dreamcast Maple bus host and controller, a Z-Wave transmitter and
+  receiver at baseband, an SD memory card host, and an Apple II Disk II
+  sector writer and reader.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -130,7 +131,7 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 222 (the repository's
+serializer and with the receiver and still pass. Among the 225 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -268,6 +269,16 @@ serializer and with the receiver and still pass. Among the 222 (the repository's
   kbit/s NRZ) and R1 (9.6 kbit/s Manchester) (no R3 and no MAC; no
   over-the-air capture was available; the RTL runs R2 at the real rate,
   the model also R1).
+- Storage: an SD memory card host in SD bus mode (commands and
+  responses on CMD with their CRC7, the host side running card
+  identification; no block read; the RTL runs a scaled 1.89 MHz clock,
+  the model also 391.8 kHz, inside identification's 100 to 400 kHz; the
+  free specification's timing section is blank, so the response window
+  is from a Microchip data sheet), and the Apple II's Disk II floppy
+  format as DOS 3.3 writes it, a sector writer and reader (6-and-2
+  group code with no clock cells; the two do not load together; the
+  drive's line conventions are unchecked and no disk image was used; the
+  RTL and the model run the real 4 us cell).
 - Programming: a Microchip UPDI programmer for the newer AVR
   microcontrollers, on one open-drain wire at 115200 baud (BREAK, SYNCH,
   the target's guard time, parity and stop-bit checks and a read-back of

@@ -301,6 +301,12 @@ The Z-Wave times come from its log (first lines 23:21 and 23:23, clean
 with the receiver's scenarios passed, and the second RTL run ending
 00:13:14 with 3 of 3).
 
+The SD host and Disk II rows (2026-12-21, inside the 225) were added by
+hand on 2026-12-21 the same way. Every time comes from the two agents'
+logs: `sd_host` first line 01:06, clean 01:08, model 01:14, RTL 01:18;
+`disk2_write` first line 01:02, clean 01:10, model 01:12, RTL 01:21;
+`disk2_read` first line 01:13, clean 01:17, model 01:20, RTL 01:30.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line and four Maple bus lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
@@ -1081,3 +1087,15 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `zwave_rx` | 2026-12-20 | 23:24 | log | - 23:23 zwave_rx.loom first line; 23:24 assembled clean --strict (77 words then 78 with CNT clear, |
 | `zwave_rx` | 2026-12-20 | 23:31 | log | - 23:31 model: first 10 tests passed (227 s). RTL run started 23:31:54 (3 scenarios). |
 | `zwave_rx` | 2026-12-20 | 23:49 | log | - 23:49 RTL run 1 (23:31:54-23:48:55, 905 s wall, shared machine): rx_r2_receives_the_wavingz_frame PASS (5.21 ms sim), rx_flags_a_bad_checksum PASS (10-octet preamble version, 4.73 ms), ... |
+| `sd_host` | 2026-12-21 | 01:06 | log | - 01:06 first line of sd_host.loom; 01:08 assembled --strict clean (first try, 119 words). |
+| `sd_host` | 2026-12-21 | 01:08 | log | - 01:06 first line of sd_host.loom; 01:08 assembled --strict clean (first try, 119 words). |
+| `sd_host` | 2026-12-21 | 01:14 | log | - 01:14 model 7/7 green. 01:18 RTL 2/2 green (84 s wall, 2.49 ms simulated). |
+| `sd_host` | 2026-12-21 | 01:18 | log | - 01:14 model 7/7 green. 01:18 RTL 2/2 green (84 s wall, 2.49 ms simulated). |
+| `disk2_write` | 2026-12-21 | 01:02 | log | - 01:02 disk2_write: first line written. 01:03 tools/protomodels/disk2.py written (self-check: rule |
+| `disk2_write` | 2026-12-21 | 01:10 | log | - 01:10 disk2_write assembled --strict --staged-edges clean (265 words, 64 pairs, worst slack 73 |
+| `disk2_write` | 2026-12-21 | 01:12 | log | - 01:12 test_disk2_write_sector green on the model (40 s). MODULES line added. RTL run started |
+| `disk2_write` | 2026-12-21 | 01:21 | log | - 01:21 disk2_write GREEN ON RTL (test_disk2_write_sector, 432 s wall, 14.7 ms sim). Writer done: |
+| `disk2_read` | 2026-12-21 | 01:13 | log | - 01:13 disk2_read: first line written. 01:17 assembled --strict clean (first 375 words overlapped |
+| `disk2_read` | 2026-12-21 | 01:17 | log | - 01:13 disk2_read: first line written. 01:17 assembled --strict clean (first 375 words overlapped |
+| `disk2_read` | 2026-12-21 | 01:20 | log | - 01:20 test_disk2_read_bad_data_checksum green on the model. finds_its_sector at jitter 0.2 gave |
+| `disk2_read` | 2026-12-21 | 01:30 | log | - 01:30 disk2_read GREEN ON RTL: test_disk2_read_bad_data_checksum (490 s wall, 16.3 ms sim). |

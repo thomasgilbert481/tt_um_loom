@@ -38,7 +38,8 @@ program that needed a new idiom and what the later members reused.
   link programs, the UPDI programmer, two Oregon Scientific v2.1
   programs, two Bell 103 programs, the DF1 node, the WWVB
   generator and the HP-IL loop device on 2026-12-19, and the two
-  LocalTalk, two Maple bus and two Z-Wave programs on 2026-12-21.
+  LocalTalk, two Maple bus and two Z-Wave programs, the SD card host
+  and two Apple II Disk II programs on 2026-12-21.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -52,10 +53,10 @@ program that needed a new idiom and what the later members reused.
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 45 (4 / 41) | 23 (1 / 22) | `lin_master`, `lin_slave` | 2026-10-25 |
-| F2 | Synchronous serial with a separate clock line | 26 (4 / 22) | 15 (3 / 12) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F2 | Synchronous serial with a separate clock line | 27 (4 / 23) | 16 (3 / 13) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 38 (2 / 36) | 21 (2 / 19) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 40 (2 / 38) | 22 (2 / 20) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 34 (1 / 33) | 18 (1 / 17) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
@@ -63,9 +64,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **237 (15 / 222)** | **130 (10 / 120)** | | |
+| | **Total** | **240 (15 / 225)** | **132 (10 / 122)** | | |
 
-In one line: **12 families, 130 protocols (120 of them post-hardware), 237
+In one line: **12 families, 132 protocols (122 of them post-hardware), 240
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -214,6 +215,7 @@ recovers timing.
 | XY2-100 | `xy2_ctrl`, `xy2_rx` | 2026-11-07 |
 | PlayStation controller link (five lines, an /ACK handshake per byte) | `psx_pad`, `psx_host` | 2026-12-19 |
 | Sega Dreamcast Maple bus (two lines taking turns as clock and data) | `maple_host`, `maple_dev` | 2026-12-21 |
+| SD memory card, SD bus mode (card identification on CMD) | `sd_host` | 2026-12-21 |
 
 - **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
 - **Idiom it needed first:** a data line that changes direction inside
@@ -258,6 +260,20 @@ recovers timing.
   reports from real hardware (unchecked), so a real Sega controller or
   Dreamcast may be misread. The two programs do not load together
   (headers of `maple_host.loom` and `maple_dev.loom`).
+- `sd_host` (an SD memory card host in SD bus mode, 2026-12-21) drives
+  the clock itself and reads the card's bit just before each rise, so
+  the receiver never recovers timing. Like `mdio_manager` it turns one
+  data line round inside an exchange: CMD is driven push-pull for the
+  command and released (`OEP`) for the card's response, whose start bit
+  the program hunts for inside a window of at most 64 clocks. The bit
+  engine's CRC unit (built for CAN and USB) runs SD's CRC7 with the
+  polynomial x^7 + x^3 + 1, so a right response leaves a remainder of
+  0. It does card identification only, with the host running the
+  sequence as an SD driver does: no block read on DAT0, and the RTL runs
+  a scaled 1.89 MHz clock where identification asks 100 to 400 kHz (one
+  model scenario runs at 391.8 kHz). The free specification's timing
+  section is blank, so the response window comes from a Microchip data
+  sheet (header of `sd_host.loom`).
 
 ## F3. Open-drain two-wire clocked bus
 
@@ -411,6 +427,7 @@ on transitions.
 | Somfy RTS (Manchester with syncs, at baseband) | `somfy_tx`, `somfy_rx` | 2026-12-19 |
 | Oregon Scientific v2.1 (Manchester with every bit doubled, at baseband) | `oregon_tx`, `oregon_rx` | 2026-12-19 |
 | HP-IL, the Hewlett-Packard Interface Loop (pulse pairs, at the line interface's logic side) | `hpil_device` | 2026-12-19 |
+| Apple II Disk II, DOS 3.3 track format (6-and-2 group code) | `disk2_write`, `disk2_read` | 2026-12-21 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -543,6 +560,21 @@ on transitions.
   4.9 to 5.8 us after a frame's last pulse, where HP's specification
   asks for data, identify and command frames to go on at once (header
   of `hpil_device.loom`).
+- `disk2_write` and `disk2_read` (the Apple II Disk II track format as
+  DOS 3.3 writes it, 2026-12-21) are MFM's idiom without the clock
+  cells: a 1 is a transition in its 4 us cell and a 0 is none, and the
+  6-and-2 group code keeps every disk byte's top bit set with never
+  more than two 0s in a row, so the reader keeps in step from the
+  transitions alone. The writer places every transition with a staged
+  write (worst slack 73 clocks at the 181-clock cell, `--staged-edges`
+  clean); the reader stamps transitions with `WAITP` and `NOW` as
+  `mfm_read` does, classifies each interval as 1, 2 or 3 cells against
+  a fixed window, and frames a byte by its first 1, as the drive's
+  latch does, not by a sync mark. The 6-and-2 table, 4-and-4, the
+  self-sync bytes and both checksums are firmware. The two do not load
+  together; the drive's line conventions are unchecked, and no disk
+  image was used as a check (headers of `disk2_write.loom` and
+  `disk2_read.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -1203,3 +1235,12 @@ unchanged at 2ef0fe0, the merge of the three), under the same rules as
 the 157, so they count: 222 post-hardware programs, 157 on fdd16ef's
 RTL, ten on 19a5513's and 55 on 033939f's. 241 files, 237 of them in
 exactly one row.
+
+Added 2026-12-21 at 2848adb and 3c9206a (three programs, two new
+protocols, in the count): `sd_host` (F2: an SD memory card host in SD
+bus mode) and `disk2_write` and `disk2_read` (F5: the Apple II Disk II
+track format). Written on 2026-12-21 on the RTL of the submission,
+033939f (`src/` unchanged at ac3e128, which holds both), under the same
+rules as the 157, so they count: 225 post-hardware programs, 157 on
+fdd16ef's RTL, ten on 19a5513's and 58 on 033939f's. 244 files, 240 of
+them in exactly one row.

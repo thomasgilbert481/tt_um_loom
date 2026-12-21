@@ -182,6 +182,8 @@
 - [Apple LocalTalk: ltalk_node.loom and ltalk_send.loom](#apple-localtalk-ltalk_nodeloom-and-ltalk_sendloom)
 - [Sega Dreamcast Maple bus: maple_host.loom and maple_dev.loom](#sega-dreamcast-maple-bus-maple_hostloom-and-maple_devloom)
 - [Z-Wave (ITU-T G.9959) at baseband: zwave_tx.loom and zwave_rx.loom](#z-wave-itu-t-g9959-at-baseband-zwave_txloom-and-zwave_rxloom)
+- [SD memory card host in SD bus mode: sd_host.loom](#sd-memory-card-host-in-sd-bus-mode-sd_hostloom)
+- [Apple II Disk II: disk2_write.loom and disk2_read.loom](#apple-ii-disk-ii-disk2_writeloom-and-disk2_readloom)
 
 </details>
 
@@ -466,6 +468,9 @@ own from the bit rate it measures on every sync byte.
 | `maple_dev.loom` | as `maple_host`; push-pull while answering, released otherwise | 472: receive ring, Get Condition table and condition at 0x000-0x024, code 0x025-0x07F, 0x080-0x0EC (thread 1) and from 0x100, the device information's table 0x18B-0x1FF; runs alone, and does not load with `maple_host` | 4 clocks sending (a 24-clock phase), 8 clocks receiving (timeouts only); set by the program | 0 clocks (19 pairs, as `maple_host`); no `.bounded`; `.staged_late 5` | 45.45 MHz at the real rate: Get Condition with a condition from the host (RTL and model); Device Request with the 28-word device information (model; passed once on the RTL), an unknown command, another address, a bad checksum (model) |
 | `zwave_tx.loom` | ZW = OUT0 (the data input of an FSK radio module; idles low) | 88: thread 0, 0x000-0x057 | 100 clocks and more, one symbol (the host sets TICK_INT 1136, TICK_FRAC 93 for R2 and 2367, 109 for R1 at 45.45 MHz) | 20 clocks (31 pairs; one `.bounded` POP; no late staged edge) | R2, 40 kbit/s NRZ, at the real rate: the waving-z example frame with every edge within 27 ppm and one clock of its nominal time (RTL and model); R1, 9.6 kbit/s Manchester, with its end of frame; a 20-octet preamble with the shortest MPDU, refused lengths, an underrun, and both ends on one wire at R2 and R1 (model) |
 | `zwave_rx.loom` | RX = IN1 (the data output of an FSK radio module) | 78: thread 1, 0x080-0x0CD (it runs beside `zwave_tx`) | 142 clocks and more, an eighth of a symbol (TICK_INT 142, TICK_FRAC 12 for R2 and 295, 238 for R1 at 45.45 MHz) | 34 clocks (1 pair; one `.bounded` PUSH) | R2 at the real rate: the waving-z frame and a flipped checksum bit (RTL and model); R1; R2 at +-100 ppm with 300-bit runs of equal bits; R1 at +-1 %; a bad length field then a good frame; an overflow (model) |
+| `sd_host.loom` | CLK = OUT0 (idles low); CMD = BIDIR0 (push-pull while sending, released for the response; the board's pull-up holds it high); DAT0 not used | 119: thread 0, 0x000-0x076 (9 words of the quarter left) | half a CLK period, set by the host; proved from 12 clocks | 0 clocks (10 pairs; no `.bounded`; no late staged edge) | `TICK_INT` 12, a scaled 1.89 MHz CLK (identification is specified at 100 to 400 kHz): card identification (CMD0, CMD8, CMD55 + ACMD41 until ready, CMD2, CMD3) and a response with a wrong CRC7 (RTL and model); identification at 391.8 kHz, `TICK_INT` 58; a version 1 card that ignores CMD8; no card at all (model). No block read |
+| `disk2_write.loom` | WD = OUT0 (WRITE DATA: the level changes at the start of every cell holding a 1, a convention chosen here and unchecked), WREQ = OUT1 (WRITE REQUEST, active low) | 265: 0x000-0x108; the 86 two-bit groups at 0x110-0x165, the payload where the host says (the tests: 0x180); runs alone, and does not load with `disk2_read` | one 4 us cell, set by the host (181 + 205/256 clocks at 45.45 MHz, 200 at 50 MHz) | 73 clocks at the 181-clock tick (64 pairs; no `.bounded`); `--staged-edges` clean | 4 us cell at 45.45 MHz: a whole random sector, every interval 1, 2 or 3 cells within one clock (RTL and model); two more payloads, 50 MHz, the writer's cells played back to `disk2_read` with 0.1 cell of jitter (model) |
+| `disk2_read.loom` | RD = IN0 (READ DATA, idle high, an active-low pulse a transition, wider than one slot; the tests use 1 us; the drive's own width unchecked) | 330: 0x000-0x149 (the inverse table two entries a word); the field at 0x154-0x1FF, decoded in place; runs alone | none: no `WAITD`; a unit of an eighth of a cell (22 + 186/256 clocks at 45.45 MHz) for the window and the timeout; every transition stamped in its own slot | no deadline pairs | 4 us cell at 45.45 MHz: a whole sector with a bad data checksum, a field lost 20 bytes in (RTL and model); a good sector found past a bad address checksum and a wrong sector at 0 and 0.15 cell of jitter, 50 MHz, a byte not in the table, a bad epilogue (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -16120,7 +16125,9 @@ under `--strict` (273 and 458 words), 40 Python tests passed
 
 PHY-GL-SDF candidate: `test_ltalk_rts_cts_data` (the node: a lapRTS in,
 a lapCTS out, then a data frame in; about 108 k clocks, 2.38 ms
-simulated). Gate-level run: [pending: gate-level q39].
+simulated). Gate-level run: group q39 in `scripts/gl/sdf_groups.txt`,
+passed on the submitted netlist on 2026-12-21 with gate 7's cell-model
+files (`docs/reviews/d037-q-results.txt`).
 
 ## Sega Dreamcast Maple bus: maple_host.loom and maple_dev.loom
 
@@ -16299,7 +16306,10 @@ the RTL 2 of 2 on the default set.
 
 PHY-GL-SDF candidate: `test_maple_host_get_condition` (the frame out
 with every fall on its deadline, the reply of 8 halfwords read edge by
-edge; 2.44 ms simulated). Gate-level run: [pending: gate-level q40].
+edge; 2.44 ms simulated). Gate-level run: group q40 in
+`scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+2026-12-21 with gate 7's cell-model files
+(`docs/reviews/d037-q-results.txt`).
 
 Not done: no real Sega hardware; port A only; the host and the device
 never ran against each other.
@@ -16436,4 +16446,298 @@ host push polled past its limit while the program drained INQ).
 
 PHY-GL-SDF candidate: `test_zwave_rx_flags_a_bad_checksum` (an ACK MPDU
 with a flipped checksum bit behind a 2-octet preamble; 3.2 ms simulated
-with the load). Gate-level run: [pending: gate-level q38].
+with the load). Gate-level run: group q38 in `scripts/gl/sdf_groups.txt`,
+passed on the submitted netlist on 2026-12-21 with gate 7's cell-model
+files (`docs/reviews/d037-q-results.txt`).
+
+## SD memory card host in SD bus mode: sd_host.loom
+
+Written on 2026-12-21, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). SD cards are in no design
+document, and Loom's SPI master covers only their SPI mode. The native
+SD bus is different: the host makes a clock (CLK), and one
+bidirectional command line (CMD) carries the host's 48-bit commands and
+the card's 48-bit or 136-bit responses in turn, each protected by a
+7-bit CRC (CRC7). `sd_host.loom` is the command engine of a host
+controller, one bit wide. The host side, over the FIFO space, runs card
+identification with it, as an SD host driver does through an SDHCI
+controller: CMD0, CMD8, CMD55 + ACMD41 until the card reports ready,
+CMD2 (the card's identity, CID) and CMD3 (its relative address, RCA).
+
+- **Hardware reused**: the bit engine in manual mode (`SHO`, `SHI`,
+  built for the shift registers of SPI, UART and CAN), MSB first; the
+  bit engine's CRC unit (built for CAN and USB), here with the SD
+  polynomial x^7 + x^3 + 1 left-aligned (`CRC_POLY` 0x1200), which makes
+  the command's CRC7 as the bits go out and divides the response by it as
+  they come in, so a right response leaves a remainder of 0; a BIDIR pin
+  whose output enable the program switches (`OEP`, built for I2C and the
+  SPI slave's MISO); the deadline schedule, one tick a half CLK period.
+- **What the firmware does that no hardware does**: CLK itself, the
+  command frame (start bit, transmission bit, index, argument, CRC7, end
+  bit), the hand-over of CMD between host and card, the search for the
+  response's start bit inside the response window, the response framing
+  (48 or 136 bits, with R2's eight header bits kept out of the CRC by
+  restarting it), the 80 power-up clocks and the gaps between commands.
+- **Pins**: CLK = OUT0 (push-pull, idles low); CMD = BIDIR0, push-pull
+  while the host sends and released for the response; the board's
+  pull-up holds it high when nobody drives. DAT0 is not used.
+- **Host words** (three a command; the full text is in the program's
+  header): word 1 has the command's first byte in bits 15:8 (0x40 | the
+  index) and the response kind in bits 1:0 (0 none, 1 R1, R1b, R6 or R7,
+  2 R3, 3 R2); words 2 and 3 are the argument. Results: the response (3
+  words for 48 bits, 9 for 136) and a status word with bit 15 set: bit 0
+  no response in the window, bits 7:1 the CRC7 remainder (0 when right;
+  ignored for R3, which has no CRC7). The host checks the index, the
+  transmission bit and the end bit, which it knows and the program does
+  not.
+- **Timing**: one tick is half a CLK period, set by the host. Every bit
+  is three slots from `WAITD` to `WAITD`, so the schedule is proved down
+  to 12 clocks a tick. CLK rises two slots after a tick and falls one
+  slot after the next: high a tick less 4 clocks, low a tick and 4. CMD
+  changes one slot before the rise (set-up 4 clocks, 88 ns at 45.45 MHz;
+  the specification asks 5 ns), and the card's bit is sampled one slot
+  before the rise. Identification is specified at 100 to 400 kHz: at
+  45.45 MHz `TICK_INT` 58 gives 116-clock periods, 391.8 kHz (57 would
+  dither down to 112-clock periods, 405.8 kHz), and at 50 MHz `TICK_INT`
+  64, 390.6 kHz.
+- **Measured** (model): at 391.8 kHz, every CLK period at least 116
+  clocks against the 113.6 that 400 kHz allows, no CMD change in a cycle
+  where CLK rises, 80 clocks before CMD0 (at least 74 are asked), every
+  response 2 to 64 clocks after its command (5 for CMD2) and at least 8
+  clocks between exchanges. At `TICK_INT` 12 (a 24-clock period, 1.89
+  MHz): CLK high exactly 8 clocks, low at least 16, CMD set-up at least
+  4 clocks.
+- **Weaker than a dedicated controller**:
+  - No block read. DAT0 is not used, so there is no data transfer:
+    CMD7 + CMD17 with a CRC16 per 512-byte block (the CRC unit would do
+    it with `CRC_POLY` 0x1021) do not fit in the 9 words left of thread
+    0's quarter. The program does card identification only.
+  - CLK is not periodic across a frame. Each part of a frame (the first
+    byte, the argument halves, the CRC byte, each word of a response)
+    starts with `SETD 1`, which holds CLK low for one more tick; CLK
+    stops while a `PUSH` waits for room in OUTQ (an R2 is ten words with
+    the status) and between commands. The specification lets the host
+    lower or stop the clock at any time (its section 4.4), and the
+    card's output holds while it is stopped; while ACMD41 is polled it
+    asks for a continuous 100 to 400 kHz clock or an ACMD41 at least
+    every 50 ms, so a host polling ACMD41 must send the next one within
+    50 ms.
+  - The fastest rate is 12 clocks a half period, 1.89 MHz at 45.45 MHz:
+    identification and slow transfers, not the 25 MHz of default speed.
+  - The RTL scenarios run at that scaled 1.89 MHz clock, faster than
+    identification's 100 to 400 kHz, to keep RTL time down; the run at
+    391.8 kHz is one scenario on the model only.
+- **Sources**: SD Association, "Physical Layer Simplified
+  Specification", version 3.01 (2010-05-18) and version 6.00 (2017):
+  4.2 to 4.2.3.1 (Figures 4-3 and 4-4), 4.3.13 (Table 4-16), 4.4 (6.00),
+  4.5 (CRC7 and CRC16 with their examples, CMD0 = 40 00 00 00 00 95),
+  4.6.1, 4.7.2 (Table 4-17), 4.9 (Tables 4-30 to 4-35), Table 4-36, 5.1
+  (Table 5-1), 5.2 (Table 5-2), 6.4.1.1 (6.00: 74 clocks), 6.6.6 (6.00:
+  Figures 6-10 and 6-11). The CRCs were checked against the RevEng
+  catalogue: CRC-7/MMC (check 0x75) and CRC-16/XMODEM (check 0x31C3).
+  Section 4.12, "Timings", is blank in the free Simplified
+  Specification, so two figures come from another document, Microchip's
+  PIC32CZ CA70/MC70 data sheet: the response window's upper end, 64
+  clocks (39.14.6, HSMCI_CMDR MAXLAT, a 5- or 64-cycle maximum latency),
+  and N_ID = 5 clocks (39.8.1, Table 39-5). The minimum response delay
+  (N_CR at least 2 clocks) and the minimum gap between commands (N_CC and
+  N_RC, 8 clocks) are the commonly quoted figures and are unchecked: no
+  free document that states them was read. The program waits longer
+  than both, the safe side.
+
+### Tests: SD host
+
+Reference model: `tools/protomodels/sdcard.py` (`SdCard`, the
+identification state machine with error injection; `SdMonitor`, a bus
+analyser that checks the timings above). Tests:
+`tools/tests/test_fw_sdcard.py`, 7 tests on the model, 2 of them on the
+RTL at `TICK_INT` 12: `test_sdcard_identifies_a_card` (1.61 ms
+simulated) and `test_sdcard_reports_a_corrupted_response_crc` (0.88 ms).
+On the model only: `test_sdcard_identifies_a_card_at_400_khz` (391.8
+kHz, with the card answering at the 64-clock end of the window),
+`test_sdcard_reports_no_response_and_a_version_1_card` (a version 1
+card that ignores CMD8) and `test_sdcard_gives_up_after_the_response_window`
+(no card at all). Two more check the CRCs against the catalogue and the
+specification's examples, and the `--strict` assembly. The director's
+check after the merge: the program assembles clean under `--strict`
+(119 words), 30 Python tests passed (`test_fw_sdcard`, `test_counts`,
+`test_fw_build`), and the RTL 2 of 2.
+
+- **Timestamps** (Eastern, 2026-12-21): first line 01:06; assembled
+  `--strict` clean 01:08, at the first try; green on the model 01:14 and
+  on the RTL 01:18. The first model run failed once: CLK was high 12
+  clocks instead of 16 in the receive loops, because they raised CLK one
+  slot later than the send loop; every loop was made three slots and the
+  proved tick fell from 16 to 12.
+- **PHY-GL-SDF candidate**: `test_sdcard_reports_a_corrupted_response_crc`
+  (CMD0 and CMD8 at `TICK_INT` 12 with one CRC7 bit of the R7 flipped;
+  0.88 ms simulated). Gate-level run: group q41 in
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-21 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
+
+Not done: the block read (CMD7, CMD17, DAT0 and its CRC16); no real
+card was used.
+
+## Apple II Disk II: disk2_write.loom and disk2_read.loom
+
+Written on 2026-12-21, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): the track format of the
+Apple II's Disk II floppy drive, as DOS 3.3 lays it out. Nothing in Loom
+was built for floppy disks or for group-coded recording (GCR). The pair
+reuses the shape of the MFM programs (`mfm_write`, `mfm_read`): a writer
+that places every flux transition with a deadline-latched pin write, and
+a reader that stamps transitions with `WAITP` and `NOW`. What is new is
+the code: the Disk II has no clock cells at all. A 1 is a transition in
+its 4 us cell and a 0 is none; a disk byte always has its top bit set
+and never more than two 0s in a row, so the reader keeps in step from
+the transitions alone, and the drive's own latch frames a byte by its
+first 1, not by a clock or a sync mark. Self-sync bytes (an FF and two 0
+cells, ten cells) make any reader fall into step within a few bytes. Each
+program fills most of the memory, so they do not load together.
+
+### disk2_write.loom: one DOS 3.3 sector
+
+- **Hardware reused**: deadline-latched pin writes (`SETP ... D`, built
+  so WS2812 and UART edges land on an exact clock), one tick a cell; the
+  data memory (`LD`, `ST`, built for device emulation) for the payload,
+  the 64-word translate table and the 86 two-bit groups. The firmware
+  does what no hardware does: the 6-and-2 group code (the table, the
+  two-bit groups with their bits swapped, the running XOR that makes the
+  checksum), 4-and-4 for the address field, the 10-bit self-sync bytes
+  and the sector layout. The bit engine's NRZI encoder (built for USB)
+  would also change the level at each 1 if fed the complement, but it
+  writes on the slot grid, 0 to 3 clocks late; the staged write is exact.
+- **Pins**: WD = OUT0, WRITE DATA, a level that changes at the start of
+  every cell holding a 1; WREQ = OUT1, WRITE REQUEST, active low, from
+  about two cells before the first cell to the end of the last. The level
+  convention is the program's choice: how the Disk II drive's own write
+  line carries a transition was not in a source read (unchecked).
+- **Host words**: TICK_INT, TICK_FRAC (181, 205 at 45.45 MHz; 200, 0 at
+  50 MHz), then per sector VOLUME << 8 | TRACK, SECTOR, and the
+  data-memory address of the 256 bytes (128 words, the first byte high).
+  Report: the address checksum << 8 | the data checksum (the last
+  six-bit value).
+- **Layout**: 16 syncs, D5 AA 96, volume, track, sector, checksum in
+  4-and-4, DE AA EB, 7 syncs, D5 AA AD, 342 bytes and the checksum byte,
+  DE AA EB, 16 syncs (dsk2woz's gaps): 3302 cells, 13.2 ms.
+- **Timing, proved**: the longest path between two `WAITD`s is 27
+  slots, 108 clocks, against a 181-clock tick: slack 73 clocks, so every
+  staged edge is exact (`--strict` and `--staged-edges` clean, 64
+  deadline pairs). Measured: every interval between two transitions is
+  1, 2 or 3 cells to within one clock (the fractional tick's dither), on
+  the model and the RTL; WREQ falls at least one cell before the first
+  transition (by design, about two).
+- **Size**: 265 words, 0x000 to 0x108; the two-bit groups at 0x110 to
+  0x165; the tests put the payload at 0x180. It runs alone.
+- **Checker note**: the deadline checker follows every `RET` to every
+  return site, so a `RET` from the bit loop could come back into the
+  untimed set-up code and close a loop with no anchor. Each `CALL` there
+  is followed by a `SETD 255` (and one follows the last `POP`), which
+  costs nothing outside the sector; the sync and byte-list loops of the
+  sector are written inline, so no subroutine in the timed part calls
+  another.
+- **Timestamps** (Eastern, 2026-12-21): first line 01:02; assembled
+  `--strict --staged-edges` clean 01:10; green on the model 01:12 and on
+  the RTL 01:21.
+
+### disk2_read.loom: find a sector, decode it, check both checksums
+
+- **Hardware reused**: the level waits (`WAITP`, built for I2C and SPI)
+  with the deadline timeout `T` as the lost-signal guard, reads of the
+  `NOW` tick counter (built as the deadline timebase), and the data
+  memory for the field and the inverse table. The firmware does what no
+  hardware does: the interval classifier, the framing by the top bit
+  (0s into an empty latch are lost; a byte is whole when its first 1
+  reaches bit 7, and at most two bits after it can have come with the
+  same transition), the search for D5 AA 96 and D5 AA AD, the 4-and-4
+  decode and XOR check, the inverse table, the running XOR, and the
+  reassembly of 256 bytes from the 86 two-bit groups and the 256 six-bit
+  values. The bit engine's decoders do not help: they sample a level on
+  a fixed tick.
+- **Pins**: RD = IN0, READ DATA, idle high, an active-low pulse a
+  transition, wider than one slot; the tests use 1 us. The Disk II
+  drive's own pulse width was not in a source read (unchecked).
+- **Host words**: TICK_INT, TICK_FRAC of the unit, a cell / 8 (22, 186
+  at 45.45 MHz; 25, 0 at 50 MHz), then per sector TRACK << 8 | SECTOR.
+  Report: STATUS << 8 | VOLUME, then 128 words (256 bytes, first byte
+  high) unless lost. STATUS bit 0 data checksum, bit 1 a byte not in the
+  table, bit 2 epilogue not DE AA, bit 3 lost in the data field. An
+  address field with a bad checksum or another track or sector is
+  skipped, as DOS 3.3's disk routines (RWTS) skip it; a data field is
+  read only straight after a matching address field.
+- **Window**: 4 to 11 units is one cell, 12 to 19 two, 20 up to the
+  timeout (28 units, 14 us) three; an interval may be off by 1.5 us, a
+  transition by about 0.19 cell. Tested at 0.15 cell on every transition
+  (status 0); at 0.2 the same scenario came back with status 1, a
+  checksum error, never a wrong sector reported as good. It is a fixed
+  window set by the host, not a tracking one.
+- **Timing**: no `WAITD`, so no deadline pair. The longest stretch from
+  a stamp to the `WAITP` that sees the next transition is 32 slots, 128
+  clocks, less than a cell (182 clocks): every transition is stamped in
+  its own slot. The decode (two passes over the 343 bytes) runs after
+  the field, while nothing is timed.
+- **Size**: 330 words, 0x000 to 0x149, with the inverse table packed
+  two entries a word (53 words); the field is parked at 0x154 to 0x1FF
+  (172 words, 343 disk bytes two a word) and decoded in place, so the 256
+  bytes end at 0x17F to 0x1FE. It runs alone: with the writer's 265
+  words and its payload, the pair needs more than the 512-word memory.
+- **Timestamps** (Eastern, 2026-12-21): first line 01:13; assembled
+  `--strict` clean 01:17 (the first build, 375 words, overlapped the
+  field buffer; packing the inverse table two a word made it 330); green
+  on the model 01:20 and on the RTL 01:30.
+
+### Sources, and how far they go
+
+- Don Worth and Pieter Lechner, "Beneath Apple DOS" (Quality Software,
+  1981), chapter 3, read in a text transcription (ch03.txt, on
+  git.applefritter.com) that has no page numbers: the cell (a bit every
+  four 6502 cycles), the self-sync (an FF that is a 10-bit byte), the
+  latch's read rule (the first bit must be a 1), the 6-and-2 byte rule,
+  both fields with their prologues, epilogues and checksums, 4-and-4
+  (odd bits, even bits), the gaps (at least five syncs).
+- Thomas Harte, dsk2woz.c, functions `write_sync`, `write_4_and_4`,
+  `encode_6_and_2` (the 64-byte table, `bit_reverse`, which bytes make
+  each two-bit group, the chain) and `serialise_track` (16, 7 and 16
+  syncs, volume 254). Cited by function; line numbers not checked.
+- Unchecked: the drive's line conventions (a level change for a 1 on
+  WRITE DATA, the READ DATA pulse width); the exact cell (four cycles of
+  a 1.023 MHz 6502 is about 3.91 us; the tests use 4 us; both programs
+  take the cell from the host). No .dsk or .woz disk image was used as
+  a check: the model is checked in both directions against itself and
+  against dsk2woz's code. The model's reading of the 6-and-2 rule gives
+  exactly dsk2woz's 64 bytes; Beneath Apple DOS counts 69 before taking
+  out D5, AA and three more, a difference in how the rule is read, not
+  in the table.
+
+### Tests: Disk II
+
+Reference model: `tools/protomodels/disk2.py`. Tests:
+`tools/tests/test_fw_disk2.py`. On the RTL, at the real 4 us cell and
+the signed-off 45.45 MHz: `test_disk2_write_sector` (a whole random
+sector; every interval and every cell checked, and RWTS's reading of
+the cells finds the sector; 14.7 ms simulated, 432 s of wall time),
+`test_disk2_read_bad_data_checksum` (a whole sector with its checksum
+byte replaced by another table byte: status 1, the 256 bytes as
+decoded; 16.3 ms, 490 s) and `test_disk2_read_lost_field` (the line
+stops 20 bytes into the data field: status 8, no words; 3.3 ms, 81 s).
+The first two are over the usual two-minute RTL budget (about 600 k
+clocks each): a data checksum needs the whole data field at the real
+cell. On the model only: two more writer payloads, the writer at 50
+MHz, the reader skipping a sector with a bad address checksum and one
+with the wrong number (at 0 and 0.15 cell of jitter), the reader at 50
+MHz, a byte not in the table and a bad epilogue, and the writer's own
+cells played back to the reader with 0.1 cell of jitter. Three more
+test functions check the model's table and round trip and the `--strict
+--staged-edges` assembly. The director's check after the merge: both
+programs assemble clean under `--strict --staged-edges` (265 and 330
+words), 38 Python tests passed, and the RTL 3 of 3.
+
+- **PHY-GL-SDF candidate**: `test_disk2_read_lost_field` (about 1.6 ms
+  of line: 5 syncs, the address field, 5 syncs, the data prologue and 20
+  bytes; it runs the stamping, the framing, the address search, the
+  4-and-4 check and the timeout; 3.3 ms simulated with the host set-up).
+  Gate-level run: group q42 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q42].
+
+Not done: no real drive or disk, and no disk image was used.

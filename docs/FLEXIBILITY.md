@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 222 programs written after the hardware froze (221 for
+There are 225 programs written after the hardware froze (224 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 226 `.loom` files that are not design targets, which include
+the 229 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -69,9 +69,11 @@ checked against HP's specification, then corrected. Six more were
 written the same way on the night of 2026-12-20/21 on the same RTL:
 `ltalk_node` and `ltalk_send` (Apple LocalTalk), `maple_host` and
 `maple_dev` (the Sega Dreamcast Maple bus) and `zwave_tx` and
-`zwave_rx` (Z-Wave, at baseband).
+`zwave_rx` (Z-Wave, at baseband). Three more followed later that night:
+`sd_host` (an SD memory card host in SD bus mode) and `disk2_write`
+and `disk2_read` (the Apple II Disk II track format).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 222.
+judge-style trial, which is not one of the 225.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -310,7 +312,10 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `maple_dev` | 2026-12-21 | 00:01 | 00:08 | 00:25 (model 00:12) | 24 min | 472 | 4f2a4de |
 | `zwave_tx` | 2026-12-20 | 23:21 | 23:22 | 00:13 on 2026-12-21 (model 23:31; the first RTL run, 23:49, failed in the test bench) | 52 min | 88 | 98396ba |
 | `zwave_rx` | 2026-12-20 | 23:23 | 23:24 | 23:49 (model 23:31) | 26 min | 78 | 98396ba |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 222, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `sd_host` | 2026-12-21 | 01:06 | 01:08 | 01:18 (model 01:14), the RTL on a scaled 1.89 MHz SD clock | 12 min | 119 | 2848adb |
+| `disk2_write` | 2026-12-21 | 01:02 | 01:10 | 01:21 (model 01:12) | 19 min | 265 | 3c9206a |
+| `disk2_read` | 2026-12-21 | 01:13 | 01:17 | 01:30 (model 01:20) | 17 min | 330 | 3c9206a |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 225, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -598,6 +603,19 @@ Programs written in later nights are added here as they are integrated.
   Python every cycle. Each agent ran only the tools-suite files its
   programs touch; the rest of the suite was left to the merge. The
   agents' times overlapped.
+- Later the same night (the SD card host and the Apple II Disk II; two
+  agents started at 00:56 on 2026-12-21) took 12 to 19 minutes a
+  program. `sd_host` assembled clean at the first try; its first model
+  run had one failure (CLK high 12 clocks instead of 16 in the receive
+  loops, a schedule of the program's own), fixed before green at 01:14,
+  and its two RTL scenarios ran at a scaled 1.89 MHz SD clock (the real
+  100 to 400 kHz of identification ran on the model only). The Disk II
+  pair ran at the real 4 us cell: `disk2_write` green on the RTL at
+  01:21 after a fix for the deadline checker's rule on `RET`, and
+  `disk2_read` at 01:30 after its first build (375 words) overlapped
+  its field buffer and the inverse table was packed two entries a word.
+  Two of the Disk II RTL scenarios are whole sectors, about 600 k
+  clocks and 7 to 8 minutes each.
 
 ## Three time measures
 
@@ -680,7 +698,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 222) and
+(ten of the 225) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -689,7 +707,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus and Z-Wave rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host and Disk II rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -717,8 +735,9 @@ commits fb2750a and 8ad549c), the UPDI and Oregon Scientific rows
 (2026-12-19, commits 22d3ac6 and 3168148), the Bell 103 and DF1 rows
 (2026-12-19, commits 3a5ab61 and 2513e18), the WWVB row (2026-12-19,
 commit 819dd09), the HP-IL row (2026-12-19, commits 4845cd9 and
-7362eb3) and the LocalTalk, Maple bus and Z-Wave rows (2026-12-20/21,
-commits 1c4f278, 4f2a4de and 98396ba) were written on that RTL: `src/` at those commits
+7362eb3), the LocalTalk, Maple bus and Z-Wave rows (2026-12-20/21,
+commits 1c4f278, 4f2a4de and 98396ba) and the SD host and Disk II rows
+(2026-12-21, commits 2848adb and 3c9206a) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

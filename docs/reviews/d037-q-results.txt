@@ -1,16 +1,20 @@
-# PHY-GL-SDF groups q1 to q37: the programs added after gate 7 of D-037, on the submitted netlist,
+# PHY-GL-SDF groups q1 to q42: the programs added after gate 7 of D-037, on the submitted netlist,
 # typical-corner cell delays, with the build PDK's cell models
 #
 # Run with scripts/gl/sdf_groups.sh on a local machine (WSL on a Windows laptop, Icarus Verilog and
-# cocotb), not on Hazel. Three invocations, overlapping in time; each ran the groups named on its
+# cocotb), not on Hazel. Separate invocations, some overlapping in time; each ran the groups named on its
 # command line, N at a time:
 #   q1 to q32:  10 at a time, started 2026-12-20 04:29:47 UTC, last one ended 2026-12-20 09:33:47 UTC.
 #   q33:        alone, started 2026-12-20 05:09:41 UTC, ended 2026-12-20 06:14:36 UTC.
 #   q34 to q37: 4 at a time, started 2026-12-20 07:05:31 UTC, last one ended 2026-12-20 09:59:13 UTC.
+#   q38 to q40: 3 at a time, started 2026-12-21 05:55:11 UTC, last one ended 2026-12-21 06:51:00 UTC.
+#   q41:        alone, started 2026-12-21 06:46:03 UTC, ended 2026-12-21 07:02:33 UTC.
+#   q42:        [pending: gate-level q42]
 # The run logs do not record the commit of the test bench. The working tree moved from 77be7cf to
 # 444ef07 while the runs went on (the group lines q34 to q37 not yet committed); between those two
-# commits no test module, model or program that q1 to q32 load changed. Each group's scenario is
-# the one named in scripts/gl/sdf_groups.txt, and each group's log names the same scenario.
+# commits no test module, model or program that q1 to q32 load changed. q38 to q41 ran on
+# 2026-12-21 with the same netlist, SDF and cell models (their group lines committed in ac3e128).
+# Each group's scenario is the one named in scripts/gl/sdf_groups.txt, and each group's log names the same scenario.
 # Netlist SHA-256 9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143
 #   (the packaged netlist of Hazel build 2790134, the submission; equal to verilog/tt_um_loom.nl.v
 #   and to hardening/SHA256SUMS).
@@ -25,11 +29,14 @@
 #   sg13cmos5l_udp.v 5491a3edf7468792b5222e7abe057e0583a407c01b2086d4fd44a55b6cf88055,
 #   sg13cmos5l_io.v ae986803821a9d6c3af9c221c33c3aa58ca23c283d3ad93ed4b3a2c45d6ccb4d.
 #
-# Totals: 37 groups, 37 PASS, 0 FAIL. Scenarios: 37 run, 37 passed, 0 failed, 0 skipped.
+# Totals: 41 groups, 41 PASS, 0 FAIL. Scenarios: 41 run, 41 passed, 0 failed, 0 skipped.
+#   q42: [pending: gate-level q42]
 # Group q23 re-runs a gate 7 scenario (group a6) on the corrected MBP firmware (7e69c73).
 # q31 to q33 are the PDM microphone, the Sega 6-button pad and HP-IL; q34 to q37 are the four
 # bridges that had no gate-level scenario of their own (S.BUS to servos, UART to IrDA SIR, UART to
 # LCD, UART to Baudot).
+# q38 to q42 are the programs written on 2026-12-20 and 2026-12-21: Z-Wave, LocalTalk, the Maple bus,
+# the SD card host and the Disk II reader.
 #
 # One line a group, in the order of scripts/gl/sdf_groups.txt. Columns:
 #   tag       the group's tag in scripts/gl/sdf_groups.txt
@@ -79,6 +86,11 @@ q34   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 6673  real_s 10209.47
 q35   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1670  real_s 4592.03  exit 0  2026-12-20  test_bridge_uart_to_sir_at_115200
 q36   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 6284  real_s 9831.08  exit 0  2026-12-20  test_bridge_shows_two_lines_from_the_uart
 q37   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3448  real_s 7238.67  exit 0  2026-12-20  test_baudot_bridge_mixed
+q38   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3198  real_s 3243.96  exit 0  2026-12-21  test_zwave_rx_flags_a_bad_checksum
+q39   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2382  real_s 2870.85  exit 0  2026-12-21  test_ltalk_rts_cts_data
+q40   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2443  real_s 2668.52  exit 0  2026-12-21  test_maple_host_get_condition
+q41   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 883  real_s 918.41  exit 0  2026-12-21  test_sdcard_reports_a_corrupted_response_crc
+q42   [pending: gate-level q42]  test_disk2_read_lost_field
 
 # Earlier runs, other cell-model files (2026-12-18 and 2026-12-19). Superseded by the runs above;
 # kept so nothing is lost.
