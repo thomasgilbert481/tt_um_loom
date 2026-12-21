@@ -1,0 +1,158 @@
+; nexa_tx.loom
+;
+; Nexa / HomeEasy / KlikAanKlikUit "self-learning" remote (433.92 MHz OOK,
+; the protocol of many remote-controlled mains sockets) at baseband: OUT0
+; keys the data pin of an OOK transmitter module, high = carrier on. The
+; host gives a 32-bit command (26-bit house code, group bit, on/off bit,
+; 4-bit unit) and a control word; the program sends the frame the given
+; number of times, each a sync, 32 (or with a dim level 36) data bits as
+; pulse pairs, a stop pulse and a pause.
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Nexa remotes. The bit engine's Manchester encoder (SEMANTICS 6.9.1) sends
+; equal halves on a fixed bit clock; a Nexa symbol is a pulse of one period
+; T followed by a gap of T or 5T (pulse-position), so it is not used. The
+; program uses the deadline-latched pin write (`SETP pin, v, D`, SEMANTICS
+; 6.10, D-016), built so that WS2812 pulses land on the exact clock, the
+; fractional tick divider (TICK_FRAC, SEMANTICS 4), built for UART rates,
+; and the host FIFO. What the firmware does that no hardware does: the
+; frame (sync, the doubled data bits, the stop pulse, the pause), the
+; "dim" symbol pair that replaces the on/off bit, the optional dim level,
+; and the repeats. The timing is the nominal one, exact to the clock at
+; every edge; the two captured remotes named below measure pulses of 246
+; and 275 us, gaps of 287 and 303, 1332 and 1382, and syncs of 2645 and
+; 2842 us against these 260, 260, 1300 and 2730 us, all inside rtl_433's
+; windows (270, 1300 and 2650 us, each +-200).
+;
+; Pin: TX = OUT0, push-pull, idle low (no carrier).
+;
+; Host command (FIFO space, thread 0), three words:
+;   word 1  control: bits 7:0 the number of frames (0 is taken as 1; the
+;           sources send 4, 5 to 15, or 16); bit 8 dim: the on/off bit is
+;           sent as the dim symbol pair and bits 15:12 follow as a 4-bit
+;           dim level, most significant first; bits 11:9 ignored.
+;   word 2  frame bits 31:16: house code bits 25:10.
+;   word 3  frame bits 15:0: house code bits 9:0 in 15:6, the group bit in
+;           5, the on/off bit in 4 (1 = on), the unit in 3:0.
+; The frame goes out from bit 31. Nothing is pushed to OUTQ. The next
+; command is taken after the last frame's pause.
+;
+; Frame (no vendor specification is public; the reference is
+; tools/protomodels/nexa.py, which cites by file and line rtl_433's
+; proove.c and nexa.c, NexaCtrl and NewRemoteSwitch, and checks itself on
+; two frames captured from real remotes): a symbol is a pulse of T and a
+; gap; a data bit is two symbols, a 1 as a long gap (5T) then a short one
+; (T), a 0 short then long; the dim pair is two short gaps. A frame is the
+; sync (a pulse and a gap of 10.5T), the data symbols, the stop pulse, and
+; the pause (40T) before the next frame's sync. T = 260 us (NewRemoteSwitch's
+; default, from an oscilloscope on a KAKU remote): a bit is 8T, 2.08 ms; a
+; 32-bit frame is 308.5T, 80.21 ms.
+;
+; Tick (set by the host before RUN): one tick is T/2, 130 us.
+;   45.45 MHz (22 ns): TICK_INT 5909, TICK_FRAC 23: 5909.090 clocks (ideal
+;     5909.091, -0.2 ppm).
+;   RTL tests: TICK_INT 32, a time base 184.7 times faster, stated in the
+;     test module.
+; Every edge is `SETP TX, v, D` and the WAITD that lands it, on the exact
+; clock edge of its tick (.tick: the schedule is proved for 32 clocks).
+;
+; Registers: r1 the control word; r2, r3 frame bits 31:16, 15:0; r4 1 for
+; a dim command; r0 frames left; r6 the segment (3 bits 31:16, 2 bits
+; 15:0, 1 the dim level); r5 bits left in it; r7 its bits, sent from bit 15.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0
+        .tick   32                      ; the shortest tick the schedule is proved for
+        .equ    LEAD  = 2               ; ticks from the third word to the sync pulse
+        .equ    P     = 2               ; a pulse, T
+        .equ    S     = 2               ; a short gap, T
+        .equ    L     = 10              ; a long gap, 5T
+        .equ    SYNC  = 21              ; the sync gap, 10.5T
+        .equ    PAUSE = 80              ; the pause, 40T
+        .equ    ONBIT = 5               ; r5 when bit 4 (the on/off bit) is next
+
+start:  SETP    TX, 0                   ; no carrier
+
+idle:   POP     r1                      ; control
+        POP     r2                      ; frame bits 31:16
+        POP     r3                      ; frame bits 15:0
+        MOV     r4, r1
+        SHRI    r4, 8
+        ANDI    r4, 1                   ; the dim flag
+        MOV     r0, r1
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; frames
+        BNZ     go
+        LDI     r0, 1                   ; 0 is taken as 1
+go:     SETD    0                       ; re-anchor after the unbounded POPs
+        SETP    TX, 1, D
+        WAITD   LEAD                    ; the sync pulse rises
+
+; A frame from the sync pulse's rise.
+frame:  SETP    TX, 0, D
+        WAITD   P                       ; the sync pulse falls
+        LDI     r6, 3                   ; the first segment: bits 31:16
+        MOV     r7, r2
+        LDI     r5, 16
+        SETP    TX, 1, D
+        WAITD   SYNC                    ; the first data symbol rises
+        JMP     bit
+
+; The next segment: r6 = 2 bits 15:0, 1 the dim level (dim only).
+seg:    MOV     r7, r3
+        CMPI    r6, 2
+        BZ      s16
+        CMPI    r4, 1
+        BNZ     stop                    ; no dim level: the stop pulse is up
+        MOV     r7, r1                  ; the dim level in bits 15:12
+        LDI     r5, 4
+        JMP     bit
+s16:    LDI     r5, 16
+
+; One data bit from bit 15 of r7. At the top the bit's first pulse has
+; risen; each level lands on its WAITD.
+bit:    SETP    TX, 0, D
+        WAITD   P                       ; the first pulse falls
+        CMPI    r5, ONBIT
+        BNZ     data
+        CMPI    r6, 2
+        BNZ     data
+        CMPI    r4, 1
+        BNZ     data
+        SHLI    r7, 1                   ; dim: the on/off bit is not sent;
+        SETP    TX, 1, D                ; short, short instead
+        WAITD   S
+        SETP    TX, 0, D
+        WAITD   P
+        SETP    TX, 1, D
+        WAITD   S
+        JMP     next
+data:   SHLI    r7, 1                   ; C = the bit
+        BC      one
+        SETP    TX, 1, D                ; a 0: short, then long
+        WAITD   S
+        SETP    TX, 0, D
+        WAITD   P
+        SETP    TX, 1, D
+        WAITD   L
+        JMP     next
+one:    SETP    TX, 1, D                ; a 1: long, then short
+        WAITD   L
+        SETP    TX, 0, D
+        WAITD   P
+        SETP    TX, 1, D
+        WAITD   S                       ; the next bit's pulse (or the stop pulse) rises
+next:   DJNZ    r5, bit
+        DJNZ    r6, seg
+
+; The stop pulse has risen: it falls, then the pause.
+stop:   SETP    TX, 0, D
+        WAITD   P                       ; the stop pulse falls
+        DJNZ    r0, again
+        WAITD   PAUSE                   ; nothing staged: low through the pause
+        JMP     idle
+again:  SETP    TX, 1, D
+        WAITD   PAUSE                   ; the next frame's sync pulse rises
+        JMP     frame
