@@ -71,9 +71,10 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-247 programs come with the design (the `.loom` files in `firmware/` at
-d0fc792, with the HP-IL loop device and the LocalTalk, Maple bus,
-Z-Wave, SD card, Disk II, Nexa and ADS-B programs merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
+251 programs come with the design (the `.loom` files in `firmware/` at
+767c0f4, with the HP-IL loop device and the LocalTalk, Maple bus,
+Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717 and C64 tape programs
+merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -81,7 +82,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-228 more were written after the hardware was complete: 227 for
+232 more were written after the hardware was complete: 231 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -116,11 +117,13 @@ side of the PS/2 host above). By date and RTL:
 - 1 on 2026-12-19/20: an HP-IL loop device, kept off `main` until it
   had been checked against HP's specification, and corrected the same
   day.
-- 12 on 2026-12-20/21: an Apple LocalTalk node and sender, a Sega
+- 16 on 2026-12-20/21: an Apple LocalTalk node and sender, a Sega
   Dreamcast Maple bus host and controller, a Z-Wave transmitter and
   receiver at baseband, an SD memory card host, an Apple II Disk II
   sector writer and reader, a Nexa / HomeEasy remote and receiver at
-  baseband, and a Mode S / ADS-B receiver at baseband.
+  baseband, a Mode S / ADS-B receiver at baseband, an ARINC 717
+  transmitter and receiver, and a Commodore 64 Datasette tape saver and
+  loader.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -132,14 +135,22 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 228 (the repository's
+serializer and with the receiver and still pass. Among the 232 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
   remote terminal), LIN, SENT, PSI5, and SAE J1850 PWM, Ford's OBD-II
   bus (two nodes from one copy of the code, with arbitration and the
   in-frame acknowledge; SAE J1850 was not read, so the transmit
-  tolerances and the in-frame response timing are unchecked).
+  tolerances and the in-frame response timing are unchecked), and
+  ARINC 717, the flight data recorder link, a transmitter and a
+  receiver (12-bit words in Harvard bi-phase, one-second subframes
+  found by their sync words; the ARINC specification is not free and
+  was not read; the sync words and bit order, first taken from a brief,
+  were checked against the Holt HI-3717 data sheet; no source read gives
+  the tolerance, the levels or the loss-of-sync rule; the RTL runs a
+  scaled half-bit and short subframes, the model also 8192 words a
+  second).
 - Building, industrial and motion: DALI, KNX TP1, DMX512, Modbus RTU,
   IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a
   STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), the
@@ -290,7 +301,14 @@ serializer and with the receiver and still pass. Among the 228 (the repository's
   format as DOS 3.3 writes it, a sector writer and reader (6-and-2
   group code with no clock cells; the two do not load together; the
   drive's line conventions are unchecked and no disk image was used; the
-  RTL and the model run the real 4 us cell).
+  RTL and the model run the real 4 us cell), and the Commodore 64's
+  Datasette tape format as the KERNAL writes it, a saver and a loader
+  (three pulse lengths, a parity bit a byte, a checksum, every block
+  twice; both programs run past their quarter and the host sends the
+  data twice; the leader counts are the author's own count from the
+  KERNAL listing and the loader's windows fixed midpoints; the RTL runs
+  a 1.5 MHz board, the model also the saver at 45.45 MHz; the loader was
+  not tested at the real rate).
 - Programming: a Microchip UPDI programmer for the newer AVR
   microcontrollers, on one open-drain wire at 115200 baud (BREAK, SYNCH,
   the target's guard time, parity and stop-bit checks and a read-back of

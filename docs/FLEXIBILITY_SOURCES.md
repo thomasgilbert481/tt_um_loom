@@ -314,6 +314,14 @@ on 2026-12-21 the same way. Every time comes from the two agents' logs:
 `adsb_rx` first line about 02:16, clean about 02:18 (the log gives both
 with a "~"), model 02:19, RTL 02:21.
 
+The ARINC 717 and C64 tape rows (2026-12-21, inside the 232) were added
+by hand on 2026-12-21 the same way. Every time comes from the two
+agents' logs: `a717_tx` first line 03:04, clean 03:06, model 03:11, RTL
+03:18; `a717_rx` first line 03:07, clean 03:09, model 03:12, RTL 03:18;
+`c64tape_save` first line about 03:10 and `c64tape_load` about 03:16
+(the log's summary gives both with a "~"), both clean 03:19, model
+03:20, RTL 03:25 (2 of 2; the third RTL scenario passed at 03:31).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line and four Maple bus lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
@@ -1118,3 +1126,19 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `adsb_rx` | 2026-12-21 | about 02:18 | log | - B2 adsb_rx.loom: first line ~02:16, assembled clean --strict ~02:18 (174 words, 0x000..0x0BF, |
 | `adsb_rx` | 2026-12-21 | 02:19 | log | model 8/8 green 02:19 (first set); RTL 2/2 PASS 02:21 (WSL clock), 1.34 ms sim each, 67 s Icarus. |
 | `adsb_rx` | 2026-12-21 | 02:21 | log | model 8/8 green 02:19 (first set); RTL 2/2 PASS 02:21 (WSL clock), 1.34 ms sim each, 67 s Icarus. |
+| `a717_tx` | 2026-12-21 | 03:04 | log | - 03:04 a717_tx first line; 03:06 assembled clean --strict (52 words, 12 pairs, worst slack 8 clk at .tick 76). |
+| `a717_tx` | 2026-12-21 | 03:06 | log | - 03:04 a717_tx first line; 03:06 assembled clean --strict (52 words, 12 pairs, worst slack 8 clk at .tick 76). |
+| `a717_tx` | 2026-12-21 | 03:11 | log | - 03:10 model a717.py written; 03:11 TX green on model; 03:12 RX + together green on model (9 passed). |
+| `a717_tx` | 2026-12-21 | 03:18 | log | - 03:18 RTL: 4/4 PASS (rtl.log), 152 s real, 10.9 ms simulated. |
+| `a717_rx` | 2026-12-21 | 03:07 | log | - 03:07 a717_rx first line; 03:09 assembled clean --strict (128 words, no WAITD). |
+| `a717_rx` | 2026-12-21 | 03:09 | log | - 03:07 a717_rx first line; 03:09 assembled clean --strict (128 words, no WAITD). |
+| `a717_rx` | 2026-12-21 | 03:12 | log | - 03:10 model a717.py written; 03:11 TX green on model; 03:12 RX + together green on model (9 passed). |
+| `a717_rx` | 2026-12-21 | 03:18 | log | - 03:18 RTL: 4/4 PASS (rtl.log), 152 s real, 10.9 ms simulated. |
+| `c64tape_save` | 2026-12-21 | about 03:10 | summary | Timestamps (ET): saver first line ~03:10, loader ~03:16, both assembled clean 03:19, model green on main scenarios 03:20, RTL 2/2 03:25, RTL 3/3 03:31. |
+| `c64tape_save` | 2026-12-21 | 03:19 | summary | Timestamps (ET): saver first line ~03:10, loader ~03:16, both assembled clean 03:19, model green on main scenarios 03:20, RTL 2/2 03:25, RTL 3/3 03:31. |
+| `c64tape_save` | 2026-12-21 | 03:20 | log | - 03:03 start. 03:05-03:12 sources. 03:20 model passes. 03:25 RTL 2/2. 03:31 RTL 3/3 with fault scenario. 03:33 done. |
+| `c64tape_save` | 2026-12-21 | 03:25 | log | - 03:03 start. 03:05-03:12 sources. 03:20 model passes. 03:25 RTL 2/2. 03:31 RTL 3/3 with fault scenario. 03:33 done. |
+| `c64tape_load` | 2026-12-21 | about 03:16 | summary | Timestamps (ET): saver first line ~03:10, loader ~03:16, both assembled clean 03:19, model green on main scenarios 03:20, RTL 2/2 03:25, RTL 3/3 03:31. |
+| `c64tape_load` | 2026-12-21 | 03:19 | summary | Timestamps (ET): saver first line ~03:10, loader ~03:16, both assembled clean 03:19, model green on main scenarios 03:20, RTL 2/2 03:25, RTL 3/3 03:31. |
+| `c64tape_load` | 2026-12-21 | 03:20 | log | - 03:03 start. 03:05-03:12 sources. 03:20 model passes. 03:25 RTL 2/2. 03:31 RTL 3/3 with fault scenario. 03:33 done. |
+| `c64tape_load` | 2026-12-21 | 03:25 | log | - 03:03 start. 03:05-03:12 sources. 03:20 model passes. 03:25 RTL 2/2. 03:31 RTL 3/3 with fault scenario. 03:33 done. |

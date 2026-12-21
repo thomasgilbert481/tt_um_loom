@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 247 programs: the 243 counted on this page, and
+`firmware/` holds 251 programs: the 247 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -39,8 +39,9 @@ program that needed a new idiom and what the later members reused.
   programs, two Bell 103 programs, the DF1 node, the WWVB
   generator and the HP-IL loop device on 2026-12-19, and the two
   LocalTalk, two Maple bus and two Z-Wave programs, the SD card host,
-  two Apple II Disk II programs, two Nexa programs and the ADS-B
-  receiver on 2026-12-21.
+  two Apple II Disk II programs, two Nexa programs, the ADS-B
+  receiver, two ARINC 717 programs and two Commodore 64 tape programs on
+  2026-12-21.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -57,17 +58,17 @@ program that needed a new idiom and what the later members reused.
 | F2 | Synchronous serial with a separate clock line | 27 (4 / 23) | 16 (3 / 13) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 40 (2 / 38) | 22 (2 / 20) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 37 (1 / 36) | 20 (1 / 19) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 42 (2 / 40) | 23 (2 / 21) | `hdlc_loopback` | 2026-10-27 |
+| F6 | Pulse width, pulse distance and pulse position | 39 (1 / 38) | 21 (1 / 20) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **243 (15 / 228)** | **134 (10 / 124)** | | |
+| | **Total** | **247 (15 / 232)** | **136 (10 / 126)** | | |
 
-In one line: **12 families, 134 protocols (124 of them post-hardware), 243
+In one line: **12 families, 136 protocols (126 of them post-hardware), 247
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -429,6 +430,7 @@ on transitions.
 | Oregon Scientific v2.1 (Manchester with every bit doubled, at baseband) | `oregon_tx`, `oregon_rx` | 2026-12-19 |
 | HP-IL, the Hewlett-Packard Interface Loop (pulse pairs, at the line interface's logic side) | `hpil_device` | 2026-12-19 |
 | Apple II Disk II, DOS 3.3 track format (6-and-2 group code) | `disk2_write`, `disk2_read` | 2026-12-21 |
+| ARINC 717 flight data recorder link (Harvard bi-phase) | `a717_tx`, `a717_rx` | 2026-12-21 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -576,6 +578,21 @@ on transitions.
   together; the drive's line conventions are unchecked, and no disk
   image was used as a check (headers of `disk2_write.loom` and
   `disk2_read.loom`).
+- `a717_tx` and `a717_rx` (ARINC 717, the flight data recorder link,
+  2026-12-21) are the SMPTE timecode pair's idiom with another frame:
+  Harvard bi-phase is the same code as biphase mark, an edge at the start
+  of every bit and one in its middle for a 1. The transmitter places
+  every edge with the deadline-latched write on a half-bit tick (12
+  deadline pairs, worst slack 8 clocks at the 76-clock tick) and takes
+  the four sync words in turn from data memory; the receiver is
+  `ltc_rx`'s edge-spacing decoder, turns each LSB-first 12-bit word
+  around with `REV`, and locks on two sync words one subframe apart and
+  in order. The sync words and the bit order first came from a brief and
+  were then checked against the Holt HI-3717 data sheet (DS3717 Rev. B,
+  pages 7, 9 and 10). The ARINC specification is not free and was not
+  read; no source read gives a tolerance, the levels or a loss-of-sync
+  rule; and the RTL ran a scaled half-bit and subframes of 3 and 4 words
+  (headers of `a717_tx.loom` and `a717_rx.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -605,6 +622,7 @@ places edges on exact ticks.
 | WWVB time code (NIST, 60 kHz), at baseband | `wwvb_gen` | 2026-12-19 |
 | Nexa / HomeEasy self-learning remote (433.92 MHz OOK), at baseband | `nexa_tx`, `nexa_rx` | 2026-12-21 |
 | Mode S / ADS-B replies (1090 MHz pulse position), at baseband | `adsb_rx` | 2026-12-21 |
+| Commodore 64 Datasette tape (KERNAL format) | `c64tape_save`, `c64tape_load` | 2026-12-21 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -686,6 +704,23 @@ places edges on exact ticks.
   needs a clock of 44 MHz or more; it misses a reply that arrives during
   its 68 to 135 us decode, corrects no bit, and was not checked against
   ICAO Annex 10 (header of `adsb_rx.loom`).
+- `c64tape_save` and `c64tape_load` (the Commodore 64 Datasette tape
+  format as the KERNAL writes it, 2026-12-21) follow the ZX Spectrum
+  pair's structure, but a pulse is a whole square-wave period of one of
+  three lengths (352, 512 and 672 us nominal), so the loader classes
+  each period, timed fall to fall with `WAITE` and `NOW`, into one of
+  three windows rather than against one threshold. A byte is a marker,
+  eight bits as ordered pulse pairs and an odd parity bit; a copy is a
+  countdown, the data and an XOR checksum, and the block goes out twice,
+  the loader reporting the first good copy. The saver lands every edge
+  with the deadline-latched write and a deadline written at run time
+  (`CSRW TD`), so a half period of any length up to 32767 ticks falls on
+  one exact clock. Both programs run past their quarter (saver on thread
+  0, loader on thread 2); the host sends the data twice; the leader
+  counts are the author's own count from the KERNAL listing and the
+  loader's windows fixed midpoints; the loader was not tested at the
+  real rate and the RTL ran a 1.5 MHz board (headers of
+  `c64tape_save.loom` and `c64tape_load.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -1283,3 +1318,12 @@ submission, 033939f (`src/` unchanged at d0fc792, which holds both),
 under the same rules as the 157, so they count: 228 post-hardware
 programs, 157 on fdd16ef's RTL, ten on 19a5513's and 61 on 033939f's.
 247 files, 243 of them in exactly one row.
+
+Added 2026-12-21 at ea06a85 and 549d288 (four programs, two new
+protocols, in the count): `a717_tx` and `a717_rx` (F5: the ARINC 717
+flight data recorder link) and `c64tape_save` and `c64tape_load` (F6:
+the Commodore 64 Datasette tape format). Written on 2026-12-21 on the
+RTL of the submission, 033939f (`src/` unchanged at 767c0f4, which
+holds both), under the same rules as the 157, so they count: 232
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 65
+on 033939f's. 251 files, 247 of them in exactly one row.

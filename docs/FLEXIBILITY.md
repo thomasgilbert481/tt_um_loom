@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 228 programs written after the hardware froze (227 for
+There are 232 programs written after the hardware froze (231 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 232 `.loom` files that are not design targets, which include
+the 236 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -72,11 +72,14 @@ written the same way on the night of 2026-12-20/21 on the same RTL:
 `zwave_rx` (Z-Wave, at baseband). Three more followed later that night:
 `sd_host` (an SD memory card host in SD bus mode) and `disk2_write`
 and `disk2_read` (the Apple II Disk II track format). Three more came
-last that night: `nexa_tx` and `nexa_rx` (the Nexa / HomeEasy
+after them: `nexa_tx` and `nexa_rx` (the Nexa / HomeEasy
 self-learning remote, at baseband) and `adsb_rx` (a Mode S / ADS-B
-receiver, at baseband).
+receiver, at baseband). Four more came last that night: `a717_tx` and
+`a717_rx` (the ARINC 717 flight data recorder link) and
+`c64tape_save` and `c64tape_load` (the Commodore 64 Datasette tape
+format).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 228.
+judge-style trial, which is not one of the 232.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -321,7 +324,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `nexa_tx` | 2026-12-21 | 02:12 | 02:14 | 02:26 (model 02:22), the RTL on a scaled tick (184.7 times faster) | 14 min | 73 | 60b7a0c |
 | `nexa_rx` | 2026-12-21 | 02:18 | 02:19 | 02:26 (model 02:22), the RTL on the same scaled tick | 8 min | 79 | 60b7a0c |
 | `adsb_rx` | 2026-12-21 | about 02:16 | about 02:18 | 02:21 (model 02:19) | about 5 min | 174 | 5a73833 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 228, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `a717_tx` | 2026-12-21 | 03:04 | 03:06 | 03:18 (model 03:11), the RTL on a scaled half-bit and short subframes | 14 min | 52 | ea06a85 |
+| `a717_rx` | 2026-12-21 | 03:07 | 03:09 | 03:18 (model 03:12), the RTL on the same scaled half-bit | 11 min | 128 | ea06a85 |
+| `c64tape_save` | 2026-12-21 | about 03:10 | 03:19 | 03:25 (model 03:20), the RTL on a 1.5 MHz board | about 15 min | 133 | 549d288 |
+| `c64tape_load` | 2026-12-21 | about 03:16 | 03:19 | 03:25 (model 03:20), the RTL on the same board | about 9 min | 171 | 549d288 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 232, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -622,7 +629,7 @@ Programs written in later nights are added here as they are integrated.
   its field buffer and the inverse table was packed two entries a word.
   Two of the Disk II RTL scenarios are whole sectors, about 600 k
   clocks and 7 to 8 minutes each.
-- Last that night (the Nexa remote and the ADS-B receiver; two agents
+- Later that night (the Nexa remote and the ADS-B receiver; two agents
   started at 02:08 on 2026-12-21) took about 5 to 14 minutes a program,
   each spending its first minutes on the sources before the first line.
   `nexa_tx` and `nexa_rx` were both green on the RTL at 02:26, on a
@@ -630,6 +637,19 @@ Programs written in later nights are added here as they are integrated.
   million clocks; the real tick ran on the model). `adsb_rx` was green
   on the RTL at 02:21 at the real 1 Mbit/s; its first line and clean
   assembly are logged only to the nearest few minutes ("about").
+- Last that night (ARINC 717 and the Commodore 64 tape; two agents
+  started at 03:03 on 2026-12-21) took about 9 to 15 minutes a program.
+  `a717_tx` and `a717_rx` were both green on the RTL at 03:18, on a
+  scaled 256-clock half-bit with subframes of 3 and 4 words; the
+  fastest real rate ran on the model. Their first version took the sync
+  words and the bit order from the director's brief; before the merge
+  both were checked against the Holt HI-3717 data sheet (DS3717 Rev. B),
+  which agrees, and only comments changed, so the times stand.
+  `c64tape_save` and `c64tape_load` were both green on the RTL at 03:25
+  on a board clocked at 1.5 MHz (a block at the real rate is millions of
+  clocks); a third RTL scenario, the loader's fault, was added and
+  passed at 03:31. Their first lines are logged only to the nearest few
+  minutes ("about").
 
 ## Three time measures
 
@@ -712,7 +732,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 228) and
+(ten of the 232) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -721,7 +741,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa and ADS-B rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717 and C64 tape rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -751,8 +771,9 @@ commits fb2750a and 8ad549c), the UPDI and Oregon Scientific rows
 commit 819dd09), the HP-IL row (2026-12-19, commits 4845cd9 and
 7362eb3), the LocalTalk, Maple bus and Z-Wave rows (2026-12-20/21,
 commits 1c4f278, 4f2a4de and 98396ba), the SD host and Disk II rows
-(2026-12-21, commits 2848adb and 3c9206a) and the Nexa and ADS-B rows
-(2026-12-21, commits 60b7a0c and 5a73833) were written on that RTL: `src/` at those commits
+(2026-12-21, commits 2848adb and 3c9206a), the Nexa and ADS-B rows
+(2026-12-21, commits 60b7a0c and 5a73833) and the ARINC 717 and C64
+tape rows (2026-12-21, commits ea06a85 and 549d288) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

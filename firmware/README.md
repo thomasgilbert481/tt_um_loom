@@ -186,6 +186,8 @@
 - [Apple II Disk II: disk2_write.loom and disk2_read.loom](#apple-ii-disk-ii-disk2_writeloom-and-disk2_readloom)
 - [Nexa / HomeEasy self-learning remote at baseband: nexa_tx.loom and nexa_rx.loom](#nexa--homeeasy-self-learning-remote-at-baseband-nexa_txloom-and-nexa_rxloom)
 - [Mode S / ADS-B receiver at baseband: adsb_rx.loom](#mode-s--ads-b-receiver-at-baseband-adsb_rxloom)
+- [ARINC 717 flight data recorder link: a717_tx.loom and a717_rx.loom](#arinc-717-flight-data-recorder-link-a717_txloom-and-a717_rxloom)
+- [Commodore 64 Datasette tape: c64tape_save.loom and c64tape_load.loom](#commodore-64-datasette-tape-c64tape_saveloom-and-c64tape_loadloom)
 
 </details>
 
@@ -476,6 +478,10 @@ own from the bit rate it measures on every sync byte.
 | `nexa_tx.loom` | TX = OUT0 (to an OOK transmitter module's data input; 1 = carrier on) | 73: thread 0, 0x000-0x048 | T/2 = 130 us, from the host (TICK_INT 5909, TICK_FRAC 23 at 45.45 MHz, -0.2 ppm); proved down to 32 clocks | 12 clocks (22 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real tick: one frame, every pulse and gap in real microseconds (model); a scaled tick of 32 clocks: the captured KAKU remote's command twice, every pulse and gap to the clock (RTL and model), into the receiver on thread 1 (RTL and model); a dim command with its level, a group command and the 0-frames rule (model) |
 | `nexa_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 79: thread 1, 0x080-0x0CE (fits beside the sender) | as the sender's | no deadline pairs (every window is a `WAITE`/`WAITP` timeout); no `.bounded` | tick 32: a frame recorded from a real KlikAanKlikUit APA3-1500R (rtl_433_tests) decoded to rtl_433's fields (RTL and model); three frames recorded from a real Proove sensor, a dim frame with its level, two kinds of bad pair, a frame cut after 40 symbols, T of 200 and 320 us, NexaCtrl's frame with its lead-in (model) |
 | `adsb_rx.loom` | RX = IN0 (the logic output of a 1090 MHz detector and comparator; high = pulse) | 174: thread 0, 0x000-0x0BF (158 of code at 0x000-0x09D, a 16-word buffer at 0x0B0); it spills into thread 1's quarter, so thread 1 must not run | half a bit, 0.5 us, from the host (TICK_INT 22, TICK_FRAC 186 at 45.45 MHz); proved from 22 clocks, so 1 Mbit/s needs a clock of 44 MHz or more | 2 clocks (10 pairs); no `.bounded`; no pin is written | 1 Mbit/s at 45.45 MHz: the DF17 frame of "The 1090 Megahertz Riddle" decoded word for word, and the same frame with bit 60 flipped (RTL and model); a 56-bit DF11 reply, a DF4 reply whose remainder is the address, a bit with both halves high, a lone pulse before a frame, the sample positions, 0.40 and 0.45 us pulses at four phases, two replies 400 us apart (model) |
+| `a717_tx.loom` | TX = OUT0 (the logic-level code; the line driver and transformer are the board's) | 52: thread 0 (48 of code, 4 of data: the sync table) | half a bit, from the host (TICK_INT 29,590 at 64 words a second, 231 + 44/256 at 8192, at 45.45 MHz); proved from 76 clocks | 8 clocks (12 pairs; one `.bounded` POP, guarded by a `WAITB INQ_NE, T`); no late staged edge | a 256-clock half-bit, subframes of 3 and 4 words: every edge on the grid, subframes 1 to 4 and 1 again, and into the receiver on thread 1 (RTL and model); 8192 words a second at 45.45 MHz into the receiver, every edge within one clock (model); an underrun sends 0x000 (model) |
+| `a717_rx.loom` | RX = IN0 (the logic-level code, either polarity) | 128: a whole quarter (120 of code, 8 of data: the state block and the sync table); thread 1 beside the transmitter | none: no `WAITD`; a measuring unit from the host (8 clocks in the RTL tests) | no deadline pairs; counted by hand, about 90 slots from an edge's stamp to the next `WAITP` after a lost sync | a 256-clock half-bit: lock, lost sync and relock, a line 2 % fast (RTL and model); 8192 words a second at 45.45 MHz (model); a lost sync at 8192 words a second not tested |
+| `c64tape_save.loom` | WRITE = OUT0 (idle low; every pulse starts with a rise) | 133: thread 0, 5 words past its quarter, so thread 1 must stay empty | 1 clock (TICK_INT 1); every half period must be 256 ticks or more | 67 clocks against `WAITD 255` (4 pairs; one `.bounded`); no late staged edge | a board clocked at 1.5 MHz (halves of 264, 384 and 504 clocks, leader shortened): a whole block, both copies, every edge to the clock (RTL and model); 45.45 MHz: the leader and the first countdown byte, halves of 8000, 11636 and 15273 clocks exactly (model); an underrun, the saver into the loader (model) |
+| `c64tape_load.loom` | READ = IN0 (the Datassette's read line; only falling edges count) | 171: thread 2, 43 words past its quarter, so thread 3 must stay empty | none: no `WAITD`; a tick of about 1 us from the host (TICK_INT 45, TICK_FRAC 116 at 45.45 MHz) for the windows and the timeout | no deadline pairs; one `.bounded` PUSH | the 1.5 MHz board: a parity error with the second copy taken, and a fault (RTL and model); a good block, a bad checksum, tape speed 0.95 and 1.05 of nominal with 15 us of jitter, the window edges at 0.90 and 1.14, the saver into the loader (model); never at 45.45 MHz |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -16990,3 +16996,289 @@ and the RTL 2 of 2 at the real 1 Mbit/s.
 
 Not done: no real 1090 MHz signal, detector or recording was used; no
 transmitter; no bit correction.
+
+## ARINC 717 flight data recorder link: a717_tx.loom and a717_rx.loom
+
+Written on 2026-12-21, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). ARINC 717 carries the output
+of an aircraft's flight data acquisition unit to the flight data
+recorder: a continuous stream of 12-bit words in Harvard bi-phase, in
+one-second subframes, four to a frame, each subframe opening with its
+own sync word. Harvard bi-phase is the same code as biphase mark: an edge
+at the start of every bit and one more in its middle for a 1.
+`a717_tx.loom` sends the stream; `a717_rx.loom` decodes it, finds the
+subframes and reports every word. Nothing in Loom was built for flight
+data recorders or for bi-phase codes.
+
+- **Hardware reused**: the deadline-latched pin write (`SETP ... D`,
+  D-016, built so that WS2812 pulses land on the exact clock) for every
+  edge the transmitter makes, on the exact clock of its half-bit tick;
+  the data memory (`LD`/`ST`, built for device emulation) for the sync
+  table and the receiver's framing state; the level waits (`WAITP`, built
+  for the I2C and SPI pins) and the `NOW` tick counter (built as the
+  deadline timebase) for every edge the receiver times; `REV` (built for
+  the LSB-first serial protocols) to turn each word around. The bit
+  engine does not help, for the reason `ltc_gen.loom` gives: its
+  Manchester encoder fixes the level in each half-bit, Harvard bi-phase
+  only where the edges are, and `SHO` writes on the 4-clock slot grid,
+  not on the tick.
+- **What the firmware does that no hardware does**: the bi-phase code
+  and its decision, the 12-bit framing, the subframe count and the sync
+  word of each subframe in turn (transmitter); the bit-period tracking,
+  the sync search, the lock rule and the lost-sync report (receiver).
+  Both follow the SMPTE timecode pair (`ltc_gen`, `ltc_rx`); what is new
+  is the 12-bit word sent LSB first, four sync words taken in turn, and
+  a lock that needs two of them one subframe apart.
+- **Pins**: TX = OUT0 (`a717_tx`, thread 0); RX = IN0 (`a717_rx`, thread
+  1 in the tests; it runs on any thread). Logic levels only: the
+  transformer-coupled line driver and receiver of a real installation
+  are the board's. The two load together: 52 and 128 words, the receiver
+  exactly a quarter.
+- **Host words** (`a717_tx`): the half-bit tick (`TICK_INT`,
+  `TICK_FRAC`), then N, the words in a subframe with its sync word (the
+  words a second for a real one-second subframe), then the data, N - 1
+  words a subframe, bits 11:0; the first data word goes with the set-up
+  words. The stream is subframe 1's sync word, its data, subframe 2's
+  sync word, and so on, 1, 2, 3, 4, 1, without a gap. A data word is
+  taken during the first bit of the word before it; if the host has none
+  then, the slot carries 0x000 and the subframe keeps its time. Nothing
+  is reported. `a717_rx` takes the measuring unit (`TICK_INT`,
+  `TICK_FRAC`), the nominal bit period in units and N, and reports one
+  word for each word of a locked subframe: bits 11:0 the word, 13:12 the
+  subframe less one, bit 14 set on the sync word. A wrong word where a
+  sync word is due is reported with bit 15 set, and the hunt restarts at
+  that word.
+- **Timing, transmitter**: the half-bit is 1 / (24 x words a second); at
+  45.45 MHz `TICK_INT` 29,590 at 64 words a second and 231 + 44/256 at
+  8192. `--strict`: 12 deadline pairs, worst slack 8 clocks at the
+  76-clock tick, one `.bounded` POP guarded by a `WAITB INQ_NE, T`; the
+  slowest and the fastest real rates are inside the proof.
+- **Timing, receiver**: `ltc_rx`'s decoder. Every edge is stamped by a
+  `WAITP` and a read of `NOW`; with T the bit-period estimate, an
+  interval of 3T/4 or more is a 0, two shorter halves are a 1, and T
+  follows the line. No deadline pair. Counted by hand from the listing
+  (not proved), the longest stretch from an edge's stamp to the next
+  `WAITP` is about 90 slots (360 clocks) after a lost sync, about 50
+  while hunting.
+- **Where the sync words and the bit order come from**: the first
+  version took the four sync words (octal 1107, 2670, 5107 and 6670, hex
+  0x247, 0x5B8, 0xA47 and 0xDB8) and the LSB-first order from the
+  director's brief; none of the public sources its author read gave
+  them. Before the merge they were checked against the Holt HI-3717 data
+  sheet (DS3717 Rev. B, 2011), which agrees: the four marks on pages 7
+  and 10 (the figure on page 9 misprints the second as 2507), the sync
+  word first in each subframe and the least significant bit first on
+  page 9, and 32 to 8192 words a second on page 10. The receiver's lock
+  rule matches Holt's software synchronization mode (pages 7 and 10: two
+  consecutive valid sync marks one second apart in the proper order, the
+  first need not be 1107). Only comments changed after the check; the
+  programs assemble as before.
+- **Weaker than the sources, or unchecked**:
+  - The ARINC 717 specification is not free and was not read; every
+    other source is secondary.
+  - No source read gives a bit-rate tolerance, line levels or a
+    loss-of-sync rule. The receiver drops sync on the first wrong word
+    where a sync word is due; the 2 % off-rate test is a figure chosen
+    here.
+  - While the receiver waits on a candidate sync word it does not
+    search, so a data word equal to a sync word can delay lock by one
+    subframe; Holt's HI-3717A advertises a search that tolerates false
+    syncs.
+  - The RTL ran a scaled half-bit (256 clocks) and subframes of 3 and 4
+    words instead of one second. The fastest real rate, 8192 words a
+    second, ran on the model only, and a lost sync at that rate was not
+    tested.
+  - The host must read the receiver's reports within four words' time
+    (OUTQ holds four).
+- **Sources**: Astronics, "Avionics Databus Tutorials", section "What is
+  ARINC 717?" (12-bit words; 64, 128, 256 and 512 words a second); the
+  Holt HI-3717A product page (32 to 8192 words a second, 384 to 98,304
+  bit/s); D. Koppel, Excalibur Systems, "Why is ARINC 717 Different from
+  Most Avionics Communication Specifications?" (a continuous stream,
+  one-second subframes, four to a frame, the recorder's sync search);
+  Wikipedia, "Harvard biphase", section FDR (the code); Holt Integrated
+  Circuits, "HI-3717 ARINC 717 Protocol IC with SPI Interface", DS3717
+  Rev. B (2011), pages 7, 9 and 10. Each figure is cited by item in the
+  reference model.
+
+### Tests: ARINC 717
+
+Reference model: `tools/protomodels/a717.py` (the code, the four sync
+words and the lock rule, each figure with its source and the
+one-source figures marked). Tests: `tools/tests/test_fw_a717.py`, 9 on
+the model. Scaled time, stated plainly: the RTL and most model scenarios
+run a 256-clock half-bit and subframes of 3 or 4 words instead of one
+second; only the tick and the subframe length change. On the RTL, 4 of
+4: `test_a717_tx_to_model` (every edge exactly on the grid, subframes 1
+to 4 and 1 again), `test_a717_rx_lost_sync` (lock, lost sync, relock),
+`test_a717_rx_off_rate` (a line 2 % fast) and `test_a717_together` (both
+programs at once); 10.9 ms simulated in all, no divergence from the
+model. On the model only, with the reason in each mark: an underrun (the
+slot carries 0x000), and the transmitter into the receiver at 8192 words
+a second on a 45.45 MHz clock (231.17 clocks a half-bit), every edge
+within one clock of the grid. The director's check after the merge: both
+programs assemble clean under `--strict` (52 and 128 words, run together
+on threads 0 and 1), 32 Python tests passed (`test_fw_a717`,
+`test_counts`, `test_fw_build`), and the RTL 4 of 4 (on the scaled
+half-bit and short subframes).
+
+- **Timestamps** (Eastern, 2026-12-21): `a717_tx` first line 03:04,
+  assembled `--strict` clean 03:06, green on the model 03:11 and on the
+  RTL 03:18; `a717_rx` first line 03:07, assembled clean 03:09, green on
+  the model 03:12 and on the RTL 03:18.
+- **PHY-GL-SDF candidate**: `test_a717_together` (both programs, 13
+  words of N = 3 at a 256-clock half-bit, every transmitter edge checked
+  on the grid and every word the receiver reports; 2.67 ms simulated).
+  Gate-level run: group q45 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q45/q46].
+
+Not done: no real recorder, acquisition unit or bus was used; the ARINC
+717 specification was not read.
+
+## Commodore 64 Datasette tape: c64tape_save.loom and c64tape_load.loom
+
+Written on 2026-12-21, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names the
+Commodore tape format. The Commodore 64 saves to cassette through its
+Datasette recorder as square-wave pulses of three lengths. A block goes
+out twice; each copy is a countdown, the data and an XOR checksum, each
+byte a marker, eight bits and a parity bit, each bit two pulses.
+`c64tape_save.loom` writes one block on OUT0 as the C64 KERNAL's
+cassette write interrupt does; `c64tape_load.loom` reads one from IN0.
+Nothing in Loom was built for tape.
+
+- **Hardware reused**: the deadline-latched pin write (`SETP ... D`,
+  built so WS2812 and UART edges land on the exact clock) for every edge
+  of the saver, with the deadline register written at run time (`CSRW
+  TD`, built so a receiver can time a silence) so that a half period of
+  up to 32767 ticks lands on one exact clock; the edge wait with a
+  timeout (`WAITE ... FALL, T`, built for PS/2 and the I2C and SWD
+  timeouts) and `NOW` for every period the loader times; the data memory
+  (`LD`/`ST`, built for device emulation) for both programs' tables and
+  state; the FIFOs.
+- **What the firmware does that no hardware does**: the three pulse
+  lengths, the byte marker, the pulse-pair bits, the parity bit, the
+  countdown, the checksum, the end mark, the second copy and the choice
+  between the copies. The structure is the ZX Spectrum pair's
+  (`zxtape_save`, `zxtape_load`). New here: a pulse is a whole
+  square-wave period (two edges, timed rise to rise on the write side
+  and fall to fall on the read side); three lengths instead of two, so
+  the loader classes each period into one of three windows rather than
+  against one threshold; a marker and a parity bit around every byte; a
+  bit that is an ordered pair, so the loader also rejects a pair of one
+  kind; the countdown that names the copy; the end mark; and the block
+  written twice, the loader taking the second copy when the first is
+  bad.
+- **Pins**: WRITE = OUT0 (`c64tape_save`, idle low, every pulse starts
+  with a rise); READ = IN0 (`c64tape_load`, only falling edges count).
+- **Size**: both programs run past their 128-word quarter. The saver is
+  133 words, 5 past thread 0's quarter; the loader is 171, 43 past its
+  own. They load together as the saver on thread 0 and the loader on
+  thread 2, with threads 1 and 3 empty.
+- **Format**: a pulse is one full period: short 352 us (2840 Hz), medium
+  512 us (1953 Hz), long 672 us (1488 Hz), NTSC nominal; PAL machines
+  run about 4 % slower. A 0 is short then medium, a 1 medium then short.
+  A byte is a marker (long, medium), eight bits LSB first, then 1 XOR the
+  eight bits. A copy is the countdown $89 to $81 (first copy) or $09 to
+  $01 (second), the data, the XOR of the data, a long pulse (the end
+  mark) and 80 short pulses, which lead the second copy or trail the
+  block.
+- **Host words** (`c64tape_save`): P, the first copy's leader in short
+  pulses; n, the data bytes; the n data words; then the same n words
+  again for the second copy. The program has no room in its quarter to
+  keep a 192-byte header block, so the host plays the data twice and the
+  program recomputes the checksum from the second playing. It reports
+  the checksum when the block is out, or 0x8000 on an underrun.
+  `c64tape_load` reads nothing from INQ (the host sets its tick before
+  RUN). It reports each byte after the countdown (the data, then the
+  checksum), then an end word: 0x4nnn good, 0x8nnn checksum wrong, 0xAnnn
+  parity error, 0xCnnn fault, 0xEnnn OUTQ overrun, with bit 12 set for
+  the second copy. After a good first copy the second is checked but its
+  bytes are not pushed.
+- **Timing, saver**: one clock a tick. The table holds half periods in
+  clocks, 8000, 11636 and 15273 at the signed-off 45.45 MHz (176 us
+  exact, 256 us -35 ppm, 336 us +20 ppm), each edge that many clocks
+  after the one before, so no error accumulates. A byte comes to 407,266
+  clocks against C64-Wiki's 8.96 ms (407,273). `--strict`: 4 deadline
+  pairs, worst slack 67 clocks against `WAITD 255`, one `.bounded`, no
+  late staged edge; every half period must be 256 ticks or more.
+- **Timing, loader**: a tick of about 1 us (`TICK_INT` 45, `TICK_FRAC`
+  116 at 45.45 MHz, 34 ppm short). Windows, whole periods from fall to
+  fall: under 200 us is noise, short below 432, medium below 592, long
+  below 1000, longer a fault. They take tape speeds from 0.89 to 1.15 of
+  nominal, PAL inside. No deadline pair. Counted by hand, the longest
+  path from an edge to the next `WAITE` is about 80 slots (320 clocks);
+  the next edge is at least 14,000 clocks away at 45.45 MHz.
+- **Weaker than the sources, or unchecked**:
+  - The leader counts, 27136 short pulses before a header and 5376
+    before a data block, are the author's own count from the KERNAL
+    listing ($F7BA, $F867, $FC6A), unchecked on a machine. The "ROM
+    Loader" notes report measured leaders of "around 25000" and "around
+    6000", and 79 pulses before the repeat where the listing gives 80.
+    The leader is a host word, so the host can change it.
+  - The KERNAL times its leader half-waves with a timer value of 120 and
+    its data short ones with 96, a difference of interrupt overhead not
+    counted to the cycle; the saver writes every short pulse at one
+    length.
+  - The loader's windows are the author's midpoints between the nominal
+    periods, and they are fixed; the KERNAL's own reader adapts to the
+    tape (not read in detail). There is no glitch filter: one noise pulse
+    ends a copy as a fault, which the second copy then covers.
+  - The host sends each block's data twice (above).
+  - No loader test at the real rate: a block at 45.45 MHz is about 9
+    million clocks on the model, so the loader's tick and windows there
+    are stated, not tested. The saver's real-rate scenario checks the
+    leader and the first byte only.
+  - The RTL ran both programs on a board clocked at 1.5 MHz (one
+    microsecond is 1.5 clocks), with the leader, the gap between copies
+    and the loader's leader count shortened.
+  - A known gap in the loader: a good first copy sets a skip flag, and
+    the next first copy's countdown clears it. If a later block's first
+    copy is missed entirely (not even its countdown read), that block's
+    second copy is checked and reported but its bytes are not pushed.
+    The host can clear `tbl+6` between blocks to avoid it.
+- **Sources**: the C64 KERNAL source with Commodore's own comments, as
+  collected in mist64/c64ref (`src/c64disasm/c64disasm_cbm.txt`), cited
+  by address: WRITE $FBA6, WRTN $FBCD, WRTS $FC16, WRT7 $FC3F, WRT4 $FC4E,
+  WRNC/WREND $FC57 ("PUT 80 CASSETTE SYNCS AT END"), WRTZ $FC6A, and the
+  leader counts at $F7BA and $F867; C64-Wiki, "Datassette Encoding" (the
+  periods, a pulse as one full period, read pulses timed between falling
+  edges, the 8.96 ms byte); the "ROM Loader" notes of R. Storer, B.
+  Castricum and T. Kac (the measured leaders). All read 2026-12-21.
+
+### Tests: C64 tape
+
+Reference model: `tools/protomodels/c64tape.py` (encoder, decoder and
+pin models, written from the KERNAL listing and C64-Wiki, each figure
+with its source). Tests: `tools/tests/test_fw_c64tape.py`, 12 on the
+model. The RTL runs both programs on a board clocked at 1.5 MHz (halves
+of 264, 384 and 504 clocks, the loader's windows times 1.5), with the
+leader, the gap and the loader's leader count shortened; at 45.45 MHz
+one byte is 407 k clocks. On the RTL, 3 of 3: `test_c64tape_save_block`
+(a whole block, both copies, every edge to the clock; 7.00 ms
+simulated), `test_c64tape_load_parity` (a parity error in the first
+copy, the second copy taken; 7.28 ms) and `test_c64tape_load_fault`
+(1.68 ms); no divergence from the model. On the model only, with the
+reason in each mark: the saver at 45.45 MHz (every half period of the
+leader and the first countdown byte at 8000, 11636 and 15273 clocks
+exactly), an underrun, a good block, a bad checksum, tape speeds 0.95
+and 1.05 of nominal with 15 us of jitter, the window edges at 0.90 and
+1.14, and the saver into the loader. The director's check after the
+merge: both programs assemble clean under `--strict` (133 and 171
+words), 35 Python tests passed (`test_fw_c64tape`, `test_counts`,
+`test_fw_build`), and the RTL 3 of 3 on the 1.5 MHz board.
+
+- **Timestamps** (Eastern, 2026-12-21): `c64tape_save` first line about
+  03:10 and `c64tape_load` about 03:16 (the author logged both as
+  approximate); both assembled `--strict` clean 03:19, green on the
+  model 03:20 and on the RTL 03:25 (2 of 2: the saver's block and the
+  loader's parity case); the third RTL scenario, the fault, passed at
+  03:31.
+- **PHY-GL-SDF candidate**: `test_c64tape_load_fault` (a leader, the
+  countdown byte $89, then $88 with its first bit two shorts; the loader
+  reports 0xC000; about 35 k clocks on the 1.5 MHz board, 1.68 ms
+  simulated). Gate-level run: group q46 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q45/q46].
+
+Not done: no real Commodore 64, Datasette or tape was used, and the
+loader was not run at the real rate.

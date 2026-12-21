@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 44 groups (q1 to q44), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q44 on 2026-12-21, 7 of 7 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 46 groups (q1 to q46), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q44 on 2026-12-21, 7 of 7 passed; q45 and q46 [pending: gate-level q45/q46] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -870,7 +870,10 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   **4 of 4 passed, none failing.** Then q42 (the Apple II Disk II reader)
   alone, and two more groups for the programs written last on
   2026-12-21, q43 (the Nexa receiver) and q44 (the ADS-B receiver), two
-  at a time: **3 of 3 passed, none failing.**
+  at a time: **3 of 3 passed, none failing.** Two more groups were
+  added for the four programs written after those: q45 (the ARINC 717
+  transmitter and receiver together) and q46 (the Commodore 64 tape
+  loader), [pending: gate-level q45/q46].
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -918,14 +921,18 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q42 | Disk II reader (`test_disk2_read_lost_field`) | 3.31 ms | 34 min |
 | q43 | Nexa receiver (`test_nexa_rx_decodes_the_captured_kaku_frame`, scaled tick) | 0.95 ms | 16 min |
 | q44 | ADS-B receiver (`test_adsb_rx_decodes_the_riddle_df17`) | 1.34 ms | 19 min |
+| q45 | ARINC 717 transmitter and receiver (`test_a717_together`, scaled half-bit) | [pending: gate-level q45] | [pending: gate-level q45] |
+| q46 | Commodore 64 tape loader (`test_c64tape_load_fault`, 1.5 MHz board) | [pending: gate-level q46] | [pending: gate-level q46] |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
-  pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD
-  and Nexa scenarios run their scaled bit times, ticks or clocks, as on
-  the RTL. With gate 7 that is 118 groups and 181 scenario runs on the
+  pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
+  Nexa, ARINC 717 and C64 tape scenarios run their scaled bit times,
+  ticks or clocks, as on the RTL. With gate 7 that is 118 groups and 181 scenario runs on the
   submitted netlist (180 distinct scenarios: q23 is a second run of one
-  of gate 7's), none failing. Of the 134 rows of the README's
-  post-hardware protocol table, every one has a scenario that passed on the netlist.
+  of gate 7's), none failing. Of the 136 rows of the README's
+  post-hardware protocol table, every one but the ARINC 717 and
+  Commodore 64 tape rows has a scenario that passed on the netlist;
+  those two are [pending: gate-level q45/q46].
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:
