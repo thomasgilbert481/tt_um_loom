@@ -159,12 +159,12 @@ here.
   groups q1 to q37 on 2026-12-20, on the same netlist and SDF and gate
   7's cell-model files, 37 of 37 passed; four more, q38 to q41 on
   2026-12-21 (Z-Wave, LocalTalk, the Maple bus, the SD card host), 4 of
-  4 passed; so 115 groups and 178 scenario runs in all (177 distinct:
+  4 passed; and q42 to q44 (the Disk II reader, the Nexa receiver, the
+  ADS-B receiver), 3 of 3 passed; so 118 groups and 181 scenario runs
+  in all (180 distinct:
   q23 re-runs a gate 7 scenario on the corrected MBP firmware), none
-  failing. q42, q43 and q44, the Disk II reader, the Nexa receiver and
-  the ADS-B receiver, are [pending: gate-level q42/q43/q44]. Of the
-  README's 134 post-hardware protocol rows, every one but the Disk II,
-  Nexa and ADS-B rows has a scenario that passed at gate level. The
+  failing. Of the README's 134 post-hardware protocol rows, every one
+  has a scenario that passed at gate level. The
   hosted precheck passed on the packaged files (erx run 49607293025,
   main run 49629084110), whose SHA-256 equal the build's.
 - L5 physical, earlier netlists: DRC, LVS and antenna clean; precheck clean; `gl_test` 109 of
@@ -496,7 +496,7 @@ from `docs/FLEXIBILITY.md`.
 | rows in `docs/BUGS.md` | 15 | d0fc792 (row 15 added 2026-12-19) |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f; 909 of 909 in CI `test` run 50479032433 on main 77be7cf (2026-12-19, the run's `TESTS=909 PASS=909 FAIL=0 SKIP=0` line), which holds every program counted at 819dd09 | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), 37 of 37 in 37 groups q1 to q37 run on 2026-12-20 and 4 of 4 in groups q38 to q41 run on 2026-12-21, with the same netlist, SDF and cell-model files: 178 scenario runs in 115 groups, 177 distinct scenarios (q23 re-runs a gate 7 scenario on the corrected MBP firmware); q42, q43 and q44 (the Disk II reader, the Nexa receiver and the ADS-B receiver) [pending: gate-level q42/q43/q44]; before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), 37 of 37 in 37 groups q1 to q37 run on 2026-12-20 and 7 of 7 in groups q38 to q44 run on 2026-12-21, with the same netlist, SDF and cell-model files: 181 scenario runs in 118 groups, 180 distinct scenarios (q23 re-runs a gate 7 scenario on the corrected MBP firmware); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 134 (10 design targets, 124 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 

@@ -16742,8 +16742,10 @@ words), 38 Python tests passed, and the RTL 3 of 3.
   of line: 5 syncs, the address field, 5 syncs, the data prologue and 20
   bytes; it runs the stamping, the framing, the address search, the
   4-and-4 check and the timeout; 3.3 ms simulated with the host set-up).
-  Gate-level run: group q42 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q42].
+  Gate-level run: group q42 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on
+  2026-12-21 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no real drive or disk, and no disk image was used.
 
@@ -16883,8 +16885,10 @@ and the RTL 3 of 3 (on the scaled tick; the real rate on the model).
 - **PHY-GL-SDF candidate**: `test_nexa_rx_decodes_the_captured_kaku_frame`
   (the receiver alone on the recorded KAKU frame, every symbol window and
   the report path; about 48,000 clocks with the image load, 0.95 ms
-  simulated). Gate-level run: group q43 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q43].
+  simulated). Gate-level run: group q43 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on
+  2026-12-21 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no real remote, socket or radio module was used, only two
 recorded frames; no dim command was recorded.
@@ -16979,8 +16983,10 @@ and the RTL 2 of 2 at the real 1 Mbit/s.
   the RTL 02:21 (the author logged the first two as approximate).
 - **PHY-GL-SDF candidate**: `test_adsb_rx_decodes_the_riddle_df17` (a
   whole 112-bit reply at the real rate; 1.34 ms simulated). Gate-level
-  run: group q44 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q44].
+  run: group q44 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on
+  2026-12-21 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no real 1090 MHz signal, detector or recording was used; no
 transmitter; no bit correction.
