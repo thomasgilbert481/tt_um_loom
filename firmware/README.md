@@ -17129,8 +17129,10 @@ half-bit and short subframes).
 - **PHY-GL-SDF candidate**: `test_a717_together` (both programs, 13
   words of N = 3 at a 256-clock half-bit, every transmitter edge checked
   on the grid and every word the receiver reports; 2.67 ms simulated).
-  Gate-level run: group q45 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q45/q46].
+  Gate-level run: group q45 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on
+  2026-12-21 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no real recorder, acquisition unit or bus was used; the ARINC
 717 specification was not read.
@@ -17277,8 +17279,10 @@ words), 35 Python tests passed (`test_fw_c64tape`, `test_counts`,
 - **PHY-GL-SDF candidate**: `test_c64tape_load_fault` (a leader, the
   countdown byte $89, then $88 with its first bit two shorts; the loader
   reports 0xC000; about 35 k clocks on the 1.5 MHz board, 1.68 ms
-  simulated). Gate-level run: group q46 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q45/q46].
+  simulated). Gate-level run: group q46 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on
+  2026-12-21 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no real Commodore 64, Datasette or tape was used, and the
 loader was not run at the real rate.

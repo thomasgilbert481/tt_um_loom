@@ -1,4 +1,4 @@
-# PHY-GL-SDF groups q1 to q44: the programs added after gate 7 of D-037, on the submitted netlist,
+# PHY-GL-SDF groups q1 to q46: the programs added after gate 7 of D-037, on the submitted netlist,
 # typical-corner cell delays, with the build PDK's cell models
 #
 # Run with scripts/gl/sdf_groups.sh on a local machine (WSL on a Windows laptop, Icarus Verilog and
@@ -11,11 +11,13 @@
 #   q41:        alone, started 2026-12-21 06:46:03 UTC, ended 2026-12-21 07:02:33 UTC.
 #   q42:        alone, started 2026-12-21 07:06:47 UTC, ended 2026-12-21 07:41:59 UTC.
 #   q43, q44:   2 at a time, started 2026-12-21 07:40:52 UTC, last one ended 2026-12-21 08:01:17 UTC.
+#   q45:        alone, started 2026-12-21 08:30:29 UTC, ended 2026-12-21 09:04:29 UTC.
+#   q46:        alone, started 2026-12-21 08:46:59 UTC, ended 2026-12-21 09:08:40 UTC.
 # The run logs do not record the commit of the test bench. The working tree moved from 77be7cf to
 # 444ef07 while the runs went on (the group lines q34 to q37 not yet committed); between those two
-# commits no test module, model or program that q1 to q32 load changed. q38 to q44 ran on
+# commits no test module, model or program that q1 to q32 load changed. q38 to q46 ran on
 # 2026-12-21 with the same netlist, SDF and cell models (group lines q38 to q42 committed in
-# ac3e128, q43 and q44 in d0fc792).
+# ac3e128, q43 and q44 in d0fc792, q45 in a4d7c0b, q46 in d939649).
 # Each group's scenario is the one named in scripts/gl/sdf_groups.txt, and each group's log names the same scenario.
 # Netlist SHA-256 9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143
 #   (the packaged netlist of Hazel build 2790134, the submission; equal to verilog/tt_um_loom.nl.v
@@ -31,7 +33,7 @@
 #   sg13cmos5l_udp.v 5491a3edf7468792b5222e7abe057e0583a407c01b2086d4fd44a55b6cf88055,
 #   sg13cmos5l_io.v ae986803821a9d6c3af9c221c33c3aa58ca23c283d3ad93ed4b3a2c45d6ccb4d.
 #
-# Totals: 44 groups, 44 PASS, 0 FAIL. Scenarios: 44 run, 44 passed, 0 failed, 0 skipped.
+# Totals: 46 groups, 46 PASS, 0 FAIL. Scenarios: 46 run, 46 passed, 0 failed, 0 skipped.
 # Group q23 re-runs a gate 7 scenario (group a6) on the corrected MBP firmware (7e69c73).
 # q31 to q33 are the PDM microphone, the Sega 6-button pad and HP-IL; q34 to q37 are the four
 # bridges that had no gate-level scenario of their own (S.BUS to servos, UART to IrDA SIR, UART to
@@ -94,6 +96,8 @@ q41   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 883  real_s 918.41  e
 q42   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3309  real_s 2052.51  exit 0  2026-12-21  test_disk2_read_lost_field
 q43   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 953  real_s 985.66  exit 0  2026-12-21  test_nexa_rx_decodes_the_captured_kaku_frame
 q44   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1343  real_s 1154.67  exit 0  2026-12-21  test_adsb_rx_decodes_the_riddle_df17
+q45   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2673  real_s 1972.20  exit 0  2026-12-21  test_a717_together
+q46   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1680  real_s 1227.78  exit 0  2026-12-21  test_c64tape_load_fault
 
 # Earlier runs, other cell-model files (2026-12-18 and 2026-12-19). Superseded by the runs above;
 # kept so nothing is lost.
