@@ -1,0 +1,260 @@
+; sd_host.loom
+;
+; An SD memory card host in SD bus mode, one bit wide: the command engine
+; of a host controller, which sends 48-bit commands on CMD with their CRC7
+; and reads the card's 48-bit and 136-bit responses, checking their CRC7.
+; The host (over the FIFO space) runs card identification with it: CMD0,
+; CMD8, CMD55 + ACMD41 until the card is ready, CMD2 (the CID) and CMD3
+; (the RCA), as an SD host driver does through an SDHCI controller.
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): SD cards are in no design
+; document, and Loom's SPI master covers only their SPI mode. The program
+; uses:
+;   - the bit engine in manual mode (SHO, SHI, SEMANTICS 6.9), built for the
+;     shift registers of SPI, UART and CAN: SHO puts the next command bit on
+;     CMD and SHI shifts the card's bit in, one slot each, MSB first;
+;   - the bit engine's CRC unit, built for CAN's CRC-15 and USB's CRC5 and
+;     CRC16, here with the SD polynomial x^7 + x^3 + 1 left-aligned
+;     (CRC_POLY 0x1200): it makes the command's CRC7 as the bits go out and
+;     divides the response by the same polynomial as they come in;
+;   - a BIDIR pin whose output enable the program switches (OEP), built for
+;     I2C and the SPI slave's MISO: the host drives CMD push-pull for the
+;     command and lets go of it for the response;
+;   - the deadline schedule (WAITD), one tick per half CLK period, so CLK is
+;     a 50 per cent square wave at a rate the host chooses.
+; What the firmware does that no hardware does: CLK itself, the command
+; frame (start, transmission bit, index, argument, CRC7, end bit), the
+; hand-over of CMD, the search for the response's start bit inside the
+; response window, the response framing (48 or 136 bits, the R2 header kept
+; out of the CRC) and the gaps between commands.
+;
+; Source: SD Association, "Physical Layer Simplified Specification", version
+; 3.01 (2010-05-18) and version 6.00 (2017), both read in this session:
+;   4.2.3 and 4.2.3.1 (Figures 4-3, 4-4: ACMD41's argument and R3),
+;   4.3.13 (Table 4-16: CMD8, check pattern 10101010b recommended),
+;   4.4 of 6.00 (the host may lower or stop CLK at any time; while ACMD41
+;   polls, a continuous clock of 100 to 400 kHz, or ACMD41 at least every
+;   50 ms), 4.5 (CRC7 G(x) = x^7 + x^3 + 1 over 40 bits of a command or
+;   response and over CID[127:8]; the CMD0 example 40 00 00 00 00 95),
+;   4.6.1, 4.7.2 (Table 4-17: the command), 4.9 (Tables 4-30 to 4-35: R1,
+;   R2, R3, R6, R7), 6.4.1.1 of 6.00 (at least 74 clocks with CMD high
+;   before the first command), 6.6.6 of 6.00 (Figures 6-10 and 6-11: card
+;   input set-up and hold 5 ns, CLK high and low at least 10 ns, card output
+;   valid at most 14 ns after the falling edge). Section 4.12 ("Timings",
+;   with N_CR, N_ID, N_CC and N_RC) is blank in the Simplified Specification.
+;   The response window's upper end, 64 clocks, and N_ID = 5 are taken from
+;   Microchip's PIC32CZ CA70/MC70 data sheet, 39.14.6 (HSMCI_CMDR MAXLAT:
+;   "5-cycle" or "64-cycle max latency") and 39.8.1 (Table 39-5: "NID
+;   cycles ==> 5 cycles"); the minimum gap between commands, 8 clocks, is
+;   the commonly quoted N_RC and N_CC and is unchecked: no free document
+;   that states it was read. The program waits longer than both, which is
+;   the safe side.
+;
+; Pins: CLK = OUT0 (push-pull, idles low), CMD = BIDIR0 (push-pull while
+; the host sends, released for the card's response; the board's pull-up,
+; which the SD bus has on CMD, holds it high when nobody drives). DAT0 is
+; not used: identification uses CMD only (4.2).
+;
+; Memory: thread 0's quarter (.imem 512), 0x000..0x07F. A CMD7 + CMD17
+; block read on DAT0 (CRC16 per 512-byte block) does not fit in what is left
+; of the quarter and is not part of this program.
+;
+; Host command format (FIFO space, thread 0), three words a command:
+;     word 1   bits 15:8 the command's first byte as it goes on the wire,
+;              start bit 0, transmission bit 1 and the index (0x40 | n);
+;              bits 1:0 the response: 0 none, 1 a 48-bit response with a
+;              CRC7 (R1, R1b, R6, R7), 2 a 48-bit response with none (R3),
+;              3 a 136-bit response (R2); bits 7:2 are ignored
+;     word 2   the argument, bits 31:16
+;     word 3   the argument, bits 15:0
+; The program makes the CRC7 and the end bit.
+; Results (FIFO space read): the response, then a status word.
+;     48 bits:  3 words, response bits 47:32, 31:16, 15:0
+;     136 bits: 9 words, bits 135:120 ... 23:8, then bits 7:0 in the low byte
+;     status:   bit 15 always 1 (a response's first word always has bit 15
+;               0, its start bit, so the host tells them apart); bit 0 no
+;               response: no start bit in the window, and no words before
+;               the status; bits 7:1 the CRC7 remainder of the response,
+;               0 when its CRC7 is right (R1, R6, R7: over bits 47:1;
+;               R2: over CID[127:1]); an R3 has no CRC7 (its bits
+;               7:1 are 1111111, 4.9.4), so the host ignores them there
+;     no response asked: the status alone, 0x8000.
+; The end bit is bit 0 of the last word; the host checks it, the command
+; index and the transmission bit, which it knows and the program does not.
+;
+; Rate. One tick is half a CLK period, set by the host in TICK_INT before
+; RUN; the schedule is proved for 12 clocks or more (.tick below). Every
+; bit is one of
+;     send:    WAITD 1 ; SHO ; SETP CLK, 1 ; WAITD 1 ; SETP CLK, 0 ; DJNZ
+;     recv:    WAITD 1 ; SHI ; SETP CLK, 1 ; WAITD 1 ; SETP CLK, 0 ; DJNZ
+;     wstart:  WAITD 1 ; JP  ; SETP CLK, 1 ; WAITD 1 ; SETP CLK, 0 ; DJNZ
+; three slots from WAITD to WAITD, so CLK rises two slots after a tick and
+; falls one slot after the next: high a tick less 4 clocks, low a tick and
+; 4 (6.6.6 asks 10 ns of each). Identification wants 100 to 400 kHz (4.4
+; of 6.00): at 45.45 MHz TICK_INT 58 gives a period of 116 clocks, 391.8
+; kHz, high 54 and low 62 (57 would dither down to 112-clock periods, 405.8
+; kHz, SEMANTICS 2); at 50 MHz TICK_INT 64, 390.6 kHz. TICK_INT 12, a
+; period of 24 clocks (1.89 MHz at 45.45 MHz), is the fastest the schedule
+; allows, a data-transfer-mode rate.
+; CMD changes one slot before the rise (SHO), so the card's set-up is 4
+; clocks (88 ns at 45.45 MHz) and its hold a tick less 4 clocks (5 ns
+; each, 6.6.6). The card's bit is sampled one slot before the rise, from
+; the pad about 8 clocks before it and a tick less about 4 clocks after the
+; fall the card changes it on (valid 14 ns after the fall, 6.6.6). Each part of a frame
+; (first byte, argument halves, CRC; the words of a response) starts with
+; SETD 1, which holds CLK low for one more tick; and while a PUSH waits for
+; room in OUTQ (an R2 is 10 words) CLK stays low. 4.4 lets the host lower or
+; stop CLK at any time, and the card's output holds while it is stopped.
+; Between the host's commands CLK stops too: a host polling ACMD41 must
+; send the next one within 50 ms (4.4 of 6.00).
+;
+; Bus hand-over. The program releases CMD (OEP CMD, 0) three slots after the
+; fall that ends the command's end bit, before the next rise, and the card
+; may answer two clocks after the end bit at the earliest. It then clocks up
+; to NCR_WAIT cycles looking for the start bit, sampled before each rise;
+; after the response, or after a command with none, GAP more clocks with
+; CMD released, then the status. The 80 clocks after RUN, CMD released and
+; high on the pull-up, are the 74 of 6.4.1.1 with some to spare.
+;
+; Registers: r0 command word 1, r1 bit count, r2 and r3 the argument,
+; r4 a response word, r5 the response kind, r6 the status or a word count,
+; r7 the .csr scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   CLK = OUT0, CMD = BIDIR0
+        .tick   12                      ; the shortest half period proved
+        .equ    INIT_CLKS = 80          ; at least 74 before the first command
+        .equ    NCR_WAIT = 66           ; response window: 64 clocks and two more
+        .equ    GAP = 8                 ; clocks between commands (N_RC, N_CC)
+        .equ    CFG = (1 << 9) | 2      ; BE_CFG: CRC_EN, DIR = 1 (MSB first), NRZ
+        .equ    POLY7 = 0x09 << 9       ; x^7 + x^3 + 1, left-aligned (4.5)
+
+start:  SETP    CLK, 0                  ; CLK idles low; CMD is released (OE 0)
+        .csr    BE_CFG, CFG
+        .csr    BE_PINS, (pin(CMD) << 5) | pin(CMD)
+        .csr    CRC_POLY, POLY7
+        .csr    CRC_INIT, 0
+        LDI     r1, INIT_CLKS
+        CALL    send                    ; power-up clocks, CMD high on the pull-up
+
+; ------------------------------------------------------------- one command
+cmd:    POP     r0                      ; first byte, response kind
+        POP     r2                      ; argument 31:16
+        POP     r3                      ; argument 15:0
+        CRCI                            ; CRC7 = 0
+        LDSR    r0
+        OEP     CMD, 1                  ; the host drives CMD
+        LDI     r1, 8
+        CALL    send                    ; start, transmission bit, index
+        LDSR    r2
+        LDI     r1, 16
+        CALL    send
+        LDSR    r3
+        LDI     r1, 16
+        CALL    send                    ; the argument
+        STCRC   r4                      ; CRC7 in bits 15:9
+        MOV16   r5, 0x0100
+        OR      r4, r4, r5              ; end bit after it
+        LDSR    r4
+        LDI     r1, 8
+        CALL    send                    ; CRC7, end bit
+        OEP     CMD, 0                  ; let go before the next rise
+        MOV     r5, r0
+        ANDI    r5, 3                   ; the response kind
+        BZ      nores
+
+; ------------------------------------------------------------ the response
+        LDI     r1, NCR_WAIT
+        CALL    wstart                  ; clocks until the start bit
+        TEST    r1, r1
+        BZ      tmo                     ; none in the window
+        CRCI                            ; the start bit (0) leaves CRC 0 alone
+        LDI     r4, 0
+        LDSR    r4                      ; so the first word's bit 15 is it
+        CMPI    r5, 3
+        BNZ     r48
+        LDI     r1, 7
+        CALL    recv                    ; R2: transmission bit, 111111
+        CRCI                            ; not covered: the CRC is over CID[127:1]
+        LDI     r1, 8
+        CALL    recv                    ; CID[127:120]
+        JMP     word0
+r48:    LDI     r1, 15
+        CALL    recv                    ; bits 46:32
+word0:  STSR    r4
+        PUSH    r4
+        LDI     r6, 1                   ; middle words: 1 (48 bits) or 7 (R2)
+        CMPI    r5, 3
+        BNZ     mid
+        LDI     r6, 7
+mid:    LDI     r1, 16
+        CALL    recv
+        STSR    r4
+        PUSH    r4
+        DJNZ    r6, mid
+        LDI     r4, 0
+        LDSR    r4                      ; an R2's last word has 8 bits
+        LDI     r1, 15                  ; the CRC7's last bit is bit 1
+        CMPI    r5, 3
+        BNZ     last
+        LDI     r1, 7
+last:   CALL    recv
+        STCRC   r6                      ; the remainder: 0 if the CRC7 is right
+        LDI     r1, 1
+        CALL    recv                    ; the end bit
+        STSR    r4
+        PUSH    r4
+        SHRI    r6, 8                   ; remainder to bits 7:1
+        LDIH    r6, 0x80
+        JMP     gap
+tmo:    LDI     r6, 1                   ; no response
+        LDIH    r6, 0x80
+        JMP     gap
+nores:  LDI     r6, 0
+        LDIH    r6, 0x80
+gap:    LDI     r1, GAP
+        CALL    send                    ; CMD released: SHO moves PIN_OUT only
+        PUSH    r6                      ; the status
+        JMP     cmd
+
+; ---------------------------------------------------------------------------
+; send, recv, wstart: r1 CLK cycles, each a rise and a fall. On entry and
+; exit CLK is low. SETD 1 at the top holds CLK low one more tick. send puts
+; SR[15] on CMD while CLK is low (CRC7 updated); recv samples CMD before the
+; rise into SR (CRC7 updated); wstart samples CMD before each rise and
+; returns at the rise of the first 0, the start bit, with r1 not 0, or after
+; r1 cycles with r1 = 0. Every bit is three slots from WAITD to WAITD:
+; 12 clocks, the .tick.
+; ---------------------------------------------------------------------------
+send:   SETD    1
+s_bit:  WAITD   1                       ; low half
+        SHO                             ; CMD = SR[15], a slot before the rise
+        SETP    CLK, 1                  ; the card samples CMD here
+        WAITD   1                       ; high half
+        SETP    CLK, 0
+        DJNZ    r1, s_bit
+        RET
+
+recv:   SETD    1
+r_bit:  WAITD   1                       ; low half: the card's bit is out
+        SHI                             ; SR = {SR[14:0], CMD}
+        SETP    CLK, 1
+        WAITD   1
+        SETP    CLK, 0                  ; the card puts out its next bit
+        DJNZ    r1, r_bit
+        RET
+
+wstart: SETD    1
+w_bit:  WAITD   1
+        JP      CMD, 0, w_hit           ; the start bit
+        SETP    CLK, 1
+        WAITD   1
+        SETP    CLK, 0
+        DJNZ    r1, w_bit
+        RET                             ; r1 = 0: no response
+w_hit:  SETP    CLK, 1                  ; the start bit's own rise
+        WAITD   1
+        SETP    CLK, 0
+        RET                             ; r1 >= 1

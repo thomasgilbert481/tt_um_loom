@@ -108,6 +108,7 @@ from tools.tests import test_fw_padctl                            # noqa: E402
 from tools.tests import test_fw_em4100                            # noqa: E402
 from tools.tests import test_fw_ax25                              # noqa: E402
 from tools.tests import test_fw_pocsag                            # noqa: E402
+from tools.tests import test_fw_sdcard                            # noqa: E402
 from tools.tests import test_fw_hub75                             # noqa: E402
 from tools.tests import test_fw_vga                               # noqa: E402
 from tools.tests import test_fw_composite                         # noqa: E402
@@ -227,7 +228,8 @@ MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
            test_fw_j1850pwm, test_fw_opentherm,
            test_fw_tilink, test_fw_asi, test_fw_psx, test_fw_pulse_dial,
            test_fw_somfy, test_fw_m0110, test_fw_updi, test_fw_oregon,
-           test_fw_bell103, test_fw_df1, test_fw_wwvb, test_fw_hpil)
+           test_fw_bell103, test_fw_df1, test_fw_wwvb, test_fw_hpil,
+           test_fw_sdcard)
 
 
 def _make(scenario):
