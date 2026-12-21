@@ -120,3 +120,4 @@ q41	test_fw	test_fw_sdcard	test_sdcard_reports_a_corrupted_response_crc$
 q42	test_fw	test_fw_disk2	test_disk2_read_lost_field$
 q43	test_fw	test_fw_nexa	test_nexa_rx_decodes_the_captured_kaku_frame$
 q44	test_fw	test_fw_adsb	test_adsb_rx_decodes_the_riddle_df17$
+q45	test_fw	test_fw_a717	test_a717_together$
