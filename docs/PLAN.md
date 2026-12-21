@@ -1703,3 +1703,24 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   agrees with ETHERNET.md, the later gds run 49717847542 is in the hash
   table, CI test run 50479032433 (909 of 909) is cited, and AI_USE.md
   covers 2026-12-16 to 12-19 (0922bc4).
+- 2026-12-20/21 night: the chip was not touched; the packaged netlist,
+  GDS and LEF on main still hash to the submitted values. The judge's two
+  remaining small items were done: docs/info.md lists the post-hardware
+  programs by date instead of one long sentence, and docs/TRY_IT.md says
+  the scenario-naming rule dates from 2026-12-19 (96d43c6). Nine
+  protocols were added in firmware, each assembled with `--strict`,
+  tested on the golden model and the RTL, and run at gate level on the
+  submitted netlist with typical-corner cell delays and the build PDK's
+  cell models: Apple LocalTalk (a node and a sender), the Dreamcast Maple
+  bus (host and controller), Z-Wave at baseband (R2 and R1), an SD card
+  host in SD bus mode (card identification), the Apple II Disk II DOS 3.3
+  sector format (writer and reader), a Nexa / HomeEasy remote and
+  receiver, a Mode S / ADS-B receiver, an ARINC 717 flight data recorder
+  link and the Commodore 64 tape format (saver and loader). The ARINC 717
+  sync marks and bit order were first taken from the night's brief and
+  were checked against the Holt HI-3717 data sheet before merging. Groups
+  q38 to q46 all passed, so with gate 7 there are 120 groups and 183
+  scenario runs, and every one of the 136 protocol rows has a passing
+  gate-level scenario (docs/reviews/d037-q-results.txt). Counts at
+  767c0f4: 251 programs, 232 written after the hardware for protocols,
+  136 protocols.
