@@ -1,0 +1,414 @@
+; disk2_read.loom
+; Apple II Disk II sector reader, DOS 3.3 format: times every flux
+; transition on READ DATA, turns each interval into one, two or three cells,
+; frames disk bytes by their top bit as the Disk II's latch does, finds the
+; address field of the track and sector the host asked for, reads the
+; 6-and-2 data field after it, decodes it, checks both checksums and
+; reports the 256 bytes and a status through OUTQ[0].
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; floppy disks or for group-coded recording. The program times transitions
+; with the level waits (`WAITP`, built for I2C and SPI, with the deadline
+; timeout `T` as the lost-signal guard) and reads of the `NOW` tick counter
+; (built as the deadline timebase, SEMANTICS 4), and parks the field in the
+; data memory (`ST`, `LD`, 6.11, built for device emulation) so the decode
+; can wait until the field has passed. What the firmware does that no
+; hardware does: the interval classifier, the byte framing by the top bit
+; (zeros into an empty latch are lost; a byte is whole when its first 1
+; reaches bit 7), the search for D5 AA 96 and D5 AA AD, the 4-and-4 decode
+; and its XOR checksum, the inverse translate table, the running XOR of the
+; 6-and-2 decode and the reassembly of 256 bytes from 86 two-bit groups and
+; 256 six-bit values.
+;
+; Reused from mfm_read.loom: the shape (stamp a pulse with WAITP and CSRR
+; NOW, a window around each whole number of cells, a timeout as "lost",
+; park the field, report after it has passed, two subroutines at most deep).
+; New: the framing (the Disk II has no clock cells; a byte starts at its
+; first 1, so the reader needs no sync mark beyond the self-sync bytes,
+; which make every byte after them start in step), the code (GCR, not
+; MFM), and the decode after the field. The bit engine's decoders do not
+; help: they sample a level on a fixed tick, and here the bits are carried
+; by where a transition falls, as in MFM.
+;
+; Pins: RD = IN0, READ DATA, idle high, one active-low pulse a flux
+; transition, wider than one slot (4 clocks); the tests use 1 us. The Disk
+; II drive's own read pulse was not in a source read for this program:
+; that width is unchecked.
+;
+; Sources (tools/protomodels/disk2.py cites them item by item): Worth and
+; Lechner, "Beneath Apple DOS" (1981), chapter 3 (the read rule of the
+; latch, the self-sync, both fields, 4-and-4, the XOR checksum), and
+; dsk2woz.c by Thomas Harte (encode_6_and_2: the table, the two-bit groups
+; with their bits swapped, the chain).
+;
+; Rates. A cell is 4 us. The tick is the measuring unit, an eighth of a
+; cell, 0.5 us: TICK 22 + 186/256 at the signed-off 45.45 MHz, 25 at 50
+; MHz. One, two and three cells are 8, 16 and 24 units; an interval of 4
+; to 11 units is one cell, 12 to 19 two, 20 up to the timeout three. So an
+; interval may be off by up to half a cell less the unit, 1.5 us, and each
+; transition by about 0.19 cell when both ends of an interval move against
+; each other (tested: 0.15 cell everywhere; at 0.2 a checksum error came
+; back, never a good status). Shorter than 4 units, or nothing for 28 units
+; (14 us), while hunting clears the latch; inside the data field it is a
+; lost field. This is a fixed window edge to edge, set once from the host:
+; it does not follow the spindle's speed during a sector. How the Disk II's
+; own read logic compares was not in a source read for this program.
+;
+; Host words (FIFO space, thread 0), after RUN:
+;   1. TICK_INT of the unit     2. TICK_FRAC of the unit
+; then one command a sector:
+;   3. TRACK << 8 | SECTOR: the first address field with a good checksum
+;      and that track and sector, then the next data field after it.
+; Report (FIFO space read, thread 0): STATUS << 8 | VOLUME, then the 256
+; bytes as 128 words (the first byte in the high half) unless the field
+; was lost. STATUS bit 0: the data checksum does not match; bit 1: a byte
+; not in the 6-and-2 table (decoded as 0); bit 2: the epilogue is not DE
+; AA; bit 3: lost in the data field (no words follow). Then the next
+; command. The report comes after the field has passed: while the host
+; reads it, transitions are not timed.
+;
+; Timing. Every transition is stamped by a WAITP for the low level and a
+; CSRR of NOW, so a transition that comes while the program is busy is
+; stamped late (still low), not lost, as long as its pulse is wider than
+; the overrun. No WAITD, so no deadline pair. The longest stretch from a
+; stamp to the WAITP that sees the next transition is 32 slots (128
+; clocks): a three-cell interval that ends a byte, then the address field's
+; sector compare. That is less than one cell (182 clocks at 45.45 MHz), so
+; with no jitter every transition is stamped in its own slot; one that
+; comes 0.15 cell early after that stretch is stamped up to about 4 clocks
+; late, a fraction of a unit.
+;
+; Size: 330 words, 0x000 to 0x149, with the inverse table (106 entries, two
+; a word: 53 words): it fills thread
+; 0's and 1's quarters and half of thread 2's, and the field is parked at
+; 0x154 to 0x1FF (BUF, 172 words: 343 disk bytes, two a word). It runs
+; alone; it does not fit beside disk2_write.loom.
+;
+; Registers, reading: r0 the latch, r1 NOW at the last transition, r2 the
+; interval, then the byte, r3 a count, r4 the checksum or a pointer, r5 the
+; command, then a byte pair, r6 0 hunting, 1 the address field matched, 2
+; in the data field; r7 NOW, scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RD = IN0
+        .tick   22                      ; no WAITD: nothing to prove (header)
+        .equ    BUF = 0x154             ; the field: 172 words at the top
+        .equ    T1 = 4                  ; half a cell: shorter is noise
+        .equ    T2 = 12                 ; 1.5 cells: two from here
+        .equ    T3 = 20                 ; 2.5 cells: three from here
+        .equ    TO = 28                 ; 3.5 cells without a transition
+
+        JMP     start
+vol:    .word   0                       ; the volume of the matched address field
+pp:     .word   0                       ; the decode's word pointer
+
+start:  POP     r0                      ; 1. TICK_INT
+        CSRW    TICK_INT, r0
+        POP     r0                      ; 2. TICK_FRAC
+        CSRW    TICK_FRAC, r0
+
+cmd:    POP     r5                      ; 3. TRACK << 8 | SECTOR
+        LDI     r6, 0
+        LDI     r0, 0
+        CSRR    r1, NOW
+        SETD    TO
+
+; Hunting: D5 AA, then 96 (an address field) or AD (a data field, read only
+; right after a matching address field).
+h0:     CALL    gb
+hd5:    LDI     r7, 0xD5
+        CMP     r2, r7
+        BNZ     h0
+        CALL    gb
+        LDI     r7, 0xAA
+        CMP     r2, r7
+        BNZ     hd5
+        CALL    gb
+        LDI     r7, 0x96
+        CMP     r2, r7
+        BZ      adr
+        LDI     r7, 0xAD
+        CMP     r2, r7
+        BNZ     hd5
+        CMPI    r6, 1
+        BZ      dat
+        JMP     h0                      ; a data field nobody asked for
+
+; The address field: volume, track, sector, checksum, each two bytes in
+; 4-and-4 (odd bits, then even bits): ((a << 1) | 1) & b. r4 the XOR of
+; all four, with 0x100 set by a track or sector that is not the one asked.
+adr:    LDI     r6, 0
+        CALL    gb
+        MOV     r3, r2
+        SHLI    r3, 1
+        ORI     r3, 1
+        CALL    gb
+        AND     r3, r3, r2              ; volume
+        MOV     r4, r3
+        LDI     r7, 0
+        ST      r3, r7, vol
+        CALL    gb
+        MOV     r3, r2
+        SHLI    r3, 1
+        ORI     r3, 1
+        CALL    gb
+        AND     r3, r3, r2              ; track
+        XOR     r4, r4, r3
+        MOV     r7, r5
+        SHRI    r7, 8
+        CMP     r3, r7
+        BZ      atk
+        LDIH    r4, 1
+atk:    CALL    gb
+        MOV     r3, r2
+        SHLI    r3, 1
+        ORI     r3, 1
+        CALL    gb
+        AND     r3, r3, r2              ; sector
+        XOR     r4, r4, r3
+        MOV     r7, r5
+        SHLI    r7, 8
+        SHRI    r7, 8
+        CMP     r3, r7
+        BZ      asc
+        LDIH    r4, 1
+asc:    CALL    gb
+        MOV     r3, r2
+        SHLI    r3, 1
+        ORI     r3, 1
+        CALL    gb
+        AND     r3, r3, r2              ; checksum
+        XOR     r4, r4, r3
+        CMPI    r4, 0
+        BNZ     h0
+        LDI     r6, 1                   ; matched: the next data field is it
+        JMP     h0
+
+; The data field: 343 disk bytes, two a word from BUF, then DE AA.
+dat:    LDI     r6, 2
+        MOV16   r4, BUF
+        MOV16   r3, 343
+d1:     CALL    gb
+        MOV     r5, r2
+        SHLI    r5, 8
+        DJNZ    r3, d2
+        ST      r5, r4, 0               ; the 343rd, the checksum byte
+        JMP     dend
+d2:     CALL    gb
+        OR      r5, r5, r2
+        ST      r5, r4, 0
+        ADDI    r4, 1
+        DJNZ    r3, d1
+dend:   LDI     r4, 0                   ; the status
+        CALL    gb
+        LDI     r7, 0xDE
+        CMP     r2, r7
+        BZ      de1
+        LDI     r4, 4
+de1:    CALL    gb
+        LDI     r7, 0xAA
+        CMP     r2, r7
+        BZ      decode
+        LDI     r4, 4
+        JMP     decode
+
+; The decode, no timing. Pass 1: the 86 two-bit groups (words BUF to
+; BUF + 42), chained: v = inv[byte] ^ the value before, back in place. Pass
+; 2: the 256 six-bit values (BUF + 43 to BUF + 170), chained, each joined
+; with its two bits into a byte, back in place, so the 256 bytes end up at
+; BUF + 43. Then the checksum byte (BUF + 171, high half) against the last
+; value.
+decode: LDI     r1, 0                   ; the chain starts from 0
+        MOV16   r6, BUF
+        LDI     r3, 43
+p1:     LD      r0, r6, 0
+        SHRI    r0, 8
+        CALL    iv
+        XOR     r1, r1, r0
+        MOV     r5, r1
+        SHLI    r5, 8
+        LD      r0, r6, 0
+        SHLI    r0, 8
+        SHRI    r0, 8
+        CALL    iv
+        XOR     r1, r1, r0
+        OR      r5, r5, r1
+        ST      r5, r6, 0
+        ADDI    r6, 1
+        DJNZ    r3, p1
+        LDI     r7, 0
+        ST      r6, r7, pp              ; BUF + 43
+        LDI     r3, 0                   ; m: the group, 0 to 85
+        LDI     r6, 0                   ; its shift: 0, 2, 4
+p2:     LDI     r7, 0
+        LD      r2, r7, pp
+        LD      r0, r2, 0
+        SHRI    r0, 8
+        CALL    iv
+        XOR     r1, r1, r0
+        MOV     r0, r1
+        CALL    mk
+        MOV     r5, r0
+        SHLI    r5, 8
+        LDI     r7, 0
+        LD      r2, r7, pp
+        LD      r0, r2, 0
+        SHLI    r0, 8
+        SHRI    r0, 8
+        CALL    iv
+        XOR     r1, r1, r0
+        MOV     r0, r1
+        CALL    mk
+        OR      r5, r5, r0
+        LDI     r7, 0
+        LD      r2, r7, pp
+        ST      r5, r2, 0
+        ADDI    r2, 1
+        ST      r2, r7, pp
+        MOV16   r7, BUF + 171
+        CMP     r2, r7
+        BNZ     p2
+        LD      r0, r2, 0               ; the checksum byte
+        SHRI    r0, 8
+        CALL    iv
+        CMP     r0, r1
+        BZ      ckok
+        ORI     r4, 1
+ckok:   LDI     r7, 0
+        LD      r0, r7, vol
+        SHLI    r4, 8
+        OR      r0, r0, r4
+        PUSH    r0                      ; STATUS << 8 | VOLUME
+        MOV16   r2, BUF + 43
+        LDI     r3, 128
+rl:     LD      r0, r2, 0
+        PUSH    r0
+        ADDI    r2, 1
+        DJNZ    r3, rl
+        JMP     cmd
+
+; iv: the disk byte r0 -> its six-bit value (r2 scratch); a byte not in
+; the table sets status bit 1 (r4) and gives 0.
+iv:     LDI     r7, 0x96
+        CMP     r0, r7
+        BNC     ivb
+        SUB     r0, r0, r7
+        MOV     r2, r0
+        SHRI    r0, 1
+        MOV16   r7, inv
+        ADD     r7, r7, r0
+        LD      r0, r7, 0
+        ANDI    r2, 1
+        BNZ     ivl
+        SHRI    r0, 8                   ; an even index is the high half
+        JMP     ivc
+ivl:    SHLI    r0, 8
+        SHRI    r0, 8
+ivc:    MOV     r7, r0
+        SHRI    r7, 6
+        BZ      ivr
+ivb:    ORI     r4, 2
+        LDI     r0, 0
+ivr:    RET
+
+; mk: the six-bit value r0 of byte k joined with its two bits: group m =
+; k mod 86 (r3), bits at 2 * (k div 86) (r6), swapped back (dsk2woz
+; bit_reverse). Returns the byte in r0 and moves m and the shift on.
+mk:     SHLI    r0, 2
+        MOV     r2, r0
+        MOV     r0, r3
+        SHRI    r0, 1
+        MOV16   r7, BUF
+        ADD     r7, r7, r0
+        LD      r0, r7, 0
+        MOV     r7, r3
+        ANDI    r7, 1
+        BNZ     mlo
+        SHRI    r0, 8                   ; an even group is the high half
+mlo:    SHR     r0, r0, r6
+        ANDI    r0, 3
+        MOV     r7, r0
+        ANDI    r7, 1
+        SHLI    r7, 1
+        SHRI    r0, 1
+        OR      r0, r0, r7
+        OR      r0, r0, r2
+        ADDI    r3, 1
+        LDI     r7, 86
+        CMP     r3, r7
+        BNZ     mret
+        LDI     r3, 0
+        ADDI    r6, 2
+mret:   RET
+
+; gb: the next disk byte, in r2. Each transition is stamped; its interval
+; adds one, two or three cells to the latch r0 (zeros, then a 1). A byte
+; is whole when its first 1 reaches bit 7: at most two bits after that can
+; have come in with it, the last a 1 that starts the next byte (a zero
+; into an empty latch is lost).
+gb:     WAITP   RD, 1                   ; the last pulse is over
+        WAITP   RD, 0, T
+        CSRR    r7, NOW
+        BT      gto                     ; nothing for 3.5 cells
+        SUB     r2, r7, r1
+        MOV     r1, r7
+        SETD    TO
+        CMPI    r2, T2
+        BC      g23
+        CMPI    r2, T1
+        BNC     gbad
+        SHLI    r0, 1                   ; one cell: a 1
+        JMP     gone
+g23:    CMPI    r2, T3
+        BC      g3
+        SHLI    r0, 2                   ; two: 0 1
+        JMP     gone
+g3:     SHLI    r0, 3                   ; three: 0 0 1
+gone:   ORI     r0, 1
+        MOV     r2, r0
+        SHRI    r2, 7
+        BZ      gb                      ; no byte yet
+        CMPI    r2, 1
+        BZ      gex
+        CMPI    r2, 4
+        BC      gsh2
+        SHRI    r0, 1                   ; whole one bit ago
+        MOV     r2, r0
+        LDI     r0, 1
+        RET
+gsh2:   SHRI    r0, 2                   ; whole two bits ago
+        MOV     r2, r0
+        LDI     r0, 1
+        RET
+gex:    MOV     r2, r0                  ; whole with this 1
+        LDI     r0, 0
+        RET
+gto:    CMPI    r6, 2
+        BZ      lost
+        WAITP   RD, 0                   ; hunting: wait, start afresh
+        CSRR    r1, NOW
+        SETD    TO
+        LDI     r0, 1                   ; this transition is a byte's first 1
+        JMP     gb
+gbad:   CMPI    r6, 2
+        BZ      lost
+        LDI     r0, 0                   ; hunting: noise empties the latch
+        JMP     gb
+lost:   LDI     r7, 0                   ; the return address is dropped
+        LD      r0, r7, vol
+        LDIH    r0, 8                   ; STATUS 8, no words
+        PUSH    r0
+        JMP     cmd
+
+; inv: disk byte - 0x96 -> six-bit value, two a word (an even index in the
+; high half); 0x40 marks a byte not in the table (the inverse of dsk2woz
+; six_and_two_mapping).
+inv:    .word   0x0001, 0x4040, 0x0203, 0x4004, 0x0506, 0x4040, 0x4040, 0x4040
+        .word   0x0708, 0x4040, 0x4009, 0x0A0B, 0x0C0D, 0x4040, 0x0E0F, 0x1011
+        .word   0x1213, 0x4014, 0x1516, 0x1718, 0x191A, 0x4040, 0x4040, 0x4040
+        .word   0x4040, 0x4040, 0x401B, 0x401C, 0x1D1E, 0x4040, 0x401F, 0x4040
+        .word   0x2021, 0x4022, 0x2324, 0x2526, 0x2728, 0x4040, 0x4040, 0x4029
+        .word   0x2A2B, 0x402C, 0x2D2E, 0x2F30, 0x3132, 0x4040, 0x3334, 0x3536
+        .word   0x3738, 0x4039, 0x3A3B, 0x3C3D, 0x3E3F
