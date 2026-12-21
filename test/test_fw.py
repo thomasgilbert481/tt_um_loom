@@ -190,6 +190,7 @@ from tools.tests import test_fw_hpil                              # noqa: E402
 from tools.tests import test_fw_ltalk                             # noqa: E402
 from tools.tests import test_fw_maple                             # noqa: E402
 from tools.tests import test_fw_zwave                             # noqa: E402
+from tools.tests import test_fw_disk2                             # noqa: E402
 from tools.tests.fw_backend import scenarios                      # noqa: E402
 
 MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
@@ -233,7 +234,7 @@ MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
            test_fw_somfy, test_fw_m0110, test_fw_updi, test_fw_oregon,
            test_fw_bell103, test_fw_df1, test_fw_wwvb, test_fw_hpil,
            test_fw_ltalk, test_fw_maple, test_fw_zwave,
-           test_fw_sdcard)
+           test_fw_sdcard, test_fw_disk2)
 
 
 def _make(scenario):

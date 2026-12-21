@@ -1,0 +1,304 @@
+; disk2_write.loom
+; Apple II Disk II sector writer, DOS 3.3 format: one sector (self-sync gap,
+; address field, self-sync gap, 6-and-2 data field, self-sync gap) written as
+; a flux-transition stream on WRITE DATA, one 4 us cell a bit, a 1 a change
+; of level, inside WRITE REQUEST.
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; floppy disks or for group-coded recording. The program places every
+; transition with deadline-latched pin writes (`SETP ... D`, SEMANTICS 6.10,
+; built so that WS2812 and UART edges land on an exact clock), one tick a
+; cell, and reads the payload and its own tables from the data memory (`LD`,
+; `ST`, 6.11, built for device emulation). What the firmware does that no
+; hardware does: the 6-and-2 group code itself (the 64-entry translate
+; table, the 86 two-bit groups with their bits swapped, the running XOR
+; that makes the checksum), the 4-and-4 code of the address field, the
+; 10-bit self-sync bytes, and the sector layout.
+;
+; Reused from mfm_write.loom: the shape (host words, a staged edge and one
+; WAITD a cell, short callers so every RET is inside the budget, a report
+; word after the sector). New: the code (GCR, not MFM), the line (a level
+; that changes at every 1, so two copies of the cell loop, one for each
+; level, instead of a pulse a 1), the 10-bit sync byte, and the 6-and-2
+; encoder. The bit engine's NRZI encoder (6.9.1, built for USB) would also
+; change the level at every 1 if fed the complement, but it writes on the
+; slot grid, 0 to 3 clocks late; the staged write is exact.
+;
+; Pins: WD = OUT0, WRITE DATA, a level; it changes at the start of every
+; cell that holds a 1 and holds through a 0. WREQ = OUT1, WRITE REQUEST,
+; active low, about two cells before the first cell to the end of the last.
+; How the Disk II drive's own write line carries a transition was not in a
+; source read for this program: the level convention is this program's
+; choice, unchecked against the drive.
+;
+; Sources (tools/protomodels/disk2.py cites them item by item): Worth and
+; Lechner, "Beneath Apple DOS" (1981), chapter 3 (a bit every four 6502
+; cycles; the 10-bit self-sync; D5 AA 96 and D5 AA AD, DE AA EB; 4-and-4;
+; 342 bytes and the XOR checksum; gaps of at least five syncs), and
+; dsk2woz.c by Thomas Harte (functions write_sync, write_4_and_4,
+; encode_6_and_2 and its table, serialise_track: 16, 7 and 16 syncs).
+;
+; Rates. A cell is 4 us: the tick is a cell, 181 + 205/256 clocks at the
+; signed-off 45.45 MHz, 200 at 50 MHz (the deadline checker proves the
+; pairs at 181). The real Disk II cell is four cycles of a 1.023 MHz 6502,
+; about 3.91 us: TICK_INT and TICK_FRAC from the host set either.
+;
+; Host words (FIFO space, thread 0), after RUN:
+;   1. TICK_INT    2. TICK_FRAC
+; then for each sector:
+;   3. VOLUME << 8 | TRACK    4. SECTOR (physical, 0 to 15)
+;   5. the data-memory address of the 256 bytes, 128 words, two bytes a
+;      word, the first byte in the high half
+; The sector is written at once; then one word is reported, the address
+; field's checksum << 8 | the data field's checksum (the last six-bit value,
+; before translation), and the program waits for the next words 3 to 5.
+;
+; Layout written: 16 syncs, D5 AA 96, volume, track, sector, checksum (each
+; 4-and-4), DE AA EB, 7 syncs, D5 AA AD, 86 + 256 data bytes and the
+; checksum (6-and-2), DE AA EB, 16 syncs. 3302 cells, 13.2 ms.
+;
+; Timing. Every transition is staged and lands on its deadline. The
+; longest path between two WAITDs is 27 slots (108 clocks), a data byte's
+; nibble: the RET of the last cell of a byte, the payload word, the XOR,
+; the table, the entry of `sb` and its first cell, a 1. Budget 181 clocks,
+; slack 73, at least 5, so every edge is exact (`--strict` and
+; `--staged-edges` clean). The checker follows every RET to every return
+; site, so each CALL outside the sector is followed by a `SETD 255` (and
+; one after the last POP): it costs nothing there, and it keeps those
+; return sites from closing a loop with no anchor in the analysis.
+;
+; Size: 265 words (code, the address field template and the 64-word
+; table), 0x000 to 0x108; the 86 two-bit groups are built at 0x110 to 0x165
+; (AUX) before the sector starts;
+; the payload sits where the host says (the tests use 0x180). So the
+; program fills thread 0's and 1's quarters and half of the rest: it runs
+; alone.
+;
+; Registers, writing: r0 the byte (left-aligned) being written, r1 the
+; level of WD, r2 cells left in the byte, r3 bytes left, r4 a pointer, r5
+; the payload base then the data checksum, r6 the previous six-bit value,
+; r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   WD = OUT0, WREQ = OUT1
+        .tick   181                     ; 4 us at 45.45 MHz, rounded down
+        .equ    AUX = 0x110             ; the 86 two-bit groups, above the code
+        .equ    GAP1 = 16               ; dsk2woz serialise_track
+        .equ    GAP2 = 7
+        .equ    GAP3 = 16
+
+        JMP     start
+ck:     .word   0                       ; the address field's checksum
+af:     .word   0xD5, 0xAA, 0x96        ; the address field, filled per sector
+afv:    .word   0, 0, 0, 0, 0, 0, 0, 0  ; volume, track, sector, checksum: 4-and-4
+        .word   0xDE, 0xAA, 0xEB
+dp:     .word   0xD5, 0xAA, 0xAD        ; the data field's prologue
+ep:     .word   0xDE, 0xAA, 0xEB        ; its epilogue
+
+start:  SETP    WREQ, 1                 ; not writing
+        SETP    WD, 0
+        POP     r0                      ; 1. TICK_INT
+        CSRW    TICK_INT, r0
+        POP     r0                      ; 2. TICK_FRAC
+        CSRW    TICK_FRAC, r0
+
+; Before the sector, no deadline: the address field's four values in
+; 4-and-4, and the 86 two-bit groups at AUX.
+cmd:    POP     r6                      ; 3. VOLUME << 8 | TRACK
+        POP     r2                      ; 4. SECTOR
+        POP     r5                      ; 5. the payload
+        SETD    255                     ; anchors the path from the PUSH (header)
+        LDI     r1, 0xAA
+        LDI     r4, afv
+        MOV     r0, r6
+        SHRI    r0, 8                   ; volume
+        CALL    ff
+        SETD    255                     ; anchors this return site (header)
+        MOV     r0, r6
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; track
+        CALL    ff
+        SETD    255                     ; anchors this return site (header)
+        MOV     r0, r2                  ; sector
+        CALL    ff
+        SETD    255                     ; anchors this return site (header)
+        MOV     r0, r6
+        SHRI    r0, 8
+        XOR     r0, r0, r6
+        XOR     r0, r0, r2
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; volume ^ track ^ sector
+        LDI     r7, 0
+        ST      r0, r7, ck
+        CALL    ff
+        SETD    255                     ; anchors this return site (header)
+; AUX[c] = sw(b[c]) | sw(b[c + 86]) << 2 | sw(b[c + 172]) << 4 (the last
+; for c < 84 only), sw() the low two bits swapped (dsk2woz bit_reverse).
+        LDI     r4, 0                   ; c
+        LDI     r3, 86
+aux:    MOV     r0, r4
+        CALL    getr
+        SETD    255                     ; anchors this return site (header)
+        MOV     r6, r0
+        ADD     r0, r4, r3
+        CALL    getr
+        SETD    255                     ; anchors this return site (header)
+        SHLI    r0, 2
+        OR      r6, r6, r0
+        ADD     r0, r4, r3
+        ADD     r0, r0, r3
+        MOV     r7, r0
+        SHRI    r7, 8
+        BNZ     noc                     ; c + 172 > 255
+        CALL    getr
+        SETD    255                     ; anchors this return site (header)
+        SHLI    r0, 4
+        OR      r6, r6, r0
+noc:    MOV16   r7, AUX
+        ADD     r7, r7, r4
+        ST      r6, r7, 0
+        ADDI    r4, 1
+        CMP     r4, r3
+        BNZ     aux
+
+; The sector. Each WAITD 1 is a cell; a staged write before it changes WD
+; on that cell's first clock.
+        SETP    WREQ, 0                 ; WRITE REQUEST on
+        LDI     r1, 0                   ; WD is low
+        SETD    1                       ; one cell before the first
+        LDI     r3, GAP1
+g1:     LDI     r0, 0xFF                ; a self-sync: FF and two 0 cells
+        LDI     r2, 10
+        CALL    sb
+        DJNZ    r3, g1
+        LDI     r4, af                  ; the address field, 14 bytes
+        LDI     r3, 14
+a1:     LD      r0, r4, 0
+        ADDI    r4, 1
+        CALL    sb8
+        DJNZ    r3, a1
+        LDI     r3, GAP2
+g2:     LDI     r0, 0xFF
+        LDI     r2, 10
+        CALL    sb
+        DJNZ    r3, g2
+        LDI     r4, dp                  ; D5 AA AD
+        LDI     r3, 3
+p1:     LD      r0, r4, 0
+        ADDI    r4, 1
+        CALL    sb8
+        DJNZ    r3, p1
+        LDI     r6, 0                   ; the chain starts from 0
+        MOV16   r4, AUX
+        LDI     r3, 86
+an:     LD      r0, r4, 0               ; the 86 groups
+        ADDI    r4, 1
+        CALL    dnib
+        DJNZ    r3, an
+        MOV     r4, r5
+        LDI     r3, 128
+dn:     LD      r0, r4, 0               ; two payload bytes: the first's top six
+        SHRI    r0, 10
+        CALL    dnib
+        LD      r0, r4, 0               ; the second's
+        SHLI    r0, 8
+        SHRI    r0, 10
+        CALL    dnib
+        ADDI    r4, 1
+        DJNZ    r3, dn
+        MOV     r5, r6                  ; the data checksum
+        LDI     r0, 0                   ; tr[0 ^ last]: the checksum byte
+        CALL    dnib
+        LDI     r4, ep                  ; DE AA EB
+        LDI     r3, 3
+e1:     LD      r0, r4, 0
+        ADDI    r4, 1
+        CALL    sb8
+        DJNZ    r3, e1
+        LDI     r3, GAP3
+g3:     LDI     r0, 0xFF
+        LDI     r2, 10
+        CALL    sb
+        DJNZ    r3, g3
+        WAITD   1                       ; the end of the last cell
+        SETP    WREQ, 1                 ; WRITE REQUEST off
+        LDI     r7, 0
+        LD      r0, r7, ck
+        SHLI    r0, 8
+        OR      r0, r0, r5
+        PUSH    r0                      ; report
+        JMP     cmd
+
+; ff: r0 in 4-and-4 (dsk2woz write_4_and_4): (r0 >> 1) | AA, then r0 | AA,
+; stored at r4 and r4 + 1; r1 = 0xAA.
+ff:     MOV     r7, r0
+        SHRI    r7, 1
+        OR      r7, r7, r1
+        ST      r7, r4, 0
+        OR      r0, r0, r1
+        ST      r0, r4, 1
+        ADDI    r4, 2
+        RET
+
+; getr: payload byte r0 (0 to 255), its low two bits swapped. r5 the base.
+getr:   MOV     r7, r0
+        SHRI    r0, 1
+        ADD     r0, r0, r5
+        LD      r0, r0, 0
+        ANDI    r7, 1
+        BNZ     glo
+        SHRI    r0, 8                   ; an even byte is the high half
+glo:    MOV     r7, r0
+        ANDI    r7, 1
+        SHLI    r7, 1
+        SHRI    r0, 1
+        ANDI    r0, 1
+        OR      r0, r0, r7
+        RET
+
+; dnib: the six-bit value r0, chained: writes tr[r0 ^ r6], then r6 = r0.
+dnib:   XOR     r7, r0, r6
+        MOV     r6, r0
+        MOV16   r0, tr
+        ADD     r7, r7, r0
+        LD      r0, r7, 0
+        ; fall through: sb8 returns to dnib's caller
+
+; sb8, sb: the byte r0 (bits 7..0), MSB first, r2 cells (sb8: 8). A 1
+; changes WD at the start of its cell; two copies, by the level now (r1).
+sb8:    LDI     r2, 8
+sb:     SHLI    r0, 8
+        CMPI    r1, 0
+        BNZ     hi
+lo:     SHLI    r0, 1                   ; WD low: C = the bit
+        BC      lo1
+        WAITD   1                       ; a 0: no change
+        DJNZ    r2, lo
+        RET
+lo1:    SETP    WD, 1, D                ; a 1: WD rises on the cell
+        WAITD   1
+        LDI     r1, 1
+        DJNZ    r2, hi
+        RET
+hi:     SHLI    r0, 1                   ; WD high
+        BC      hi1
+        WAITD   1
+        DJNZ    r2, hi
+        RET
+hi1:    SETP    WD, 0, D                ; a 1: WD falls on the cell
+        WAITD   1
+        LDI     r1, 0
+        DJNZ    r2, lo
+        RET
+
+; tr: six-bit value -> disk byte (dsk2woz six_and_two_mapping).
+tr:     .word   0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6
+        .word   0xA7, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF, 0xB2, 0xB3
+        .word   0xB4, 0xB5, 0xB6, 0xB7, 0xB9, 0xBA, 0xBB, 0xBC
+        .word   0xBD, 0xBE, 0xBF, 0xCB, 0xCD, 0xCE, 0xCF, 0xD3
+        .word   0xD6, 0xD7, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE
+        .word   0xDF, 0xE5, 0xE6, 0xE7, 0xE9, 0xEA, 0xEB, 0xEC
+        .word   0xED, 0xEE, 0xEF, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6
+        .word   0xF7, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF
