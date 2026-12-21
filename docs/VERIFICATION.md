@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 42 groups (q1 to q42), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q41 on 2026-12-21, 4 of 4 passed; q42 [pending: gate-level q42] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 44 groups (q1 to q44), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q41 on 2026-12-21, 4 of 4 passed; q42 to q44 [pending: gate-level q42/q43/q44] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -868,7 +868,9 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   netlist, SDF and cell-model files: q38 to q40 (Z-Wave, Apple LocalTalk
   and the Maple bus) three at a time, then q41 (the SD card host) alone.
   **4 of 4 passed, none failing.** q42 (the Apple II Disk II reader):
-  [pending: gate-level q42].
+  [pending: gate-level q42]. Two more groups were added for the
+  programs written last on 2026-12-21: q43 (the Nexa receiver) and q44
+  (the ADS-B receiver), [pending: gate-level q43/q44].
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -914,16 +916,18 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q40 | Maple bus host (`test_maple_host_get_condition`) | 2.44 ms | 44 min |
 | q41 | SD card host (`test_sdcard_reports_a_corrupted_response_crc`, scaled 1.89 MHz SD clock) | 0.88 ms | 15 min |
 | q42 | Disk II reader (`test_disk2_read_lost_field`) | [pending: gate-level q42] | [pending: gate-level q42] |
+| q43 | Nexa receiver (`test_nexa_rx_decodes_the_captured_kaku_frame`, scaled tick) | [pending: gate-level q43] | [pending: gate-level q43] |
+| q44 | ADS-B receiver (`test_adsb_rx_decodes_the_riddle_df17`) | [pending: gate-level q44] | [pending: gate-level q44] |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
-  pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB and
-  SD scenarios run their scaled bit times, ticks or clocks, as on the
-  RTL. With gate 7 that is 115 groups and 178 scenario runs on the
+  pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD
+  and Nexa scenarios run their scaled bit times, ticks or clocks, as on
+  the RTL. With gate 7 that is 115 groups and 178 scenario runs on the
   submitted netlist (177 distinct scenarios: q23 is a second run of one
-  of gate 7's), none failing. Of the 132 rows of the README's
-  post-hardware protocol table, every one but the Apple II Disk II row
-  has a scenario that passed on the netlist; the Disk II row's is
-  [pending: gate-level q42].
+  of gate 7's), none failing. Of the 134 rows of the README's
+  post-hardware protocol table, every one but the Apple II Disk II,
+  Nexa and ADS-B rows has a scenario that passed on the netlist; those
+  three are [pending: gate-level q42/q43/q44].
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 241 programs: the 237 counted on this page, and
+`firmware/` holds 247 programs: the 243 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -38,8 +38,9 @@ program that needed a new idiom and what the later members reused.
   link programs, the UPDI programmer, two Oregon Scientific v2.1
   programs, two Bell 103 programs, the DF1 node, the WWVB
   generator and the HP-IL loop device on 2026-12-19, and the two
-  LocalTalk, two Maple bus and two Z-Wave programs, the SD card host
-  and two Apple II Disk II programs on 2026-12-21.
+  LocalTalk, two Maple bus and two Z-Wave programs, the SD card host,
+  two Apple II Disk II programs, two Nexa programs and the ADS-B
+  receiver on 2026-12-21.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -57,16 +58,16 @@ program that needed a new idiom and what the later members reused.
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 40 (2 / 38) | 22 (2 / 20) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 34 (1 / 33) | 18 (1 / 17) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F6 | Pulse width, pulse distance and pulse position | 37 (1 / 36) | 20 (1 / 19) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **240 (15 / 225)** | **132 (10 / 122)** | | |
+| | **Total** | **243 (15 / 228)** | **134 (10 / 124)** | | |
 
-In one line: **12 families, 132 protocols (122 of them post-hardware), 240
+In one line: **12 families, 134 protocols (124 of them post-hardware), 243
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -602,6 +603,8 @@ places edges on exact ticks.
 | Maerklin-Motorola (MM1 and MM2), model-railway track signal | `mm_central`, `mm_decoder` | 2026-12-18 |
 | Rotary pulse dialing (loop breaks) | `pulse_dial_tx`, `pulse_dial_rx` | 2026-12-19 |
 | WWVB time code (NIST, 60 kHz), at baseband | `wwvb_gen` | 2026-12-19 |
+| Nexa / HomeEasy self-learning remote (433.92 MHz OOK), at baseband | `nexa_tx`, `nexa_rx` | 2026-12-21 |
+| Mode S / ADS-B replies (1090 MHz pulse position), at baseband | `adsb_rx` | 2026-12-21 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -656,6 +659,33 @@ places edges on exact ticks.
   bit table comes from the Wikipedia article "WWVB" and is unchecked
   against NIST's own figure. No open decoder was read and no receiver
   was written (header of `wwvb_gen.loom`).
+- `nexa_tx` and `nexa_rx` (the Nexa / HomeEasy / KlikAanKlikUit
+  self-learning remote at baseband, 2026-12-21) code a bit as two
+  symbols, each a pulse of T and a gap of T or 5T, so a symbol is a
+  pulse position. The sender places every edge with the deadline-latched
+  write on a tick of T/2, as the IR transmitters do (22 deadline pairs,
+  worst slack 12 clocks at the 32-clock tick). The receiver times each
+  symbol from one rise to the next against `WAITE`/`WAITP` timeouts and
+  never looks at a falling edge; it checks that each bit's two symbols
+  differ, and reads a frame of 64 or 72 symbols, known only when the
+  pause comes. Two frames recorded from real remotes (rtl_433_tests)
+  decode to their recorded fields. No vendor specification is public:
+  the sources disagree on T and on the dim symbol, which is unchecked,
+  and the RTL ran a tick 184.7 times faster (headers of `nexa_tx.loom`
+  and `nexa_rx.loom`).
+- `adsb_rx` (Mode S and ADS-B replies at baseband, 2026-12-21) is a
+  receiver only. A 1 Mbit/s bit has its 0.5 us pulse in its first half
+  for a 1 and in its second for a 0. Unlike the interval receivers above
+  it does not time edges: the preamble's first rise restarts the
+  half-bit tick (`CSRW TICK_INT`, built so a UART receiver can lock to
+  its start bit), and `SHI` takes one sample a half bit for the whole
+  reply, kept in data memory. The preamble match, the length from the
+  DF field, the check that each bit's halves differ and the CRC-24 are
+  firmware; the CRC unit is 16 bits wide, so the remainder is computed
+  after the frame. Its schedule is proved for ticks of 22 clocks, so it
+  needs a clock of 44 MHz or more; it misses a reply that arrives during
+  its 68 to 135 us decode, corrects no bit, and was not checked against
+  ICAO Annex 10 (header of `adsb_rx.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -1244,3 +1274,12 @@ track format). Written on 2026-12-21 on the RTL of the submission,
 rules as the 157, so they count: 225 post-hardware programs, 157 on
 fdd16ef's RTL, ten on 19a5513's and 58 on 033939f's. 244 files, 240 of
 them in exactly one row.
+
+Added 2026-12-21 at 60b7a0c and 5a73833 (three programs, two new
+protocols, in the count): `nexa_tx` and `nexa_rx` (F6: the Nexa /
+HomeEasy self-learning remote at baseband) and `adsb_rx` (F6: Mode S /
+ADS-B replies at baseband). Written on 2026-12-21 on the RTL of the
+submission, 033939f (`src/` unchanged at d0fc792, which holds both),
+under the same rules as the 157, so they count: 228 post-hardware
+programs, 157 on fdd16ef's RTL, ten on 19a5513's and 61 on 033939f's.
+247 files, 243 of them in exactly one row.

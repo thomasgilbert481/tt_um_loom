@@ -184,6 +184,8 @@
 - [Z-Wave (ITU-T G.9959) at baseband: zwave_tx.loom and zwave_rx.loom](#z-wave-itu-t-g9959-at-baseband-zwave_txloom-and-zwave_rxloom)
 - [SD memory card host in SD bus mode: sd_host.loom](#sd-memory-card-host-in-sd-bus-mode-sd_hostloom)
 - [Apple II Disk II: disk2_write.loom and disk2_read.loom](#apple-ii-disk-ii-disk2_writeloom-and-disk2_readloom)
+- [Nexa / HomeEasy self-learning remote at baseband: nexa_tx.loom and nexa_rx.loom](#nexa--homeeasy-self-learning-remote-at-baseband-nexa_txloom-and-nexa_rxloom)
+- [Mode S / ADS-B receiver at baseband: adsb_rx.loom](#mode-s--ads-b-receiver-at-baseband-adsb_rxloom)
 
 </details>
 
@@ -471,6 +473,9 @@ own from the bit rate it measures on every sync byte.
 | `sd_host.loom` | CLK = OUT0 (idles low); CMD = BIDIR0 (push-pull while sending, released for the response; the board's pull-up holds it high); DAT0 not used | 119: thread 0, 0x000-0x076 (9 words of the quarter left) | half a CLK period, set by the host; proved from 12 clocks | 0 clocks (10 pairs; no `.bounded`; no late staged edge) | `TICK_INT` 12, a scaled 1.89 MHz CLK (identification is specified at 100 to 400 kHz): card identification (CMD0, CMD8, CMD55 + ACMD41 until ready, CMD2, CMD3) and a response with a wrong CRC7 (RTL and model); identification at 391.8 kHz, `TICK_INT` 58; a version 1 card that ignores CMD8; no card at all (model). No block read |
 | `disk2_write.loom` | WD = OUT0 (WRITE DATA: the level changes at the start of every cell holding a 1, a convention chosen here and unchecked), WREQ = OUT1 (WRITE REQUEST, active low) | 265: 0x000-0x108; the 86 two-bit groups at 0x110-0x165, the payload where the host says (the tests: 0x180); runs alone, and does not load with `disk2_read` | one 4 us cell, set by the host (181 + 205/256 clocks at 45.45 MHz, 200 at 50 MHz) | 73 clocks at the 181-clock tick (64 pairs; no `.bounded`); `--staged-edges` clean | 4 us cell at 45.45 MHz: a whole random sector, every interval 1, 2 or 3 cells within one clock (RTL and model); two more payloads, 50 MHz, the writer's cells played back to `disk2_read` with 0.1 cell of jitter (model) |
 | `disk2_read.loom` | RD = IN0 (READ DATA, idle high, an active-low pulse a transition, wider than one slot; the tests use 1 us; the drive's own width unchecked) | 330: 0x000-0x149 (the inverse table two entries a word); the field at 0x154-0x1FF, decoded in place; runs alone | none: no `WAITD`; a unit of an eighth of a cell (22 + 186/256 clocks at 45.45 MHz) for the window and the timeout; every transition stamped in its own slot | no deadline pairs | 4 us cell at 45.45 MHz: a whole sector with a bad data checksum, a field lost 20 bytes in (RTL and model); a good sector found past a bad address checksum and a wrong sector at 0 and 0.15 cell of jitter, 50 MHz, a byte not in the table, a bad epilogue (model) |
+| `nexa_tx.loom` | TX = OUT0 (to an OOK transmitter module's data input; 1 = carrier on) | 73: thread 0, 0x000-0x048 | T/2 = 130 us, from the host (TICK_INT 5909, TICK_FRAC 23 at 45.45 MHz, -0.2 ppm); proved down to 32 clocks | 12 clocks (22 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real tick: one frame, every pulse and gap in real microseconds (model); a scaled tick of 32 clocks: the captured KAKU remote's command twice, every pulse and gap to the clock (RTL and model), into the receiver on thread 1 (RTL and model); a dim command with its level, a group command and the 0-frames rule (model) |
+| `nexa_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 79: thread 1, 0x080-0x0CE (fits beside the sender) | as the sender's | no deadline pairs (every window is a `WAITE`/`WAITP` timeout); no `.bounded` | tick 32: a frame recorded from a real KlikAanKlikUit APA3-1500R (rtl_433_tests) decoded to rtl_433's fields (RTL and model); three frames recorded from a real Proove sensor, a dim frame with its level, two kinds of bad pair, a frame cut after 40 symbols, T of 200 and 320 us, NexaCtrl's frame with its lead-in (model) |
+| `adsb_rx.loom` | RX = IN0 (the logic output of a 1090 MHz detector and comparator; high = pulse) | 174: thread 0, 0x000-0x0BF (158 of code at 0x000-0x09D, a 16-word buffer at 0x0B0); it spills into thread 1's quarter, so thread 1 must not run | half a bit, 0.5 us, from the host (TICK_INT 22, TICK_FRAC 186 at 45.45 MHz); proved from 22 clocks, so 1 Mbit/s needs a clock of 44 MHz or more | 2 clocks (10 pairs); no `.bounded`; no pin is written | 1 Mbit/s at 45.45 MHz: the DF17 frame of "The 1090 Megahertz Riddle" decoded word for word, and the same frame with bit 60 flipped (RTL and model); a 56-bit DF11 reply, a DF4 reply whose remainder is the address, a bit with both halves high, a lone pulse before a frame, the sample positions, 0.40 and 0.45 us pulses at four phases, two replies 400 us apart (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -16741,3 +16746,241 @@ words), 38 Python tests passed, and the RTL 3 of 3.
   [pending: gate-level q42].
 
 Not done: no real drive or disk, and no disk image was used.
+
+## Nexa / HomeEasy self-learning remote at baseband: nexa_tx.loom and nexa_rx.loom
+
+Written on 2026-12-21, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The "self-learning" remotes
+sold as Nexa, HomeEasy, KlikAanKlikUit (KAKU), Proove, Anslut and
+Intertechno switch mains sockets and lamps by on-off keying (OOK: the
+carrier is on or off) of a 433.92 MHz carrier. A command is 32 bits: a
+26-bit house code that the socket learns, a group bit, an on/off bit and
+a 4-bit unit, optionally followed by a 4-bit dim level. Each bit goes
+out as two symbols, each a pulse of one period T followed by a gap of T
+or 5T: a 1 as long then short, a 0 short then long; a dim command puts
+two short gaps where the on/off bit would be. A frame is a sync (a pulse
+and 10.5T of gap), the data symbols, a stop pulse and a pause of 40T,
+and a remote sends it several times. Loom works at baseband: the data
+pin of an OOK transmitter module, and the data output of a receiver
+module. Nothing in Loom was built for these remotes.
+
+- **Hardware reused**: the per-thread tick with its fractional divider
+  (built for UART baud rates) as a time base of T/2, 130 us; the proved
+  deadline schedule; the deadline-latched pin write (`SETP ... D`, D-016,
+  built so that WS2812 pulses land on the exact clock) for every edge the
+  sender makes; the edge and level waits with a timeout (`WAITE ... T`,
+  `WAITP ... T` against a `SETD` deadline, built for the timeouts of PS/2
+  and I2C) for every interval the receiver times; the FIFOs. The bit
+  engine's Manchester coder is not used: a Nexa symbol is a fixed pulse
+  and a gap of one of two lengths (pulse position), not two equal halves
+  on a bit clock.
+- **What the firmware does that no hardware does**: the frame (sync, the
+  doubled bits, the stop pulse, the pause), the dim symbol in the on/off
+  bit's place, the optional dim level and the repeats (sender); hunting
+  for the sync, timing each interval from one pulse's rise to the next as
+  short, long or the end of the frame, the pair check, the dim symbol and
+  the 32- or 36-bit frame (receiver). The Somfy RTS and Oregon Scientific
+  programs have the same baseband shape; what is new here is
+  pulse-position timing (the receiver measures rise to rise and never
+  looks at a falling edge), a third symbol, and a frame whose length (64
+  or 72 symbols) is known only when the pause comes.
+- **Pins**: TX = OUT0 (`nexa_tx`, thread 0, idle low); RX = IN1
+  (`nexa_rx`, thread 1, idle low). The two load together: 73 and 79
+  words, 152 in all, each in its own quarter.
+- **Host words** (`nexa_tx`, three a command): a control word (bits 7:0
+  the number of frames, 0 taken as 1; bit 8 a dim command, with the dim
+  level in bits 15:12), then the 32-bit command from bit 31 (the house
+  code in 31:6, the group bit in 5, the on/off bit in 4, the unit in
+  3:0). Nothing is reported. `nexa_rx` reports three words a frame:
+  flags (bit 0 the dim symbol, bit 1 a 36-bit frame with the level in
+  bits 7:4, bit 2 a bad pair), then the command's bits 31:16 and 15:0; a
+  frame whose next rise does not come in time is one word, bit 15 set,
+  with the number of symbols taken. The receiver reports every frame; the
+  host drops repeats.
+- **Timing, sender**: T = 260 us, NewRemoteSwitch's default, which its
+  author measured on a KAKU remote. At 45.45 MHz `TICK_INT` 5909,
+  `TICK_FRAC` 23 (-0.2 ppm). Pulse 2 ticks, short gap 2, long gap 10,
+  sync gap 21 (10.5T), pause 80 (40T): pulse 260, short gap 260, long gap
+  1300, sync 2730 and pause 10400 us; a bit is 2.08 ms, a frame 80.21 ms.
+  `--strict`: 22 deadline pairs, worst slack 12 clocks at the 32-clock
+  tick, so every edge is exact to the clock.
+- **Timing, receiver**: after a rise, a sync is the next rise 17 to 30
+  ticks later (11.5T nominal from rise to rise); then a symbol is short
+  under 8 ticks (4T) and long under 17 (8.5T). Each window counts from
+  the slot that saw the rise, so it closes up to a tick early: short up
+  to 910 to 1040 us, long up to 2080 to 2210 us from rise to rise. A
+  symbol period T from about 195 to 325 us decodes (the sync window is
+  the narrowest); the tests run 200 and 320 us. No deadline pairs: every
+  window is a `WAITE`/`WAITP` timeout.
+- **Checked against two real remotes**: frames recorded in
+  rtl_433_tests (`tests/newkaku/01/gfile001`, a KlikAanKlikUit
+  APA3-1500R, and `tests/proove/01/gfile002`, a Proove sensor) decode to
+  the fields rtl_433 printed for them. Their pulses measure 275 and 246
+  us, short gaps 303 and 287, long gaps 1382 and 1332, syncs 2842 and
+  2645 us; the sender's 260, 260, 1300 and 2730 us lie inside rtl_433's
+  windows (270, 1300 and 2650 us, each +-200), which the tests check by
+  running rtl_433's slicer rule on the sender's pins.
+- **Weaker than the sources, or unchecked**:
+  - No vendor specification is public, and the sources disagree. The dim
+    symbol is two short gaps in NewRemoteSwitch and NexaCtrl but two long
+    gaps in rtl_433's `newkaku.c` (L10, L35). The programs follow the
+    libraries, and the receiver reports two long gaps as a bad pair. No
+    recording of a dim command was available, so the dim symbol is
+    unchecked. T is 260 us in NewRemoteSwitch, 275 in NexaCtrl, 270 in
+    `proove.c`, 300 in `newkaku.c`; the sync gap 10.5T, 10.44T or 2675
+    us; the pause 40T or 10 ms. All are unchecked against a vendor
+    document.
+  - The sender sends a dim level only with the dim symbol; `newkaku.c`
+    and NewRemoteSwitch's receiver say a level may also follow an on or
+    off command. The receiver takes both.
+  - The receiver does not check a pulse's own length and has no glitch
+    filter: a spike that makes a rise inside a window is taken as a
+    symbol; the pair check or the symbol count catches most.
+  - The receiver blocks on a full OUTQ (four words; a report is three),
+    so the host must read a report within the pause after a frame (10.4
+    ms).
+  - The RTL ran a scaled tick (32 clocks for 130 us, 184.7 times faster);
+    the real tick ran on the model only, for one frame.
+  - The 433.92 MHz carrier, the modulation and the antenna are the
+    modules'; Loom sees only baseband.
+- **Sources**: rtl_433's `src/devices/proove.c` (L28-46, L56-80,
+  L107-115), `nexa.c` and `newkaku.c` (L9-17, L51-55, L87-91), with
+  `src/pulse_slicer.c` (L318-330) and `src/bitbuffer.c` (L270-295); the
+  NexaCtrl Arduino library (`NexaCtrl.cpp` L16-37, L77-96, L142-214);
+  Randy Simons' NewRemoteSwitch library v1.2.0
+  (`NewRemoteTransmitter.h` L25, L41-44; `.cpp` L114-161). Each figure is
+  cited by file and line in the reference model.
+
+### Tests: Nexa
+
+Reference model: `tools/protomodels/nexa.py` (the 32-bit command and its
+fields as rtl_433's Proove and KAKU decoders print them; the symbol
+string with the dim symbol and level; the waveform; rtl_433's slicer rule
+and Proove decode; a decoder after NewRemoteSwitch's receiver; the first
+frame of each rtl_433_tests recording as high and low runs; the
+unchecked figures marked). Tests: `tools/tests/test_fw_nexa.py`, 15 on
+the model. A frame at the real rate is 3.6 million clocks, so the RTL
+runs at a scaled tick of 32 clocks, with every time in the bench models
+scaled with it. On the RTL, 3 of 3: the sender's command twice, every
+pulse and gap checked to the clock and through rtl_433's slicer rule;
+the recorded KAKU frame decoded to rtl_433's fields; the sender into the
+receiver on thread 1, both frames reported (about 200,000 clocks in all,
+100 s of Icarus, no divergence from the model). On the model only, with
+the reason in each mark: a frame at the real tick on the 45.45 MHz clock
+with every pulse and gap checked in real microseconds, a dim command, a
+group command with the 0-frames rule, three recorded Proove frames, a
+dim frame, two bad pairs, a frame cut after 40 symbols, T of 200 and 320
+us, and NexaCtrl's frame (its 9900 us lead-in is skipped by the sync
+hunt). The director's check after the merge: both programs assemble
+clean under `--strict` (73 and 79 words, and they fit together), 38
+Python tests passed (`test_fw_nexa`, `test_counts`, `test_fw_build`),
+and the RTL 3 of 3 (on the scaled tick; the real rate on the model).
+
+- **Timestamps** (Eastern, 2026-12-21): `nexa_tx` first line 02:12,
+  assembled `--strict` clean 02:14, green on the model 02:22 and on the
+  RTL 02:26; `nexa_rx` first line 02:18, assembled clean 02:19, green on
+  the model 02:22 and on the RTL 02:26.
+- **PHY-GL-SDF candidate**: `test_nexa_rx_decodes_the_captured_kaku_frame`
+  (the receiver alone on the recorded KAKU frame, every symbol window and
+  the report path; about 48,000 clocks with the image load, 0.95 ms
+  simulated). Gate-level run: group q43 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q43].
+
+Not done: no real remote, socket or radio module was used, only two
+recorded frames; no dim command was recorded.
+
+## Mode S / ADS-B receiver at baseband: adsb_rx.loom
+
+Written on 2026-12-21, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Aircraft transponders answer
+on 1090 MHz with Mode S replies; ADS-B extended squitters (DF17, a
+position or identity broadcast) are among them. A reply is pulse-position
+modulation (PPM) at 1 Mbit/s: an 8 us preamble, then 56 or 112 bits of 1
+us, a 1 with its pulse in the first half of the bit and a 0 in the
+second. After a 1090 MHz detector and a comparator, it is a logic line.
+`adsb_rx.loom` finds the preamble, reads the bits, computes the CRC-24
+parity remainder and reports the message. Nothing in Loom was built for
+Mode S, and no program sends Mode S.
+
+- **Hardware reused**: the bit engine's shift register in manual mode
+  (`SHI`, built for the USB, CAN and Manchester receivers) takes one
+  sample every half bit; the tick restart on a `CSRW TICK_INT` (built so
+  a UART receiver can lock to its start bit) puts the half-bit grid on
+  the preamble's first rise; data memory (`ST`, `LD`, built for EEPROM
+  emulation) holds the 224 half-bit samples of a long frame.
+- **What the firmware does that no hardware does**: the preamble match,
+  the choice of 56 or 112 bits from the downlink format (DF, the first
+  five bits: 16 and over is 112 bits), the pulse-position check of every
+  bit, the CRC-24 (the CRC unit is 16 bits wide, so the remainder is
+  computed in software after the frame, as a long division by the
+  generator 0x1FFF409) and the report.
+- **Pins**: RX = IN0, high while a pulse is on the air, idle low. No pin
+  is written.
+- **Report** (thread 0's OUTQ), after every frame whose preamble
+  matched: word 1 bit 15 the remainder is zero (CRC good), bit 14 a
+  112-bit frame, bit 13 some bit's two halves were equal, bits 12:8 DF,
+  bits 7:0 the remainder's bits 23:16; word 2 the remainder's bits 15:0;
+  then the message two bytes a word, first byte high (7 words long, 4
+  short). The remainder is zero for an error-free DF17 or DF18, and is
+  the address for the formats that overlay it.
+- **Timing**: one tick is half a bit, 0.5 us: at 45.45 MHz `TICK_INT`
+  22, `TICK_FRAC` 186 (22.727 clocks), set by the host. The schedule is
+  proved for ticks of 22 clocks or more (10 deadline pairs, worst slack 2
+  clocks), so 1 Mbit/s needs a clock of 44 MHz or more: the signed-off
+  45 MHz clears it, a slower board clock does not. Measured on the golden
+  model for six phases of the first rise: every one of a long frame's 240
+  samples lands 8 to 17 clocks into its 22.7-clock half bit, at least 5.7
+  clocks from either end. Pulses of 0.40 and 0.45 us (narrower than the
+  nominal 0.5 us) decode at all four slot phases (model).
+- **Size**: 174 words, 158 of code at 0x000 to 0x09D and a 16-word
+  buffer at 0x0B0. It spills into thread 1's quarter, so thread 1 must
+  not run; threads 2 and 3 are free.
+- **Weaker than a dedicated receiver**:
+  - dump1090 correlates many samples a half bit, scores preambles and
+    repairs one- and two-bit errors. This program takes one sample a
+    half bit, needs a clean preamble (all 16 half-bit chips exactly
+    1010000101000000) and reports errors without correcting any bit.
+  - It decodes after the frame, 135 us for a long frame and 68 us for a
+    short one, and then blocks until the host has read the report (OUTQ
+    holds four words; a long report is nine). A reply that starts in
+    that time is missed. Real 1090 MHz traffic overlaps (garbling); the
+    program does not handle overlapping replies.
+  - ICAO Annex 10 Volume IV, which sets the transponder's pulse
+    tolerances, was not read: the test waveforms are ideal pulses plus
+    the tests' own narrowed widths, not the standard's limits.
+- **Sources**: J. Sun, "The 1090 Megahertz Riddle" (mode-s.org), the
+  chapters Introduction, Mode S basics, ADS-B basics and Error control:
+  the preamble, the bit, the CRC-24 and its worked example; dump1090's
+  `crc.c` (`MODES_GENERATOR_POLY` 0xfff409), `mode_s.c`
+  (`modesMessageLenByType`) and `demod_2400.c`, cited by function
+  because the copy read had no line numbers. The model gives the book's
+  DF17 frame 8D4840D6202CC371C32CE0576098 a remainder of 0, the worked
+  example's parity AA4BDA, and the two pyModeS examples' 0 and 16.
+
+### Tests: ADS-B
+
+Reference model: `tools/protomodels/adsb.py` (encoder, CRC-24 and
+decoder, checked against the book). Tests: `tools/tests/test_fw_adsb.py`,
+18 cases on the model, every scenario at 45.45 MHz and the real 1
+Mbit/s. On the RTL, 2 of 2: `test_adsb_rx_decodes_the_riddle_df17` (the
+book's DF17 frame decoded word for word, CRC good) and
+`test_adsb_rx_flags_a_flipped_bit` (bit 60 flipped: CRC bad, the
+remainder of the long division); 1.34 ms simulated each, no divergence
+from the model. On the model only: a 56-bit DF11 all-call reply, a DF4
+reply whose remainder is the address 4840D6, a bit with both halves high
+(bit 13 set), a lone pulse before a frame (one report), the sample
+positions, narrow pulses at four phases, and two replies 400 us apart.
+The director's check after the merge: the program assembles clean under
+`--strict` (174 words; thread 1 must not run), 41 Python tests passed,
+and the RTL 2 of 2 at the real 1 Mbit/s.
+
+- **Timestamps** (Eastern, 2026-12-21): first line about 02:16;
+  assembled `--strict` clean about 02:18; green on the model 02:19 and on
+  the RTL 02:21 (the author logged the first two as approximate).
+- **PHY-GL-SDF candidate**: `test_adsb_rx_decodes_the_riddle_df17` (a
+  whole 112-bit reply at the real rate; 1.34 ms simulated). Gate-level
+  run: group q44 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q44].
+
+Not done: no real 1090 MHz signal, detector or recording was used; no
+transmitter; no bit correction.

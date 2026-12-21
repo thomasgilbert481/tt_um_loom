@@ -307,6 +307,13 @@ logs: `sd_host` first line 01:06, clean 01:08, model 01:14, RTL 01:18;
 `disk2_write` first line 01:02, clean 01:10, model 01:12, RTL 01:21;
 `disk2_read` first line 01:13, clean 01:17, model 01:20, RTL 01:30.
 
+The Nexa and ADS-B rows (2026-12-21, inside the 228) were added by hand
+on 2026-12-21 the same way. Every time comes from the two agents' logs:
+`nexa_tx` first line 02:12, clean 02:14, model 02:22, RTL 02:26;
+`nexa_rx` first line 02:18, clean 02:19, model 02:22, RTL 02:26;
+`adsb_rx` first line about 02:16, clean about 02:18 (the log gives both
+with a "~"), model 02:19, RTL 02:21.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line and four Maple bus lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
@@ -1099,3 +1106,15 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `disk2_read` | 2026-12-21 | 01:17 | log | - 01:13 disk2_read: first line written. 01:17 assembled --strict clean (first 375 words overlapped |
 | `disk2_read` | 2026-12-21 | 01:20 | log | - 01:20 test_disk2_read_bad_data_checksum green on the model. finds_its_sector at jitter 0.2 gave |
 | `disk2_read` | 2026-12-21 | 01:30 | log | - 01:30 disk2_read GREEN ON RTL: test_disk2_read_bad_data_checksum (490 s wall, 16.3 ms sim). |
+| `nexa_tx` | 2026-12-21 | 02:12 | log | - 02:12 nexa_tx first line; 02:14 assembled clean (--strict, 73 words, worst slack 12 clocks at .tick 32). |
+| `nexa_tx` | 2026-12-21 | 02:14 | log | - 02:12 nexa_tx first line; 02:14 assembled clean (--strict, 73 words, worst slack 12 clocks at .tick 32). |
+| `nexa_tx` | 2026-12-21 | 02:22 | log | - 02:22 model: 15/15 passed (tools/tests/test_fw_nexa.py), test/test_fw.py import + MODULES line added. |
+| `nexa_tx` | 2026-12-21 | 02:26 | log | - 02:26 RTL: LOOM_FW_ONLY=test_fw_nexa make: TESTS=3 PASS=3 FAIL=0 (100 s Icarus, 4.0 ms sim at 20 ns |
+| `nexa_rx` | 2026-12-21 | 02:18 | log | - 02:18 nexa_rx first line; 02:19 assembled clean (79 words, no deadline pairs: WAITE/WAITP T windows). |
+| `nexa_rx` | 2026-12-21 | 02:19 | log | - 02:18 nexa_rx first line; 02:19 assembled clean (79 words, no deadline pairs: WAITE/WAITP T windows). |
+| `nexa_rx` | 2026-12-21 | 02:22 | log | - 02:22 model: 15/15 passed (tools/tests/test_fw_nexa.py), test/test_fw.py import + MODULES line added. |
+| `nexa_rx` | 2026-12-21 | 02:26 | log | - 02:26 RTL: LOOM_FW_ONLY=test_fw_nexa make: TESTS=3 PASS=3 FAIL=0 (100 s Icarus, 4.0 ms sim at 20 ns |
+| `adsb_rx` | 2026-12-21 | about 02:16 | log | - B2 adsb_rx.loom: first line ~02:16, assembled clean --strict ~02:18 (174 words, 0x000..0x0BF, |
+| `adsb_rx` | 2026-12-21 | about 02:18 | log | - B2 adsb_rx.loom: first line ~02:16, assembled clean --strict ~02:18 (174 words, 0x000..0x0BF, |
+| `adsb_rx` | 2026-12-21 | 02:19 | log | model 8/8 green 02:19 (first set); RTL 2/2 PASS 02:21 (WSL clock), 1.34 ms sim each, 67 s Icarus. |
+| `adsb_rx` | 2026-12-21 | 02:21 | log | model 8/8 green 02:19 (first set); RTL 2/2 PASS 02:21 (WSL clock), 1.34 ms sim each, 67 s Icarus. |
