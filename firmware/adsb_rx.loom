@@ -1,0 +1,267 @@
+; adsb_rx.loom
+;
+; Mode S / ADS-B receiver at baseband: IN0 is the logic output of a
+; 1090 MHz detector and comparator, high while a pulse is on the air. The
+; program finds the reply preamble, reads the 56 or 112 pulse-position
+; bits by sampling both halves of every bit, computes the CRC-24 parity
+; remainder and gives the host a status word, the remainder and the
+; message bytes through OUTQ[0].
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Mode S. The program uses the bit engine's shift register in manual mode
+; (`SHI`, SEMANTICS 6.9, built for the USB, CAN and Manchester receivers)
+; to take one sample every half bit, the tick restart on a `CSRW TICK_INT`
+; (SEMANTICS 4, built so a UART receiver can lock to its start bit) to put
+; the half-bit grid on the preamble's first rise, and data memory (`ST`,
+; `LD`, SEMANTICS 6.11, built for EEPROM emulation) to hold the 224 half-bit
+; samples of a long frame. What the firmware does that no hardware does:
+; the preamble match, the choice of 56 or 112 bits from the DF field, the
+; pulse-position check of every bit, the CRC-24 (the CRC unit is 16 bits
+; wide, so the remainder is computed in software after the frame) and the
+; report. A dedicated receiver (dump1090) correlates many samples per
+; half bit and repairs single-bit errors; this one takes one sample per
+; half bit and reports errors without repairing them.
+;
+; Pin: RX = IN0, high = pulse. Idle low.
+;
+; Signal (tools/protomodels/adsb.py cites every figure; sources there): a
+; reply is an 8 us preamble with 0.5 us pulses starting at 0, 1.0, 3.5 and
+; 4.5 us, then 56 or 112 bits of 1 us; a 1 has its pulse in the first half
+; of the bit, a 0 in the second. Seen as 0.5 us chips the preamble is
+; 1010000101000000. DF (the first five bits) 16 and over is a 112-bit
+; frame, under 16 a 56-bit frame (dump1090's rule). The last 24 bits are
+; parity; the remainder of the whole frame divided by the generator
+; 0x1FFF409 is zero for an error-free DF17 or DF18, and is the
+; interrogator or ICAO address for the formats that overlay it.
+;
+; Report (FIFO space read, thread 0), after every frame whose preamble
+; matched:
+;   word 1  bit 15 the remainder is zero (CRC good); bit 14 a 112-bit
+;           frame; bit 13 some bit's two halves were equal (10 and 01 are
+;           the only pulse-position bits); bits 12:8 DF; bits 7:0 the
+;           remainder, bits 23:16.
+;   word 2  the remainder, bits 15:0.
+;   then the message, two bytes a word, first byte high: 7 words for a
+;   112-bit frame, 4 for a 56-bit one (the last word's low byte 0).
+; A bit whose halves are equal is taken as its first half. The program
+; blocks on a full OUTQ (it holds four words), so the host reads a report
+; while the program waits; a frame that starts then is missed.
+;
+; Timing. One tick is half a bit, 0.5 us: at 45.45 MHz TICK_INT 22,
+; TICK_FRAC 186 (22.727 clocks), set by the host before RUN; the schedule
+; is proved for ticks of 22 clocks or more (.tick), so 1 Mbit/s needs a
+; clock of 44 MHz or more. The rise of the first preamble pulse restarts
+; the tick grid; every half bit, the preamble's included, is sampled 8 to
+; 17 clocks after the start of its half at 45.45 MHz (measured on the
+; golden model for six phases of the first rise: the edge wait, the
+; restart, the slot grid and the synchroniser), so at least 5.7 clocks
+; inside its 22.7, and the grid does not drift over the frame (0.0008
+; clock a tick). After a frame the program decodes for 135 us (long) or
+; 68 us (short) before its first PUSH, then waits for the host's reads: a
+; reply that starts in that time is missed (real 1090 MHz traffic can
+; overlap; a dedicated receiver keeps listening while it decodes).
+;
+; Registers, receiving: r0 the last 16 samples, r1 scratch, r2 preamble
+; chips left, r3 TICK_INT, r4 bit pairs left in a word, r5 the store
+; pointer, r6 sample words left, r7 the preamble pattern. Decoding uses all
+; eight as each pass says.
+;
+; Size: 174 words on thread 0, 0x000..0x0BF: 158 of code (0x000..0x09D)
+; and the 16-word buffer at 0x0B0. It spills into thread 1's quarter, so
+; thread 1 must not run; threads 2 and 3 are free (256 words).
+; `--strict`: 10 deadline pairs, worst slack 2 clocks at the 22-clock
+; tick, no diagnostic.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0
+        .tick   22                      ; half a bit at 45.45 MHz is 22.727 clocks
+        .equ    NOPIN = 15              ; a pin index no write reaches (SEMANTICS 6.3)
+        .equ    PRE   = 0xA140          ; the preamble as 16 chips, first chip in bit 15
+        .equ    BUF   = 0x0B0           ; 16 words of data memory (end of the file)
+
+start:  .csr    BE_CFG, 2               ; DIR = 1: SHI shifts in at bit 0, oldest at 15
+        .csr    BE_PINS, pin(RX) << 5 | NOPIN   ; SHI samples RX, SHO writes no pad
+
+; ------------------------------------------------------------ the hunt
+hunt:   CSRR    r3, TICK_INT            ; the host's half-bit tick
+        MOV16   r7, PRE
+        LDI     r2, 15                  ; preamble chips after the first
+        LDI     r4, 7                   ; bit pairs in the first data word after two chips
+        LDI     r6, 14                  ; sample words of a long frame
+        MOV16   r5, BUF
+        WAITE   RX, RISE                ; a pulse starts: the first preamble pulse?
+        CSRW    TICK_INT, r3            ; restart the half-bit grid on this rise
+        SHI                             ; chip 0, in the pulse
+        SETD    0
+pre:    WAITD   1                       ; chips 1..15, one a tick
+        SHI
+        DJNZ    r2, pre
+        STSR    r0                      ; the 16 preamble chips
+        WAITD   1                       ; chip 16: bit 0, first half
+        SHI
+        CMP     r0, r7
+        BNZ     hunt                    ; not a preamble: hunt again
+        STSR    r1
+        WAITD   1                       ; chip 17: bit 0, second half
+        SHI
+        ANDI    r1, 1                   ; bit 0's first half: DF bit 4
+        BNZ     pair                    ; DF 16..31: 112 bits
+        LDI     r6, 7                   ; DF 0..15: 56 bits, 7 sample words
+
+; ------------------------------------------------------------ the samples
+; 16 chips (8 bits) a word; each word is stored while the next one's first
+; chip is taken (the shift register holds only 16).
+pair:   WAITD   1                       ; first half
+        SHI
+        WAITD   1                       ; second half
+        SHI
+        DJNZ    r4, pair
+        STSR    r0                      ; a whole word of 16 chips
+        DJNZ    r6, word
+        JMP     last
+word:   WAITD   1
+        SHI
+        ST      r0, r5, 0               ; the word before
+        ADDI    r5, 1
+        WAITD   1
+        SHI
+        LDI     r4, 7
+        JMP     pair
+last:   ST      r0, r5, 0               ; the last word
+        MOV16   r7, 0x5555
+        ST      r7, r5, 1               ; a short frame's 8th word: 8 zero bits
+
+; ------------------------------------------------------------ pass 1: the bits
+; Each sample word holds 8 bits as chip pairs, first half in the higher
+; bit. A pair must be 10 or 01: r3 collects every pair that is not. The
+; first halves are the bits; two sample words make one message word,
+; written back over the buffer from its start. r0 the sample word, r1 the
+; message word, r2 message words left, r4 scratch and the bit count, r5
+; and r6 the read and write pointers, r7 0x5555 (the second-half chips).
+        MOV16   r6, BUF
+        SUB     r2, r5, r6              ; 13 (long) or 6 (short)
+        ADDI    r2, 2
+        SHRI    r2, 1                   ; 7 or 4 message words
+        MOV     r5, r6
+        LDI     r3, 0
+cw:     LD      r0, r5, 0
+        ADDI    r5, 1
+        MOV     r4, r0
+        SHRI    r4, 1                   ; each first half over its second half
+        XOR     r4, r4, r0
+        NOT     r4, r4
+        AND     r4, r4, r7              ; a 1 where a pair is 00 or 11
+        OR      r3, r3, r4
+        LDI     r4, 8
+cb:     ADD     r1, r1, r1
+        ADD     r0, r0, r0              ; C = the first half: the bit
+        BNC     cz
+        ORI     r1, 1
+cz:     ADD     r0, r0, r0              ; the second half (checked above)
+        DJNZ    r4, cb
+        MOV     r4, r5
+        ANDI    r4, 1                   ; BUF is even: odd = half a message word
+        BNZ     cw
+        ST      r1, r6, 0
+        ADDI    r6, 1
+        DJNZ    r2, cw
+        MOV16   r5, BUF
+        ST      r3, r5, 15              ; keep the pair errors over pass 2
+
+; ------------------------------------------------------------ pass 2: CRC-24
+; The remainder of the whole frame divided by G = 0x1FFF409, bit by bit
+; (the 1090 MHz Riddle's long division done as a shift register): R is
+; r0 (R23..R8) and r1 bits 15:8 (R7..R0); r1 bits 7:0 hold the next 8
+; message bits, which enter R at R0. Each shift: the bit leaving R23 says
+; whether G's low 24 bits (r2 = 0xFFF4, r3 = 0x0900) are XORed in. The
+; first 24 bits only fill R. r4 the shift count and scratch, r6 the
+; message word being fed, r7 bytes left after the first.
+        LD      r0, r5, 0               ; bits 0..15
+        LD      r1, r5, 1               ; bits 16..31
+        ADDI    r5, 2
+        MOV16   r2, 0xFFF4
+        MOV16   r3, 0x0900
+        LDI     r7, 3                   ; 56 bits: bytes 4..6 after byte 3
+        ADD     r4, r0, r0              ; C = DF bit 4
+        BNC     c3
+        LDI     r7, 10                  ; 112 bits: bytes 4..13
+c3:     CALL    sh8                     ; byte 3 (bits 24..31)
+cbyte:  LD      r6, r5, 0
+        ADDI    r5, 1
+        MOV     r4, r6
+        SHRI    r4, 8
+        OR      r1, r1, r4              ; the word's first byte
+        CALL    sh8
+        SUBI    r7, 1
+        BZ      crcd
+        MOV     r4, r6
+        SHLI    r4, 8
+        SHRI    r4, 8
+        OR      r1, r1, r4              ; its second byte
+        CALL    sh8
+        DJNZ    r7, cbyte
+        JMP     crcd
+sh8:    LDI     r4, 8
+s1:     ADD     r0, r0, r0              ; C = R23, the quotient bit
+        BC      sx
+        ADD     r1, r1, r1              ; C = R7 into R8
+        BNC     s2
+        ORI     r0, 1
+s2:     DJNZ    r4, s1
+        RET
+sx:     ADD     r1, r1, r1
+        BNC     s3
+        ORI     r0, 1
+s3:     XOR     r0, r0, r2
+        XOR     r1, r1, r3
+        DJNZ    r4, s1
+        RET
+
+; ------------------------------------------------------------ the report
+; r0, r1 the remainder; r6 message word 0 (DF in bits 15:11); r3 the pair
+; errors; r4 builds word 1.
+crcd:   MOV16   r5, BUF
+        LD      r6, r5, 0
+        LD      r3, r5, 15
+        LDI     r4, 0
+        OR      r2, r0, r1              ; Z = the remainder is zero
+        BNZ     f1
+        LDI     r4, 1                   ; bit 15: CRC good
+f1:     ADD     r4, r4, r4
+        ADD     r2, r6, r6              ; C = DF bit 4
+        BNC     f2
+        ORI     r4, 1                   ; bit 14: 112 bits
+f2:     ADD     r4, r4, r4
+        TEST    r3, r3
+        BZ      f3
+        ORI     r4, 1                   ; bit 13: a pair was 00 or 11
+f3:     SHLI    r4, 5
+        MOV     r2, r6
+        SHRI    r2, 11
+        OR      r4, r4, r2              ; DF
+        SHLI    r4, 8
+        MOV     r2, r0
+        SHRI    r2, 8
+        OR      r4, r4, r2              ; remainder bits 23:16
+        PUSH    r4                      ; blocks while OUTQ is full
+        SHLI    r0, 8
+        SHRI    r1, 8
+        OR      r0, r0, r1              ; remainder bits 15:0
+        PUSH    r0
+        LDI     r7, 4                   ; message words: 4 or 7
+        ADD     r2, r6, r6
+        BNC     rp
+        LDI     r7, 7
+rp:     LD      r0, r5, 0
+        ADDI    r5, 1
+        PUSH    r0
+        DJNZ    r7, rp
+        JMP     hunt
+
+; ------------------------------------------------------------ the buffer
+; 14 sample words, the short frame's padding word and the pair errors;
+; pass 1 writes the message words over the first seven.
+        .org    BUF
+buf:    .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
