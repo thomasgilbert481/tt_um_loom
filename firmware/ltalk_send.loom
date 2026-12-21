@@ -1,0 +1,526 @@
+; ltalk_send.loom
+; An Apple LocalTalk sender: the host's data packets go out under LLAP's
+; CSMA/CA, as a lapRTS -> lapCTS -> data dialog (or a broadcast dialog),
+; FM-0 coded at 230.4 kbit/s. Written on 2026-12-21, after the hardware
+; was complete (D-032), as a protocol Loom was not designed for (D-035).
+; The partner program of ltalk_node.loom (the receiving node), loaded
+; instead of it: the two do not fit the 512-word memory together.
+;
+; Source: Apple, "Inside AppleTalk", second edition (1990), chapter 1
+; ("Transmission dialogs", "Directed data packet transmission", "Broadcast
+; data packet transmission", "Carrier sensing and synchronization") and
+; appendix B (the constants; TransmitLinkMgmt, the backoff and the history
+; bytes; TransmitFrame, the synchronization pulse), read as for
+; ltalk_node.loom.
+;
+; Hardware reused, and what it was built for: as ltalk_node.loom (the CRC
+; unit, the NRZI encoder, the tick restart, INV, LD/ST, the FIFOs), whose
+; receive loop (to take the lapCTS) and transmit loop this program copies.
+; New here: the dialog itself: the line watched for 400 us (the IDG) and a
+; random number of 100 us slots, deferring to any transition; the
+; synchronization pulse before the lapRTS; the lapCTS checked within the
+; 200 us IFG; the backoff with appendix B's history bytes and 32-try limits.
+; What the firmware does that no hardware does: all of LLAP's medium access
+; (the Z8530 SCC that Apple used leaves it to software too), FM-0, stuffing.
+;
+; Pins as ltalk_node.loom: TX = OUT0, TXEN = OUT1, RX = IN0, the undriven
+; line reading 1.
+;
+; Host words.
+;   INQ[0]:  the node's ID, once. Then per packet: {LLAP type (15:8),
+;            destination (7:0)}, then n (0..44), the data field's octets,
+;            then (n + 1) / 2 words of them, first octet in 7:0. The host
+;            writes the data field whole (its 2-octet length field first,
+;            chapter 1).
+;   OUTQ[0]: per packet one status word 0x8000 | bits: 5:0 the deferrals,
+;            11:6 the presumed collisions (no lapCTS in time), 14 failed
+;            (32 of either, appendix B: excessDefers or excessCollsns; the
+;            packet is dropped).
+; Random numbers: a 16-bit Galois LFSR (taps 0xB400), seeded from NOW when
+; the ID arrives, stepped once per number.
+;
+; Memory: thread 0 only (start no other thread). Words 1-25 hold the ID,
+; the backoff state, the lapRTS frame, the random number, the frame received
+; after the lapRTS and the counts; the data frame is built from 0x1CA on
+; (flags, header, data, FCS, flag and 1s, one octet a word: 54 words, so at
+; most 44 data-field octets; the book allows 600).
+;
+; Rate as ltalk_node.loom: TICK_INT 24, TICK_FRAC 169 at 45.45 MHz, eight
+; ticks a bit, set by the host.
+
+        .imem   512
+        .pins   TX = OUT0, TXEN = OUT1, RX = IN0
+        .equ    CFG = 1 << 9            ; receive: NRZ, LSB first, CRC_EN
+        .equ    CFGI = CFG | (1 << 7)   ; the same with INV
+        .equ    NRZI = (1 << 3) | (1 << 7)      ; transmit: NRZI, INV, no CRC
+        .equ    POLY = 0x1021
+        .equ    GOODF = 0xD0F9          ; a good frame's CRC at its closing flag
+        .equ    PINS_RX = (8 << 5) | 31
+        .equ    PINS_TX = (8 << 5) | 16
+        .equ    LAPRTS = 0x84
+        .equ    LAPCTS = 0x85
+        .equ    RAW = 100 << 8
+        .equ    ME = 1                  ; data words (see the header)
+        .equ    BACKOFF = 2             ; appendix B Backoff, 0..16
+        .equ    DHIST = 3               ; deferHistory
+        .equ    CHIST = 4               ; collsnHistory
+        .equ    RTSF = 5                ; the lapRTS frame, 10 words
+        .equ    LFSR = 15
+        .equ    CTSB = 16               ; the frame received after the lapRTS, 5 octets
+        .equ    DLEN = 21               ; words in the data frame
+        .equ    DEFERS = 22
+        .equ    COLLS = 23
+        .equ    LCL = 24                ; LclBackoff
+        .equ    DST = 25
+
+        .thread 0
+        .tick   24
+        JMP     init
+        .word   0, 0, 0, 0                              ; 1-4
+        .word   RAW | 0x7E, RAW | 0x7E, 0, 0, LAPRTS    ; 5-9
+        .word   0, 0, RAW | 0x7E, RAW | 0xFF, RAW | 0xFF ; 10-14
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0         ; 15-25
+init:   POP     r7                      ; the node's ID
+        ST      r7, r0, ME
+        CSRR    r7, NOW                 ; the random seed
+        ORI     r7, 1
+        ST      r7, r0, LFSR
+        .csr    INGRP, (1 << 5) | 8
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0xFFFF
+        CSRR    r3, TICK_INT
+
+; A packet from the host, built into dfbuf as one octet a word.
+next:   CALL    rxset
+        POP     r1                      ; {type, destination}
+        POP     r2                      ; n
+        LDI     r0, 0
+        MOV16   r4, dfbuf
+        MOV16   r7, RAW | 0x7E
+        ST      r7, r4, 0
+        ST      r7, r4, 1
+        MOV     r7, r1
+        SHLI    r7, 8
+        SHRI    r7, 8                   ; destination
+        ST      r7, r0, DST
+        LDIH    r7, 5                   ; stuffing starts here
+        ST      r7, r4, 2
+        ST      r7, r0, RTSF + 2
+        LD      r7, r0, ME
+        ST      r7, r4, 3
+        ST      r7, r0, RTSF + 3
+        MOV     r7, r1
+        SHRI    r7, 8
+        ST      r7, r4, 4               ; type
+        ADDI    r4, 5
+        MOV     r6, r2
+dl:     TEST    r6, r6
+        BZ      dd
+        POP     r7
+        MOV     r1, r7
+        SHLI    r1, 8
+        SHRI    r1, 8
+        ST      r1, r4, 0
+        INC     r4
+        DEC     r6
+        BZ      dd
+        SHRI    r7, 8
+        ST      r7, r4, 0
+        INC     r4
+        DEC     r6
+        JMP     dl
+dd:     MOV16   r0, dfbuf + 2              ; the data frame's FCS
+        CALL    fcs
+        MOV16   r7, dfbuf
+        SUB     r7, r4, r7
+        ADDI    r7, 5                   ; FCS, flag, 1s
+        LDI     r0, 0
+        ST      r7, r0, DLEN
+        MOV16   r4, RTSF + 5            ; the lapRTS's FCS
+        LDI     r0, RTSF + 2
+        CALL    fcs
+
+; Appendix B TransmitLinkMgmt: adjust Backoff from the history bytes, shift
+; them, and start with LclBackoff = Backoff.
+        LDI     r0, 0
+        LD      r1, r0, CHIST
+        CALL    bits                    ; r2 = bitCount
+        CMPI    r2, 3
+        BNC     bk1                     ; at most 2 collisions
+        LD      r7, r0, BACKOFF
+        CALL    dbl                     ; min(max(2 Backoff, 2), 16)
+        ST      r7, r0, BACKOFF
+        ST      r0, r0, CHIST
+        JMP     bk2
+bk1:    LD      r1, r0, DHIST
+        CALL    bits
+        CMPI    r2, 2
+        BC      bk2                     ; deferred twice or more
+        LD      r7, r0, BACKOFF
+        SHRI    r7, 1
+        ST      r7, r0, BACKOFF
+        LDI     r7, 0xFF
+        ST      r7, r0, DHIST
+bk2:    LD      r7, r0, CHIST           ; shift both, bit 0 cleared
+        SHLI    r7, 9
+        SHRI    r7, 8
+        ST      r7, r0, CHIST
+        LD      r7, r0, DHIST
+        SHLI    r7, 9
+        SHRI    r7, 8
+        ST      r7, r0, DHIST
+        LD      r7, r0, BACKOFF
+        ST      r7, r0, LCL
+        ST      r0, r0, DEFERS
+        ST      r0, r0, COLLS
+
+; One attempt. The line must stay quiet for the IDG (400 us = 737 ticks)
+; and then for Random(LclBackoff) slots of 100 us (185 ticks); a transition
+; during the IDG waits out the traffic (not a deferral, appendix B), one
+; during the slots is a deferral.
+att:    CALL    rxset
+idg:    SETD    185                     ; 185 + 3 x 184 = 737 ticks
+        WAITE   RX, ANY, T
+        BNT     busy
+        LDI     r1, 3
+idg2:   SETD    184
+        WAITE   RX, ANY, T
+        BNT     busy
+        DJNZ    r1, idg2
+        LDI     r0, 0
+        LD      r1, r0, LFSR            ; the next random number
+        SHRI    r1, 1
+        BNC     rn
+        MOV16   r7, 0xB400
+        XOR     r1, r1, r7
+rn:     ST      r1, r0, LFSR
+        LD      r7, r0, LCL
+        TEST    r7, r7
+        BZ      go                      ; Random(0) = 0
+        DEC     r7
+        AND     r1, r1, r7              ; 0 .. LclBackoff - 1
+slot:   TEST    r1, r1
+        BZ      go
+        SETD    185                     ; 100.4 us
+        WAITE   RX, ANY, T
+        BNT     defer
+        DEC     r1
+        JMP     slot
+busy:   CALL    hist0                   ; LclBackoff >= 2, deferHistory[0] = 1
+        CALL    quiet
+        JMP     idg
+defer:  CALL    hist0
+        LD      r7, r0, DEFERS
+        INC     r7
+        ST      r7, r0, DEFERS
+        CMPI    r7, 32
+        BC      fail
+        CALL    quiet
+        JMP     idg
+
+; The lapRTS, after a synchronization pulse (chapter 1: the driver on for at
+; least 1 bit-time, then an idle of more than 2; here 1.5 bits at 0, then
+; 2.5 bits off).
+go:     SETP    TX, 0
+        SETP    TXEN, 1
+        SETD    0
+        WAITD   12
+        SETP    TXEN, 0
+        SETP    TX, 1
+        WAITD   20
+        LDI     r2, RTSF
+        LDI     r6, 10
+        CALL    tx
+        LDI     r0, 0
+        LD      r7, r0, DST
+        INC     r7
+        SHRI    r7, 8
+        BZ      cwait                   ; directed: wait for the lapCTS
+        SETD    185                     ; broadcast: 200 us (185 + 184 = 369
+        WAITE   RX, ANY, T              ; ticks) of quiet line
+        BNT     coll
+        SETD    184
+        WAITE   RX, ANY, T
+        BNT     coll
+        JMP     data
+
+; No lapCTS in time: a presumed collision (appendix B).
+coll:   CALL    rxset
+        LDI     r0, 0
+        LD      r7, r0, CHIST
+        ORI     r7, 1
+        ST      r7, r0, CHIST
+        LD      r7, r0, LCL
+        CALL    dbl
+        ST      r7, r0, LCL
+        LD      r7, r0, COLLS
+        INC     r7
+        ST      r7, r0, COLLS
+        CMPI    r7, 32
+        BC      fail
+        CALL    quiet
+        JMP     att
+
+; The lapCTS was good (or the dialog is a broadcast): the data frame, once
+; the lapCTS's sender has gone quiet.
+data:   CALL    rxset
+        CALL    quiet
+        LDI     r0, 0
+        LD      r6, r0, DLEN
+        MOV16   r2, dfbuf
+        CALL    tx
+        LDI     r2, 0
+        JMP     rep
+fail:   MOV16   r2, 0x4000              ; failed: the packet is dropped
+rep:    LDI     r0, 0
+        LD      r7, r0, COLLS
+        SHLI    r7, 6
+        OR      r2, r2, r7
+        LD      r7, r0, DEFERS
+        OR      r2, r2, r7
+        MOV16   r7, 0x8000
+        OR      r2, r2, r7
+        PUSH    r2
+        JMP     next
+
+; The lapCTS: its first transition within the IFG (200 us), then a good
+; frame {this node, the destination, lapCTS}. The receive loop is
+; ltalk_node.loom's (see its comments), keeping 5 octets and pushing none.
+cwait:  CALL    rxset
+cw:     SETD    185                     ; the IFG: 185 + 184 = 369 ticks
+        WAITE   RX, ANY, T
+        BNT     hb
+        SETD    184
+        WAITE   RX, ANY, T
+        BT      cl                      ; nothing within the IFG
+hb:     CSRW    TICK_INT, r3
+        SETD    4
+        IN      r1
+        WAITD   1
+hsm:    IN      r7
+        XOR     r7, r7, r1
+        BZ      h1
+        CMPI    r0, 63
+        BZ      start
+        LDI     r0, 5
+        JMP     harm
+h1:     CMPI    r0, 0
+        BZ      hsix
+        CMPI    r0, 63
+        BZ      hab
+        CMPI    r0, 62
+        BZ      harm
+        DEC     r0
+harm:   SETD    7
+        WAITE   RX, ANY, T
+        BNT     hb
+        JMP     cw                      ; a missing clock (a synchronization pulse)
+hsix:   LDI     r0, 63
+        JMP     harm
+hab:    LDI     r0, 62
+        JMP     harm
+start:  LDI     r4, 0
+        LDI     r0, 5
+        SETD    7
+        WAITE   RX, ANY, T
+        BNT     fbs
+        JMP     coll
+fbs:    CSRW    TICK_INT, r3
+        SETD    4
+        IN      r1
+        CRCI
+        LDI     r7, 8
+        CSRW    CNT, r7
+        JP      RX, 1, fsh
+        CSRW    BE_CFG, r6
+        WAITD   1
+        JMP     fsm
+fsh:    CSRW    BE_CFG, r5
+        WAITD   1
+        JMP     fsm
+fb:     CSRW    TICK_INT, r3
+        SETD    4
+        IN      r1
+        JP      RX, 1, fbh
+        CSRW    BE_CFG, r6
+        JMP     fbc
+fbh:    CSRW    BE_CFG, r5
+fbc:    CSRR    r7, CNT
+        CMPI    r7, 0
+        BZ      oct
+        WAITD   1
+fsm:    IN      r7
+        XOR     r7, r7, r1
+        BZ      f1
+        CMPI    r0, 0
+        BZ      fstf
+        CMPI    r0, 63
+        BZ      fflag
+        SHI
+        LDI     r0, 5
+        JMP     farm
+fstf:   LDI     r0, 5
+        JMP     farm
+f1:     CMPI    r0, 0
+        BZ      fsix
+        CMPI    r0, 63
+        BZ      cl                      ; an abort
+        SHI
+        DEC     r0
+farm:   SETD    7
+        WAITE   RX, ANY, T
+        BNT     fb
+        JMP     coll                    ; a missing clock inside the frame
+fsix:   LDI     r0, 63
+        JMP     farm
+fflag:  CMPI    r4, 0
+        BZ      start
+        JMP     close
+oct:    LDI     r2, 8
+        CSRW    CNT, r2
+        STSR    r7
+        SHRI    r7, 8
+        CMPI    r4, 5
+        BC      olong                   ; more than 5 octets: not a lapCTS
+        ST      r7, r4, CTSB
+olong:  INC     r4
+        WAITD   1
+        JMP     fsm
+close:  CSRR    r7, CNT
+        CMPI    r7, 2
+        BNZ     cl
+        CMPI    r4, 5
+        BNZ     cl
+        STCRC   r7
+        MOV16   r2, GOODF
+        CMP     r7, r2
+        BNZ     cl
+        LDI     r0, 0
+        LD      r7, r0, CTSB            ; to this node ...
+        LD      r2, r0, ME
+        CMP     r7, r2
+        BNZ     cl
+        LD      r7, r0, CTSB + 1        ; ... from the destination ...
+        LD      r2, r0, DST
+        CMP     r7, r2
+        BNZ     cl
+        LD      r7, r0, CTSB + 2        ; ... a lapCTS
+        MOV16   r2, LAPCTS
+        CMP     r7, r2
+        BNZ     cl
+        JMP     data
+cl:     JMP     coll                    ; (in branch reach)
+
+; ----------------------------------------------------------- subroutines
+rxset:  SETP    TXEN, 0                 ; listen: the driver off, the receive set-up
+        SETP    TX, 1
+        .csr    BE_PINS, PINS_RX
+        MOV16   r5, CFG
+        MOV16   r6, CFGI
+        CSRW    BE_CFG, r5
+        LDI     r0, 5
+        RET
+quiet:  SETD    12                      ; until 12 ticks (1.5 bits) pass with no
+        WAITE   RX, ANY, T              ; transition: the line is idle
+        BNT     quiet
+        RET
+hist0:  LDI     r0, 0                   ; deferHistory[0] = 1, LclBackoff >= 2
+        LD      r7, r0, DHIST
+        ORI     r7, 1
+        ST      r7, r0, DHIST
+        LD      r7, r0, LCL
+        CMPI    r7, 2
+        BC      h0
+        LDI     r7, 2
+        ST      r7, r0, LCL
+h0:     RET
+dbl:    ADD     r7, r7, r7              ; r7 = min(max(2 r7, 2), 16)
+        CMPI    r7, 2
+        BC      d1
+        LDI     r7, 2
+d1:     CMPI    r7, 17
+        BNC     d2
+        LDI     r7, 16
+d2:     RET
+bits:   LDI     r2, 0                   ; r2 = the 1s in r1's low byte
+        LDI     r6, 8
+b1:     SHRI    r1, 1
+        BNC     b2
+        INC     r2
+b2:     DJNZ    r6, b1
+        RET
+
+; The FCS of the octets in words r0 .. r4 - 1 (SHO to pin 31, not writable,
+; with CRC_EN), stored at r4 and r4 + 1, then a flag and sixteen 1s.
+fcs:    CRCI
+fl:     LD      r7, r0, 0
+        LDIH    r7, 0
+        LDSR    r7
+        LDI     r7, 8
+        CSRW    CNT, r7
+f8:     SHO
+        BNZ     f8
+        INC     r0
+        CMP     r0, r4
+        BNZ     fl
+        STCRC   r7
+        NOT     r7, r7
+        REV     r7, r7
+        MOV     r1, r7
+        SHLI    r7, 8
+        SHRI    r7, 8
+        ST      r7, r4, 0
+        SHRI    r1, 8
+        ST      r1, r4, 1
+        MOV16   r7, RAW | 0x7E
+        ST      r7, r4, 2
+        MOV16   r7, RAW | 0xFF
+        ST      r7, r4, 3
+        ST      r7, r4, 4
+        RET
+
+; Send r6 words from r2 on, as ltalk_node.loom sends its answer.
+tx:     .csr    BE_PINS, PINS_TX
+        MOV16   r7, NRZI
+        CSRW    BE_CFG, r7
+        SETP    TXEN, 1
+        SETD    1
+tn:     LD      r0, r2, 0
+        INC     r2
+        MOV     r7, r0
+        SHRI    r7, 8
+        BZ      tgo
+        MOV     r1, r7
+        MOV     r5, r7
+tgo:    LDI     r4, 8
+tb:     SHRI    r0, 1
+        LDI     r7, 0
+        BNC     tz
+        LDI     r7, 2
+tz:     LDSR    r7
+        WAITD   4
+        SHO
+        WAITD   4
+        SHO
+        BC      t1
+        MOV     r1, r5
+        JMP     tnb
+t1:     DJNZ    r1, tnb
+        LDI     r1, 5
+        LDI     r7, 0
+        LDSR    r7
+        WAITD   4
+        SHO
+        WAITD   4
+        SHO
+tnb:    DJNZ    r4, tb
+        DJNZ    r6, tn
+        WAITD   4
+        SETP    TXEN, 0
+        SETP    TX, 1
+        WAITD   2                       ; the release settles before anyone listens
+        RET
+
+; The data frame is built here, after the code: 0x1CA-0x1FF, 54 words, so
+; at most 44 data-field octets.
+dfbuf:
