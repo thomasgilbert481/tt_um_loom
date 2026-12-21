@@ -1,0 +1,283 @@
+; c64tape_load.loom
+; Commodore 64 Datasette loader: times every pulse on IN0 between falling
+; edges, classes it short, medium or long, finds a leader and the byte
+; marker after it, reads the countdown, then the data bytes (each a marker,
+; eight bit pairs LSB first and an odd parity bit) up to the end mark,
+; checks parity and the XOR checksum, and reports through OUTQ[0]. Of the
+; two copies of a block it reports the first one that is good.
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names the
+; Commodore tape format. It times every pulse with the edge wait and its
+; timeout (`WAITE ... FALL, T`, SEMANTICS 6.4), built for PS/2 and the I2C
+; and SWD timeouts, against a deadline written at run time (CSRW TD, 6.6);
+; it reads NOW (section 4) at every edge; it keeps its windows and two words
+; of state in the data memory (LD, ST, 6.11), built for device emulation;
+; and it uses the FIFOs (6.7). No hardware knows the format: the three-way
+; pulse classing, the marker, the pair decoding, parity, the countdown, the
+; checksum, the end mark and the choice between the copies are firmware.
+; Its structure is zxtape_load.loom's (hunt a leader, time each edge, push
+; each byte, end on a mark); what is new is three pulse classes instead of a
+; threshold, the byte marker and end mark, the parity bit, the countdown and
+; the repeated copy. Weaker than the KERNAL: the windows are fixed (the
+; KERNAL's reader adapts its timing to the tape; not read in detail), and
+; like the KERNAL there is no glitch filter: one noise pulse inside a copy
+; ends it as a fault, which the second copy then covers.
+;
+; Format and sources: as c64tape_save.loom ([KERNAL] the C64 KERNAL source
+; with Commodore's comments, mist64/c64ref c64disasm_cbm.txt, write side
+; $FBA6 .. $FC91; [WIKI] C64-Wiki "Datassette Encoding"; both read
+; 2026-12-21). Periods 352, 512 and 672 us nominal [WIKI]; "read pulses
+; [are timed] between falling edges" [WIKI]; 0 = short, medium; 1 = medium,
+; short; byte marker long, medium; end mark long, short; parity 1 XOR the
+; eight bits; countdown $89 .. $81 or $09 .. $01; checksum the XOR of the
+; data bytes.
+;
+; Tick: about one microsecond, set by the host before RUN:
+;   45.45 MHz: TICK_INT 45, TICK_FRAC 116: 45.453 clocks, 34 ppm short.
+; Windows (data memory at `tbl`, in ticks; the host may rewrite them while
+; no block is coming in), whole periods, fall to fall:
+;   tbl+0 PMIN    200  shorter: noise, a fault
+;   tbl+1 PSM     432  short below, medium from (midway, 352 and 512)
+;   tbl+2 PML     592  medium below, long from (midway, 512 and 672)
+;   tbl+3 PMAX   1000  longer, or silence: a fault (the timeout)
+;   tbl+4 NPIL     64  short pulses of leader before a marker counts
+; Speed tolerance: every period may be scaled by k from 0.89 to 1.15 (the
+; tightest limits: a long against PML, 592 / 672 = 0.881, and a medium
+; against it, 592 / 512 = 1.156); PAL, about 4 % slow [WIKI], is inside.
+; NPIL must stay under the 80 short pulses between the copies.
+;
+; Real time. No WAITD, so no deadline pair to prove; the argument is by
+; hand. The longest path from the slot that sees an edge to the next WAITE
+; is the end of a byte (the nine-pass parity loop, the report, the returns),
+; about 80 slots (320 clocks); the next edge is at least a short period,
+; 0.89 x 352 us, away: 14,000 clocks at 45.45 MHz (470 at the 1.5 MHz
+; test board).
+;
+; Result format, OUTQ[0] (nothing is read from INQ):
+;   0x00bb  each byte after the countdown, as completed: the data, and the
+;           checksum last; none from a second copy when the first was good
+;   0x4nnn  the copy ended with its end mark and its checksum is right;
+;           n = the bytes after the countdown (checksum included), mod 4096
+;   0x8nnn  the copy ended and its checksum is wrong
+;   0xAnnn  a parity error in the byte after n: the copy is abandoned
+;   0xCnnn  a fault (a pulse out of every window, a pair that is not a bit,
+;           silence, a countdown out of order): the copy is abandoned
+;   0xEnnn  OUTQ was full when a byte was completed; abandoned
+;   bit 12 is set in an end word when the copy was the second ($09 ..).
+; The host takes the bytes of the copy whose end word is 0x4nnn, dropping
+; the last (the checksum). After a good first copy the second is checked
+; but its bytes are not pushed. A report waits for room in OUTQ.
+;
+; Pin: READ = IN0 (the Datassette's read line; only falling edges count).
+;
+; Size: 171 words, 43 past its thread's quarter (into the next thread's,
+; which must then stay empty): run it on thread 2 beside c64tape_save.
+;
+; Registers: r0 the byte coming in (parity in bit 8); r1 bits left (bit 4:
+; the bit's first pulse was a medium); r2 the tick of the last fall; r3 the
+; countdown expected, then the checksum; r4 leader pulses, then bytes; r5 a
+; pulse class (0 short, 1 medium, 2 long, 3 bad) or a status; r6 scratch;
+; r7 the table address.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   READ = IN0
+        .tick   45                      ; no WAITD: no deadline pair to prove
+        .equ    OPMIN = 0               ; table offsets
+        .equ    OPSM = 1
+        .equ    OPML = 2
+        .equ    OPMAX = 3
+        .equ    ONPIL = 4
+        .equ    OCOPY = 5               ; 1: the copy being read is the first
+        .equ    OSKIP = 6               ; 1: the first copy was good
+
+start:  MOV16   r7, tbl
+
+; Hunt: count short pulses; a long after NPIL of them is a byte marker.
+hunt:   CSRR    r2, NOW                 ; time from here
+hz:     LDI     r4, 0
+hl:     CALL    meas
+        CMPI    r5, 0
+        BNZ     hn
+        INC     r4                      ; a leader pulse (the count saturates)
+        BNZ     hl
+        DEC     r4
+        JMP     hl
+hn:     CMPI    r5, 2
+        BNZ     hz                      ; medium or bad: start the count again
+        LD      r6, r7, ONPIL
+        CMP     r4, r6
+        BNC     hz                      ; too little leader before it
+
+; The countdown: the first byte is 9 in bits 6:0; bit 7 says which copy.
+        CALL    rmk                     ; the rest of the byte
+        LDI     r4, 0
+        CMPI    r5, 0
+        BNZ     fault
+        MOV     r6, r0
+        ANDI    r6, 0x3F                ; (bit 6 is 0 in every countdown byte)
+        CMPI    r6, 9
+        BNZ     hz                      ; not a block's start
+        MOV     r3, r0
+        MOV     r6, r0
+        SHRI    r6, 7                   ; 1: the first copy
+        ST      r6, r7, OCOPY
+        BZ      cdl
+        LDI     r6, 0
+        ST      r6, r7, OSKIP           ; a new block: no good copy yet
+cdl:    MOV     r6, r3
+        ANDI    r6, 0x3F
+        CMPI    r6, 1
+        BZ      cdone
+        DEC     r3
+        CALL    rbyte
+        CMPI    r5, 0
+        BNZ     fault
+        CMP     r0, r3
+        BNZ     fault                   ; out of order
+        JMP     cdl
+cdone:  LDI     r3, 0
+
+; The data, up to the end mark.
+dl:     CALL    rbyte
+        CMPI    r5, 5
+        BZ      eod
+        CMPI    r5, 4
+        BZ      perr
+        CMPI    r5, 0
+        BNZ     fault
+        XOR     r3, r3, r0
+        INC     r4
+        LD      r6, r7, OSKIP
+        CMPI    r6, 0
+        BNZ     dl                      ; the first copy was good: check only
+        CSRR    r6, NOW
+        CSRW    TD, r6                  ; TD reached: the WAITB below is a test
+        WAITB   OUTQ_NF, T
+        BT      eover
+        .bounded "the WAITB above completed with T = 0, so OUTQ had room in that slot's X cycle; only the host pops OUTQ, which only makes more (SEMANTICS 6.7)"
+        PUSH    r0
+        JMP     dl
+
+; End words.
+eod:    LDI     r6, 0
+        LDIH    r6, 0x80                ; ended, checksum wrong
+        CMPI    r3, 0
+        BNZ     rep
+        LDIH    r6, 0x40                ; ended, checksum right
+        LD      r5, r7, OCOPY
+        CMPI    r5, 0
+        BZ      rep
+        ST      r5, r7, OSKIP           ; a good first copy: skip the second
+        JMP     rep
+perr:   LDI     r6, 0
+        LDIH    r6, 0xA0
+        JMP     rep
+eover:  LDI     r6, 0
+        LDIH    r6, 0xE0
+        JMP     rep
+fault:  LDI     r6, 0
+        LDIH    r6, 0xC0
+rep:    LDI     r5, 0xFF
+        LDIH    r5, 0x0F
+        AND     r5, r4, r5              ; the byte count, modulo 4096
+        OR      r6, r6, r5
+        LD      r5, r7, OCOPY
+        CMPI    r5, 0
+        BNZ     rp1
+        LDI     r5, 0
+        LDIH    r5, 0x10                ; the second copy
+        OR      r6, r6, r5
+rp1:    PUSH    r6                      ; waits for room in OUTQ
+        JMP     hunt
+
+; rbyte: one byte from its marker. rmk: the same, the marker's long read.
+; r5 = 0 and r0 the byte; 4 a parity error; 5 the end mark (long, short);
+; 3 a fault. Clobbers r1, r6.
+rbyte:  CALL    meas
+        CMPI    r5, 2
+        BNZ     rbad                    ; not a long
+rmk:    CALL    meas
+        CMPI    r5, 0
+        BZ      rend                    ; long, short: the end mark
+        CMPI    r5, 1
+        BNZ     rbad
+        LDI     r0, 0
+        LDI     r1, 9
+rb:     CALL    meas                    ; a bit's first pulse
+        CMPI    r5, 2
+        BC      rbad                    ; long or bad
+        CMPI    r5, 0
+        BZ      rb1
+        ORI     r1, 16                  ; it was a medium
+rb1:    CALL    meas                    ; and its second
+        CMPI    r5, 2
+        BC      rbad
+        MOV     r6, r1
+        SHRI    r6, 4
+        XOR     r6, r6, r5
+        CMPI    r6, 1
+        BNZ     rbad                    ; two of one kind: not a bit
+        SHRI    r0, 1                   ; bits arrive LSB first, in at bit 8
+        CMPI    r5, 0
+        BNZ     rb0                     ; short, medium: a 0
+        LDI     r6, 0
+        LDIH    r6, 1
+        OR      r0, r0, r6              ; medium, short: a 1
+rb0:    ANDI    r1, 15
+        DJNZ    r1, rb
+        MOV     r6, r0                  ; parity: the nine bits' XOR must be 1
+        LDI     r5, 0
+rp:     XOR     r5, r5, r6
+        SHRI    r6, 1
+        BNZ     rp
+        LDI     r6, 0xFF
+        AND     r0, r0, r6              ; the byte
+        ANDI    r5, 1
+        XORI    r5, 1
+        SHLI    r5, 2                   ; 0, or 4: even, a parity error
+        RET
+rend:   LDI     r5, 5
+        RET
+rbad:   LDI     r5, 3
+        RET
+
+; meas: the next fall on READ, at most PMAX after r2. r5 = its class (0
+; short, 1 medium, 2 long, 3 out of every window); r2 = its tick. On
+; silence r5 = 3 and r2 = now. Clobbers r6.
+meas:   LD      r6, r7, OPMAX
+        ADD     r6, r6, r2
+        CSRW    TD, r6
+        WAITE   READ, FALL, T
+        BT      mto
+        CSRR    r6, NOW
+        SUB     r5, r6, r2              ; the period, fall to fall
+        MOV     r2, r6
+        LD      r6, r7, OPMIN
+        CMP     r5, r6
+        BNC     mbad                    ; under PMIN
+        LD      r6, r7, OPSM
+        CMP     r5, r6
+        BNC     msh
+        LD      r6, r7, OPML
+        CMP     r5, r6
+        BNC     mmed
+        LDI     r5, 2
+        RET
+msh:    LDI     r5, 0
+        RET
+mmed:   LDI     r5, 1
+        RET
+mto:    CSRR    r2, NOW
+mbad:   LDI     r5, 3
+        RET
+
+; The windows, in ticks of about one microsecond (header above).
+tbl:    .word   200                     ; PMIN
+        .word   432                     ; PSM
+        .word   592                     ; PML
+        .word   1000                    ; PMAX
+        .word   64                      ; NPIL
+        .word   0                       ; the copy flag (the program's)
+        .word   0                       ; the skip flag (the program's)

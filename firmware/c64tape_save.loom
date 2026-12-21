@@ -1,0 +1,269 @@
+; c64tape_save.loom
+; Commodore 64 Datasette saver: one KERNAL tape block (a header or a data
+; block) on OUT0, as the C64 KERNAL's cassette write interrupt writes it:
+; a leader of short pulses, then the block twice, each copy a countdown, the
+; data, the XOR checksum and an end-of-data mark, each byte a byte marker,
+; eight bits LSB first and an odd parity bit, every bit two pulses.
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names the
+; Commodore tape format. It uses the deadline-latched pin write (SETP ... D,
+; SEMANTICS 6.10), built so WS2812 and UART edges land on the exact clock,
+; for every edge; the deadline register written at run time (CSRW TD, 6.6),
+; built so a receiver can time a silence, so that a half-wave of any length
+; up to 32767 ticks lands on one exact tick; the data memory (LD, ST, 6.11),
+; built for device emulation, for the timing table and two words of state;
+; and the FIFOs (6.7). No hardware knows the format: the three pulse
+; lengths, the byte marker, the pulse-pair bit code, the parity bit, the
+; countdown, the checksum, the end mark and the second copy are firmware.
+; Its structure is zxtape_save.loom's (a table of edge times, `WAITD 255`
+; landing every edge, an INQ underrun test at each byte); what is new is a
+; pulse that is a whole square wave (two edges), three lengths instead of
+; two, a marker and a parity bit around every byte, the countdown, the end
+; mark and the repeated copy. A C64 does the same job from a CIA timer
+; interrupt with the screen blanked; here it takes one of four threads.
+;
+; Sources. [KERNAL] the Commodore C64 KERNAL source with Commodore's own
+; comments, as collected in mist64/c64ref (src/c64disasm/c64disasm_cbm.txt),
+; read 2026-12-21: WRITE ($FBA6), WRTN ($FBCD), WRTS ($FC16), WRT4 ($FC4E),
+; WRNC/WREND ($FC57, "PUT 80 CASSETTE SYNCS AT END"), WRTZ ($FC6A), and the
+; leader counts at $F7BA (LDA #$69 before a header) and TWRT $F867 (LDA #20,
+; "BETWEEN BLOCK SHORTS"). [WIKI] C64-Wiki, "Datassette Encoding", read
+; 2026-12-21. [ROMTXT] "ROM Loader" notes (R. Storer, B. Castricum, T. Kac),
+; geocities.ws/SiliconValley/Platform/8224/c64tape/rom.txt, read 2026-12-21.
+;
+; Format. A pulse is one whole period of the square wave, written as a rise,
+; half the period high, a fall, half the period low [WIKI: "one full period";
+; KERNAL WRITE toggles the write line once per timer interrupt, and WRTN
+; moves on only when the line has gone low]. Three periods [WIKI, NTSC
+; nominal]: short 352 us (2840 Hz), medium 512 us (1953 Hz), long 672 us
+; (1488 Hz). A bit is two pulses, short then medium for 0, medium then short
+; for 1 [WIKI; KERNAL WRITE: carry clear writes the short timer value, and
+; the second pulse of the dipole flips the bit]. A byte is a byte marker
+; (long, medium) [KERNAL WRTN: "WRITE A LONG BIT", then WRTW], the eight
+; bits LSB first, then a parity bit, 1 XOR the eight bits [KERNAL WRT4: PRTY
+; EOR #1]. A copy is the countdown $89 .. $81 (first copy) or $09 .. $01
+; (second) [KERNAL WRTS: ORA #$80 while FSBLK = 2], the data bytes, the XOR
+; of the data bytes [KERNAL WRT7, "UPDATE BCC"], then a long pulse, the end
+; mark [KERNAL WRTL3, WRTN: a long, then WRNC], then 80 short pulses [KERNAL
+; WREND]. Those 80 are the second copy's leader, and after the second copy
+; the trailer [KERNAL $FC84: FSBLK decides]. The first copy's leader is
+; 27136 short pulses before a header ($6A x 256) and 5376 before a data
+; block (21 x 256) [KERNAL $F7BA, $F867, WRTZ: one count per low half];
+; [ROMTXT] reports "around 25000" and "around 6000" as measured, and 79 for
+; the repeat. The leader count is the host's (below). Unchecked: the KERNAL
+; times its leader half-waves with a timer value of 120 and data short ones
+; with 96, the difference being interrupt overhead that was not counted to
+; the cycle; this saver writes every short pulse at the table's one length.
+;
+; Tick: one clock (TICK_INT 1, its reset value). The table holds half
+; periods in clocks; at the signed-off 45.45 MHz (22 ns):
+;   half      us   clocks (ideal)       error
+;   short    176    8000 ( 8000.0)      0
+;   medium   256   11636 (11636.4)    -0.4 clk   -35 ppm
+;   long     336   15273 (15272.7)    +0.3 clk   +20 ppm
+; Every edge falls exactly that many clocks after the one before, so no
+; error accumulates. PAL machines run about 4 % slower [WIKI gives PAL
+; halves of 182.7, 265.7 and 348.8 us]; the host may load those instead.
+;
+; Timing table (data memory at `tbl`; the host may rewrite words 0 .. 4
+; while no block is going out):
+;   tbl+0 HS    short half period       tbl+3 HSM   HS + HM (a bit's halves)
+;   tbl+1 HM    medium half period      tbl+4 GAP   short pulses after a copy (80)
+;   tbl+2 HL    long half period        tbl+5       n, kept for the second copy
+; Half periods 256 .. 32767 ticks (a WAITD 255 lands each edge).
+;
+; Host interface, INQ[0]: a block is P (the first copy's leader, in short
+; pulses, 1 .. 65535; 27136 for a header, 5376 for data), then n (data
+; bytes, 0 .. 65535; a KERNAL header block is 192), then the n data words
+; (bits 7:0) for the first copy, then the same n words again for the second
+; copy. This program has no room in its 128-word quarter to keep a 192-byte
+; block, so the host plays the data twice; the program recomputes the
+; checksum from the second playing. Each word must be queued by the time
+; its byte starts (about 9 ms after the one before; INQ holds four).
+; OUTQ[0], one word when the block (both copies and the trailer) is out:
+; the second copy's checksum, 0x00cc; or 0x8000 at once if a data word was
+; late (the line goes low, and the block's remaining words of that copy and
+; the next are dropped as they come).
+;
+; Timing. `pulse` writes both edges of one pulse: for each, TD = TD + H - 255
+; (TD holds the tick of the edge before), the latched write, WAITD 255, as
+; zxtape_save.loom does. The bookkeeping for the next pulse runs after a
+; WAITD, inside the next half period: at most 188 clocks (the deadline
+; checker's worst slack is 67 clocks against WAITD 255), so every half
+; period must be at least 256 ticks.
+;
+; Pin: WRITE = OUT0, push-pull, idle low; every pulse starts with a rise.
+;
+; Size: 133 words, 5 past thread 0's quarter (into thread 1's, which must
+; then stay empty); with c64tape_load on thread 2 both fit the 512 words.
+;
+; Registers: r0 the byte going out (its parity in bit 8); r1 bits left, or
+; pulses left; r2 bytes left in this part of the copy; r3 the checksum; r4 =
+; 255; r5 the phase (bits 1:0: 0 countdown, 1 data, 2 checksum sent; bit 7
+; set during the first copy); r6 the half period; r7 scratch.
+;
+; A pulse here runs from one rise to the next [WIKI: write pulses are timed
+; between rising edges]: `pulse` writes the fall, H after the rise before,
+; and the next rise, H after the fall. The block starts with one lone rise,
+; and after the trailer's last rise a lone fall (a short half) ends the last
+; short pulse's high half; then the line rests low.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   WRITE = OUT0
+        .tick   1                       ; TICK_INT 1: one tick per clock
+        .equ    K = 255                 ; the WAITD that lands every edge
+        .equ    OHS = 0                 ; table offsets
+        .equ    OHM = 1
+        .equ    OHL = 2
+        .equ    OHSM = 3
+        .equ    OGAP = 4
+        .equ    ON = 5
+
+start:  SETP    WRITE, 0                ; idle low
+        LDI     r4, K
+
+; A block: the leader count and n, then the leader at once.
+idle:   POP     r1                      ; P (blocks while INQ is empty)
+        POP     r2                      ; n
+        MOV16   r7, tbl
+        ST      r2, r7, ON              ; n, for the second copy
+        LD      r6, r7, OHS
+        LDI     r5, 0x80                ; the first copy, its countdown
+        SETD    K                       ; re-anchor after the unbounded POPs
+        CALL    rise                    ; the first pulse's rise
+ldr:    CALL    pulse                   ; ends one short pulse
+        DJNZ    r1, ldr
+
+; A copy: the countdown, then the data and the checksum (phase in r5).
+copy:   LDI     r2, 9
+        LDI     r3, 0                   ; the checksum: data bytes only
+cdn:    MOV     r0, r5
+        OR      r0, r0, r2              ; 0x89 .. 0x81, or 0x09 .. 0x01
+
+; A byte (bits 7:0 of r0): the parity bit (1 XOR the eight bits) to bit 8,
+; the byte marker, then nine bits LSB first.
+sbyte:  MOV     r6, r0
+        SHRI    r6, 4
+        XOR     r6, r6, r0
+        MOV     r7, r6
+        SHRI    r7, 2
+        XOR     r6, r6, r7
+        MOV     r7, r6
+        SHRI    r7, 1
+        XOR     r6, r6, r7              ; bit 0: the XOR of the eight bits
+        XORI    r6, 1
+        ANDI    r6, 1
+        SHLI    r6, 8
+        OR      r0, r0, r6
+        MOV16   r7, tbl
+        LD      r6, r7, OHL
+        CALL    pulse                   ; the byte marker: long,
+        MOV16   r7, tbl
+        LD      r6, r7, OHM
+        CALL    pulse                   ; medium
+        LDI     r1, 9
+bit:    SHRI    r0, 1                   ; C = this bit
+        MOV16   r7, tbl                 ; (LDI and LD leave the flags)
+        LD      r6, r7, OHS             ; 0: short first
+        BNC     b0
+        LD      r6, r7, OHM             ; 1: medium first
+b0:     CALL    pulse
+        MOV16   r7, tbl
+        LD      r7, r7, OHSM
+        SUB     r6, r7, r6              ; the other length
+        CALL    pulse
+        DJNZ    r1, bit
+
+; The next byte, by phase: countdown, data (from INQ), checksum, end mark.
+next:   MOV     r7, r5
+        ANDI    r7, 3
+        BZ      ncd
+        CMPI    r7, 1
+        BNZ     endm                    ; phase 2: the checksum is out
+ndat:   CMPI    r2, 0
+        BZ      ncks
+        DEC     r2
+        WAITB   INQ_NE, T               ; a test, not a wait: TD is reached
+        BT      under
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r0
+        LDI     r7, 0xFF
+        AND     r0, r0, r7
+        XOR     r3, r3, r0
+        JMP     sbyte
+ncks:   MOV     r0, r3
+        INC     r5                      ; phase 2
+        JMP     sbyte
+ncd:    DEC     r2
+        BNZ     cdn
+        INC     r5                      ; phase 1: the data
+        MOV16   r7, tbl
+        LD      r2, r7, ON
+        JMP     ndat
+
+; The end mark: a long pulse, then GAP short pulses (the second copy's
+; leader, or the trailer).
+endm:   MOV16   r7, tbl
+        LD      r6, r7, OHL
+        CALL    pulse
+        MOV16   r7, tbl
+        LD      r1, r7, OGAP
+        LD      r6, r7, OHS
+gap:    CALL    pulse
+        DJNZ    r1, gap
+        CMPI    r5, 3
+        BNC     done                    ; 0x02: the second copy is out
+        LDI     r5, 0                   ; the second copy, its countdown
+        JMP     copy
+done:   CSRR    r7, TD                  ; the lone fall, a short half later
+        ADD     r7, r7, r6
+        SUB     r7, r7, r4
+        CSRW    TD, r7
+        SETP    WRITE, 0, D
+        WAITD   K
+        PUSH    r3                      ; the block is out (blocks while OUTQ is full)
+        JMP     idle
+
+; Underrun: a data word was not queued in time. The line goes low, 0x8000
+; reports it at once, and the block's remaining data words are dropped.
+under:  SETP    WRITE, 0
+        LDI     r0, 0
+        LDIH    r0, 0x80
+        PUSH    r0                      ; (blocks while OUTQ is full)
+        INC     r2                      ; the late word too
+        CMPI    r5, 3
+        BNC     drop                    ; the second copy: no more
+        MOV16   r7, tbl
+        LD      r7, r7, ON
+        ADD     r2, r2, r7              ; and the second copy's n
+drop:   POP     r0
+        DEC     r2
+        BNZ     drop
+        JMP     idle
+
+; pulse: the fall r6 ticks after the rise before (TD holds that tick,
+; reached), then the next rise r6 ticks after the fall. rise: the rise only.
+; Clobbers r7; keeps r6.
+pulse:  CSRR    r7, TD
+        ADD     r7, r7, r6
+        SUB     r7, r7, r4              ; TD = the edge's tick less 255
+        CSRW    TD, r7
+        SETP    WRITE, 0, D             ; staged: TD is not reached
+        WAITD   K                       ; the latch fires as NOW ticks to TD + 255
+rise:   CSRR    r7, TD
+        ADD     r7, r7, r6
+        SUB     r7, r7, r4
+        CSRW    TD, r7
+        SETP    WRITE, 1, D
+        WAITD   K
+        RET
+
+; The timing table, in ticks of one clock at 45.45 MHz (header above).
+tbl:    .word   8000                    ; HS   176 us
+        .word   11636                   ; HM   256 us
+        .word   15273                   ; HL   336 us
+        .word   19636                   ; HSM  HS + HM
+        .word   80                      ; GAP  short pulses after each copy
+        .word   0                       ; n (written by the program)
