@@ -179,6 +179,9 @@
 - [Allen-Bradley DF1: df1_node.loom](#allen-bradley-df1-df1_nodeloom)
 - [WWVB time code](#wwvb-time-code)
 - [HP-IL loop device: hpil_device.loom](#hp-il-loop-device-hpil_deviceloom)
+- [Apple LocalTalk: ltalk_node.loom and ltalk_send.loom](#apple-localtalk-ltalk_nodeloom-and-ltalk_sendloom)
+- [Sega Dreamcast Maple bus: maple_host.loom and maple_dev.loom](#sega-dreamcast-maple-bus-maple_hostloom-and-maple_devloom)
+- [Z-Wave (ITU-T G.9959) at baseband: zwave_tx.loom and zwave_rx.loom](#z-wave-itu-t-g9959-at-baseband-zwave_txloom-and-zwave_rxloom)
 
 </details>
 
@@ -457,6 +460,12 @@ own from the bit rate it measures on every sync byte.
 | `df1_node.loom` | RX = IN0, TX = OUT0 (8N1, idle high); the second copy in the tests: RX = IN1, TX = OUT1 | 254: code 0x000-0x0C9, settings and buffers 0x0CA-0x0FD (thread 1's quarter, so thread 1 must not run); the same source with `.thread 2` fills 0x100-0x1FD, so threads 1 and 3 must not run | an eighth of a bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz for 19200 baud: 295.90 clocks, 0.002 % slow); proved down to 32 clocks | 92 clocks (13 pairs); 1 `.bounded` (the `POP` after `WAITB INQ_NE, T`); no late staged edge | 19200 baud at 45.45 MHz: a message each way, every edge on the 19200 grid (model); a scaled bit of 256 clocks: a message with DLEs sent, CRC and framing checked; a message received and ACKed, a bad CRC NAKed, ENQ answered with the last response; a NAK and the retry; an ACK time-out, DLE ENQ and the retry; two nodes on threads 0 and 2 (RTL and model); the NAK and ENQ retry limits (model) |
 | `wwvb_gen.loom` | WWVB = OUT0 | 128 (the whole quarter) | 2 clocks per tick (1 ms) | 260 clocks (11 pairs, 4 `.bounded` POPs) | scaled: TICK 2 (a minute in 120 k clocks, RTL and model); real seconds: TICK 8 on an 8 kHz board (model); TICK 45450 at 45.45 MHz by the header, not simulated |
 | `hpil_device.loom` | RXP = IN0, RXN = IN1 (positive and negative pulses in, high while a pulse lasts); TXP = OUT0, TXN = OUT1 (the same, out, idle low); the two-line pin model is an inference | 103: thread 0, 0x000-0x066 (threads 1 to 3 free) | 48 clocks, one pulse (1.056 us at 45.45 MHz; set by the program) | 20 clocks (6 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real rate, no scaled tick: six data, command and ready frames passed on at the 1.9 us minimum idle, AUTO ADDRESS, a ringing pulse ignored (RTL and model); pulses of 0.95, 1.0 and 1.5 us with idles of 1.9, 2.0 and 10 us, six malformed frames, a frame 5 us after a cut one (model) |
+| `ltalk_node.loom` | TX = OUT0 (to an RS-422 driver's input), TXEN = OUT1 (its enable), RX = IN0 (from the receiver; the board biases the undriven line to read 1, an assumption) | 273: thread 0, 0x000-0x110 (14 of them data words; it spills into the quarters of threads 1 and 2, so start thread 0 only) | 24 + 169/256 clocks, an eighth of a bit (set by the host; 230.4 kbit/s at 45.45 MHz) | 13 clocks (15 pairs; one `.bounded` PUSH; no late staged edge) | 230.4 kbit/s at 45.45 MHz, no scaled tick: lapRTS, lapCTS, then the data frame, and a bad FCS (RTL and model); lapENQ and lapACK, frames for another node and for 255, a sender 1 % slow and 1 % fast, an abort, a 4-octet frame, an OUTQ overrun, 200 data octets (model) |
+| `ltalk_send.loom` | as `ltalk_node` | 458 with its data: code 0x000-0x1C9, the data frame built at 0x1CA-0x1FF (start thread 0 only; it does not load with `ltalk_node`) | 24 + 169/256 clocks, an eighth of a bit (set by the host) | 12 clocks (16 pairs; no `.bounded`; no late staged edge) | 230.4 kbit/s at 45.45 MHz: a directed dialog on a quiet line (RTL and model); two lapRTS with no answer then a lapCTS, deferring to another node's frame, a broadcast dialog, 44 data-field octets of 1s and flags (model) |
+| `maple_host.loom` | SDCKA = BIDIR0, SDCKB = BIDIR1 (consecutive: `IN` and `OUT` take them as one two-pin group); push-pull while sending, released otherwise, the board's pull-ups hold the idle bus high | 341: a 64-word buffer at 0x000-0x03F (thread 0's quarter), code 0x080-0x0ED (thread 1) and 0x100-0x1A6 (spilling into threads 2 and 3); runs alone | 4 clocks sending (the slot period; a phase is 6 ticks, 24 clocks, 528 ns at 45.45 MHz), 64 clocks receiving (timeouts only); set by the program | 0 clocks (19 pairs, every phase segment full by design); no `.bounded`; `.staged_late 5` (each fall lands at one fixed point after its tick, so the falls are exactly 24 clocks apart) | 45.45 MHz at the real rate, no scaled tick: Get Condition (RTL and model); Device Request with the 28-word device information back (model; passed once on the RTL); no device, a bad checksum, an unknown command, a cut reply, the receiver's phase and hold limits swept (model) |
+| `maple_dev.loom` | as `maple_host`; push-pull while answering, released otherwise | 472: receive ring, Get Condition table and condition at 0x000-0x024, code 0x025-0x07F, 0x080-0x0EC (thread 1) and from 0x100, the device information's table 0x18B-0x1FF; runs alone, and does not load with `maple_host` | 4 clocks sending (a 24-clock phase), 8 clocks receiving (timeouts only); set by the program | 0 clocks (19 pairs, as `maple_host`); no `.bounded`; `.staged_late 5` | 45.45 MHz at the real rate: Get Condition with a condition from the host (RTL and model); Device Request with the 28-word device information (model; passed once on the RTL), an unknown command, another address, a bad checksum (model) |
+| `zwave_tx.loom` | ZW = OUT0 (the data input of an FSK radio module; idles low) | 88: thread 0, 0x000-0x057 | 100 clocks and more, one symbol (the host sets TICK_INT 1136, TICK_FRAC 93 for R2 and 2367, 109 for R1 at 45.45 MHz) | 20 clocks (31 pairs; one `.bounded` POP; no late staged edge) | R2, 40 kbit/s NRZ, at the real rate: the waving-z example frame with every edge within 27 ppm and one clock of its nominal time (RTL and model); R1, 9.6 kbit/s Manchester, with its end of frame; a 20-octet preamble with the shortest MPDU, refused lengths, an underrun, and both ends on one wire at R2 and R1 (model) |
+| `zwave_rx.loom` | RX = IN1 (the data output of an FSK radio module) | 78: thread 1, 0x080-0x0CD (it runs beside `zwave_tx`) | 142 clocks and more, an eighth of a symbol (TICK_INT 142, TICK_FRAC 12 for R2 and 295, 238 for R1 at 45.45 MHz) | 34 clocks (1 pair; one `.bounded` PUSH) | R2 at the real rate: the waving-z frame and a flipped checksum bit (RTL and model); R1; R2 at +-100 ppm with 300-bit runs of equal bits; R1 at +-1 %; a bad length field then a good frame; an overflow (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -15931,3 +15940,500 @@ time.
   3 of 3), committed at 23:55 (7362eb3).
 
 Only the device side was written: no HP-IL controller program.
+
+## Apple LocalTalk: ltalk_node.loom and ltalk_send.loom
+
+Written on 2026-12-20 and 2026-12-21, after the hardware was complete
+(D-032), as a protocol Loom was not designed for (D-035). LocalTalk is
+the physical and link layer of early AppleTalk: LLAP frames (LocalTalk
+Link Access Protocol), framed as in SDLC (flags, a 0 stuffed after five
+1s, a 16-bit FCS) and FM-0 coded at 230.4 kbit/s on an RS-422 pair. FM-0
+has a transition at every bit-cell boundary and one more in mid-cell for
+a 0. Nodes share the line under CSMA/CA: a sender waits for a quiet line,
+then runs a short dialog (lapRTS, lapCTS, then the data frame). It is in
+no design document. Two programs, one each side of the dialog; they share
+pins and rate but do not fit the 512-word memory together, so the host
+loads one or the other.
+
+- **Source**: Apple, "Inside AppleTalk", second edition (1990), read in
+  a text transcription of the book that gives the PDF pages of the
+  vintageapple.org scan (the printed page numbers were not checked):
+  chapter 1, "LocalTalk Link Access Protocol" (PDF pp. 62-77: the
+  packet, the frame, carrier sensing and the synchronization pulse, the
+  dialogs with the 400 us interdialog gap (IDG) and the 200 us
+  interframe gap (IFG), packet reception); appendix A, "LocalTalk
+  Hardware Specifications" (pp. 516-523: FM-0, the 4.34 us bit cell,
+  230.4 kbit/s); appendix B, "LLAP Access Control Algorithms"
+  (pp. 524-545: the constants, TransmitFrame, TransmitLinkMgmt,
+  ReceiveLinkMgmt, the CRC-CCITT calculation). The FCS was checked
+  against the RevEng CRC catalogue (CRC-16/IBM-SDLC, check 0x906E,
+  residue 0xF0B8, which is the book's 0001110100001111 bit-reversed), and
+  FM-0 and the bit order against the open TashTalk firmware
+  (lampmerchant/tashtalk, `firmware/one-chip.asm`, SendByte at line
+  1043).
+- **Hardware reused**: the CRC unit (built for USB, CAN and CRC-8) for
+  CRC-CCITT, set up as in `hdlc_loopback`, whose FCS handling (the
+  0x1D0F residue, NOT and REV before sending) and ones count (a stuff 0
+  after five 1s, flags, aborts) both programs reuse; the NRZI encoder
+  (built for USB) to send FM-0, which is NRZI at twice the bit rate of
+  the half-bit pairs (0, b); the tick restart on a `TICK_INT` write
+  (built for the CAN and USB receivers) on every cell boundary, which
+  FM-0 always has; `INV` (built to invert a pin), rewritten every bit so
+  that `SHI` returns the FM-0 bit as a level; `LD`/`ST` for the node's
+  ID, the header and the frames sent; the FIFOs. No hardware knows FM-0
+  decoding, zero-bit stuffing, LLAP or its dialogs: they are firmware.
+  The Z8530 serial controller that Apple used leaves the dialogs to
+  software too.
+
+### ltalk_node.loom: a node that receives and answers
+
+One LLAP node at the logic side of the RS-422 transceiver. It receives
+every frame on the line, checks its FCS, reports the frames addressed to
+it (or to 255, broadcast) to the host, answers a lapRTS addressed to it
+with a lapCTS and a lapENQ for its ID with a lapACK, and accepts the data
+frame that follows.
+
+- **Receive**: eight ticks a bit. The boundary edge restarts the tick;
+  the level just after it, L, picks `INV = ~L`; `SHI` 5 ticks later (5/8
+  of the cell; a 0's mid-cell edge is at 4/8) reads 1 exactly when the
+  line is still at L, that is when the cell had no mid-cell transition.
+  The same bit, from `IN` and an XOR with L, drives the ones count before
+  `SHI`, so a stuff 0 and a flag's sixth 1 never reach the shift
+  register, the bit counter or the CRC. No edge 12 ticks (1.5 bits)
+  after a boundary is a missing clock: the sender has stopped. At a
+  closing flag the CRC holds 0xD0F9 for a good frame (the book's residue
+  0x1D0F advanced by the flag's 0 and five 1s).
+- **Host words**: INQ[0] takes the node's ID once (1 to 254). OUTQ[0]
+  gets, for every frame to the node or to 255, each octet as it arrives
+  (0x00XX: destination, source, type, data, then the two FCS octets),
+  then a status word 0x8000 | bits: 0 bad FCS, 1 bad size (under 5
+  octets or not whole octets), 2 no closing flag (an abort or a missing
+  clock), 3 overrun (OUTQ was full and an octet was dropped), 4 a lapCTS
+  was sent, 5 a lapACK was sent.
+- **Transmit** (the answers): the node waits for the sender's line to go
+  quiet (1.5 bits with no transition), computes the FCS of the 3-octet
+  packet with `SHO` to a pin index that is not writable, and sends 2
+  flags, destination, source, type, the FCS, a flag and sixteen 1s (12
+  to 18 allowed), a half-bit every four ticks; then TXEN falls. It sends
+  no synchronization pulse before a lapCTS or lapACK (appendix B: "really
+  required only before RTS frames"; TashTalk sends one only before
+  frames that start a dialog).
+- **Measured** (model, 45.45 MHz, the partner sending the book's frame:
+  a synchronization pulse, 2 flags, 12 closing 1s): the lapCTS's
+  destination octet ends 116.6 us after the partner's driver goes off
+  (the IFG is at most 200 us), the same with the partner 1 % slow or
+  fast; its first edge is 12.4 us after the driver goes off, and TXEN
+  rises 9.7 us after it. The node's half-bits are 96 or 100 clocks (2.11
+  or 2.20 us, nominal 2.17), its cells 196 or 200 clocks (4.31 or 4.40
+  us, nominal 4.34); every cell boundary is within 3.5 clocks (0.08 us)
+  of the program's own grid of 8 x (24 + 169/256) = 197.28 clocks a bit
+  (230,404 bit/s, +0.002 %) from its first edge.
+- **Weaker than a Z8530**: one thread does both directions, so the node
+  does not listen while it answers (about 350 us of TXEN); the book's
+  own TransmitFrame disables the receiver too. A frame that starts
+  within 1.5 bits of quiet after a closing flag is lost. A frame over
+  605 octets is not flagged (the host counts the words). The node sends
+  no frame of its own: no lapRTS, and no lapENQ to acquire an address
+  (the host gives the ID). `ltalk_send` is the sender.
+- **Choices with no source**: the idle line reads 1 (a fail-safe
+  receiver; the book's transformer-coupled connection module is not
+  modelled); the sample point at 5/8 of the cell; the 1.5-bit
+  missing-clock window; 16 closing 1s; one octet a host word. The book
+  gives no rate tolerance: the receiver was tested with a sender 1 %
+  slow and 1 % fast, a figure chosen here and unchecked against any
+  figure from Apple.
+- **Timestamps** (Eastern): first line 2026-12-20 23:38; assembled
+  `--strict` clean 23:45; green on the model 23:50; green on the RTL
+  2026-12-21 00:01.
+
+### ltalk_send.loom: the sender
+
+The other half of LLAP: it sends the host's packets under LLAP's
+CSMA/CA, as a directed dialog (lapRTS, lapCTS, data) or a broadcast one.
+It follows chapter 1's "Directed data packet transmission" and
+"Broadcast data packet transmission" and appendix B's TransmitLinkMgmt
+(the backoff, the history bytes, the 32-try limits) and TransmitFrame
+(the synchronization pulse). It copies `ltalk_node`'s receive loop (to
+take the lapCTS) and transmit loop.
+
+- **Host words**: INQ[0] takes the node's ID once, then for each packet
+  {LLAP type (15:8), destination (7:0)}, n (0 to 44, the data field's
+  octets), and the data field, two octets a word, first octet in 7:0 (its
+  2-octet length field first, as chapter 1 has it). OUTQ[0] gets one
+  status word a packet: 0x8000 | the deferrals (bits 5:0) | the presumed
+  collisions (bits 11:6) | failed (bit 14: 32 deferrals or 32
+  collisions, appendix B's excessDefers and excessCollsns; the packet is
+  dropped).
+- **Dialog**: the line must stay quiet for the IDG (737 ticks, 400 us)
+  and then a random number of slots of 185 ticks (100.4 us), up to the
+  current backoff; a transition during the IDG waits the traffic out
+  (the backoff is raised to at least 2 and a defer is recorded, as
+  appendix B's pseudo-code does), one during the slots is a deferral.
+  Then the synchronization pulse (the driver on at 0 for 12 ticks, 1.5
+  bits, then off for 20 ticks, 2.5 bits), the lapRTS, and, for a
+  directed packet, a lapCTS whose first transition comes within 369
+  ticks (200 us) and which is a good frame {this node, the destination,
+  0x85}; for a broadcast, 369 ticks of quiet line. Anything else is a
+  presumed collision: the backoff doubles (at least 2, at most 16) and
+  the packet is tried again. Random numbers come from a 16-bit Galois
+  LFSR (taps 0xB400) seeded from `NOW`, a choice: the book says only
+  "pseudorandom".
+- **Measured** (model, 45.45 MHz): the synchronization pulse is 1.52
+  bits on and 2.66 bits off (chapter 1: at least 1, more than 2); a
+  packet pushed onto a quiet line goes out 452 us later (the IDG plus
+  building the frame); after the partner's lapCTS the data frame's
+  destination octet ends 110.1 us after the partner's driver goes off
+  (the IFG is at most 200 us); each retry's lapRTS starts at least 400
+  us after the line went quiet (tested); cell boundaries within 3.5
+  clocks of the 197.28-clock grid.
+- **Weaker than LLAP on a Macintosh**: at most 44 data-field octets,
+  where the book allows 600 (the frame is built one octet a word in the
+  54 words after the code); no lapENQ to acquire an address (the host
+  gives the ID); it does not receive while it waits to send, so frames
+  to this node are not reported (load `ltalk_node` for that); a line
+  that never goes quiet stalls it (appendix B's watchdog reset is not
+  done). Not tested: the failure after 32 collisions or deferrals (each
+  attempt is milliseconds of line time), and the history bytes across
+  packets.
+- **Timestamps** (Eastern, 2026-12-21): first line 00:00; assembled
+  `--strict` clean 00:03; green on the model 00:09; green on the RTL
+  00:21. Two tick counts were wrong by a factor of two in the first
+  version (the IDG and slot waits, then the 200 us waits) and the model
+  tests caught both before green.
+
+### Tests: LocalTalk
+
+`tools/tests/test_fw_ltalk.py`: 17 tests on the model (pytest), 3 of
+them on the RTL (cocotb), all at the real rate (230.4 kbit/s at 45.45
+MHz): `test_ltalk_rts_cts_data` (2.38 ms simulated), `test_ltalk_bad_fcs`
+(2.26 ms) and `test_ltalk_send_directed` (3.08 ms), 305 to 552 s of
+wall time for the three (the line model runs in Python every cycle). On
+the model only: lapENQ and lapACK; foreign and broadcast frames; a sender
+1 % slow and 1 % fast; an abort, a 4-octet frame and an OUTQ overrun; a
+200-octet data frame; the sender's retries without a lapCTS, deferral to
+traffic, the broadcast dialog and the largest packet. The tests found
+one firmware bug besides the sender's tick counts: the transmit ones
+count was reset by a flag's leading 0, so the flag got stuffed. The
+director's check after the merge: both programs assemble clean
+under `--strict` (273 and 458 words), 40 Python tests passed
+(`test_fw_ltalk`, `test_counts`, `test_fw_build`), and the RTL 3 of 3.
+
+PHY-GL-SDF candidate: `test_ltalk_rts_cts_data` (the node: a lapRTS in,
+a lapCTS out, then a data frame in; about 108 k clocks, 2.38 ms
+simulated). Gate-level run: [pending: gate-level q39].
+
+## Sega Dreamcast Maple bus: maple_host.loom and maple_dev.loom
+
+Written on 2026-12-20 and 2026-12-21, after the hardware was complete
+(D-032), as a protocol Loom was not designed for (D-035). The Maple bus
+is the two-wire link between a Dreamcast and its controllers and memory
+cards, and it is in no design document. Two programs: `maple_host`, the
+console's side, and `maple_dev`, a controller. Each fills most of the
+memory, so they do not load together and were never run against each
+other: each was run against a reference model of the other side.
+
+- **The bus**, from Marcus Comstedt's pages (Sega published no
+  specification): two lines, SDCKA (pin 1) and SDCKB (pin 5), idle high,
+  take turns as clock and data, one bit a phase; a fall of either line
+  clocks the bit on the other. Each phase lasts 0.5 us and the data is
+  held at least 0.25 us after its clock falls. A frame is the start
+  pattern (SDCKA low, SDCKB pulsed four times, SDCKA high, SDCKB low),
+  the header word (command, recipient, sender, number of words that
+  follow), the words, the checksum byte (the XOR of every byte) and the
+  end pattern (the bits 1, 0, 0 in phases 2, 1, 1). Bits go most
+  significant first; each 32-bit word's four bytes go out in reverse
+  order, so a header is sent length, sender, recipient, command (the
+  Linux driver's header word and dreamcast.wiki agree).
+- **Pins**: SDCKA = BIDIR0, SDCKB = BIDIR1, consecutive because `IN` and
+  `OUT` take them as one group. Both are driven push-pull while a
+  program sends and released afterwards; the board's pull-ups
+  (dreamcast.wiki: both lines weakly pulled up) hold the idle bus high.
+- **Hardware reused**: the `IN` and `OUT` pin groups (built for parallel
+  buses such as the HD44780's), so one `IN` reads both lines in one
+  sample and one `OUT` sets both at one edge; the deadline-latched pin
+  write (`SETP ... D`, built for clock-exact edges such as WS2812's) for
+  every clock fall sent; the timed waits (`WAITE`/`WAITP` with `T`,
+  built for receivers' frame timeouts) on every edge received, so a
+  missing peripheral cannot hang the program; `LD`/`ST` (built for
+  device emulation) for the transmit table and the receive buffer;
+  `ROR`, `SWAP` and the two-entry return stack. No hardware knows Maple:
+  the two lines taking turns as clock and data, the start and end
+  patterns, the wire's byte order, the checksum, the turnaround and the
+  framing by length are firmware.
+- **Transmit** (both programs): a tick of 4 clocks (the slot period) and
+  a phase of 6 ticks, 24 clocks, 528 ns at the signed-off 45.45 MHz
+  (1.89 Mbit/s). The frame is packed into a table before the start
+  pattern (each halfword becomes two words of eight 2-bit `OUT` values).
+  Each phase is one segment of exactly six slots: the clock fall lands
+  on its deadline, the `OUT` three slots later raises the next clock
+  line and sets the next bit, and the next fall is staged. Every segment
+  is full, so each staged fall lands on its `WAITD`'s commit, at the
+  same point in every phase (`.staged_late 5`). A first version with some
+  segments shorter had falls 20, 24 and 28 clocks apart, which the tests
+  caught.
+- **Receive** (both programs): after the start pattern, a halfword is
+  eight cycles unrolled: wait for the clock line's fall, `IN` both lines
+  (SDCKB after SDCKA falls, SDCKA after SDCKB falls), `OR` the bit in.
+  The bookkeeping (store, pointer, checksum, count, timeout) sits between
+  the waits. The end pattern is found because its last bit is followed
+  by no SDCKB fall, so the next wait times out.
+- **The main finding: Loom meets Comstedt's timing but may misread real
+  Sega hardware.** An edge is seen through the two-flop synchroniser on
+  the thread's slot grid, so the data line is read 4 to 7 clocks after
+  the pad sees the clock fall (88 to 154 ns at 45.45 MHz, up to one clock
+  more for where in the clock the edge falls), and the waits need about
+  20 clocks (440 ns) between successive clock falls. That meets
+  Comstedt's 0.5 us phases and 0.25 us hold. dreamcast.wiki reports,
+  from measurement, about 125 ns between edges of the two lines and
+  phases of about 250 ns from real controllers (unchecked); against that
+  worst case Loom reads too late. So `maple_host` reads a peripheral that
+  keeps Comstedt's timing, such as `maple_dev`, and may misread a real
+  Sega controller; `maple_dev` follows a host that keeps Comstedt's
+  timing and may not follow a real Dreamcast.
+- **Measured** (model and RTL, at 45.45 MHz): both programs' clock falls
+  are exactly 24 clocks apart through the frame and the end pattern;
+  every bit is held 12 clocks (264 ns; Comstedt: at least 0.25 us) after
+  its fall and set up 12 clocks before the next (Comstedt gives no setup
+  figure); the reference model decodes every frame. The receiver's
+  limits, swept on the model at the four clock offsets of the reply
+  against the slot grid: clock falls 20 clocks apart are read at every
+  offset, 19 fail at one; a hold of 8 clocks (176 ns) is read at every
+  offset, 7 at none. Comstedt's 0.5 us and 0.25 us are 22.7 and 11.4
+  clocks: margins of about 2.7 and 3.4 clocks.
+- **Choices with no source**: the setup the model checks (40 ns); the
+  model device's 60 us answer delay (DreamcastControllerUsbPico: real
+  devices answer "some time after 50 us"); the start pattern's 12-clock
+  levels (Comstedt: "about as long as a normal phase"); the 359 us
+  halfword timeout (longer than the 110 to 130 us gaps dreamcast.wiki
+  reports between a controller's 4-word chunks); the content of the
+  device information in the model and in `maple_dev` (its strings and
+  power figures are synthetic). No captured frame was found in text
+  form: the model's example (Device Request: 00 00 20 01, checksum 0x21)
+  is computed from Comstedt's header and checksum rule.
+- **Sources**: Marcus Comstedt, "Maple Bus Wire Protocol"
+  (mc.pp.se/dc/maplewire.html, the text and its three diagrams: phases,
+  start pattern, end pattern), "Maple Bus" (maplebus.html: header,
+  addresses, commands, the device information) and "Controllers"
+  (controller.html: the condition); Linux `drivers/sh/maple/maple.c`
+  (`maple_build_block`: the header word and the addresses;
+  `MAPLE_TIMEOUT`: 0xFFFF x 20 ns); dreamcast.wiki "Maple bus" (pin
+  names, byte order, pull-ups, the measured timings, unchecked);
+  OrangeFox86 DreamcastControllerUsbPico README (the answer delay).
+  `tools/protomodels/maple.py` marks what is unchecked.
+
+### maple_host.loom: the console's side
+
+It sends one command frame from the host to a peripheral and captures
+the reply whole before reporting it, so a host slow to pop cannot cost a
+bit. Thread 1, with a 64-word buffer in thread 0's quarter and code
+spilling into threads 2 and 3: it runs alone.
+
+- **Host words**. INQ: command << 8 | recipient; then N, the parameter
+  words (0 to 7); then 2N halfwords of parameters in wire byte order.
+  Device Request to port A's controller is 0x0120, 0x0000; Get Condition
+  is 0x0920, 0x0001, 0x0100, 0x0000. OUTQ: the reply as received, two
+  bytes a word, the first byte on the wire in bits 15:8 (at most 64
+  halfwords), then a status word: the halfwords received in bits 7:0
+  and an error code in bits 11:8 (0 none, 1 no reply within 1.31 ms, the
+  Linux driver's timeout, 2 no start pattern, 3 a length that disagrees
+  with the header, 4 a bad checksum).
+- **Receive tick**: 64 clocks (1.41 us), used only by the timeouts.
+- **Timestamps** (Eastern, 2026-12-20, approximate: the agent's log
+  says its times before 23:58 were written ahead of the clock): the
+  reference model written 23:30 to 23:37; first line 23:25 by the log,
+  about 23:38 by the agent's write-up; assembled `--strict` clean about
+  23:43 (falls 20, 24 and 28 clocks apart, fixed about 23:45); green on
+  the model about 23:46 and on the RTL at 23:58 (read from the shell's
+  clock).
+
+### maple_dev.loom: a controller
+
+A controller on port A (address 0x20). Device Request gets its 28-word
+device information (command 5); Get Condition (function 0x001) gets a
+data transfer (command 8) with the condition the host last gave; any
+other command addressed to it gets -3 (unknown command). Frames for
+other addresses are reported and not answered; a frame with a bad
+checksum or a wrong length is reported as an error and not answered. It
+sends with `maple_host`'s sender unchanged and receives with its
+receiver at a receive tick of 8 clocks, so the end pattern is found 45 us
+after the last bit. A frame starts at an SDCKA fall on an idle bus and
+its data at SDCKA's next fall after it rises: the SDCKB pulses are not
+counted, so the device may come to the bus mid-pattern.
+
+- **Host words** (thread 1). INQ: four halfwords, the condition's two
+  words in wire order (all released, triggers 0, sticks centred is
+  0x0000, 0xFFFF, 0x8080, 0x8080, the value it starts with), taken
+  between frames. OUTQ: command << 8 | recipient for each frame seen
+  whole, 0xE000 | code for one it could not take (1 checksum, 2 length,
+  3 more than 16 halfwords). A full OUTQ stalls the device after a
+  frame, before its answer.
+- **Answer delay** (measured on the model): the answer starts about 43
+  us after the host releases the bus for Device Request (its table is
+  packed once, at start) and about 114 us for Get Condition (packed when
+  asked). The Linux driver's host waits 1.31 ms.
+- **Weaker than a real controller**: the read limit of the finding
+  above; port A only (the address and the answers' recipient are
+  constants); synthetic device information.
+- **Timestamps** (Eastern, 2026-12-21): first line 00:01; assembled
+  `--strict` clean 00:08; green on the model 00:12 and on the RTL 00:25.
+
+### Tests: Maple bus
+
+`tools/tests/test_fw_maple.py`, all at the real rate on the 45.45 MHz
+clock, 20 tests on the model. On both backends:
+`test_maple_host_get_condition` and `test_maple_dev_answers_get_condition`
+(the device's host is the reference model `MapleHost` at Comstedt's 0.5
+us phases). On the model only: the two `--strict` checks,
+`test_maple_example_frame_from_the_sources`,
+`test_maple_host_reads_device_info`, `test_maple_host_with_no_device`,
+`test_maple_host_reports_a_bad_checksum`,
+`test_maple_host_unknown_command`, `test_maple_host_reports_a_cut_reply`,
+eight `test_maple_host_receive_limits`,
+`test_maple_dev_answers_device_request` and `test_maple_dev_other_frames`
+(an unknown command, another address, a bad checksum, then the idle
+condition). The two Device Request scenarios each passed once on the RTL
+(287 s and 276 s) and were then made model-only to keep RTL time down.
+The director's check after the merge: both programs assemble
+clean under `--strict` (341 and 472 words), 43 Python tests passed, and
+the RTL 2 of 2 on the default set.
+
+PHY-GL-SDF candidate: `test_maple_host_get_condition` (the frame out
+with every fall on its deadline, the reply of 8 halfwords read edge by
+edge; 2.44 ms simulated). Gate-level run: [pending: gate-level q40].
+
+Not done: no real Sega hardware; port A only; the host and the device
+never ran against each other.
+
+## Z-Wave (ITU-T G.9959) at baseband: zwave_tx.loom and zwave_rx.loom
+
+Written on 2026-12-20, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035). Z-Wave's sub-GHz PHY and MAC
+are Recommendation ITU-T G.9959 (01/2015), free from itu.int; the clauses
+read are listed in `tools/protomodels/zwave.py`. The programs work on the
+data line of an FSK radio module, at baseband: the logical waveform of
+G.9959 Figures 7-5 and 7-6, a 1 high. The radio itself (the FSK tones of
+Tables 7-4 to 7-6, carrier sense, listen-before-talk) is off chip. Both
+programs do the two lower data rates: R2, 40 kbit/s NRZ, and R1, 9.6
+kbit/s Manchester (19.2 kbaud). R3 (100 kbit/s, GFSK, CRC-16) is not
+done.
+
+**What it shows.** A frame format nothing in Loom was built for, at two
+line codings, with hardware built for other buses. The transmitter
+writes every symbol with a staged `SETP ... D` (built for WS2812 and the
+NEC carrier), so every edge lands on its tick's exact clock. The
+receiver recovers the symbol clock with the timed edge wait and the tick
+restart (built for UART start bits; the clock recovery of `zb868_rx` and
+`pocsag_rx`), and for R1 it uses the bit engine's Manchester decoder
+(built for IEEE 802.3 polarity) with the pin inverted, because G.9959
+draws a 1 high then low, the inverse of 802.3. The firmware does the
+rest: preamble, start of frame, MSB-first octets, the length field, and
+the 8-bit checksum of clause 8.1.3.8 (an XOR of every octet starting from
+0xFF; it is not a CRC, so the CRC unit is not used).
+
+### zwave_tx.loom: the transmitter
+
+Thread 0, 88 words, 0x000-0x057. The host pushes a header word (bit 15
+R1, bits 14:8 the preamble octets with 10 the minimum, bits 7:0 L, the
+MPDU length with the checksum, 10 to 64) and the L - 2 octets of the MPDU
+without the length field and the checksum: HomeID, source, frame control,
+destination, payload. The program sends the preamble (octets of 0x55,
+7.1.3.2), the start of frame 0xF0 (Table 7-11), the seven header octets,
+the length field it fills in itself, the rest, and the checksum, all MSB
+first (7.1.3). At R1 each bit is two Manchester symbols (a 1 high then
+low) and the frame ends with the end of frame of 7.1.3.5, 8 bit times
+with no transition, sent low as Figure 7-7 draws them. One tick is one
+symbol. Reports: L when sent; 0xC000 | the host octets sent on an
+underrun (INQ empty at an octet boundary: the frame is cut short, the
+line low); 0xA000 for a refused length. Proved for symbol ticks of 100
+clocks and more; worst slack 20 clocks; one `.bounded` POP behind a
+`WAITB INQ_NE, T`.
+
+### zwave_rx.loom: the receiver
+
+Thread 1, 78 words, 0x080-0x0CD, so the two run together. The host
+pushes one word before the first frame, the rate (0 R2, 1 R1). Clock
+recovery runs at an eighth of a symbol: an edge restarts the tick grid
+and puts the sample 4 ticks later; the window for the next edge opens 2
+ticks after the sample. `SHI` samples IN1 into the shift register, MSB
+first. While hunting, the register holds the last 16 raw symbols: 0x55F0
+(a preamble octet and the start of frame) at R2, 0xAA55 (the start of
+frame's sixteen Manchester symbols) at R1. On a match at R1 the program
+switches the engine to Manchester with `INV`, which clears its half-bit
+phase on the frame's first bit boundary. The bit counter counts each
+octet's bits; the octets go to the host as they arrive, the length field
+(octet 8) is range-checked and then counts the rest, and the XOR of the
+whole MPDU from 0xFF is 0 for a good checksum. Report: bit 15 = 1; bit
+14 bad checksum; bit 13 bad length (the frame ends after the length
+field); bit 12 overflow; bits 7:0 the length field. Proved for ticks of
+142 clocks and more; worst slack 34 clocks; one `.bounded` PUSH behind a
+`WAITB OUTQ_NF, T`.
+
+### Rates
+
+R2: 40 kbaud, 1136.36 clocks a symbol at 45.45 MHz; the transmitter's
+tick 1136 + 93/256 is 0.3 ppm short, the receiver's 142 + 12/256 is 10
+ppm long. R1: 19.2 kbaud, 2367.42 clocks; 2367 + 109/256 is 0.7 ppm
+long, 295 + 238/256 6 ppm long. G.9959 Table 7-2 asks for 27 ppm. R2 is
+NRZ with no stuffing, so a payload of equal octets gives long runs with
+no edge; the receiver free-runs through them (a 54-octet run drifts 0.03
+of a bit at 27 ppm on both ends) and is tested with 300-bit runs at 100
+ppm. R1 is tested at +-1 %.
+
+### Limits
+
+- Baseband only: no FSK, no radio control, no transmit-enable pin (the
+  line idles low; a module that keys on the data line, or inverts it,
+  needs its own enable and inversion), no carrier sense or
+  listen-before-talk.
+- No MAC: no address filter (every MPDU is reported, G.9959's
+  promiscuous mode), no acknowledgement or retransmission, no routing or
+  multicast handling, no beams. The host does all of that from the
+  octets.
+- No R3.
+- R1 Manchester violations inside an MPDU are not flagged (the timed
+  edge wait leaves the T flag set at every sample, so the engine's
+  violation flag cannot be read); a violation decodes as its second half
+  and the checksum catches it. The receiver does not check the end of
+  frame: the length field ends the frame.
+- The 8-bit checksum is weak (any even number of flips in one bit
+  position passes); that is G.9959's choice for R1 and R2, not the
+  program's.
+- No over-the-air capture was available: rtl_433 has no Z-Wave decoder
+  and rtl_433_tests no Z-Wave capture. The frame used is the example of
+  the open waving-z tool (`wave-out.cpp` lines 59-68: d6 b2 62 08 01 41
+  0f 0d 03 25 01 ff 6b), whose checksum 0x6B the model reproduces. The
+  27 ppm and the 1 ms turnaround are read from G.9959 only.
+- The end-of-frame level after a last bit 0 is a reading: G.9959's text
+  says only "without transition" and its figure shows the end of frame
+  low after a 1; the program sends it low always (unchecked).
+
+### Tests: Z-Wave
+
+Reference: `tools/protomodels/zwave.py`. Tests:
+`tools/tests/test_fw_zwave.py`, 19 tests (16 scenarios and three checks
+of the model and the assembly), all at the real bit rate on the 45.45
+MHz clock; 3 of them on the RTL (`test_zwave_tx_r2_sends_the_wavingz_frame`,
+`test_zwave_rx_r2_receives_the_wavingz_frame`,
+`test_zwave_rx_flags_a_bad_checksum`; 13.4 ms simulated, about 611 k
+clocks with the image loads, no divergence from the model). Every edge
+the transmitter makes is checked against its nominal time, n symbols
+after the first, within Table 7-2's 27 ppm plus one clock, on both
+backends at R2 and on the model at R1; the line is read back at the
+nominal rate and decoded by the model. On the model only: R1 both ends
+(about 1 M clocks a frame), a 20-octet preamble with the shortest MPDU,
+refused lengths, an underrun, R2 at +-100 ppm with 300-bit runs of equal
+bits, R1 at +-1 %, a bad length field followed by a good frame, an
+overflow, and both ends on one wire at R2 and R1. The director's check
+after the merge: both programs assemble clean under `--strict`
+(88 and 78 words), 42 Python tests passed, and the RTL 3 of 3.
+
+**Timestamps** (Eastern, 2026-12-20/21): `zwave_tx` first line 23:21,
+assembled clean 23:22, green on the model 23:31 and on the RTL 00:13
+(the first RTL run failed in the test bench, not the program: a blocking
+host push polled past its limit while the program drained INQ).
+`zwave_rx` first line 23:23, assembled clean 23:24, green on the model
+23:31 and on the RTL 23:49.
+
+PHY-GL-SDF candidate: `test_zwave_rx_flags_a_bad_checksum` (an ACK MPDU
+with a flipped checksum bit behind a 2-octet preamble; 3.2 ms simulated
+with the load). Gate-level run: [pending: gate-level q38].

@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 216 programs written after the hardware froze (215 for
+There are 222 programs written after the hardware froze (221 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 220 `.loom` files that are not design targets, which include
+the 226 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -65,9 +65,13 @@ followed at the end of that night: `bell103_orig` and
 (Allen-Bradley DF1 full duplex). One more came last: `wwvb_gen` (the
 WWVB time code generator). One more followed it the same day:
 `hpil_device` (an HP-IL loop device), held off `main` until it had been
-checked against HP's specification, then corrected.
+checked against HP's specification, then corrected. Six more were
+written the same way on the night of 2026-12-20/21 on the same RTL:
+`ltalk_node` and `ltalk_send` (Apple LocalTalk), `maple_host` and
+`maple_dev` (the Sega Dreamcast Maple bus) and `zwave_tx` and
+`zwave_rx` (Z-Wave, at baseband).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 216.
+judge-style trial, which is not one of the 222.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -300,7 +304,13 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `df1_node` | 2026-12-19 | 03:50 | 03:56 (final form 03:59) | 04:07 (model 04:01), the RTL on a scaled bit of 256 clocks | 17 min | 202 | 2513e18 |
 | `wwvb_gen` | 2026-12-19 | 04:36 | 04:43 | 04:50 (model 04:45), the RTL on a scaled tick (TICK 2: a 1 ms tick in 2 clocks) | 14 min | 128 | 819dd09 |
 | `hpil_device` | 2026-12-19 | 04:34 | 04:37 (first receiver), 04:46 (final form) | 04:51 (model 04:47), at the real rate; corrected to HP's specification 23:22 to 23:47 (model 21 passed, RTL 3 of 3) | 17 min for the first version, which broke three of the specification's rules; about 25 min more for the correction | 128 first, 103 now | 4845cd9, corrected 7362eb3 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 216, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `ltalk_node` | 2026-12-20 | 23:38 | 23:45 | 00:01 on 2026-12-21 (model 23:50) | 23 min | 273 | 1c4f278 |
+| `ltalk_send` | 2026-12-21 | 00:00 | 00:03 | 00:21 (model 00:09); the RTL again on the final files 00:28 | 21 min | 458 (with the data frame) | 1c4f278 |
+| `maple_host` | 2026-12-20 | 23:25 by the log, about 23:38 by the write-up | about 23:43 | 23:58 (model about 23:46) | 20 to 33 min (the log and the write-up disagree on the first line) | 341 | 4f2a4de |
+| `maple_dev` | 2026-12-21 | 00:01 | 00:08 | 00:25 (model 00:12) | 24 min | 472 | 4f2a4de |
+| `zwave_tx` | 2026-12-20 | 23:21 | 23:22 | 00:13 on 2026-12-21 (model 23:31; the first RTL run, 23:49, failed in the test bench) | 52 min | 88 | 98396ba |
+| `zwave_rx` | 2026-12-20 | 23:23 | 23:24 | 23:49 (model 23:31) | 26 min | 78 | 98396ba |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 222, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -568,6 +578,26 @@ Programs written in later nights are added here as they are integrated.
   The table gives both times. The first green run was green against
   tests written from the same unchecked figures, which is why the
   specification was read before the program went to `main`.
+- The night of 2026-12-20/21 (Apple LocalTalk, the Dreamcast's Maple
+  bus and Z-Wave; three agents started at 23:15) took 20 to 52 minutes
+  a program from its first line to green on both backends, all at the
+  real rate on the signed-off clock. `ltalk_node` passed on the model
+  at 23:50 and 2 of 2 on the RTL at 00:01; `ltalk_send` went green at
+  00:21 after the model tests had found two tick counts off by a factor
+  of two, and all three LocalTalk RTL scenarios passed again on the
+  final files at 00:28. The Maple agent's log says its times before
+  23:58 were written ahead of the clock, so `maple_host`'s first line,
+  clean assembly and model green are approximate (its log gives 23:25
+  for the first line, its write-up about 23:38); its RTL green, 23:58,
+  was read from the shell's clock. `maple_dev` followed from 00:01 to
+  00:25. `zwave_rx` passed on the RTL at 23:49; `zwave_tx`'s first RTL
+  run failed in the test bench (a blocking host push polled past its
+  limit while the program drained INQ), and after the bench was fixed
+  all three Z-Wave RTL scenarios passed at 00:13. The RTL ran about 600
+  to 1,150 clocks a second for LocalTalk, whose line model runs in
+  Python every cycle. Each agent ran only the tools-suite files its
+  programs touch; the rest of the suite was left to the merge. The
+  agents' times overlapped.
 
 ## Three time measures
 
@@ -650,7 +680,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 216) and
+(ten of the 222) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -659,7 +689,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB and HP-IL rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus and Z-Wave rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -686,8 +716,9 @@ and a726022), the Somfy RTS and Macintosh M0110 rows (2026-12-19,
 commits fb2750a and 8ad549c), the UPDI and Oregon Scientific rows
 (2026-12-19, commits 22d3ac6 and 3168148), the Bell 103 and DF1 rows
 (2026-12-19, commits 3a5ab61 and 2513e18), the WWVB row (2026-12-19,
-commit 819dd09) and the HP-IL row (2026-12-19, commits 4845cd9 and
-7362eb3) were written on that RTL: `src/` at those commits
+commit 819dd09), the HP-IL row (2026-12-19, commits 4845cd9 and
+7362eb3) and the LocalTalk, Maple bus and Z-Wave rows (2026-12-20/21,
+commits 1c4f278, 4f2a4de and 98396ba) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

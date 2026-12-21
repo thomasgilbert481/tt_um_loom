@@ -71,9 +71,9 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-235 programs come with the design (the `.loom` files in `firmware/` at
-43cfdb5, main 0922bc4 with the HP-IL loop device merged (commit
-7362eb3), whose `src/` is the submitted 033939f's), each with a test whose bodies run both
+241 programs come with the design (the `.loom` files in `firmware/` at
+2ef0fe0, with the HP-IL loop device and the LocalTalk, Maple bus and
+Z-Wave programs merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
 first milestone): UART transmit and receive, SPI master and slave, I2C
@@ -81,7 +81,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-216 more were written after the hardware was complete: 215 for
+222 more were written after the hardware was complete: 221 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -116,6 +116,9 @@ side of the PS/2 host above). By date and RTL:
 - 1 on 2026-12-19/20: an HP-IL loop device, kept off `main` until it
   had been checked against HP's specification, and corrected the same
   day.
+- 6 on 2026-12-20/21: an Apple LocalTalk node and sender, a Sega
+  Dreamcast Maple bus host and controller, and a Z-Wave transmitter and
+  receiver at baseband.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -127,7 +130,7 @@ reports its length and status, and `eth_echo` sends every good frame
 back with the addresses swapped, with no host in the loop. The last,
 `hc595_seg7` (a 74HC595 display driver), came from a judge-style trial
 of the porting guide. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 216 (the repository's
+serializer and with the receiver and still pass. Among the 222 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -170,7 +173,11 @@ serializer and with the receiver and still pass. Among the 216 (the repository's
   bus (PJDL mode 1, CRC8 packets with the synchronous acknowledgement;
   no random back-off, so two Loom nodes ready together collide; one node
   a chip, 295 words; the RTL runs a scaled tick, the model also the
-  real 11 us).
+  real 11 us), and Apple LocalTalk, a node that answers the LLAP
+  dialog and a sender that runs it (FM-0 at 230.4 kbit/s with SDLC
+  framing and CSMA/CA; the sender takes at most 44 data octets, the
+  two do not load together, and the +-1 % rate tolerance tested is a
+  choice; the RTL and the model run the real rate).
 - Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, CRSF,
   FrSky S.Port telemetry, NMRA DCC, CPPM, a LocoNet node (the
@@ -209,7 +216,12 @@ serializer and with the receiver and still pass. Among the 216 (the repository's
   from HP's interface specification, read after a first version from
   secondary summaries broke three of its rules; the two-line pin model
   is an inference; deaf while it retransmits; the RTL and the model run
-  the real rate at the signed-off clock).
+  the real rate at the signed-off clock), and the Sega Dreamcast's Maple
+  bus, a console's side and a controller (two lines taking turns as
+  clock and data; it meets the timing of Comstedt's pages but reads too
+  late for the faster edges measured on real Sega hardware, unchecked,
+  so it may misread a real controller; the two do not load together and
+  ran only against models; real rate on the RTL).
 - Telephone: rotary pulse dialing, a dial and the exchange's side
   (break limits from CEPT T/CS 49-02; no source read gives the pause
   between digits or a bounce figure; one break ran at the real 1 ms
@@ -251,7 +263,11 @@ serializer and with the receiver and still pass. Among the 216 (the repository's
   29, 39, 49 and 59; the bit table is from Wikipedia, unchecked against
   NIST's figure; no receiver; the host sends every minute; the RTL and
   the model run a scaled 1 ms tick, the model also one minute at real
-  seconds on an 8 kHz board).
+  seconds on an 8 kHz board), and Z-Wave (ITU-T G.9959) at the data
+  pins of an FSK radio module, a transmitter and a receiver at R2 (40
+  kbit/s NRZ) and R1 (9.6 kbit/s Manchester) (no R3 and no MAC; no
+  over-the-air capture was available; the RTL runs R2 at the real rate,
+  the model also R1).
 - Programming: a Microchip UPDI programmer for the newer AVR
   microcontrollers, on one open-drain wire at 115200 baud (BREAK, SYNCH,
   the target's guard time, parity and stop-bit checks and a read-back of

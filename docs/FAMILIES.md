@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 235 programs: the 231 counted on this page, and
+`firmware/` holds 241 programs: the 237 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -37,7 +37,8 @@ program that needed a new idiom and what the later members reused.
   two pulse dialing, two Somfy RTS and two Macintosh M0110 keyboard
   link programs, the UPDI programmer, two Oregon Scientific v2.1
   programs, two Bell 103 programs, the DF1 node, the WWVB
-  generator and the HP-IL loop device on 2026-12-19.
+  generator and the HP-IL loop device on 2026-12-19, and the two
+  LocalTalk, two Maple bus and two Z-Wave programs on 2026-12-21.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -51,20 +52,20 @@ program that needed a new idiom and what the later members reused.
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 45 (4 / 41) | 23 (1 / 22) | `lin_master`, `lin_slave` | 2026-10-25 |
-| F2 | Synchronous serial with a separate clock line | 24 (4 / 20) | 14 (3 / 11) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F2 | Synchronous serial with a separate clock line | 26 (4 / 22) | 15 (3 / 12) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 38 (2 / 36) | 21 (2 / 19) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 34 (1 / 33) | 18 (1 / 17) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 22 (0 / 22) | 14 (0 / 14) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
-| F11 | Shared bus with arbitration, collision or token | 12 (1 / 11) | 10 (1 / 9) | `knx_device` | 2026-11-05 |
+| F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **231 (15 / 216)** | **127 (10 / 117)** | | |
+| | **Total** | **237 (15 / 222)** | **130 (10 / 120)** | | |
 
-In one line: **12 families, 127 protocols (117 of them post-hardware), 231
+In one line: **12 families, 130 protocols (120 of them post-hardware), 237
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -212,6 +213,7 @@ recovers timing.
 | EnDat 2.2 | `endat_master`, `endat_encoder` | 2026-11-07 |
 | XY2-100 | `xy2_ctrl`, `xy2_rx` | 2026-11-07 |
 | PlayStation controller link (five lines, an /ACK handshake per byte) | `psx_pad`, `psx_host` | 2026-12-19 |
+| Sega Dreamcast Maple bus (two lines taking turns as clock and data) | `maple_host`, `maple_dev` | 2026-12-21 |
 
 - **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
 - **Idiom it needed first:** a data line that changes direction inside
@@ -241,6 +243,21 @@ recovers timing.
   from the console's side. Only the read command 42h is done, and the
   pad's /ACK delay has no source (headers of `psx_pad.loom` and
   `psx_host.loom`).
+- `maple_host` and `maple_dev` (the Sega Dreamcast's Maple bus,
+  2026-12-21) have no fixed clock line: SDCKA and SDCKB take turns, and
+  a fall of either clocks the bit on the other. The receiver still never
+  recovers timing, so the pair is here; its start and end patterns are
+  the order in which the two lines change, as in F3, but both lines are
+  driven push-pull while a side sends and only pulled up when released.
+  One `IN` on a two-pin group (built for parallel buses) reads both
+  lines in one sample and one `OUT` sets both at one edge; every clock
+  fall sent is a staged `SETP ... D`, with every phase segment full so
+  the falls land exactly 24 clocks apart (`.staged_late 5`). The data
+  line is read 4 to 7 clocks after a clock fall, which meets the timing
+  of Marcus Comstedt's pages but not the faster edges dreamcast.wiki
+  reports from real hardware (unchecked), so a real Sega controller or
+  Dreamcast may be misread. The two programs do not load together
+  (headers of `maple_host.loom` and `maple_dev.loom`).
 
 ## F3. Open-drain two-wire clocked bus
 
@@ -630,6 +647,7 @@ Loom has no oscillator, no DAC and no PWM unit.
 | IEEE 802.15.4 BPSK PHY, 868 MHz band, at chip level | `zb868_tx`, `zb868_rx` | 2026-11-26 |
 | HART master data link layer on Bell 202 FSK | `hart_master` | 2026-12-18 |
 | Bell 103 FSK modem, originate band (300 baud, 1270/1070 Hz) | `bell103_orig`, `bell103_answer_rx` | 2026-12-19 |
+| Z-Wave (ITU-T G.9959) R2 and R1, at baseband | `zwave_tx`, `zwave_rx` | 2026-12-21 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -691,6 +709,19 @@ Loom has no oscillator, no DAC and no PWM unit.
   sender, +-12 Hz at the receiver), marked unchecked; the answering
   modem's transmitter is described, not written (headers of
   `bell103_orig.loom` and `bell103_answer_rx.loom`).
+- `zwave_tx` and `zwave_rx` (Z-Wave, ITU-T G.9959, 2026-12-21) are here
+  for the same reason as POCSAG: they put baseband data on the data pin
+  of an external FSK radio module, and the FSK tones, carrier sense and
+  listen-before-talk are off chip. Two rates: R2, 40 kbit/s NRZ, and R1,
+  9.6 kbit/s Manchester. The sender writes every symbol with a staged
+  write on a one-symbol tick. The receiver recovers the symbol clock as
+  `pocsag_rx` and `zb868_rx` do, at an eighth of a symbol, finds the
+  preamble and start of frame in the shift register, and for R1 switches
+  to the bit engine's Manchester decoder with `INV` set, since G.9959
+  draws a 1 high then low, the inverse of IEEE 802.3. Its Manchester
+  line code would also fit F5. The length field and the XOR checksum are
+  firmware. No R3, no MAC, and no over-the-air capture was available
+  (headers of `zwave_tx.loom` and `zwave_rx.loom`).
 
 ## F8. Video and display scan timing
 
@@ -783,6 +814,7 @@ waits for a token.
 | LocoNet (Digitrax), CSMA/CD on one open-collector wire | `loconet_node` | 2026-12-18 |
 | PJON over SoftwareBitBang (PJDL mode 1), one wire with a pull-down | `pjon_node` | 2026-12-18 |
 | SAE J1850 PWM (41.6 kbit/s, a differential pair) | `j1850_pwm` | 2026-12-18 |
+| Apple LocalTalk (LLAP, FM-0 at 230.4 kbit/s, CSMA/CA) | `ltalk_node`, `ltalk_send` | 2026-12-21 |
 
 - **First post-hardware:** `knx_device` (2026-11-05).
 - **Idiom it needed first:** arbitration with no bit engine. KNX's 0 is a
@@ -835,6 +867,20 @@ waits for a token.
   code serves two nodes. SAE J1850 was not read; its transmit
   tolerances and the in-frame response timing are unchecked (header of
   `j1850_pwm.loom`).
+- `ltalk_node` and `ltalk_send` (Apple LocalTalk, 2026-12-21) are here
+  for their bus access: LLAP's CSMA/CA. `ltalk_send` waits for a quiet
+  line for the 400 us interdialog gap and a random number of 100 us
+  slots, deferring to any transition, sends a synchronization pulse and
+  a lapRTS, takes a lapCTS within the 200 us interframe gap, and backs
+  off on a presumed collision; `ltalk_node` answers a lapRTS or lapENQ
+  inside that gap. By line coding the pair is F5: FM-0 (a transition at
+  every cell boundary, one more in mid-cell for a 0) with SDLC framing.
+  It sends FM-0 through the NRZI encoder (built for USB) as half-bit
+  pairs (0, b), decodes it by restarting the tick on every cell boundary
+  and rewriting `INV` each bit so that `SHI` returns the bit, and reuses
+  `hdlc_loopback`'s FCS handling and ones count. The sender takes at
+  most 44 data octets, and the two do not load together (headers of
+  `ltalk_node.loom` and `ltalk_send.loom`).
 - **NFC-A brought a second idiom: a collision seen by the receiver
   inside a bit, and anticollision by splitting.** Two cards that answer
   different bits in Manchester put the subcarrier in both halves of that
@@ -1147,3 +1193,13 @@ Interface Loop). Written on 2026-12-19 on the RTL of the submission,
 so it counts: 216 post-hardware programs, 157 on fdd16ef's RTL, ten on
 19a5513's and 49 on 033939f's. 235 files, 231 of them in exactly one
 row.
+
+Added 2026-12-21 at 1c4f278, 4f2a4de and 98396ba (six programs, three
+new protocols, in the count): `ltalk_node` and `ltalk_send` (F11: Apple
+LocalTalk), `maple_host` and `maple_dev` (F2: the Sega Dreamcast Maple
+bus) and `zwave_tx` and `zwave_rx` (F7: Z-Wave, at baseband). Written on
+2026-12-20 and 2026-12-21 on the RTL of the submission, 033939f (`src/`
+unchanged at 2ef0fe0, the merge of the three), under the same rules as
+the 157, so they count: 222 post-hardware programs, 157 on fdd16ef's
+RTL, ten on 19a5513's and 55 on 033939f's. 241 files, 237 of them in
+exactly one row.

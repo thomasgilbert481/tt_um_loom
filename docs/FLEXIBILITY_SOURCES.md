@@ -281,9 +281,29 @@ director's record of the correcting agent's run; no log line of that
 run was kept. Its result is in commit 7362eb3 (23:55): 103 words, the
 model 21 passed, the RTL 3 of 3.
 
+The LocalTalk, Maple bus and Z-Wave rows (2026-12-20/21, inside the
+222) were added by hand on 2026-12-21 the same way. The LocalTalk times
+come from its log (`ltalk_node` first line 23:38, clean 23:45, model
+23:50, RTL 00:01; `ltalk_send` first line 00:00, clean 00:03, model
+00:09; the rerun on the final files at 00:28). The sender's RTL green,
+00:21, is in the agent's draft write-up; the log's summary records the
+run (3 of 3) without its time. The Maple log says its times before
+23:58 were written ahead of the clock and gives true clock times only
+for the RTL run (23:47 to 23:58); `maple_host`'s first line is 23:25 in
+the log and about 23:38 in the draft write-up, and its clean assembly
+(about 23:43) and model green (about 23:46) come from the draft
+write-up, so the row gives both first-line times and a range. The
+`maple_dev` times come from its log (first line 00:01, clean 00:08,
+model 00:12) and from the draft write-up for the RTL green (00:25); the
+log records that pass in its entry for the receiver sweeps of 00:30.
+The Z-Wave times come from its log (first lines 23:21 and 23:23, clean
+23:22 and 23:24, the model at 23:31, the first RTL run ending 23:48:55
+with the receiver's scenarios passed, and the second RTL run ending
+00:13:14 with 3 of 3).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line and two Oregon Scientific lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line and four Maple bus lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -1035,3 +1055,29 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `hpil_device` | 2026-12-19 | 04:46 | log | - 04:40 first receiver too slow (all frames 0x8000); rewritten with a JP look loop and pulse bits behind a sentinel. 04:46 clean at 128 words. 04:47 model green. 04:48 RTL started. 04:51 RTL green. |
 | `hpil_device` | 2026-12-19 | 04:47 | log | - 04:40 first receiver too slow (all frames 0x8000); rewritten with a JP look loop and pulse bits behind a sentinel. 04:46 clean at 128 words. 04:47 model green. 04:48 RTL started. 04:51 RTL green. |
 | `hpil_device` | 2026-12-19 | 04:51 | summary | Timestamps (ET, 2026-12-19): start 04:33; first line 04:34; assembled clean 04:37 (first receiver), 04:46 (final); green model 04:47; green RTL 04:51; summary 04:55. |
+| `ltalk_node` | 2026-12-20 | 23:38 | log | - 23:38 first line of firmware/ltalk_node.loom written; 23:45 assembled --strict clean (270 words, 0x000-0x10D: thread 0 only; 15 pairs, worst slack 13 clocks, 1 .bounded). Next: B3 model. |
+| `ltalk_node` | 2026-12-20 | 23:45 | log | - 23:38 first line of firmware/ltalk_node.loom written; 23:45 assembled --strict clean (270 words, 0x000-0x10D: thread 0 only; 15 pairs, worst slack 13 clocks, 1 .bounded). Next: B3 model. |
+| `ltalk_node` | 2026-12-20 | 23:50 | log | - 23:50 model: 5 passed (assemble, FCS check, FM-0 model, rts_cts_data, bad_fcs). MODULES line added to test/test_fw.py. RTL run started (rtl1.log). Model-only tests added (enq_ack, ... |
+| `ltalk_node` | 2026-12-21 | 00:01 | log | - 00:01 RTL GREEN (ltalk_node): test_ltalk_bad_fcs PASS (2.26 ms sim, 221 s wall), test_ltalk_rts_cts_data PASS (2.38 ms sim, 208 s wall); 429 s wall in all (about 520 clocks/s with ... |
+| `ltalk_send` | 2026-12-21 | 00:00 | log | - 00:01 second program started: firmware/ltalk_send.loom (host packets out under CSMA/CA, RTS -> CTS -> data; broadcast). First line 00:00 (dated 2026-12-21 in its header). Assembled strict ... |
+| `ltalk_send` | 2026-12-21 | 00:03 | log | - 00:01 second program started: firmware/ltalk_send.loom (host packets out under CSMA/CA, RTS -> CTS -> data; broadcast). First line 00:00 (dated 2026-12-21 in its header). Assembled strict clean 00:03 ... |
+| `ltalk_send` | 2026-12-21 | 00:09 | log | - 00:09 model: all 6 sender tests pass (directed, retries without CTS, defers to traffic, broadcast, largest packet + assemble). ... |
+| `ltalk_send` | 2026-12-21 | 00:21 | draft write-up | **Timestamps** (Eastern, 2026-12-21): first line 00:00; assembled `--strict` clean 00:03; green on the model 00:09; green on the RTL 00:21. |
+| `ltalk_send` | 2026-12-21 | 00:28 | log | - 00:28 RTL rerun on the final files (rtl3.log): 3/3 PASS, 305 s wall (less load than run 2). |
+| `maple_host` | 2026-12-20 | 23:25 | log | - 23:25 maple_host.loom first line written. 23:37 model maple.py written (B4), round trip ok. |
+| `maple_host` | 2026-12-20 | about 23:38 | draft write-up | the model written 23:30 to 23:37; the program's first line about 23:38, assembled `--strict` clean about 23:43 (falls 20/24/28 apart, fixed about 23:45), green on the model 23:46 and on the RTL 23:58. |
+| `maple_host` | 2026-12-20 | about 23:43 | draft write-up | the model written 23:30 to 23:37; the program's first line about 23:38, assembled `--strict` clean about 23:43 (falls 20/24/28 apart, fixed about 23:45), green on the model 23:46 and on the RTL 23:58. |
+| `maple_host` | 2026-12-20 | about 23:46 | draft write-up | the model written 23:30 to 23:37; the program's first line about 23:38, assembled `--strict` clean about 23:43 (falls 20/24/28 apart, fixed about 23:45), green on the model 23:46 and on the RTL 23:58. |
+| `maple_host` | 2026-12-20 | 23:58 | log | - 23:58 RTL: test_maple_host_get_condition PASS (215 s), test_maple_host_reads_device_info PASS (287 s), 502 s in all: over the 2-minute budget, so device_info is now model_only. |
+| `maple_dev` | 2026-12-21 | 00:01 | log | - 00:01 (2026-12-21) B3 started: maple_dev.loom first line written (header dated 2026-12-21). MapleHost model added. |
+| `maple_dev` | 2026-12-21 | 00:08 | log | - 00:08 maple_dev assembled --strict clean (472 words). 00:12 device model tests green first time. |
+| `maple_dev` | 2026-12-21 | 00:12 | log | - 00:08 maple_dev assembled --strict clean (472 words). 00:12 device model tests green first time. |
+| `maple_dev` | 2026-12-21 | 00:25 | draft write-up | **Timestamps** (Eastern, 2026-12-21, approximate): first line 00:01, assembled `--strict` clean 00:08, green on the model 00:12 and on the RTL 00:25. |
+| `zwave_tx` | 2026-12-20 | 23:21 | log | - 23:21 zwave_tx.loom first line; 23:22 assembled clean --strict (88 words, thread 0, .tick 100, |
+| `zwave_tx` | 2026-12-20 | 23:22 | log | - 23:21 zwave_tx.loom first line; 23:22 assembled clean --strict (88 words, thread 0, .tick 100, |
+| `zwave_tx` | 2026-12-20 | 23:31 | log | - 23:31 model: first 10 tests passed (227 s). RTL run started 23:31:54 (3 scenarios). |
+| `zwave_tx` | 2026-12-21 | 00:13 | log | - 00:13 RTL run 2 (23:50:38-00:13:14): 3/3 PASS. tx_r2_sends_the_wavingz_frame 5.03 ms sim, |
+| `zwave_rx` | 2026-12-20 | 23:23 | log | - 23:23 zwave_rx.loom first line; 23:24 assembled clean --strict (77 words then 78 with CNT clear, |
+| `zwave_rx` | 2026-12-20 | 23:24 | log | - 23:23 zwave_rx.loom first line; 23:24 assembled clean --strict (77 words then 78 with CNT clear, |
+| `zwave_rx` | 2026-12-20 | 23:31 | log | - 23:31 model: first 10 tests passed (227 s). RTL run started 23:31:54 (3 scenarios). |
+| `zwave_rx` | 2026-12-20 | 23:49 | log | - 23:49 RTL run 1 (23:31:54-23:48:55, 905 s wall, shared machine): rx_r2_receives_the_wavingz_frame PASS (5.21 ms sim), rx_flags_a_bad_checksum PASS (10-octet preamble version, 4.73 ms), ... |
