@@ -113,3 +113,8 @@ q34	test_fw	test_fw_sbus	test_bridge_drives_14_servos_from_one_sbus_frame$
 q35	test_fw	test_fw_irda	test_bridge_uart_to_sir_at_115200$
 q36	test_fw	test_fw_hd44780	test_bridge_shows_two_lines_from_the_uart$
 q37	test_fw	test_fw_baudot	test_baudot_bridge_mixed$
+q38	test_fw	test_fw_zwave	test_zwave_rx_flags_a_bad_checksum$
+q39	test_fw	test_fw_ltalk	test_ltalk_rts_cts_data$
+q40	test_fw	test_fw_maple	test_maple_host_get_condition$
+q41	test_fw	test_fw_sdcard	test_sdcard_reports_a_corrupted_response_crc$
+q42	test_fw	test_fw_disk2	test_disk2_read_lost_field$
