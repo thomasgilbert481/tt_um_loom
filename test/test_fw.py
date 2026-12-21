@@ -241,7 +241,7 @@ MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
            test_fw_sdcard, test_fw_disk2,
            test_fw_nexa,
            test_fw_adsb, test_fw_a717,
-           test_fw_adsb, test_fw_c64tape)
+           test_fw_c64tape)
 
 
 def _make(scenario):
