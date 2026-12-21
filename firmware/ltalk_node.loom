@@ -1,0 +1,400 @@
+; ltalk_node.loom
+; An Apple LocalTalk node: LLAP frames, SDLC framed and FM-0 coded at 230.4
+; kbit/s. Written on 2026-12-20, after the hardware was complete (D-032), as
+; a protocol Loom was not designed for (D-035).
+;
+; Source: Apple, "Inside AppleTalk", second edition (1990): chapter 1,
+; "LocalTalk Link Access Protocol" (sections "LLAP packet", "LLAP frame",
+; "Carrier sensing and synchronization", "Transmission dialogs", "Packet
+; reception"), appendix A "LocalTalk Hardware Specifications" ("Bit
+; encoding and decoding", "Carrier sense") and appendix B "LLAP Access
+; Control Algorithms" (the constants, TransmitFrame, ReceiveLinkMgmt, and
+; "CRC-CCITT calculation"). Read in the text transcription of the 1990 book
+; (PDF pages 62-77, 516-545 of the vintageapple.org scan); the printed page
+; numbers were not checked.
+;
+; Hardware reused, and what it was built for:
+;   - the CRC unit (SEMANTICS 6.9), built for USB, CAN and CRC-8: here
+;     CRC-CCITT, x^16 + x^12 + x^5 + 1 preset to all ones, the FCS sent as
+;     the ones complement, x^15 first (appendix B); the same register setup
+;     as hdlc_loopback.loom, whose FCS it reuses;
+;   - the NRZI encoder (6.9.1, ENC = 1), built for USB: FM-0 is NRZI at
+;     twice the bit rate of the half-bit pairs (0, b): every cell boundary
+;     toggles, and a 0 toggles again at mid-cell;
+;   - the tick restart on a TICK_INT write (4), used by CAN and USB to
+;     re-phase a receiver: here on every cell boundary, which FM-0 always
+;     has;
+;   - INV (6.9), built to invert a pin: rewritten every bit so that SHI
+;     returns the FM-0 bit as a plain level (below);
+;   - LD/ST (6.11): the node's address, the received header and the frame
+;     the node answers with.
+; Reused from hdlc_loopback.loom: the FCS register setup and its good-frame
+; residue 0x1D0F, the ones count that drops a stuff 0 after five 1s and
+; finds flags and aborts, and the NOT, REV of the FCS before it is sent.
+; New here: FM-0 in both directions, LLAP's addressing, the lapRTS ->
+; lapCTS and lapENQ -> lapACK answers, the "missing clock" (no transition
+; for 1.5 bit times) as the end of a sender's transmission, and the answer
+; sent inside the interframe gap.
+; What the firmware does that no hardware does: FM-0 decoding (the
+; boundary edge re-phases, the level after it sets INV, SHI samples at 5/8
+; of the cell), zero-bit insertion and deletion, flags and aborts, LLAP.
+; The node sends no frame of its own: ltalk_send.loom is the sender (the
+; two do not fit the memory together).
+; Weaker than a Z8530 SCC: one thread does both directions, so the node
+; does not receive while it answers (LLAP's own model disables its receiver
+; during TransmitFrame too); a frame that follows a closing flag within 1.5
+; bit times of silence is lost; a frame longer than 605 octets is not
+; counted as an error (the host counts the words).
+;
+; Pins: TX = OUT0 (the RS-422 driver's input), TXEN = OUT1 (the driver's
+; enable), RX = IN0 (the receiver's output). The board biases the undriven
+; line to the level the receiver reads as 1 (a fail-safe receiver); this
+; is an assumption about the board, the book's transformer-coupled
+; connection module is not modelled.
+;
+; Line (appendix A): bit cell 4.34 us (230.4 kbit/s), FM-0: a transition at
+; every cell boundary, and one more at mid-cell for a 0. Frame (chapter 1,
+; appendix B TransmitFrame): 2 or more flags 0x7E, destination node ID,
+; source node ID, LLAP type, 0 to 600 data octets, the FCS, one flag, then
+; 12 to 18 1s (the abort sequence); octets least significant bit first; a 0
+; after five 1s between the flags. Types: lapENQ 0x81, lapACK 0x82, lapRTS
+; 0x84, lapCTS 0x85; 1 to 127 data. Node IDs 1-254, 255 broadcast.
+;
+; Host words.
+;   INQ[0]:  the node's ID, once, before anything else (1..254).
+;   OUTQ[0]: for every frame whose destination is the node's ID or 255:
+;            each octet as it arrives as one word 0x00XX (destination,
+;            source, type, data, and the two FCS octets last), then a status
+;            word 0x8000 | bits: bit 0 bad FCS, bit 1 bad size (fewer than 5
+;            octets, or not a whole number of octets), bit 2 ended without
+;            a closing flag (an abort or a missing clock), bit 3 overrun (an
+;            octet found OUTQ full and was dropped), bit 4 a lapCTS was sent,
+;            bit 5 a lapACK was sent. The octets are pushed as they arrive
+;            (OUTQ holds 4 words; the host pops one octet's word in 34.7 us
+;            at the most).
+; Answers (appendix B ReceiveLinkMgmt): a good lapRTS to the node's ID gets
+; a lapCTS, a good lapENQ to it a lapACK, both to the frame's source, after
+; the sender's line goes quiet (no transition for 12 ticks, 1.5 bits) and
+; with no synchronization pulse (appendix B: "really required only before
+; RTS frames"): 2 flags, the 3 header octets, the FCS, a flag and sixteen
+; 1s, then TXEN falls. A broadcast lapRTS gets no answer (chapter 1).
+;
+; Memory: thread 0 only (start no other thread). Word 0 jumps over the data
+; words 1 (the node's ID), 2-4 (the received destination, source, type) and
+; 5-14 (the answer, octet | (ones count to load) << 8).
+;
+; Rate: the host writes TICK_INT and TICK_FRAC before RUN: eight ticks a
+; bit, 24 + 169/256 clocks at 45.45 MHz (230,404 bit/s, +0.002 %). The
+; receiver re-phases on every boundary, the transmitter sends a half-bit
+; every four ticks.
+;
+; Receive. Every bit is one pass: the boundary edge (WAITE RX, ANY, T)
+; restarts the tick (CSRW TICK_INT); r1 takes the level after it, L; BE_CFG
+; gets INV = ~L, so that SHI's sample (p ^ INV) is 1 exactly when p == L,
+; that is when the cell had no mid-cell transition: the FM-0 bit. The sample
+; is 5 ticks after the restart (5/8 of the cell, the mid-cell edge being at
+; 4/8); IN and XOR with L give the same bit to the ones count before SHI,
+; so a stuff 0 and a flag's sixth 1 never enter SR, CNT or the CRC. The
+; window for the next boundary closes 12 ticks after the restart: no edge
+; by then is a missing clock. r0 counts the 1s: 5..1 data, 0 after five 1s
+; (a 0 is a stuff bit, a 1 the sixth), 63 after six (a 0 ends a flag, a 1 is
+; an abort), 62 after an abort. A flag's leading 0 and five 1s go through
+; SHI, so a good frame leaves the CRC at 0xD0F9 at the flag: 0x1D0F (the
+; residue appendix B gives) advanced by 0, 1, 1, 1, 1, 1, and CNT at 2.
+; An octet that completes at a sample is handled at the next boundary,
+; before that bit's sample (CNT = 0 there). Registers: r0 ones count, r1 L,
+; r2 scratch, r3 TICK_INT, r4 octets this frame, r5 and r6 BE_CFG without
+; and with INV, r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   TX = OUT0, TXEN = OUT1, RX = IN0
+        .equ    CFG = 1 << 9            ; NRZ, LSB first, CRC_EN
+        .equ    CFGI = CFG | (1 << 7)   ; the same with INV
+        .equ    NRZI = (1 << 3) | (1 << 7)      ; transmit: NRZI, INV, no CRC
+        .equ    POLY = 0x1021           ; CRC-CCITT, x^16 + x^12 + x^5 + 1
+        .equ    GOODF = 0xD0F9          ; 0x1D0F after the flag's 0 and five 1s
+        .equ    PINS_RX = (8 << 5) | 31 ; in = IN0, out = 31 (not writable)
+        .equ    PINS_TX = (8 << 5) | 16 ; in = IN0, out = OUT0
+        .equ    LAPENQ = 0x81
+        .equ    LAPACK = 0x82
+        .equ    LAPRTS = 0x84
+        .equ    LAPCTS = 0x85
+        .equ    ST_FCS = 0x8001         ; status words (header)
+        .equ    ST_SIZE = 0x8002
+        .equ    ST_ABORT = 0x8004
+        .equ    ST_CTS = 0x10
+        .equ    ST_ACK = 0x20
+        .equ    RAW = 100 << 8          ; ones count for an unstuffed octet
+
+        .thread 0
+        .tick   24                      ; 24 + 169/256 clocks: eight ticks a bit
+        JMP     init
+        .word   0                       ; 1: the node's ID
+        .word   0, 0, 0                 ; 2-4: destination, source, type received
+        .word   RAW | 0x7E, RAW | 0x7E  ; 5-14: the answer: two flags,
+        .word   0, 0, 0, 0, 0           ; destination, source, type, FCS low, high,
+        .word   RAW | 0x7E, RAW | 0xFF, RAW | 0xFF      ; a flag, sixteen 1s
+init:   POP     r7                      ; the node's ID (r0 is 0 from reset)
+        ST      r7, r0, 1
+        .csr    INGRP, (1 << 5) | 8     ; IN reads IN0 alone
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0xFFFF
+        CSRR    r3, TICK_INT            ; the host's divider, rewritten on every edge
+restart: SETP   TXEN, 0                 ; (after an answer too) the driver off
+        SETP    TX, 1
+        .csr    BE_PINS, PINS_RX
+        MOV16   r5, CFG
+        MOV16   r6, CFGI
+        CSRW    BE_CFG, r5
+        LDI     r0, 5
+
+; Hunt: no frame. The same bit loop with no octets, until a flag.
+idle:   WAITE   RX, ANY                 ; the line moves: a boundary
+hb:     CSRW    TICK_INT, r3            ; re-phase on it
+        SETD    4
+        IN      r1                      ; L
+        WAITD   1                       ; the sample point
+hsm:    IN      r7
+        XOR     r7, r7, r1              ; Z: the bit is a 1
+        BZ      h1
+        CMPI    r0, 63
+        BZ      start                   ; six 1s and a 0: a flag
+        LDI     r0, 5
+        JMP     harm
+h1:     CMPI    r0, 0
+        BZ      hsix
+        CMPI    r0, 63
+        BZ      hab
+        CMPI    r0, 62
+        BZ      harm
+        DEC     r0
+harm:   SETD    7                       ; the window closes 12 ticks after the boundary
+        WAITE   RX, ANY, T
+        BNT     hb
+        JMP     idle                    ; a missing clock: the line is quiet
+hsix:   LDI     r0, 63
+        JMP     harm
+hab:    LDI     r0, 62                  ; seven 1s: not a flag; a 0 restarts the count
+        JMP     harm
+
+; A frame: the same loop with SHI, the octets and the CRC.
+; A flag: a frame may start. The window is armed first (the next boundary
+; is close); the CRC and CNT are set up at that boundary, in fbs.
+start:  LDI     r4, 0
+        LDI     r0, 5
+        SETD    7
+        WAITE   RX, ANY, T
+        BNT     fbs
+        JMP     restart                 ; a missing clock after the flag
+fbs:    CSRW    TICK_INT, r3            ; the first boundary after a flag
+        SETD    4
+        IN      r1
+        CRCI
+        LDI     r7, 8
+        CSRW    CNT, r7
+        JP      RX, 1, fsh
+        CSRW    BE_CFG, r6
+        WAITD   1
+        JMP     fsm
+fsh:    CSRW    BE_CFG, r5
+        WAITD   1
+        JMP     fsm
+fb:     CSRW    TICK_INT, r3            ; the boundary: re-phase
+        SETD    4
+        IN      r1                      ; L
+        JP      RX, 1, fbh
+        CSRW    BE_CFG, r6              ; L = 0: INV, so SHI reads p == L as 1
+        JMP     fbc
+fbh:    CSRW    BE_CFG, r5              ; L = 1: no INV
+fbc:    CSRR    r7, CNT
+        CMPI    r7, 0
+        BZ      oct                     ; an octet completed at the last sample
+        WAITD   1                       ; the sample point
+fsm:    IN      r7
+        XOR     r7, r7, r1              ; Z: the bit is a 1
+        BZ      f1
+        CMPI    r0, 0
+        BZ      fstf                    ; after five 1s: a stuff 0, dropped
+        CMPI    r0, 63
+        BZ      fflag                   ; six 1s and a 0: a flag
+        SHI                             ; a data 0
+        LDI     r0, 5
+        JMP     farm
+fstf:   LDI     r0, 5
+        JMP     farm
+f1:     CMPI    r0, 0
+        BZ      fsix                    ; the sixth 1: not data
+        CMPI    r0, 63
+        BZ      fab                     ; the seventh: an abort
+        SHI                             ; a data 1
+        DEC     r0
+farm:   SETD    7                       ; the window closes 12 ticks after the boundary
+        WAITE   RX, ANY, T
+        BNT     fb
+        JMP     fend                    ; a missing clock inside the frame
+fsix:   LDI     r0, 63
+        JMP     farm
+fflag:  CMPI    r4, 0
+        BZ      start                   ; no octet since the last flag: another opening flag
+        JMP     close
+
+; The octet that completed at the last sample, handled before this bit's
+; sample: octet 0 must be the node's ID or 255, else the frame is someone
+; else's and the hunt takes the rest; octets 0-2 are kept in words 2-4; each
+; is pushed if OUTQ has room. TD is the sample's deadline minus one tick, so
+; a full OUTQ ends the WAITB there at the latest, and SIG 0 and the WAITD
+; fit the last tick.
+oct:    LDI     r2, 8
+        CSRW    CNT, r2
+        STSR    r7
+        SHRI    r7, 8                   ; the octet (LSB first: SR bits 15:8)
+        CMPI    r4, 0
+        BNZ     onx
+        LD      r2, r4, 1               ; the node's ID
+        CMP     r7, r2
+        BZ      oke
+        LDI     r2, 0xFF
+        CMP     r7, r2
+        BZ      oke
+        WAITD   1                       ; not for this node
+        JMP     hsm
+onx:    CMPI    r4, 3
+        BC      opu                     ; data and FCS octets are not kept
+oke:    ST      r7, r4, 2
+opu:    INC     r4
+        WAITB   OUTQ_NF, T
+        BT      ofull
+        .bounded "reached only when the WAITB OUTQ_NF, T above completed by condition (BT skips it after a timeout); only thread 0 pushes OUTQ[0]"
+        PUSH    r7
+        WAITD   1
+        JMP     fsm
+ofull:  SIG     0                       ; overrun: the octet is dropped
+        WAITD   1
+        JMP     fsm
+
+; The end of a frame for this node: report it, and answer a good lapRTS or
+; lapENQ addressed to the node itself.
+fab:    CMPI    r4, 0                   ; seven 1s inside a frame
+        BNZ     rab
+        LDI     r0, 62                  ; only flags so far: back to the hunt
+        JMP     harm
+fend:   CMPI    r4, 0                   ; a missing clock inside a frame
+        BZ      restart
+rab:    MOV16   r2, ST_ABORT
+        JMP     report
+close:  CSRR    r7, CNT                 ; the closing flag
+        CMPI    r7, 2                   ; its 0 and five 1s after whole octets
+        MOV16   r2, ST_SIZE
+        BNZ     report
+        CMPI    r4, 5
+        BNC     report                  ; fewer than 5 octets
+        STCRC   r7
+        MOV16   r2, GOODF
+        CMP     r7, r2
+        MOV16   r2, ST_FCS
+        BNZ     report
+        MOV16   r2, 0x8000              ; a good frame
+        LDI     r0, 0
+        LD      r7, r0, 2               ; destination
+        INC     r7
+        SHRI    r7, 8                   ; 255: a broadcast, never answered
+        BNZ     report
+        LD      r7, r0, 4               ; type
+        MOV16   r1, LAPRTS
+        CMP     r7, r1
+        BZ      cts
+        MOV16   r1, LAPENQ
+        CMP     r7, r1
+        BNZ     report
+        MOV16   r1, LAPACK
+        MOV16   r2, 0x8000 | ST_ACK
+        JMP     answer
+cts:    MOV16   r1, LAPCTS
+        MOV16   r2, 0x8000 | ST_CTS
+answer: ST      r2, r0, 2               ; the status, for after the answer
+dr:     SETD    12                      ; wait for 12 ticks (1.5 bits) with
+        WAITE   RX, ANY, T              ; no transition: the sender's 1s are
+        BNT     dr                      ; over and its driver is off
+        LD      r7, r0, 3               ; the frame's source: the answer's destination
+        LDIH    r7, 5                   ; and stuffing starts with it
+        ST      r7, r0, 7
+        LD      r4, r0, 1               ; the node
+        ST      r4, r0, 8
+        ST      r1, r0, 9               ; the type
+        CRCI                            ; the FCS, through SHO to pin 31 (not writable)
+        SHLI    r4, 8
+        LDIH    r7, 0
+        OR      r4, r4, r7              ; destination first, then source
+        LDSR    r4
+        LDI     r7, 16
+        CSRW    CNT, r7
+fc1:    SHO
+        BNZ     fc1
+        LDSR    r1
+        LDI     r7, 8
+        CSRW    CNT, r7
+fc2:    SHO
+        BNZ     fc2
+        STCRC   r7
+        NOT     r7, r7                  ; sent complemented ...
+        REV     r7, r7                  ; ... the x^15 coefficient first
+        MOV     r4, r7
+        SHLI    r7, 8
+        SHRI    r7, 8
+        ST      r7, r0, 10              ; FCS, first octet
+        SHRI    r4, 8
+        ST      r4, r0, 11              ; second octet
+
+; Transmit words 5-14. Four ticks a half-bit; each bit is two SHOs of the
+; NRZI encoder, of 0 (the boundary transition) and of the bit (a 0 toggles
+; again at mid-cell). A word's high byte, if not 0, reloads the ones count:
+; 100 for the flags and the closing 1s, which are not stuffed, and 5 for
+; the destination octet, where stuffing starts; r5 keeps it, and every 0
+; restarts the count from r5.
+        .csr    BE_PINS, PINS_TX
+        MOV16   r7, NRZI
+        CSRW    BE_CFG, r7              ; LVL = 0 with INV: the line high, as idle
+        SETP    TXEN, 1                 ; the driver on, TX still high
+        LDI     r2, 5
+        LDI     r6, 10
+        SETD    1
+tn:     LD      r0, r2, 0
+        INC     r2
+        MOV     r7, r0
+        SHRI    r7, 8
+        BZ      tgo
+        MOV     r1, r7                  ; 100: a flag or the 1s, no stuffing;
+        MOV     r5, r7                  ; 5: stuffing from here (the destination)
+tgo:    LDI     r4, 8
+tb:     SHRI    r0, 1                   ; C = the bit
+        LDI     r7, 0
+        BNC     tz
+        LDI     r7, 2
+tz:     LDSR    r7                      ; the halves: 0 (the boundary), then the bit
+        WAITD   4
+        SHO
+        WAITD   4
+        SHO
+        BC      t1
+        MOV     r1, r5                  ; a 0: the count restarts
+        JMP     tnb
+t1:     DJNZ    r1, tnb
+        LDI     r1, 5                   ; five 1s: a stuff 0
+        LDI     r7, 0
+        LDSR    r7
+        WAITD   4
+        SHO
+        WAITD   4
+        SHO
+tnb:    DJNZ    r4, tb
+        DJNZ    r6, tn
+        WAITD   4                       ; the last half-bit, then the driver off
+        LDI     r0, 0
+        LD      r2, r0, 2               ; the status
+report: CSRR    r7, SFLAGS              ; r2: the status; SFLAGS 0: an overrun
+        ANDI    r7, 1
+        SHLI    r7, 3
+        OR      r2, r2, r7
+        CLR     0
+        PUSH    r2
+        JMP     restart
