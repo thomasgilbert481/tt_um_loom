@@ -1,0 +1,136 @@
+; a717_tx.loom
+; ARINC 717 flight data transmitter on OUT0: 12-bit words, Harvard bi-phase,
+; least significant bit first, in subframes that each start with their sync
+; word (subframes 1 to 4: 0x247, 0x5B8, 0xA47, 0xDB8), at a rate and a
+; subframe length the host sets; the data words come from the host.
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; flight data recorders or for bi-phase codes. The program uses two pieces
+; of hardware built for other jobs: the deadline-latched pin write
+; (`SETP pin, v, D`, SEMANTICS 6.10, D-016), built so that WS2812 pulses land
+; on the exact clock, puts every edge on the exact clock edge of its
+; half-bit tick; and the data memory (`LD`, SEMANTICS 6.11, D-027), built for
+; device emulation, holds the four sync words. What the firmware does that
+; no hardware does: the Harvard bi-phase code itself, the 12-bit word
+; framing, the subframe count and the sync word of each subframe in turn.
+; The structure is ltc_gen.loom's (SMPTE biphase mark, the same code).
+;
+; The bit engine does not help, for the reason ltc_gen.loom gives: its
+; Manchester encoder fixes the level in each half-bit, Harvard bi-phase only
+; where the edges are, and `SHO` writes on the 4-clock slot grid, not on
+; the tick.
+;
+; Pin: TX = OUT0, push-pull. Low until RUN; the code is polarity-free, so
+; the first edge is a rise. This is the logic-level stream: the line driver
+; and the transformer coupling of a real installation are the board's.
+;
+; Sources (the ARINC 717 specification is not free and was not read; every
+; figure is secondary, cited by item in tools/protomodels/a717.py): Astronics,
+; "Avionics Databus Tutorials", section "What is ARINC 717?" (12-bit words,
+; 64, 128, 256, 512 words a second); Holt HI-3717A product page (rates of
+; 32 to 8192 words a second); Excalibur Systems, D. Koppel, "Why is ARINC 717
+; Different" (one-second subframes, four to a frame, a fixed first word,
+; a continuous stream); Wikipedia, "Harvard biphase", section FDR (an edge
+; at the start of every bit, a mid-bit edge for a 1); and the Holt data
+; sheet DS3717 Rev. B (2011, "HI-3717 ARINC 717 Protocol IC with SPI
+; Interface", read by the director): the sync marks, octal 1107, 2670, 5107,
+; 6670 for subframes 1 to 4 (pages 7 and 10; page 9's figure prints the
+; second as 2507, a typo), the sync word going first in each subframe, least
+; significant bit first (page 9), and 32 to 8192 words a second (page 10).
+;
+; Host words (FIFO space, thread 0), after RUN:
+;   1. TICK_INT of the half-bit, in clocks: 1 / (24 x words a second). At
+;      45.45 MHz: 29,590 (64 wps), 14,795 (128), 7,397 (256), 3,698 (512),
+;      1,849 (1024), 924 (2048), 462 (4096), 231 (8192); 76 or more (.tick).
+;   2. TICK_FRAC of the half-bit.
+;   3. N, the words in a subframe, the sync word included: the words a
+;      second for real one-second subframes; 2 or more.
+;   4.. the data words, N - 1 a subframe, bits 11:0 (15:12 are ignored).
+;      Push the first with words 1 to 3: it is taken 2 ticks after word 3.
+; Nothing is pushed to OUTQ.
+;
+; The stream. Subframe 1's sync word, its N - 1 data words, subframe 2's
+; sync word, and so on, 1, 2, 3, 4, 1, .. without a gap: word k of the
+; stream starts exactly 24 ticks after word k - 1. The first edge lands 2
+; ticks after word 3 is popped. Each data word is taken from INQ during the
+; first bit of the word before it; if INQ is empty then, the slot is sent
+; as 0x000 (the subframe keeps its time, as a recorder needs) and the host's
+; next word goes in the next slot: the host keeps INQ ahead.
+;
+; Coding. Each edge is `SETP TX, v, D` and the WAITD 1 that lands it, on the
+; exact clock edge of its tick (SEMANTICS 6.10 rule 1): an edge at the start
+; of every bit and one in its middle for a 1.
+;
+; Timing. `--strict`: 12 deadline pairs, worst slack 8 clocks at the
+; 76-clock tick, one `.bounded` POP guarded by the `WAITB INQ_NE, T` just
+; before it. The slowest real half-bit (64 words a second) is 29,590 clocks
+; and the fastest (8192) 231, both inside the proof.
+;
+; Size: 52 words, 48 of code (the first a JMP over the sync table) and 4 of
+; data, in thread 0's quarter; a717_rx.loom (128 words) fits beside it.
+;
+; Registers: r0 the word being sent, r1 its bits left, r2 the words left in
+; the subframe, r3 the subframe (0..3), r4 N, r5 the next word, r6 the line
+; level, r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0
+        .tick   76                      ; the shortest half-bit the schedule is proved for
+
+        JMP     start                   ; the sync words sit low, so LDI reaches them
+syncs:  .word   0x247, 0x5B8, 0xA47, 0xDB8
+
+start:  SETP    TX, 0                   ; low until the first edge
+        LDI     r6, 0                   ; and the level says so
+        POP     r7                      ; 1. TICK_INT of the half-bit
+        CSRW    TICK_INT, r7
+        POP     r7                      ; 2. TICK_FRAC
+        CSRW    TICK_FRAC, r7
+        POP     r4                      ; 3. N, words a subframe
+        LDI     r3, 0                   ; subframe 1
+        LDI     r7, syncs
+        LD      r5, r7, 0               ; its sync word is the first word
+        SETD    1                       ; re-anchor after the unbounded POPs
+
+sub:    MOV     r2, r4                  ; N words in this subframe
+word:   MOV     r0, r5
+        LDI     r1, 12
+        CALL    edge
+        WAITD   1                       ; the edge at the start of bit 0
+        CMPI    r2, 1
+        BZ      nsync                   ; the last word: next is a sync word
+        WAITB   INQ_NE, T               ; a data word? (a test: TD is reached)
+        BT      under
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r5
+        JMP     mid
+under:  LDI     r5, 0                   ; INQ empty: the slot carries 0x000
+        JMP     mid
+nsync:  INC     r3                      ; the next subframe's sync word
+        ANDI    r3, 3
+        LDI     r7, syncs
+        ADD     r7, r7, r3
+        LD      r5, r7, 0
+        JMP     mid
+
+bit:    CALL    edge
+        WAITD   1                       ; the edge at the start of the bit
+mid:    SHRI    r0, 1                   ; C: a 1 (least significant first)
+        BNC     z
+        CALL    edge
+z:      WAITD   1                       ; the middle: an edge for a 1
+        DEC     r1
+        BNZ     bit
+        DEC     r2
+        BNZ     word
+        JMP     sub
+
+; edge: stage the next edge (the level r6 toggles) for the next WAITD.
+edge:   XORI    r6, 1
+        BZ      elo
+        SETP    TX, 1, D
+        RET
+elo:    SETP    TX, 0, D
+        RET

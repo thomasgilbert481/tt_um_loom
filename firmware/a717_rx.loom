@@ -1,0 +1,221 @@
+; a717_rx.loom
+; ARINC 717 flight data receiver on IN0: Harvard bi-phase decoded by edge
+; spacing, the 12-bit words framed by the subframe sync words, lock after
+; two sync words one subframe apart and in order, every word of a locked
+; subframe reported with its subframe number, and a lost sync reported.
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; flight data recorders or for bi-phase codes. The program times every edge
+; with the level waits (`WAITP`, built for the I2C and SPI pins) and reads
+; of the `NOW` tick counter (built as the deadline timebase, SEMANTICS 4),
+; turns the LSB-first word around with `REV` (built for the LSB-first serial
+; protocols), and keeps its framing state and the sync table in the data
+; memory (`LD`/`ST`, SEMANTICS 6.11, D-027, built for device emulation).
+; What the firmware does that no hardware does: the bi-phase decision, the
+; bit-period tracking, the sync search, the lock rule and the framing. The
+; decoder is ltc_rx.loom's (SMPTE biphase mark is the same code).
+;
+; Pin: RX = IN0, the logic-level code (either polarity): a real bus needs
+; its transformer and receiver on the board.
+;
+; Sources: as a717_tx.loom (the specification is not free; secondary public
+; sources and the Holt data sheet DS3717 Rev. B, cited by item in
+; tools/protomodels/a717.py). The sync marks (octal 1107, 2670, 5107, 6670)
+; are DS3717 pages 7 and 10, the LSB-first order page 9. The lock rule (a
+; sync word, then the next subframe's sync word one subframe later) is the
+; one the Excalibur Systems note describes for a recorder, and matches
+; Holt's software synchronization mode (DS3717 pages 7 and 10: two
+; consecutive valid sync marks one second apart in the proper order, the
+; first need not be 1107).
+;
+; Host words (FIFO space, thread 0), after RUN:
+;   1. TICK_INT of the measuring unit, in clocks.
+;   2. TICK_FRAC of the unit.
+;   3. The nominal bit period, in units (32 to 8,000): the first estimate.
+;   4. N, the words in a subframe, the sync word included (2 or more).
+;
+; Reports (OUTQ, one word each):
+;   a word of a locked subframe: bits 11:0 the word, 13:12 the subframe
+;     less one (0..3), bit 14 set for its sync word (word 0), bit 15 clear;
+;   a lost sync: bit 15 set, 13:12 the subframe whose sync word was due,
+;     11:0 the word found in its place.
+; Lock needs two sync words N words apart, the second the next subframe's
+; (1 after 4): the subframe of the first is not reported, the report
+; starts with the second's sync word. After a lost sync the reader hunts
+; again, starting with the word that broke it. While it waits on a
+; candidate sync word it does not search, so a false sync in the data
+; (a data word equal to a sync word) costs up to one more subframe before
+; lock; a dedicated receiver (Holt HI-3717A) searches harder. The host
+; reads OUTQ within four words' time (OUTQ holds four; a PUSH into a full
+; OUTQ stalls the reader and late edges then cost bits).
+;
+; Decoding (ltc_rx.loom's): every edge is time-stamped by a `WAITP` for the
+; next level and a read of NOW. With T the bit-period estimate: 2T or more
+; is a gap and gives no bit; 3T/4 or more is a whole bit, a 0; less is a
+; half, and two halves are a 1; a half then a whole is a lone half, dropped.
+; After each bit T becomes the mean of T and the bit just measured.
+;
+; Timing. No WAITD, so no deadline pair. Counted by hand from the listing
+; (not proved): from an edge's time-stamp (the CSRR of NOW) to the WAITP
+; for the next edge, a bit while hunting takes about 50 slots (200 clocks),
+; a locked sync word about 60 (240), and a lost sync followed by the hunt
+; about 90 (360). A late stamp shortens the next interval by as much as it
+; lengthens this one, so it costs a bit only when it is long. Tested: the
+; fastest real rate, 8192 words a second at 45.45 MHz (231.17 clocks a
+; half-bit), clean, on the model; the RTL runs a 256-clock half-bit. A lost
+; sync at 8192 words a second is not tested.
+;
+; Size: 128 words, 120 of code and 8 of data (the state block and the sync
+; table), exactly a quarter of the 512-word memory. It runs on any thread
+; (MOV16 reaches the state block); with a717_tx.loom (52 words) on thread 0
+; the tests run it on thread 1.
+;
+; Registers: r0 the window of the last 16 bits, the newest in bit 0; r1 the
+; bits left in the word; r2 NOW at the last edge; r3 the estimate T; r4 the
+; first half of a 1, scratch; r5 the threshold 3T/4, the state block;
+; r6 the line level; r7 the interval, scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0
+        .tick   8                       ; no WAITD: nothing to prove (header)
+        .equ    ST  = 0                 ; state: 0 hunting, 1 candidate, 2 locked
+        .equ    WL  = 1                 ; words left to the next sync word
+        .equ    SF  = 2                 ; the subframe (0..3)
+        .equ    NW  = 3                 ; N
+        .equ    TAB = 4                 ; the sync words of subframes 1..4
+
+        JMP     start
+var:    .word   0, 0, 0, 0
+        .word   0x247, 0x5B8, 0xA47, 0xDB8
+
+start:  POP     r7                      ; 1. TICK_INT of the unit
+        CSRW    TICK_INT, r7
+        POP     r7                      ; 2. TICK_FRAC
+        CSRW    TICK_FRAC, r7
+        POP     r3                      ; 3. the nominal bit period, the first T
+        MOV16   r5, var
+        POP     r7                      ; 4. N
+        ST      r7, r5, NW
+        LDI     r7, 0
+        ST      r7, r5, ST              ; hunting
+        LDI     r0, 0                   ; no sync word in an empty window
+        LDI     r1, 12
+        LDI     r6, 0                   ; the line's level now
+        JP      RX, 0, lvl
+        LDI     r6, 1
+lvl:    CSRR    r2, NOW
+
+; A bit: one whole interval (a 0) or two halves (a 1).
+bit:    CALL    edge
+        ADD     r5, r3, r3
+        CMP     r7, r5
+        BC      bit                     ; 2T or more: a gap, no bit
+        MOV     r5, r3                  ; 3T/4 = T/2 + T/4
+        SHRI    r5, 1
+        MOV     r4, r5
+        SHRI    r4, 1
+        ADD     r5, r5, r4
+        CMP     r7, r5
+        BC      zero                    ; a whole bit
+        MOV     r4, r7                  ; a half: the first of a 1
+        CALL    edge
+        CMP     r7, r5
+        BC      zero                    ; a lone half, then a whole bit: a 0
+        ADD     r7, r7, r4              ; the 1's period
+        SHLI    r0, 1
+        ORI     r0, 1
+        JMP     track
+zero:   SHLI    r0, 1
+track:  ADD     r3, r3, r7              ; T = (T + this bit) / 2
+        SHRI    r3, 1
+        MOV16   r5, var
+        LD      r4, r5, ST
+        TEST    r4, r4
+        BZ      hunt                    ; hunting: look at every bit
+        DEC     r1
+        BNZ     bit
+        LDI     r1, 12                  ; a word ends
+        LD      r4, r5, WL
+        DEC     r4
+        ST      r4, r5, WL
+        BZ      sbound                  ; it is the next sync word's place
+        LD      r4, r5, ST
+        CMPI    r4, 2
+        BNZ     bit                     ; a candidate: data not reported
+        CALL    rep                     ; the word and its subframe
+        PUSH    r7
+        JMP     bit
+
+; The next subframe's sync word is due: lock, keep the lock, or lose it.
+sbound: LD      r4, r5, SF
+        INC     r4
+        ANDI    r4, 3
+        ST      r4, r5, SF
+        CALL    get                     ; the word in the sync word's place
+        LD      r4, r5, SF
+        ADD     r4, r4, r5
+        LD      r4, r4, TAB
+        CMP     r7, r4
+        BNZ     miss
+        LD      r4, r5, NW
+        ST      r4, r5, WL
+        LDI     r4, 2
+        ST      r4, r5, ST              ; locked
+        CALL    rep
+        MOV16   r4, 0x4000              ; a sync word
+        OR      r7, r7, r4
+        PUSH    r7
+        JMP     bit
+miss:   LD      r4, r5, ST
+        CMPI    r4, 2
+        LDI     r4, 0
+        ST      r4, r5, ST              ; hunting again
+        BNZ     hunt                    ; a candidate fails quietly
+        CALL    rep                     ; lost: the word found in its place
+        MOV16   r4, 0x8000
+        OR      r7, r7, r4
+        PUSH    r7
+
+; Hunting: is the window's last 12 bits a sync word?
+hunt:   CALL    get                     ; the last 12 bits as a word
+        LDI     r4, 0
+hloop:  ADD     r1, r4, r5
+        LD      r1, r1, TAB
+        CMP     r7, r1
+        BZ      found
+        INC     r4
+        CMPI    r4, 4
+        BNZ     hloop
+        JMP     bit
+found:  ST      r4, r5, SF              ; a candidate for subframe r4 + 1
+        LD      r4, r5, NW
+        ST      r4, r5, WL
+        LDI     r4, 1
+        ST      r4, r5, ST
+        LDI     r1, 12
+        JMP     bit
+
+; rep: r7 = the last 12 bits as a word (the first bit received in bit 0)
+; with the subframe in bits 13:12; get: the word alone. r4 scratch.
+rep:    LD      r4, r5, SF
+        SHLI    r4, 12
+        JMP     g
+get:    LDI     r4, 0
+g:      REV     r7, r0                  ; bit 11 of the window (the oldest) to 4
+        SHRI    r7, 4
+        OR      r7, r7, r4
+        RET
+
+; edge: wait for the line to go to the other level; r7 = the interval in
+; units since the last edge, r2 = NOW at this one.
+edge:   XORI    r6, 1
+        BZ      e0
+        WAITP   RX, 1
+        JMP     e1
+e0:     WAITP   RX, 0
+e1:     CSRR    r7, NOW
+        SUB     r7, r7, r2
+        ADD     r2, r2, r7
+        RET
