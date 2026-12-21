@@ -1,0 +1,164 @@
+; nexa_rx.loom
+;
+; Nexa / HomeEasy / KlikAanKlikUit "self-learning" receiver at baseband
+; (remote-controlled mains sockets, 433.92 MHz OOK): IN1 is the data output
+; of an OOK receiver module, high = carrier present. The program finds the
+; sync, times the gap after every pulse as short or long, checks that each
+; data bit came as a short and a long gap in either order (the dim symbol,
+; two short gaps, only in the on/off bit's place), takes the optional 4-bit
+; dim level, and gives the host the 32-bit command with flags through
+; OUTQ[1].
+;
+; Written on 2026-12-21, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Nexa remotes. The bit engine's Manchester decoder (SEMANTICS 6.9.1)
+; samples equal halves at a fixed rate from a known start; a Nexa bit is
+; two pulses each followed by a gap of T or 5T, so its length depends on
+; nothing but the gaps, and it is not used. The program uses the edge and
+; level waits with a timeout (`WAITE ... T`, `WAITP ... T`, SEMANTICS 6.4)
+; against a `SETD` deadline, built for the timeouts of PS/2 and I2C, and
+; the FIFOs. What the firmware does that no hardware does: the hunt for
+; the sync; timing each rise-to-rise interval into short, long or the end
+; of the frame; the pair check; the dim symbol; the 32- or 36-bit frame.
+;
+; Pin: RX = IN1, idle low (no carrier).
+;
+; Report (FIFO space read, thread 1). The first word says which kind:
+;   frame: three words.
+;     word 1  bit 15 = 0; bit 0 the dim symbol came in the on/off bit's
+;             place (the bit is then read as 0); bit 1 a 36-bit frame,
+;             with the dim level in bits 7:4; bit 2 a bad pair (two long
+;             gaps, or two short ones anywhere else; the bit is read from
+;             the first gap, long a 1).
+;     word 2  frame bits 31:16: house code bits 25:10.
+;     word 3  frame bits 15:0: house code bits 9:0 in 15:6, the group bit
+;             in 5, the on/off bit in 4 (1 = on), the unit in 3:0.
+;   broken frame: one word, bit 15 = 1, bits 6:0 the data symbols received
+;     after the sync before a gap longer than a long one (0 .. 71).
+; The program blocks on a full OUTQ (four words): the host must read a
+; report's first word within the pause after a frame (10.4 ms). A remote
+; sends each command several times; the receiver reports every frame.
+;
+; Frame (no vendor specification is public; the reference is
+; tools/protomodels/nexa.py, which cites rtl_433's proove.c, nexa.c and
+; newkaku.c, NexaCtrl and NewRemoteSwitch by file and line, and checks
+; itself on two frames captured from real remotes): a pulse of T, then a
+; gap: the sync (10.5T), then two symbols a data bit, a 1 as a long gap
+; (5T) then a short one (T), a 0 short then long, 32 bits from bit 31 (36
+; with a dim level), the stop pulse, the pause (40T). T = 260 us.
+;
+; Tick (set by the host before RUN): one tick is T/2, 130 us.
+;   45.45 MHz (22 ns): TICK_INT 5909, TICK_FRAC 23 (5909.090 clocks).
+;   RTL tests: TICK_INT 32, a time base 184.7 times faster.
+;
+; Windows, from each pulse's rise to the next rise, in ticks counted by
+; `SETD` from the slot that saw the rise, so each closes up to one tick
+; early: a short symbol (2T nominal, 4 ticks) before SL (8, 4T), a long one
+; (6T, 12 ticks) before LS (17, 8.5T); a sync (11.5T, 23 ticks) from LS to
+; SY (30, 15T, NewRemoteSwitch's limit). No rise before LS after a data
+; symbol ends the frame. So a short symbol is read up to 910 to 1040 us
+; from rise to rise, a long one up to 2080 to 2210 us, a sync up to 3770 to
+; 3900 us. rtl_433's gap windows (70 to 470, 1100 to 1500, 2450 to 2850
+; us) plus a pulse of 246 to 275 us (the two captured remotes) lie inside
+; them. A pulse is not timed; a glitch that makes a rise inside a window is
+; taken as a symbol, and the pair check or the symbol count catches it.
+;
+; Registers: r2, r3 frame bits 31:16, 15:0, shifted in at bit 0; r4 the
+; dim level; r0 the flags; r5 symbols left (64, then 8 more); r1 the
+; pair's first symbol (1 long); r7 this symbol; r6 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   RX = IN1
+        .tick   32                      ; as nexa_tx (no WAITD here)
+        .equ    SL = 8                  ; a short symbol's rise comes before this
+        .equ    LS = 17                 ; a long one's before this; a sync's after
+        .equ    SY = 30                 ; and before this
+        .equ    DIMAT = 64 - 2 * 27 - 1 ; r5 at the on/off bit's second symbol
+
+start:  NOP                             ; PREV_PINS valid before the first WAITE
+
+; Hunt: a rise, then the next rise from LS to SY ticks later.
+hunt:   WAITE   RX, RISE
+hr:     SETD    LS
+        WAITE   RX, RISE, T
+        BNT     hr                      ; too soon: start from this rise
+        SETD    SY - LS
+        WAITP   RX, 1, T                ; the line is low after the pulse
+        BT      hunt                    ; no rise by SY: start again
+        SETD    SL                      ; the first data symbol's rise
+        LDI     r0, 0
+        LDI     r2, 0
+        LDI     r3, 0
+        LDI     r4, 0
+        LDI     r5, 64
+
+; A symbol: the next rise before SL (short) or before LS (long).
+sym:    WAITE   RX, RISE, T
+        BT      slong
+        SETD    SL                      ; anchored at this rise
+        LDI     r7, 0                   ; short
+        JMP     got
+slong:  SETD    LS - SL
+        WAITP   RX, 1, T
+        BT      tmo                     ; no rise by LS: the frame's end
+        SETD    SL
+        LDI     r7, 1                   ; long
+got:    MOV     r6, r5
+        ANDI    r6, 1
+        BNZ     second                  ; r5 odd: the pair's second symbol
+        MOV     r1, r7
+        JMP     nxt
+second: CMP     r1, r7
+        BNZ     put                     ; "LS" a 1, "SL" a 0: the bit is r1
+        CMPI    r7, 0
+        BNZ     bad                     ; two long gaps
+        CMPI    r5, DIMAT
+        BNZ     bad                     ; two short gaps elsewhere
+        ORI     r0, 1                   ; the dim symbol: the bit reads 0
+        JMP     put
+bad:    ORI     r0, 4
+put:    MOV     r6, r0
+        ANDI    r6, 2
+        BNZ     putx                    ; a dim-level bit
+        SHLI    r2, 1
+        MOV     r6, r3
+        SHRI    r6, 15
+        OR      r2, r2, r6
+        SHLI    r3, 1
+        OR      r3, r3, r1
+        JMP     nxt
+putx:   SHLI    r4, 1
+        OR      r4, r4, r1
+nxt:    DJNZ    r5, sym
+        MOV     r6, r0
+        ANDI    r6, 2
+        BNZ     done                    ; 72 symbols
+        ORI     r0, 2                   ; 64: try for a dim level
+        LDI     r5, 8
+        JMP     sym
+
+; No rise by LS after a symbol: the end of a 32-bit frame if it came
+; where the dim level would start, else a broken frame.
+tmo:    CMPI    r5, 8
+        BNZ     broken
+        MOV     r6, r0
+        ANDI    r6, 2
+        BZ      broken
+        ANDI    r0, 5                   ; a 32-bit frame
+        JMP     report
+done:   SHLI    r4, 4
+        OR      r0, r0, r4              ; the level in bits 7:4
+report: PUSH    r0                      ; blocks while OUTQ is full
+        PUSH    r2
+        PUSH    r3
+        JMP     hunt
+broken: LDI     r6, 64
+        MOV     r7, r0
+        ANDI    r7, 2
+        BZ      b64
+        LDI     r6, 72
+b64:    SUB     r6, r6, r5              ; symbols received
+        LDIH    r6, 0x80
+        PUSH    r6                      ; blocks while OUTQ is full
+        JMP     hunt
