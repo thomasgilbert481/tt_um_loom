@@ -1,0 +1,314 @@
+; flexray_rx.loom
+; A FlexRay frame receiver at 2.5 Mbit/s, the logic side of one node's
+; channel: RxD from a bus driver. Written on 2026-12-23 after the hardware
+; was complete (D-032), as a protocol Loom was not designed for (D-035). It
+; uses the bit engine's shifter (SEMANTICS 6.9, built for UART and SPI
+; framing) to collect the samples, its CRC engine (built for the CRC5,
+; CRC15 and CRC16 presets) for the 11-bit header CRC, and the data memory
+; (6.11) as the frame buffer and a CRC table. What no hardware does, the
+; firmware does: finding the TSS, the FSS and every BSS, resynchronising on
+; each BSS, checking each BSS and the FES, and the 24-bit frame CRC.
+;
+; Source: FlexRay Communications System Protocol Specification 2.1 Rev. A
+; (2005): coding and decoding 3.2.1.1, 3.2.2 to 3.2.4, 3.2.6.3; frame
+; format 4.2 to 4.4; CRCs 4.5; constants Table A-1.
+;
+; Pin: RX = IN0 (RxD, idle HIGH).
+;
+; Host words. INQ[0], once: configuration, bit 15 = channel B (frame CRC
+; initial value 0xABCDEF instead of channel A's 0xFEDCBA). OUTQ[0], every
+; frame: a status word {n[7:0], 0000, flags[3:0]}, then n words, the frame
+; bytes as they were decoded, two to a word, first in 15:8 (header, payload
+; and frame CRC; an odd last byte in 15:8, 7:0 = 0). Flags: bit 0 header
+; CRC error, bit 1 frame CRC error, bit 2 coding error (a BSS or the FES
+; wrong, a TSS over 16 bits, more than 3 HIGH bits after it, or no BSS
+; edge within 2 to 3 bits), bit 3 length error (the FES not after
+; 8 + 2 x length bytes, or a frame longer than the buffer). The CRCs are
+; checked only when the FES came where the length says; otherwise both
+; CRC bits are 0. After every frame the receiver waits for 11 HIGH bits
+; (cChannelIdleDelimiter, 3.2.4) before it looks for the next TSS.
+;
+; How it decodes, and where it is weaker than the specification. The
+; specification samples RxD 8 times a bit, votes over 5 samples and strobes
+; at sample 5 (3.2.2, 3.2.3). A thread has an X cycle every 4 clocks, 4.5 a
+; bit at 45.45 MHz, so it cannot oversample. Instead every byte is a
+; straight-line block timed in slots, not ticks: a level wait finds the
+; BSS's falling edge (detection 1 to 4 clocks after it, the slot grid), and
+; nine SHIs follow at slots 2, 6, 11, 16, 20, 25, 29, 34 and 38 after it,
+; one sample a bit near the bit's centre (the slot nearest to
+; 9.1 + 18.18 j clocks), then the next BSS's HIGH bit is tested at slot 43
+; and the next falling edge is awaited from slot 44. So the receiver
+; resynchronises on every BSS, as the specification does, but each sample
+; lies within about 3.5 clocks (19 % of a bit) of the bit's centre instead
+; of the specification's 1 sample (12.5 %), and there is no majority vote:
+; a glitch at a sample point changes the bit (the CRCs see it), and any
+; LOW level, not 3 of 5 samples, counts as an edge. The FSS and the TSS
+; are timed with the tick (one a bit, TICK_INT 18, TICK_FRAC 46, restarted on
+; their edges): a TSS of up to 16 bits (gdTSSTransmitter + 1 at most) and 1
+; to 3 HIGH bits after it are accepted, with no check of a minimum length.
+;
+; Both CRCs are checked after the FES, from the buffer: the header CRC in
+; the CRC engine (poly 0x385, init 0x01A, left-aligned), the frame CRC in
+; software with a 16-entry nibble table, residue 0 over header, payload
+; and CRC. That takes about 150 clocks a byte (2,050 clocks after the FES of
+; a 13-byte frame, measured on the model), then the report waits for the
+; host to pop it; all that time RxD is not watched: a frame of B bytes
+; leaves the receiver deaf for at least 8 B bit times after its FES, so the
+; next static slot's frame can be missed.
+; The frame CRC cannot run during the frame: the 16-bit CRC engine cannot
+; hold 24 bits, and a byte's two nibble steps take 31 slots against about
+; 20 free in a byte's block.
+;
+; Memory. A whole-chip program: code and table take words 0 to 275,
+; the buffer words 279 to 410 (a spare word, then up to 4 + 127 words).
+; Start thread 0 only. Timing is for 45.45 MHz exactly.
+
+        .imem   512
+        .pins   RX = IN0
+        .equ    BUF = 280               ; the frame's first word
+        .equ    MAXW = 131              ; 4 + cPayloadLengthMax words
+        .equ    SHIFT = 2               ; BE_CFG: DIR = MSB first, NRZ
+        .equ    CHECK = 2 | (1 << 9)    ; and CRC_EN, for the header CRC
+
+        .thread 0
+        .csr    BE_PINS, (8 << 5) | 31  ; in = IN0, out = 31 (no pin)
+        .csr    BE_CFG, SHIFT
+        .csr    TICK_INT, 18            ; one tick a bit at 45.45 MHz
+        .csr    TICK_FRAC, 46
+        .csr    CRC_POLY, 0x385 << 5    ; the header CRC, left-aligned
+        .csr    CRC_INIT, 0x01A << 5
+        MOV16   r4, TBL
+        POP     r0                      ; configuration
+        ST      r0, r4, 0
+
+; ---------------------------------------------------------- the frame
+idle:   LDI     r7, 18                  ; TICK_INT, to restart the tick
+        SETD    11                      ; 10 to 11 bits ...
+        WAITP   RX, 0, T                ; ... of HIGH: channel idle (3.2.4)
+        BNT     idle
+        WAITP   RX, 0                   ; a TSS starts
+        CSRW    TICK_INT, r7            ; ticks from the edge, 6 to 9 clocks late
+        SETD    16                      ; LOW for at most 16.4 bits
+        WAITP   RX, 1, T                ; the FSS
+        BT      errtss
+        CSRW    TICK_INT, r7
+        SETD    3                       ; HIGH for at most 3.4 bits: FSS, BSS
+        MOV16   r2, BUF - 2             ; the first pair store is a dummy at BUF - 1
+        LDI     r3, MAXW + 1
+        WAITP   RX, 0, T                ; the first BSS's falling edge: slot 0
+        BNT     byteA                   ; slot 1
+        BRA     errtss
+
+; Two bytes a pass, A then B, each a block timed in slots from the wait
+; that found its BSS's falling edge (slot 0). Do not add or remove a slot.
+byteA:  SHI                             ; j0: the BSS's LOW bit
+        SHRI    r1, 8                   ; the pair before: its second byte to 7:0
+        OR      r0, r0, r1
+        ADDI    r2, 1
+        SHI                             ; j1: bit 7
+        ST      r0, r2, 0               ; the pair stored
+        SUBI    r3, 1                   ; room left
+        BZ      toolong
+        SHI                             ; j2: bit 6
+        CSRW    TICK_INT, r7            ; restart the tick: tick k at slot 12.5 + 4.5 k
+        LDI     r4, 2                   ; 3 slots
+wa1:    DJNZ    r4, wa1
+        SHI                             ; j3: bit 5
+        LDI     r4, 2                   ; 3 slots
+wa2:    DJNZ    r4, wa2
+        SHI                             ; j4: bit 4
+        LDI     r4, 3                   ; 4 slots
+wa3:    DJNZ    r4, wa3
+        SHI                             ; j5: bit 3
+        LDI     r4, 2                   ; 3 slots
+wa4:    DJNZ    r4, wa4
+        SHI                             ; j6: bit 2
+        LDI     r4, 3                   ; 4 slots
+wa5:    DJNZ    r4, wa5
+        SHI                             ; j7: bit 1
+        LDI     r4, 2                   ; 3 slots
+wa6:    DJNZ    r4, wa6
+        SHI                             ; j8: bit 0
+        STSR    r0
+        SHLI    r0, 8                   ; C = the BSS's LOW bit, r0 = the byte in 15:8
+        BC      errA                    ; that bit was HIGH
+        SETD    2                       ; the next BSS edge by tick 8, slot 48.8
+        JP      RX, 1, aok              ; j9: the BSS's HIGH bit, or the FES's LOW bit
+        ADDI    r2, 1                   ; slot 44: the FES after an odd byte count
+        ST      r0, r2, 0               ; slots 45, 46
+        JP      RX, 1, alen             ; slot 47: the FES's HIGH bit
+        BRA     errcode
+alen:   BRA     lenerr
+aok:    WAITP   RX, 0, T                ; the next BSS's falling edge: slot 0
+
+        BT      errtb                   ; no BSS edge after the first byte of the pair
+        SHI                             ; j0: the BSS's LOW bit
+        LDI     r4, 2                   ; 3 slots
+wb1:    DJNZ    r4, wb1
+        SHI                             ; j1: bit 7
+        LDI     r4, 3                   ; 4 slots
+wb2:    DJNZ    r4, wb2
+        SHI                             ; j2: bit 6
+        CSRW    TICK_INT, r7
+        LDI     r4, 2                   ; 3 slots
+wb3:    DJNZ    r4, wb3
+        SHI                             ; j3: bit 5
+        LDI     r4, 2                   ; 3 slots
+wb4:    DJNZ    r4, wb4
+        SHI                             ; j4: bit 4
+        LDI     r4, 3                   ; 4 slots
+wb5:    DJNZ    r4, wb5
+        SHI                             ; j5: bit 3
+        LDI     r4, 2                   ; 3 slots
+wb6:    DJNZ    r4, wb6
+        SHI                             ; j6: bit 2
+        LDI     r4, 3                   ; 4 slots
+wb7:    DJNZ    r4, wb7
+        SHI                             ; j7: bit 1
+        LDI     r4, 2                   ; 3 slots
+wb8:    DJNZ    r4, wb8
+        SHI                             ; j8: bit 0
+        STSR    r1
+        SHLI    r1, 8
+        BC      errB
+        SETD    2
+        JP      RX, 1, bok
+        SHRI    r1, 8                   ; slot 44: the FES after a pair
+        OR      r0, r0, r1
+        ADDI    r2, 1
+        JP      RX, 0, bfail            ; slot 47: the FES's HIGH bit
+        BRA     fesok
+bfail:  ST      r0, r2, 0
+        BRA     errcode
+bok:    WAITP   RX, 0, T
+        BNT     byteA                   ; slot 1: the next pair starts at slot 2
+        SHRI    r1, 8                   ; no edge before an A byte: the
+        OR      r0, r0, r1              ; pair before is whole
+        ADDI    r2, 1
+        ST      r0, r2, 0
+        BRA     errcode
+errtb:                                  ; no edge before a B byte, or
+errB:   ADDI    r2, 1                   ; its BSS wrong: the A byte is whole
+        ST      r0, r2, 0
+        BRA     errcode
+errA:   BRA     errcode                 ; the pair before is stored already
+toolong: LDI    r5, 8                   ; longer than the buffer
+        BRA     report
+errtss: MOV16   r2, BUF - 1             ; nothing decoded
+errcode: LDI    r5, 4
+        BRA     report
+
+lenerr: LDI     r5, 8                   ; the FES after an odd byte count
+        BRA     report
+fesok:  ST      r0, r2, 0
+
+; ------------------------------------------- after the FES: the checks
+        MOV16   r7, BUF - 1
+        SUB     r6, r2, r7              ; n, words
+        LDI     r5, 8                   ; a length error unless ...
+        CMPI    r6, 4
+        BNC     report                  ; (fewer than 8 bytes)
+        LD      r1, r7, 2               ; {h2, h3}
+        MOV     r4, r1
+        SHRI    r4, 9                   ; the payload length
+        ADDI    r4, 4
+        CMP     r4, r6
+        BNZ     report                  ; ... n = 4 + length (4.2.7)
+        LDI     r5, 0
+        .csr    BE_CFG, CHECK, r3       ; the header CRC (4.5.2) in the engine
+        CRCI
+        LD      r0, r7, 1               ; {h0, h1}
+        SHLI    r0, 3                   ; sync, startup, frame ID
+        LDSR    r0
+        LDI     r3, 13
+        CSRW    CNT, r3
+hc1:    SHO                             ; (to no pin)
+        BNZ     hc1
+        LDSR    r1                      ; the payload length
+        LDI     r3, 7
+        CSRW    CNT, r3
+hc2:    SHO
+        BNZ     hc2
+        STCRC   r0                      ; 11 bits in 15:5
+        LD      r3, r7, 3               ; {h4, ...}
+        SHRI    r3, 14
+        SHLI    r3, 5
+        SHLI    r1, 7                   ; the received header CRC, aligned
+        OR      r1, r1, r3
+        CMP     r0, r1
+        BZ      hcok
+        LDI     r5, 1                   ; header CRC error
+hcok:   ST      r5, r7, 0               ; the flags, kept over the frame CRC
+        .csr    BE_CFG, SHIFT, r3
+        MOV     r0, r6                  ; n words, every byte (4.5.3)
+        MOV16   r4, TBL
+        LD      r1, r4, 0               ; configuration: the channel
+        MOV16   r5, 0xFEDC              ; channel A: 0xFEDCBA (Table A-1)
+        MOV16   r6, 0xBA00
+        SHLI    r1, 1
+        BNC     crca
+        MOV16   r5, 0xABCD              ; channel B: 0xABCDEF
+        MOV16   r6, 0xEF00
+crca:   MOV16   r3, BUF
+crcl:   LD      r1, r3, 0
+        SHRI    r1, 8
+        SHLI    r1, 8
+        CALL    crcbyte
+        LD      r1, r3, 0
+        SHLI    r1, 8
+        CALL    crcbyte
+        ADDI    r3, 1
+        DJNZ    r0, crcl
+        OR      r5, r5, r6              ; over the CRC too: 0 when right
+        MOV16   r7, BUF - 1
+        LD      r2, r7, 2
+        SHRI    r2, 9
+        ADDI    r2, 4
+        ADD     r2, r2, r7              ; the last word again
+        LD      r6, r7, 0               ; the flags
+        CMPI    r5, 0
+        MOV     r5, r6
+        BZ      report
+        ORI     r5, 2                   ; frame CRC error
+
+report: MOV16   r7, BUF - 1             ; flags in r5, the last word at r2
+        SUB     r6, r2, r7              ; n
+        MOV     r0, r6
+        SHLI    r0, 8
+        OR      r0, r0, r5
+        PUSH    r0                      ; the status word
+        CMPI    r6, 0
+        BZ      done
+        MOV16   r3, BUF
+pl:     LD      r1, r3, 0
+        PUSH    r1
+        ADDI    r3, 1
+        DJNZ    r6, pl
+done:   BRA     idle
+
+; crcbyte: the frame CRC (4.5.1) over the byte in r1[15:8], two table
+; nibbles. CRC[23:8] in r5, CRC[7:0] in r6[15:8]. Uses r2, r7; r4 = TBL.
+crcbyte: XOR    r5, r5, r1
+        CALL    nibble
+nibble: MOV     r7, r5
+        SHRI    r7, 12                  ; the top nibble
+        ADD     r7, r7, r4
+        MOV     r2, r6
+        SHRI    r2, 12
+        SHLI    r5, 4
+        OR      r5, r5, r2
+        SHLI    r6, 4
+        LD      r2, r7, 1
+        XOR     r5, r5, r2
+        LD      r2, r7, 17
+        XOR     r6, r6, r2
+        RET
+
+; The configuration word, then the nibble table of the frame CRC
+; polynomial 0x5D6DCB: entry i is i x^20 reduced over four shifts, CRC[23:8]
+; at TBL + 1 + i and CRC[7:0] << 8 at TBL + 17 + i.
+TBL:    .word   0
+        .word   0x0000, 0x5D6D, 0xBADB, 0xE7B6, 0x28DA, 0x75B7, 0x9201, 0xCF6C
+        .word   0x51B5, 0x0CD8, 0xEB6E, 0xB603, 0x796F, 0x2402, 0xC3B4, 0x9ED9
+        .word   0x0000, 0xCB00, 0x9600, 0x5D00, 0xE700, 0x2C00, 0x7100, 0xBA00
+        .word   0xCE00, 0x0500, 0x5800, 0x9300, 0x2900, 0xE200, 0xBF00, 0x7400

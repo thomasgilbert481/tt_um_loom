@@ -1,0 +1,243 @@
+; flexray_tx.loom
+; A FlexRay frame transmitter at 2.5 Mbit/s, the logic side of one node's
+; channel: TxD and TxEN to a bus driver. Written on 2026-12-23 after the
+; hardware was complete (D-032), as a protocol Loom was not designed for
+; (D-035). It uses the bit engine's shifter (SEMANTICS 6.9, built for UART
+; and SPI framing) for TxD, the deadline-latched pin write (6.10) for the
+; exact TxEN edges, and the data memory (6.11) as the frame buffer and the
+; CRC table. What no hardware does, the firmware does: the coding (TSS,
+; FSS, a BSS before every byte, FES) and the 24-bit frame CRC, which the
+; 16-bit CRC engine cannot hold.
+;
+; Source: FlexRay Communications System Protocol Specification 2.1 Rev. A
+; (2005): coding 3.2.1.1.1 to 3.2.1.1.6, frame format 4.2 to 4.4, CRC
+; 4.5.1 and 4.5.3, constants Table A-1, gdTSSTransmitter Table B-1.
+;
+; Pins: TXD = OUT0 (idle HIGH), TXEN = OUT1 (active LOW, idle HIGH).
+;
+; Host words (INQ[0]).
+;   First, once:  configuration: bits 3:0 gdTSSTransmitter, 3 to 15 bits
+;                 (Table B-1; not checked), bit 15 channel B (frame CRC
+;                 initial value 0xABCDEF instead of channel A's 0xFEDCBA).
+;   Every frame:  the header and payload bytes, two to a word, first byte
+;                 in 15:8: {h0,h1}, {h2,h3}, {h4,d0}, ..., {d(2L-1), x},
+;                 3 + L words, where L is the payload length field
+;                 (h2[7:1], two-byte words). The header CRC is the host's
+;                 (4.5.2: the transmitting controller must not compute it);
+;                 the last word's low byte is ignored. L is 0 to 127 (cPayloadLengthMax).
+;
+; A frame goes out as soon as its words are in and its CRC is computed:
+; this program has no schedule, no cluster start-up and no clock
+; synchronisation, so the host decides when a frame is sent (the static
+; slot's action point is the host's business). The CRC takes about 150
+; clocks a byte after the last word is popped, so frames are always at
+; least 11 bits apart (cChannelIdleDelimiter).
+;
+; Timing. The thread ticks once a bit: 45.45 MHz / 2.5 MHz = 18.18 clocks,
+; TICK_INT 18, TICK_FRAC 46 (18.1797 clocks, 110 ppm fast, inside the
+; 1500 ppm of cClockDeviationMax). Every TxD bit is a SHO one slot after
+; its WAITD, so the TxD edges lie 6 to 9 clocks after their ticks: no
+; drift, but 0 to 3 clocks (up to 66 ns, 16 % of a bit) of jitter from
+; the 4-clock slot grid. A latched SETP would be exact but costs more slots
+; than a bit has (4.5). TxEN falls on the first bit's tick and rises on the
+; tick that ends the FES's second bit (3.2.1.1.4), both exact (6.10), so
+; the first TxD edge trails the TxEN edge by 6 to 9 clocks.
+;
+; Every byte is a straight-line block of ten "WAITD 1; SHO" pairs with at
+; most two other instructions between pairs, which prepare the next shift
+; register value {1, 0, byte, 000000} (BSS then the byte, MSB first).
+;
+; Memory. The program is a whole-chip program: its code and the nibble
+; table (16 x 24 bits) take words 0 to 211, past thread 0's quarter, and
+; the frame buffer is words 256 to 387 (4 + L words and the word the last
+; byte block prefetches). Start thread 0 only. A node that both sends and
+; receives does not fit: flexray_rx needs the memory as well.
+
+        .imem   512
+        .pins   TXD = OUT0, TXEN = OUT1
+        .equ    BUF = 256               ; frame buffer, words 256 to 387
+        .equ    K = 0x8000              ; the BSS's HIGH bit in SR[15]
+
+        .thread 0
+        SETP    TXD, 1
+        SETP    TXEN, 1
+        .csr    BE_PINS, 16             ; out = OUT0
+        .csr    BE_CFG, 2               ; DIR = MSB first, NRZ, no CRC
+        .csr    TICK_INT, 18            ; one tick a bit at 45.45 MHz
+        .csr    TICK_FRAC, 46
+        MOV16   r4, TBL
+        POP     r0                      ; configuration
+        ST      r0, r4, 0
+
+frame:  MOV16   r4, TBL
+        MOV16   r3, BUF
+        POP     r1
+        ST      r1, r3, 0               ; {h0, h1}
+        POP     r1
+        ST      r1, r3, 1               ; {h2, h3}
+        MOV     r2, r1
+        SHRI    r2, 9                   ; L
+        MOV     r0, r2                  ; r0 = L + 2, words with two bytes for the CRC
+        ADDI    r0, 2
+        ADDI    r2, 1                   ; L + 1 more words
+        ADDI    r3, 2
+popl:   POP     r1
+        ST      r1, r3, 0
+        ADDI    r3, 1
+        DJNZ    r2, popl
+
+        LD      r7, r4, 0               ; configuration: the channel
+        MOV16   r5, 0xFEDC              ; channel A: 0xFEDCBA (Table A-1)
+        MOV16   r6, 0xBA00
+        SHLI    r7, 1                   ; C = bit 15
+        BNC     crca
+        MOV16   r5, 0xABCD              ; channel B: 0xABCDEF
+        MOV16   r6, 0xEF00
+crca:   MOV16   r3, BUF
+crcl:   LD      r1, r3, 0
+        SHRI    r1, 8
+        SHLI    r1, 8                   ; first byte in 15:8
+        CALL    crcbyte
+        LD      r1, r3, 0
+        SHLI    r1, 8                   ; second byte
+        CALL    crcbyte
+        ADDI    r3, 1
+        DJNZ    r0, crcl
+        LD      r1, r3, 0               ; the last payload byte (or h4)
+        SHRI    r1, 8
+        SHLI    r1, 8
+        CALL    crcbyte
+        MOV     r2, r5
+        SHRI    r2, 8                   ; CRC[23:16]
+        OR      r1, r1, r2
+        ST      r1, r3, 0               ; {last byte, c2}
+        MOV     r2, r5
+        SHLI    r2, 8                   ; CRC[15:8] in 15:8
+        MOV     r7, r6
+        SHRI    r7, 8                   ; CRC[7:0]
+        OR      r2, r2, r7
+        ST      r2, r3, 1               ; {c1, c0}
+        LDI     r2, 0
+        ST      r2, r3, 2               ; the word the last block prefetches
+
+; ------------------------------------------------------------ transmit
+        MOV16   r4, BUF
+        LD      r5, r4, 1
+        SHRI    r5, 9
+        ADDI    r5, 4                   ; words to send, L + 4
+        LD      r1, r4, 0               ; {h0, h1}
+        ADDI    r4, 1
+        MOV16   r3, K
+        MOV     r2, r1
+        SHRI    r2, 8
+        SHLI    r2, 6
+        OR      r2, r2, r3              ; {1, 0, h0, 000000}
+        MOV16   r6, 0x4000              ; the FES: LOW, HIGH
+        MOV16   r7, TBL
+        LD      r0, r7, 0               ; configuration
+        SHLI    r0, 12
+        SHRI    r0, 12                  ; n = gdTSSTransmitter
+        MOV     r7, r0
+        ADDI    r7, 1
+        CSRW    CNT, r7                 ; n + 1 bits: the TSS and the FSS
+        LDI     r7, 15
+        SUB     r0, r7, r0              ; 15 - n
+        LDI     r7, 1
+        SHL     r7, r7, r0              ; {0 x n, 1, ...}
+        LDSR    r7
+        SETD    2                       ; then the latch below cannot fire on
+        SETP    TXEN, 0, D              ; the SETD's own tick: TxEN falls on the
+                                        ; first bit's tick, set by the WAITD
+tss:    WAITD   1
+        SHO                             ; TSS LOW bits, then the FSS
+        BNZ     tss
+
+byte0:  LDSR    r2                      ; the first byte of a word
+        WAITD   1
+        SHO                             ; BSS HIGH
+        MOV     r2, r1
+        SHLI    r2, 8
+        WAITD   1
+        SHO                             ; BSS LOW
+        SHRI    r2, 2
+        OR      r2, r2, r3              ; {1, 0, second byte, 000000}
+        WAITD   1
+        SHO                             ; bit 7
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO                             ; bit 0
+        LDSR    r2                      ; the second byte of the word
+        WAITD   1
+        SHO                             ; BSS HIGH
+        LD      r1, r4, 0               ; the next word
+        WAITD   1
+        SHO                             ; BSS LOW
+        ADDI    r4, 1
+        MOV     r2, r1
+        WAITD   1
+        SHO                             ; bit 7
+        SHRI    r2, 8
+        SHLI    r2, 6
+        WAITD   1
+        SHO
+        OR      r2, r2, r3              ; {1, 0, its first byte, 000000}
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        WAITD   1
+        SHO                             ; bit 0
+        DJNZ    r5, byte0
+
+        LDSR    r6
+        WAITD   1
+        SHO                             ; FES LOW
+        WAITD   1
+        SHO                             ; FES HIGH
+        SETP    TXEN, 1, D              ; at the end of the FES (3.2.1.1.4)
+        WAITD   1
+        JMP     frame
+
+; crcbyte: the frame CRC (4.5.1) over the byte in r1[15:8], two table
+; nibbles. CRC[23:8] in r5, CRC[7:0] in r6[15:8]. Uses r2, r7; r4 = TBL.
+crcbyte: XOR    r5, r5, r1
+        CALL    nibble
+nibble: MOV     r7, r5
+        SHRI    r7, 12                  ; the top nibble
+        ADD     r7, r7, r4
+        MOV     r2, r6
+        SHRI    r2, 12
+        SHLI    r5, 4
+        OR      r5, r5, r2
+        SHLI    r6, 4
+        LD      r2, r7, 1
+        XOR     r5, r5, r2
+        LD      r2, r7, 17
+        XOR     r6, r6, r2
+        RET
+
+; The configuration word, then the nibble table of the frame CRC
+; polynomial 0x5D6DCB: entry i is i x^20 reduced over four shifts, CRC[23:8]
+; at TBL + 1 + i and CRC[7:0] << 8 at TBL + 17 + i.
+TBL:    .word   0
+        .word   0x0000, 0x5D6D, 0xBADB, 0xE7B6, 0x28DA, 0x75B7, 0x9201, 0xCF6C
+        .word   0x51B5, 0x0CD8, 0xEB6E, 0xB603, 0x796F, 0x2402, 0xC3B4, 0x9ED9
+        .word   0x0000, 0xCB00, 0x9600, 0x5D00, 0xE700, 0x2C00, 0x7100, 0xBA00
+        .word   0xCE00, 0x0500, 0x5800, 0x9300, 0x2900, 0xE200, 0xBF00, 0x7400
