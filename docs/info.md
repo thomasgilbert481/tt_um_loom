@@ -71,11 +71,11 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-264 programs come with the design (the `.loom` files in `firmware/` at
-29ee426, with the HP-IL loop device and the LocalTalk, Maple bus,
+266 programs come with the design (the `.loom` files in `firmware/` at
+b61e193, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
-(`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V
-and SRXL2 programs
+(`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
+SRXL2, quad-SPI flash and USB Power Delivery programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -84,7 +84,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-245 more were written after the hardware was complete: 244 for
+247 more were written after the hardware was complete: 246 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -129,11 +129,12 @@ side of the PS/2 host above). By date and RTL:
 - 5 on 2026-12-22/23: an Ethernet station that answers ARP and ping
   (`eth_ping`), an FDX-B animal identification tag and reader at
   baseband, and a Game Boy Printer and the console's side of its link.
-- 8 on 2026-12-23: a closed-caption encoder that adds the line 21 data
+- 10 on 2026-12-23: a closed-caption encoder that adds the line 21 data
   signal to the composite NTSC picture, a caption decoder for it on logic
   levels, a FlexRay frame transmitter and receiver at 2.5 Mbit/s, an
-  ISO/IEC 15693 (NFC-V) vicinity card and reader at baseband, and both
-  ends of Spektrum's SRXL2 receiver link.
+  ISO/IEC 15693 (NFC-V) vicinity card and reader at baseband, both
+  ends of Spektrum's SRXL2 receiver link, a quad-SPI NOR flash reader
+  and a USB Power Delivery sink on the CC wire.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -147,8 +148,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 245. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 245 (the repository's
+the 247. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 247 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -298,7 +299,18 @@ serializer and with the receiver and still pass. Among the 245 (the repository's
   100 IRE, not 50, because the two-pin DAC has no 50 IRE level, and the
   run-in square; at 50 MHz, the composite program's clock; the encoder
   spills into thread 1's quarter; the decoder works on logic levels only,
-  and no real television or decoder was tried).
+  and no real television or decoder was tried), and a USB Power
+  Delivery sink on the CC wire, the logic side of its transceiver (BMC
+  at 300 kbit/s through the bit engine's NRZI coder built for USB, 4b5b
+  symbols, a software CRC-32 by a nibble table because the CRC unit
+  holds 16 bits, and the GoodCRC reply, measured 16 to 19 us after the
+  message; the USB PD specification was not read, since usb.org
+  publishes it only as an archive: the coding is from Chromium EC and
+  Linux sources, the bit-rate window and the end-of-message drive from
+  the TI TUSB422 data sheet, SLLSEW6C 6.6, and measured inside both
+  windows; the 195 us reply deadline tTransmit is unchecked; no Hard
+  Reset detection and no collision avoidance; the host owns MessageIDs
+  and retries; it takes the whole chip; the RTL runs the real rate).
 - Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone
   receive, S/PDIF transmit and receive at 32 kHz, MIDI 1.0, Morse code, MFM floppy write and
   read (IBM double density), an EPC Gen2 UHF RFID tag and reader at
@@ -375,7 +387,16 @@ serializer and with the receiver and still pass. Among the 245 (the repository's
   data twice; the leader counts are the author's own count from the
   KERNAL listing and the loader's windows fixed midpoints; the RTL runs
   a 1.5 MHz board, the model also the saver at 45.45 MHz; the loader was
-  not tested at the real rate).
+  not tested at the real rate), and a quad-SPI NOR flash reader on the
+  Tiny Tapeout QSPI Pmod (the JEDEC ID, a volatile quad enable and Fast
+  Read Quad Output: the command and address one bit a clock, then IO0,
+  IO2 and IO3 turned round to inputs before the dummy clocks and four
+  bits a clock gathered into bytes; from the Winbond W25Q128JV data
+  sheet; 1.42 MHz in the quad phase, about a hundred times below the
+  flash's limit, because a data half period is one tick and the schedule
+  is proved only down to 16 clocks; the clock's high phase stretched
+  after each byte while the byte is stored; which flash the Pmod carries
+  was not checked; the RTL runs the real rate).
 - Programming: a Microchip UPDI programmer for the newer AVR
   microcontrollers, on one open-drain wire at 115200 baud (BREAK, SYNCH,
   the target's guard time, parity and stop-bit checks and a read-back of

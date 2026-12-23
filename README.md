@@ -18,7 +18,7 @@ and receive 10 Mbit Ethernet (10BASE-T).
 
 - **It speaks wire protocols in software.** You load a short program over
   SPI and the chip becomes a UART, an I2C device, a USB mouse or a DMX
-  lighting controller. It has been shown on 143 protocols.
+  lighting controller. It has been shown on 145 protocols.
 - **It sends and receives 10 Mbit Ethernet.** The sending side is a
   serializer; the receiving side recovers the bit clock from the line,
   decodes the Manchester code (each bit is a transition in the middle of
@@ -32,7 +32,7 @@ and receive 10 Mbit Ethernet (10BASE-T).
   sample the line eight times a clock
   ([docs/ETHERNET.md](docs/ETHERNET.md)).
 - **It handles protocols nobody planned for.** After the hardware was
-  finished, programs for 133 protocols that Loom was not designed for were
+  finished, programs for 135 protocols that Loom was not designed for were
   written and tested. None of them needed a change to the hardware.
 - **Its timing can be read off the listing.** Four threads take turns on
   one pipeline, and each gets a turn every four clocks. Each thread has a
@@ -44,11 +44,11 @@ and receive 10 Mbit Ethernet (10BASE-T).
   is compared with the RTL on every clock of random programs. Formal
   proofs cover the scheduler, thread isolation and both Ethernet blocks,
   and mutation testing scores the tests. On the submitted chip's
-  gate-level netlist, with typical-corner cell delays, all 188 firmware
-  scenario runs there passed (137 in the sign-off run, 51 added since on
+  gate-level netlist, with typical-corner cell delays, all 191 firmware
+  scenario runs there passed (137 in the sign-off run, 54 added since on
   the same cell models, one of them a second run of a sign-off scenario
-  on corrected firmware). Two more, for NFC-V and SRXL2, are
-  [pending: gate-level q52/q53].
+  on corrected firmware). One more, for the USB Power Delivery sink, is
+  [pending: gate-level q55].
 - **It has not met silicon yet.** Nothing has run on hardware, and no
   Ethernet board front end was built. The chip is signed off at every
   corner at 45 MHz.
@@ -203,7 +203,7 @@ and waiting included, is longer: median 78 minutes an item in
 [FLEXIBILITY](docs/FLEXIBILITY.md#three-time-measures) sets the three
 measures side by side.
 
-After the 157, 88 more programs were written the same way, with no RTL
+After the 157, 90 more programs were written the same way, with no RTL
 change. Ten were written on the RTL of 19a5513 (the submission until
 2026-12-15, with the Ethernet serializer and no receiver) from
 2026-11-24 to 2026-11-27, one pair each for MFM floppy, EPC Gen2 UHF
@@ -211,8 +211,8 @@ RFID, IEEE 802.15.4 868 MHz, RDS and NFC-A. Three of those pairs needed
 idioms no earlier program had: direct-sequence spreading with
 despreading by correlation, block sync by syndrome with no sync word,
 and a collision seen inside a bit, resolved by splitting the cards bit
-by bit. The other 78 were written on the submitted RTL (`src/` as at
-033939f) from 2026-12-15 to 2026-12-23, for 44 more protocols, from
+by bit. The other 80 were written on the submitted RTL (`src/` as at
+033939f) from 2026-12-15 to 2026-12-23, for 46 more protocols, from
 CRSF and MIDI to PROFIBUS DP, Bell 103, the WWVB time code, the HP-IL
 loop, Apple LocalTalk, the Dreamcast's Maple bus, Z-Wave at baseband,
 an SD memory card host, the Apple II's Disk II floppy format, the Nexa
@@ -221,10 +221,11 @@ data recorder link, the Commodore 64's Datasette tape format, a
 station that answers ARP and ping over 10BASE-T, FDX-B animal
 identification tags, the Game Boy Printer, closed captions on line 21
 of an NTSC picture, FlexRay frame coding, ISO/IEC 15693 (NFC-V)
-vicinity cards at baseband and Spektrum's SRXL2 receiver link. That
-makes 245 programs written after the hardware froze (244 for protocols
+vicinity cards at baseband, Spektrum's SRXL2 receiver link, a quad-SPI
+NOR flash reader and a USB Power Delivery sink on the CC wire. That
+makes 247 programs written after the hardware froze (246 for protocols
 Loom was not designed for, plus `ps2_device`, the device side of PS/2,
-whose host side is a design target) and 133 protocols.
+whose host side is a design target) and 135 protocols.
 
 The HP-IL program (`hpil_device`, a device in the Hewlett-Packard
 Interface Loop) shows the checking at work. It was first written on
@@ -332,10 +333,10 @@ build it.
 | What | Result | Where |
 |---|---|---|
 | Hardened, 8x4 tiles | the hardware of `main` 033939f, Hazel job 2790134 (LibreLane 3.1.0.dev8, the IHP cmos5l PDK with Tiny Tapeout's configuration, a 22 ns clock, 19.7 h on 20 CPUs): 50,136 standard cells and the SRAM macro, 57.7 % utilisation; LVS 0 errors, routing DRC 0, antenna 0; setup and hold met at all three corners with no violation (sign-off also lists 4 max-slew and 1 max-fanout design-rule violations, not fixed; `docs/VERIFICATION.md` L5); the hosted precheck on the packaged GDS passed (`gds` run 49629084110) | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
-| Firmware scenarios with cell delays | on the gate-level netlist with typical-corner cell delays, every one of the 143 rows of [Every post-hardware protocol](#every-post-hardware-protocol) but two has a scenario that passed; the two, NFC-V and SRXL2, are [pending: gate-level q52/q53]. Submitted netlist (SHA-256 9dcb8c94...d143): PHY-GL-SDF: up to 2026-12-15, gate 7: 137 firmware scenarios in 74 groups, all passed, the receiver's included (Hazel job 2790176). Then 37 groups, q1 to q37, one scenario each: the programs written after gate 7 (CRSF, the S/PDIF receiver, MIDI, ISO/IEC 7816-3, the PS/2 device, FrSky S.Port, ccTalk, Atari SIO, M-Bus, the Amiga keyboard link, PROFIBUS DP, LocoNet, the IBM PC/XT keyboard, Maerklin-Motorola, PJON, HART, OpenTherm, SAE J1850 PWM, the TI calculator link, AS-Interface, the PlayStation controller link, pulse dialing, Somfy RTS, the Macintosh M0110 keyboard link, the UPDI programmer, the Oregon Scientific v2.1 receiver, Bell 103, Allen-Bradley DF1, the WWVB generator and HP-IL), MBP again on its corrected frame check, and two protocols and four bridges written earlier whose own scenarios had not run at gate level: the PDM microphone and the Sega 6-button pad (gate 7 ran the I2S and SNES scenarios of their test modules) and the S.BUS-to-servos, UART-to-IrDA SIR, UART-to-LCD and UART-to-Baudot bridges. They ran on 2026-12-20 on this laptop with the same netlist, the submitted build's typical-corner SDF (cells only) and gate 7's cell-model files: 37 of 37 passed ([reviews/d037-q-results.txt](docs/reviews/d037-q-results.txt)). Four more groups ran the same way on 2026-12-21, q38 to q41: Z-Wave, Apple LocalTalk, the Maple bus and the SD card host, 4 of 4 passed; then q42 to q44: the Disk II reader, the Nexa receiver and the ADS-B receiver, 3 of 3 passed; then q45, ARINC 717 (transmitter and receiver together), and q46, the Commodore 64 tape loader, 2 of 2 passed. Three more ran the same way on 2026-12-23: q47, `eth_ping` answering an ARP request (2.21 ms simulated, 1,517 s, 04:40 to 05:07 UTC); q48, the FDX-B tag against a model reader (3.55 ms simulated, 1,904 s, 05:14 to 05:46 UTC); and q49, the Game Boy Printer and console on two threads (3.31 ms simulated, 1,921 s, 05:26 to 05:59 UTC); 3 of 3 passed; then q50, the line 21 caption pair (2.27 ms simulated, 1,242 s, 06:04 to 06:26 UTC) and q51, the FlexRay transmitter's conformance codeword (1.28 ms simulated, 830 s, 06:11 to 06:26 UTC), 2 of 2 passed. With gate 7 that is 125 groups and 188 scenario runs (187 distinct), none failing; q52, the NFC-V reader's INVENTORY, and q53, the SRXL2 device answering a handshake, are [pending: gate-level q52/q53]. This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
+| Firmware scenarios with cell delays | on the gate-level netlist with typical-corner cell delays, every one of the 145 rows of [Every post-hardware protocol](#every-post-hardware-protocol) but one has a scenario that passed; the one, the USB Power Delivery sink, is [pending: gate-level q55]. Submitted netlist (SHA-256 9dcb8c94...d143): PHY-GL-SDF: up to 2026-12-15, gate 7: 137 firmware scenarios in 74 groups, all passed, the receiver's included (Hazel job 2790176). Then 37 groups, q1 to q37, one scenario each: the programs written after gate 7 (CRSF, the S/PDIF receiver, MIDI, ISO/IEC 7816-3, the PS/2 device, FrSky S.Port, ccTalk, Atari SIO, M-Bus, the Amiga keyboard link, PROFIBUS DP, LocoNet, the IBM PC/XT keyboard, Maerklin-Motorola, PJON, HART, OpenTherm, SAE J1850 PWM, the TI calculator link, AS-Interface, the PlayStation controller link, pulse dialing, Somfy RTS, the Macintosh M0110 keyboard link, the UPDI programmer, the Oregon Scientific v2.1 receiver, Bell 103, Allen-Bradley DF1, the WWVB generator and HP-IL), MBP again on its corrected frame check, and two protocols and four bridges written earlier whose own scenarios had not run at gate level: the PDM microphone and the Sega 6-button pad (gate 7 ran the I2S and SNES scenarios of their test modules) and the S.BUS-to-servos, UART-to-IrDA SIR, UART-to-LCD and UART-to-Baudot bridges. They ran on 2026-12-20 on this laptop with the same netlist, the submitted build's typical-corner SDF (cells only) and gate 7's cell-model files: 37 of 37 passed ([reviews/d037-q-results.txt](docs/reviews/d037-q-results.txt)). Four more groups ran the same way on 2026-12-21, q38 to q41: Z-Wave, Apple LocalTalk, the Maple bus and the SD card host, 4 of 4 passed; then q42 to q44: the Disk II reader, the Nexa receiver and the ADS-B receiver, 3 of 3 passed; then q45, ARINC 717 (transmitter and receiver together), and q46, the Commodore 64 tape loader, 2 of 2 passed. Three more ran the same way on 2026-12-23: q47, `eth_ping` answering an ARP request (2.21 ms simulated, 1,517 s, 04:40 to 05:07 UTC); q48, the FDX-B tag against a model reader (3.55 ms simulated, 1,904 s, 05:14 to 05:46 UTC); and q49, the Game Boy Printer and console on two threads (3.31 ms simulated, 1,921 s, 05:26 to 05:59 UTC); 3 of 3 passed; then q50, the line 21 caption pair (2.27 ms simulated, 1,242 s, 06:04 to 06:26 UTC) and q51, the FlexRay transmitter's conformance codeword (1.28 ms simulated, 830 s, 06:11 to 06:26 UTC), 2 of 2 passed; then q52, the NFC-V reader's INVENTORY (3.45 ms simulated, 1,782 s, 06:52 to 07:23 UTC), q53, the SRXL2 device answering a handshake (4.32 ms simulated, 2,274 s, 07:05 to 07:44 UTC), and q54, the quad-SPI flash reader's JEDEC ID (0.85 ms simulated, 736 s, 07:27 to 07:41 UTC), 3 of 3 passed. With gate 7 that is 128 groups and 191 scenario runs (190 distinct), none failing; q55, the USB Power Delivery sink given a message with a CRC error, is [pending: gate-level q55]. This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list |
 | Earlier hardenings | 19a5513 (the serializer, no receiver, built in CI), 060094f and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): setup at the slow corner (1.08 V, 125 C) has +0.363 ns; typical +6.679 ns, fast +6.574 ns. The sign-off timing file `src/loom.sdc` declares one path false for setup, from the instruction memory's output to the host's debug-read register (16 flops), and a formal proof on the whole chip shows that path cannot carry a value in one cycle (`formal/dbgfp.sby`, explained in `docs/AREA.md`). 50 MHz (`info.yaml`) holds at the typical corner with about 4.7 ns to spare. Ethernet's 40 MHz is slower than the signed-off clock | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
-| Protocols | 264 programs in `firmware/`. 15 were written with the hardware. 245 were written after it (244 for protocols Loom was not designed for, plus `ps2_device`): 157 on fdd16ef's RTL, 10 on 19a5513's (two each for MFM floppy, EPC Gen2 RFID, IEEE 802.15.4, RDS and NFC-A), and 78 on the submitted RTL (two each for CRSF, MIDI, ISO 7816-3, FrSky S.Port, ccTalk, Atari SIO, the Amiga keyboard link, M-Bus, PROFIBUS DP, the IBM PC/XT keyboard link, Maerklin-Motorola, OpenTherm, AS-Interface, the PlayStation controller link, pulse dialing, Somfy RTS, the Macintosh M0110 keyboard link, Oregon Scientific v2.1, Bell 103, Apple LocalTalk, the Dreamcast's Maple bus, Z-Wave, the Apple II Disk II, the Nexa remote, ARINC 717, the Commodore 64 tape, FDX-B, the Game Boy Printer, line 21 captions (encoder and decoder), FlexRay (transmitter and receiver), NFC-V (card and reader) and SRXL2 (device and master), one each for the S/PDIF receiver, the LocoNet node, the PJON node, the HART master, the SAE J1850 PWM node, the TI graphing-calculator link, the UPDI programmer, the DF1 node, the WWVB generator, the HP-IL loop device, the SD card host, the Mode S / ADS-B receiver, the ARP and ping station `eth_ping` and the PS/2 device, whose host side is a design target). 3 drive the Ethernet blocks and were written with them (`eth_tx`, `eth_rx`, `eth_echo`), and 1 is the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
+| Protocols | 266 programs in `firmware/`. 15 were written with the hardware. 247 were written after it (246 for protocols Loom was not designed for, plus `ps2_device`): 157 on fdd16ef's RTL, 10 on 19a5513's (two each for MFM floppy, EPC Gen2 RFID, IEEE 802.15.4, RDS and NFC-A), and 80 on the submitted RTL (two each for CRSF, MIDI, ISO 7816-3, FrSky S.Port, ccTalk, Atari SIO, the Amiga keyboard link, M-Bus, PROFIBUS DP, the IBM PC/XT keyboard link, Maerklin-Motorola, OpenTherm, AS-Interface, the PlayStation controller link, pulse dialing, Somfy RTS, the Macintosh M0110 keyboard link, Oregon Scientific v2.1, Bell 103, Apple LocalTalk, the Dreamcast's Maple bus, Z-Wave, the Apple II Disk II, the Nexa remote, ARINC 717, the Commodore 64 tape, FDX-B, the Game Boy Printer, line 21 captions (encoder and decoder), FlexRay (transmitter and receiver), NFC-V (card and reader) and SRXL2 (device and master), one each for the S/PDIF receiver, the LocoNet node, the PJON node, the HART master, the SAE J1850 PWM node, the TI graphing-calculator link, the UPDI programmer, the DF1 node, the WWVB generator, the HP-IL loop device, the SD card host, the Mode S / ADS-B receiver, the ARP and ping station `eth_ping`, the quad-SPI flash reader, the USB Power Delivery sink and the PS/2 device, whose host side is a design target). 3 drive the Ethernet blocks and were written with them (`eth_tx`, `eth_rx`, `eth_echo`), and 1 is the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run; with the receiver's line driven, 200 seeds and no divergence | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter, with the receiver as a split proof; the serializer's and the receiver's properties (ERX-1 to ERX-14); the debug-read false path (DBG-FP). Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the receiver: 1,363 one-line faults in `loom_erx.v`, 1,191 killed and 172 documented equivalents, none open; its wiring in the rest of the chip, 71 faults, 65 killed and 6 equivalent. On 19a5513's RTL, the two modules changed since the freeze-time run: 385 faults, none open. The freeze-time run (d1ea0ac, 2026-09-29, 911 faults) found eleven test holes (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
@@ -349,8 +350,8 @@ The measured counts in this README (programs, test modules, scenarios,
 `.bounded` lines and BUGS rows) come from `python -m tools.counts`.
 Protocol, family, gate-level and CI counts are counted by hand or given
 by the run they cite, and so is the split of the programs written after
-the hardware: the script counts 249 `.loom` files that are not design
-targets, and the 245 leave out `eth_tx`, `eth_rx`, `eth_echo` and
+the hardware: the script counts 251 `.loom` files that are not design
+targets, and the 247 leave out `eth_tx`, `eth_rx`, `eth_echo` and
 `hc595_seg7`. The table, with the source of each figure, is in
 [docs/VERIFICATION_REPORT.md, Counts](docs/VERIFICATION_REPORT.md#counts).
 
@@ -513,7 +514,7 @@ which also gives the other two time measures and how they nest).
   engine's NRZI decoder (built for USB) and a 5b/4b table read with `LD`
   (built for device emulation).
 
-Every post-hardware protocol, 133 of them in 12 families, has a row in
+Every post-hardware protocol, 135 of them in 12 families, has a row in
 [the full table](#every-post-hardware-protocol) after the limitations.
 
 A second four-at-once demo is made only of post-hardware programs, run
@@ -656,17 +657,17 @@ follow.
 One row for each protocol and bridge written after the hardware was
 complete, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
-each family and what the later ones reused. The table has 143 rows: 133
+each family and what the later ones reused. The table has 145 rows: 135
 protocols, and 10 rows of family F12 (bridges and live reprogramming).
-Together they use 244 of the 245 post-hardware programs, all in
+Together they use 246 of the 247 post-hardware programs, all in
 `firmware/`, each with a row (time to green, words and commit) in
 [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md). The one left out, `ps2_device`,
 is the device side of PS/2, a design-target protocol, so it has no row
 here; FAMILIES.md places it in the PS/2 row of F3.
 
 FAMILIES.md counts more because it also places the 15 programs written
-with the hardware, for 10 design-target protocols: 133 + 10 = 143
-protocols and 245 + 15 = 260 programs.
+with the hardware, for 10 design-target protocols: 135 + 10 = 145
+protocols and 247 + 15 = 262 programs.
 
 Families: F1 async start-stop serial, F2 synchronous serial with a
 clock line, F3 open-drain two-wire bus, F4 single-wire open-drain time
@@ -715,6 +716,7 @@ token, F12 bridges and live reprogramming.
 | F2 | Sega Dreamcast Maple bus | `maple_host`, `maple_dev` | two lines that take turns as clock and data, 0.5 us a phase: one `IN` on a two-pin group reads both lines, one `OUT` sets both, every clock fall a staged write exactly 24 clocks apart; start and end patterns, the wire's reversed byte order, an XOR checksum and framing by length in firmware; the data line is read 4 to 7 clocks after a clock fall and falls must be about 20 clocks apart, which meets Comstedt's timing but not dreamcast.wiki's measured real-hardware worst case (unchecked), so it may misread real Sega hardware; Sega published no specification; the two programs do not load together and never ran against each other, only against models |
 | F2 | SD memory card host, SD bus mode | `sd_host` | the host makes CLK and drives CMD push-pull for a 48-bit command, then releases it (`OEP`) and hunts for the card's start bit within 64 clocks; the CRC unit runs SD's CRC7 both ways (a right response leaves 0); 48- and 136-bit responses; the host side runs card identification (CMD0, CMD8, ACMD41, CMD2, CMD3); CLK pauses between frame parts and commands, which the specification allows; no block read (DAT0 unused); the RTL runs a scaled 1.89 MHz clock, the model also 391.8 kHz; the free specification's timing section is blank, so the response window is from a Microchip data sheet |
 | F2 | Game Boy link port and the Game Boy Printer | `gbprinter_dev`, `gbprinter_host` | a byte swapped both ways MSB first on the console's 8192 Hz clock (the shift register in manual mode samples, `OUT` with `REV` sends); the printer hunts for 88h 33h, takes the length from the packet's own header, checks a 16-bit sum and answers 81h and a status byte in two fixed slots, never waiting on the host (a word with no room is dropped and flagged); a 100 ms packet time-out from timed waits; the console stages every clock edge on its tick; the clock edges come from an open emulator (Nintendo's manual not read); the byte gap, the per-byte time-out, the busy and print times and the compression are unchecked; the RTL ran a scaled clock with one-tile packets, the real rate on the model |
+| F2 | Quad-SPI NOR flash: JEDEC ID, volatile quad enable, Fast Read Quad Output (6Bh) | `qspi_flash` | the command and address one bit a clock on IO0, then IO0, IO2 and IO3 released (`PIN_OE`) before the eight dummy clocks and four data lines a clock gathered into bytes through one `IN` group; the PSRAM selects of the Tiny Tapeout QSPI Pmod held high; from the Winbond W25Q128JV data sheet; 1.42 MHz in the quad phase, about a hundred times below the flash's limit, because a data half period is one tick and the schedule is proved only down to 16 clocks; SCK's high phase after each byte stretched from 16 to 80 clocks while the byte is stored; which flash the Pmod carries unchecked; quad enable written volatile; no EBh, QPI, DTR, write or erase; the real rate on the RTL |
 | F3 | TM1637 | `tm1637_controller`, `tm1637_device` | I2C-shaped but not I2C (no address, LSB first); two programs sharing `OD_MASK` need the set-and-read-back rule |
 | F3 | MIPI I3C Basic, SDR | `i3c_controller`, `i3c_target` | SDA switched between open drain and push-pull inside a frame with per-pin `OEP`/`SETP`; 48-bit ID arbitration in ENTDAA |
 | F3 | Commodore serial bus | `cbm_iec_host`, `cbm_iec_device` | ATN, CLK and DATA open drain with a handshake per byte, EOI signalled by a delay, and a talk turnaround |
@@ -752,6 +754,7 @@ token, F12 bridges and live reprogramming.
 | F5 | ARINC 717 flight data recorder link (Harvard bi-phase) | `a717_tx`, `a717_rx` | 12-bit words LSB first in one-second subframes, each opened by its sync word, every transmitter edge a deadline-latched write; the receiver decodes by edge spacing (`ltc_rx`'s decoder) and locks on two sync words one subframe apart and in order; the sync words and bit order first came from a brief and were then checked against the Holt HI-3717 data sheet (DS3717 Rev. B, pages 7, 9 and 10); the ARINC specification is not free and was not read; tolerance, levels and the loss-of-sync rule are unsourced; while waiting on one candidate sync word the receiver does not search; the RTL ran a scaled half-bit and short subframes |
 | F5 | FDX-B animal identification (ISO 11784/11785, 134.2 kHz), at baseband | `fdxb_tag`, `fdxb_reader` | differential biphase through the NRZI encoder built for USB (a bit is the half-symbol pair (0, b)), CRC-16/KERMIT from the bit engine's CRC on a pin that drives nothing, a 128-bit telegram in data memory; the tag counts field edges as `em4100_tag` does, the reader makes the field and corrects a half-bit phase error before the header; the ISO texts are sold and were not read: the sources are open decoders (Proxmark3, Flipper) and a patent; which field edge a real tag counts and the line's polarity are unsourced; HDX not done; the RTL ran a scaled field, the real 134.2 kHz on the model |
 | F5 | IPv4 ping over 10BASE-T: ARP and ICMP echo | `eth_ping` | the Ethernet blocks do the Manchester code and the CRC-32 and know nothing above the MAC header; the firmware filters addresses, answers ARP, checks the IPv4 header and its checksum, and builds the echo reply in place: the address swap leaves the IPv4 checksum right and the ICMP checksum is updated by RFC 1624 with one end-around carry; frames up to 288 bytes with the FCS (code and buffer share 512 words); the ICMP request checksum is not verified; no ARP cache; replies need link pulses on; no captured frame replayed |
+| F5 | USB Power Delivery sink on CC (BMC at 300 kbit/s) | `usbpd_sink` | biphase mark code through the bit engine's NRZI decoder and encoder (built for USB), the receiver re-timed by `WAITE` on every cell boundary; 4b5b symbols, the SOP, a software CRC-32 by a nibble table (the CRC unit holds 16 bits) checked against its residue during the message, and the GoodCRC 16 to 19 us after the message; the USB PD specification was not read (usb.org publishes it only as an archive): the coding is from Chromium EC and Linux sources, the bit-rate window and the end-of-message drive from the TI TUSB422 data sheet (SLLSEW6C 6.6), measured inside both windows; tTransmit 195 us unchecked; no Hard Reset detection, no collision avoidance, the host owns MessageIDs and retries; the whole chip (threads 0 and 1); the real 300 kbit/s on the RTL |
 | F6 | NEC infrared | `ir_nec_tx`, `ir_nec_rx` | no PWM or carrier generator: the 38 kHz carrier from deadline-latched writes on a fractional tick; marks and spaces measured with timed waits |
 | F6 | Wiegand | `wiegand_reader`, `wiegand_panel` | a low pulse on D0 for a 0 and on D1 for a 1, with no pulse counter on two pins and no frame timeout: the frame ends on `NOW` |
 | F6 | DShot | `dshot_tx`, `dshot_bidir` | every pulse from `SETP ... D` on a fractional tick; bidirectional DShot decodes GCR telemetry with the NRZI decoder and a 5b/4b table |
@@ -834,7 +837,7 @@ token, F12 bridges and live reprogramming.
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/FLEXIBILITY_SOURCES.md` | the agents' log line behind each of those times |
-| `docs/FAMILIES.md` | 260 of the 264 programs (all but `eth_tx`, `eth_rx` and `eth_echo`, which were written with the hardware added for Ethernet, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | 262 of the 266 programs (all but `eth_tx`, `eth_rx` and `eth_echo`, which were written with the hardware added for Ethernet, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/ETHERNET.md` | 10BASE-T send and receive: why hardware, what the chip, firmware and board each do, the receiver's design, its limits and how it was checked |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |

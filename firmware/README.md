@@ -195,6 +195,8 @@
 - [FlexRay frame coding at 2.5 Mbit/s: flexray_tx.loom and flexray_rx.loom](#flexray-frame-coding-at-25-mbits-flexray_txloom-and-flexray_rxloom)
 - [ISO/IEC 15693 (NFC-V) at baseband: nfcv_card.loom and nfcv_reader.loom](#isoiec-15693-nfc-v-at-baseband-nfcv_cardloom-and-nfcv_readerloom)
 - [Spektrum SRXL2: srxl2_device.loom and srxl2_master.loom](#spektrum-srxl2-srxl2_deviceloom-and-srxl2_masterloom)
+- [Quad-SPI NOR flash reader: qspi_flash.loom](#quad-spi-nor-flash-reader-qspi_flashloom)
+- [USB Power Delivery sink on CC: usbpd_sink.loom](#usb-power-delivery-sink-on-cc-usbpd_sinkloom)
 
 </details>
 
@@ -501,6 +503,8 @@ own from the bit rate it measures on every sync byte.
 | `nfcv_reader.loom` | TX = OUT0 (the field; low = a pause), RX = IN0 (the card's load modulation as a logic level) | 224 in the image: code from 0x000, past thread 0's quarter; its table at 0x1C0 and its buffers at 0x1D0 and 0x1E0; runs alone, and does not load with `nfcv_card` | 214 clocks (T = 128/fc at the doubled carrier rate, set by the host) | 142 clocks (37 pairs; no `.bounded`; no late staged edge) | at the doubled carrier rate: INVENTORY sent, a model card's answer decoded and reported (RTL and model); the real rate, READ SINGLE BLOCK, the card's error answer, a CRC error, no card and two cards at once (model) |
 | `srxl2_device.loom` | LINE = BIDIR0 (the SRXL2 wire; push-pull while answering, released by `OEP` otherwise; the board's pull-up holds the idle high) | 370 in the image plus a 40-word buffer: code 0x000-0x12D (it spills through thread 1's quarter into thread 2's; threads 1 and 2 must not be started), data 0x180-0x1EB; does not load with `srxl2_master` | half a bit from the host (197 + 73/256 at 45.45 MHz); proved down to 190 clocks | 60 clocks at the 190-clock floor (8 pairs); 2 `.bounded` (the INQ `POP` and the status `PUSH`, each behind a timed `WAITB`) | 115200 baud at 45.45 MHz: a handshake answered, a bad-CRC control packet ignored then a good one answered with telemetry and its channels taken (RTL and model); the specification's channel example, silence when not asked, the baud broadcast, a telemetry update, a gap inside a packet, a full 32-channel packet from a master 2 % fast, exact and 2 % slow (model) |
 | `srxl2_master.loom` | LINE = BIDIR0 (the SRXL2 wire; push-pull while sending, released otherwise) | 337 in the image plus a 40-word buffer: code 0x000-0x117 (only thread 0 runs), data 0x180-0x1E2; does not load with `srxl2_device` | half a bit from the host (197 + 73/256 at 45.45 MHz); proved down to 190 clocks | 0 clocks at the 190-clock floor (12 pairs; the tightest is `SETD 0` then `WAITD 1` in the idle loop); 2 `.bounded` (the status `PUSH`, the INQ `POP`) | 115200 baud at 45.45 MHz: the handshake with a model device and the broadcast (RTL and model); frames with telemetry, a channel update, the frame period, a silent device, a broken and a missing answer (model) |
+| `qspi_flash.loom` | CS_N = BIDIR0, IO0 = BIDIR1, IO1 = BIDIR2, SCK = BIDIR3, IO2 = BIDIR4, IO3 = BIDIR5 (the Tiny Tapeout QSPI Pmod's flash); the two PSRAM selects, BIDIR6 and BIDIR7, held high | 126: thread 0's quarter; threads 1 to 3 free | `TICK_INT` from the host; proved down to 16 clocks (a single-bit half period is 3 ticks, a dummy or data half period 1) | 0 clocks at the 16-clock floor (13 pairs, on the data phase's rise-to-fall pair; no `.bounded`) | at 45.45 MHz and `TICK_INT` 16 (SCK 473 kHz single-bit, 1.42 MHz quad): the JEDEC ID, quad enable then a 16-byte read checked against the model flash's memory (RTL and model); a 256-byte read across a 64 KiB boundary, a read without QE, status reads with a dropped word, `TICK_INT` 32 (model); no clock in which chip and flash drive one line at once |
+| `usbpd_sink.loom` | RX = IN0 (the CC line as a level), TX = OUT0 (the level to send), TXEN = OUT1 (high while sending): the logic side of a CC transceiver | 409, whole chip (threads 0 and 1 only): thread 0 118 at 0x000 and 68 at 0x1A0, thread 1 123 at 0x080, shared tables and the CRC nibble table 100 at 0x100-0x163; buffers 0x16F-0x198 not loaded | thread 0: 1 clock; thread 1: half a bit, 75 + 192/256 clocks (300 kbit/s at 45.45 MHz, set by the program) | 13 clocks (thread 0, 6 pairs), 7 clocks (thread 1, 12 pairs); no `.bounded` | 300 kbit/s at 45.45 MHz: Source_Capabilities answered with a GoodCRC, a Request sent, a CRC error answered with silence (RTL and model); 270 and 330 kbit/s, seven data objects, a bad symbol (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -18123,8 +18127,10 @@ tests passed, and the RTL 2 of 2.
   green on the model about 01:40, on the RTL 01:41.
 - **PHY-GL-SDF candidate**: `test_nfcv_reader_inventory` (one exchange
   at the doubled rate, 3.45 ms simulated including the program load).
-  Gate-level run: group q52 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q52/q53].
+  Gate-level run: group q52 in `scripts/gl/sdf_groups.txt`, passed on
+  the submitted netlist on 2026-12-23 (3.45 ms simulated, 1,782 s) with
+  the same netlist, SDF and cell-model files as q38 to q51
+  (`docs/VERIFICATION.md`).
 
 Not done: no real card, reader, coil or front end was used; the
 standard was not read; 16-slot inventory, the low data rate, two
@@ -18265,10 +18271,277 @@ words), 36 Python tests passed, and the RTL 3 of 3.
 - **PHY-GL-SDF candidate**: `test_srxl2_handshake_answered` (4.3 ms
   simulated; a 14-byte handshake and its 14-byte answer at 115200 baud
   are 3.6 ms of wire time, and no shorter scenario exercises the
-  turnaround). Gate-level run: group q53 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q52/q53].
+  turnaround). Gate-level run: group q53 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-23 (4.32 ms simulated,
+  2,274 s) with the same netlist, SDF and cell-model files as q38 to q51
+  (`docs/VERIFICATION.md`).
 
 Not done: no real Spektrum receiver, flight controller or servo was
 used; 400000 baud, unit ID 0's announce, failsafe channel disable and
 the 50 ms re-handshake are not built; the two programs do not load
 together, and each runs on thread 0 only.
+
+## Quad-SPI NOR flash reader: qspi_flash.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names
+quad SPI. A quad-SPI NOR flash takes a command and an address one bit a
+clock on IO0, then, for a quad read, sends its data four bits a clock on
+IO0 to IO3, so four lines that were outputs a moment before become
+inputs inside one transaction. `qspi_flash` reads a flash on the Tiny
+Tapeout QSPI Pmod: the JEDEC ID, Status Register-2, a volatile quad
+enable, and Fast Read Quad Output (6Bh). It runs alone on thread 0.
+
+- **Hardware reused**: the BIDIR pins with their per-pin output enables
+  (`PIN_OE`) and the `OUT` and `IN` groups, built so that a program can
+  drive or read a group of pins in one slot; the deadline-latched pin
+  write for the clock edges. Nothing in Loom knows SPI, let alone quad
+  SPI.
+- **What the firmware does that no hardware does**: the mode-0 clock,
+  the single-bit command and address, the turnaround of IO0, IO2 and IO3
+  from outputs to inputs, the eight dummy clocks, and the gathering of
+  four data lines a clock back into bytes. A dedicated quad-SPI
+  controller does all of that in hardware.
+- **New against `spi_master`** (one MOSI and one MISO): four data lines
+  that change direction inside one transaction. IO0 is an output for the
+  command and address and an input for the data; IO1 is only ever an
+  input; IO2 and IO3 are held high as /WP and /HOLD in the single-bit
+  phases and are inputs in the data phase. The lines are released after
+  the last address bit and before the first dummy clock; data comes four
+  bits a clock, IO3..IO0 carrying bits 7..4 and then 3..0.
+- **Pins**: the QSPI Pmod's pinout from the Tiny Tapeout pinouts page:
+  CS0 `uio[0]`, IO0 `uio[1]`, IO1 `uio[2]`, SCK `uio[3]`, IO2 `uio[4]`,
+  IO3 `uio[5]`. The program holds the two PSRAM selects, `uio[6]` and
+  `uio[7]`, high so that neither RAM answers on the shared IO lines. The
+  six flash pins are one `OUT` group and IO0..IO3 one `IN` group; the
+  nibble gather depends on that layout, so the program does not re-pin.
+- **Size**: 126 words, thread 0's quarter; threads 1 to 3 are free.
+- **Host words** (INQ[0]; any other word is dropped): 0x009F, the JEDEC
+  ID, three result words (manufacturer, memory type, capacity); 0x0035,
+  Status Register-2, one result word; 0x0031, quad enable: read Status
+  Register-2, write it back with QE set as a volatile write (50h, then
+  31h), read it again, one result word; 0x006B, then address bits
+  23:16, address bits 15:0 and the byte count N (0 reads 65536), N
+  result words. Result (OUTQ[0]): one word a byte, bits 7:0.
+- **Rate**: one tick is `TICK_INT` clocks, set by the host. A
+  single-bit half period is three ticks, a dummy or data half period one
+  tick. The schedule is proved for `TICK_INT` of 16 or more (`.tick 16`,
+  13 deadline pairs, worst slack 0 clocks on the data phase's
+  rise-to-fall pair; no `.bounded`). At 45.45 MHz and `TICK_INT` 16 the
+  single-bit clock is 473 kHz and the quad clock 1.42 MHz inside a byte.
+  The quad rate is set by that floor: a data half period is one tick,
+  and the schedule is proved only down to 16 clocks, with no slack left. The flash
+  allows 133 MHz (data sheet 9.6, FR), so a dedicated controller would
+  read about a hundred times faster.
+- **Stretched clock**: after each data byte the high phase of SCK is
+  stretched from 16 to 80 clocks while the byte is gathered and pushed,
+  as `spi_master` stretches between bytes. One byte comes every 128
+  clocks (2.82 us, 355 kbytes/s) while the host keeps up; the host port
+  is the real limit (in a 64-byte read the thread waited on a full
+  `OUTQ` for 15 of the 63 byte gaps). The data sheet's clock high and
+  low minimum (45 % of the clock period) is met by every phase inside a
+  byte; the stretched phase is longer than its partner, which a static
+  flash accepts (its clock runs from D.C.). This reading of the 45 %
+  rule is the program's, not the data sheet's.
+- **Timing, measured on the model** (16-byte and 64-byte reads, 22 ns
+  clock, each against 9.6): CS_n low to the first rising edge 132 clocks
+  (tSLCH 3 ns minimum); the last rising edge to CS_n high 176 clocks
+  (tCHSH 3 ns); CS_n high between transactions at least 2 slots and in
+  practice hundreds of clocks (tSHSL1 10 ns, tSHSL2 50 ns after the
+  status write); every SCK phase at least 16 clocks (352 ns).
+- **Bus turnaround**: the flash model records every clock in which it
+  and the chip drive one line at once, whatever the levels; every test
+  asserts there is none. The program releases IO0, IO2 and IO3 a few
+  slots after the last address bit's rising edge and long before the
+  falling edge after the eighth dummy clock, where the flash starts
+  driving; it drives them again only after CS_n is high.
+- **Quad enable**: without QE the flash ignores 6Bh and drives nothing,
+  and the reader returns what the pull-ups give (a model test shows it).
+  QE is bit 1 of Status Register-2, 0 from the factory on the IM/JM parts
+  and 1 on the IQ/JQ parts (7.1.10). The write is volatile on purpose: it
+  wears no status-register bit and a power cycle undoes it, so an IM/JM
+  part needs 0x0031 after every power-up.
+- **Weaker than the source, or unchecked**:
+  - The source is the Winbond W25Q128JV-DTR data sheet, Revision C
+    (2018-03-27): 6.1.1, 6.1.3, 6.1.6, 7.1.10 and Figure 4b, 8.2.2,
+    8.2.4, 8.2.5, 8.2.10 and Figure 20, 8.2.30 and 9.6. Which flash the
+    QSPI Pmod carries was not checked. This data sheet gives the device
+    ID 7018h; other Winbond revisions give 4018h for the IQ/JQ parts.
+    The model takes the ID as an argument, and the tests use EF 70 18 (a
+    QE = 0 part) and EF 40 18 (a QE = 1 part).
+  - The clock is about a hundred times below the flash's limit. Only
+    6Bh is offered (not EBh, QPI or DTR); there is no write or erase; the
+    board's pull-ups decide what a read without QE returns.
+
+### Tests: quad-SPI flash
+
+Reference model: `tools/protomodels/qspi_flash.py` (a flash that
+answers the commands the program sends and records every clock in which it and the
+chip drive one line). Tests: `tools/tests/test_fw_qspi.py`, 6 on the model. On the
+RTL, 2 of 2: `test_qspi_jedec_id` (0.85 ms simulated) and
+`test_qspi_quad_enable_then_16_byte_read` (1.11 ms). On the model only:
+a 256-byte read across a 64 KiB boundary, a read without QE, status
+reads with a dropped word, and a read at `TICK_INT` 32. The director's
+check after the merge: the program assembles clean under `--strict`
+(126 words), 29 Python tests passed, and the RTL 2 of 2.
+
+- **Timestamps** (Eastern, 2026-12-23, from the agent's log): first line
+  02:11, assembled clean 02:12, green on the model 02:19, on the RTL
+  02:22.
+- **PHY-GL-SDF candidate**: `test_qspi_jedec_id` (0.85 ms simulated
+  including the image load). Gate-level run: group q54 in
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-23 (0.85 ms simulated, 736 s) with the same netlist, SDF and
+  cell-model files as q38 to q53 (`docs/VERIFICATION.md`).
+
+Not done: no real flash or Pmod was used; the flash part on the Pmod was
+not checked; Fast Read Quad I/O (EBh), QPI, DTR, write and erase are not
+built; the clock runs about a hundred times below the flash's limit.
+
+## USB Power Delivery sink on CC: usbpd_sink.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): nothing in Loom was built
+for Power Delivery, for biphase mark code at this rate or for 4b5b. USB
+Power Delivery is how a USB-C charger and a device agree on a voltage:
+they exchange messages on the CC wire at 300 kbit/s. `usbpd_sink` is the
+logic side of a sink's CC transceiver: it sees the line as a level on
+RX, sends a level on TX and drives TXEN while it sends. A transceiver IC
+would do the analogue part. It is a whole-chip program: threads 0
+(receive) and 1 (send).
+
+- **Hardware reused**: the bit engine's NRZI decoder and encoder
+  (SEMANTICS 6.9.1, built for USB, where a 0 is a transition) turn BMC
+  into bits, one `SHI` a bit, and bits into BMC half-cells, one `SHO` a
+  half-cell; `WAITE` (built for edge-triggered protocols) re-times the
+  receiver on every cell boundary; the data memory (`LD`/`ST`, built for
+  device emulation) holds the 4b5b decode and encode tables, a CRC-32
+  nibble table and both message buffers; a shared flag hands the GoodCRC
+  from the receiving thread to the sending one.
+- **What the firmware does that no hardware does**: the bit timing on
+  every cell boundary, the preamble and SOP search, 4b5b both ways, the
+  CRC-32, the length and CRC checks, the GoodCRC with the received
+  MessageID, and the preamble, SOP, CRC and EOP of every message it
+  sends. A PD PHY does all of that in hardware.
+- **New against `spdif_rx` and `spdif_tx`** (the shipped BMC programs):
+  the same biphase mark code, but each 5-bit symbol is a 4b5b code (16
+  data symbols and the K-codes Sync-1, Sync-2, RST-1, RST-2 and EOP); a
+  frame starts with a 64-bit alternating preamble and the SOP ordered set
+  (Sync-1 three times, then Sync-2); the check is a 32-bit CRC; and a
+  good message must be answered with a GoodCRC carrying its MessageID,
+  under a reply deadline.
+- **Pins**: RX = IN0, TX = OUT0, TXEN = OUT1 (high while sending). The
+  receiver ignores the line while TXEN is high, since it would hear
+  itself.
+- **Size**: 409 words. Thread 0: 0x000-0x075 (118 words) and
+  0x1A0-0x1E3 (68: the checks and the report, which do not fit its
+  quarter). Thread 1: 0x080-0x0FA (123). Shared tables 0x100-0x154 (85:
+  decode 32, CRC 32, encode 16, K-codes 5) and `crcnib`,
+  0x155-0x163 (15). Not loaded: the GoodCRC mailbox, the receive buffer
+  and the send buffer, 0x16F-0x198. Threads 2 and 3 must not be started.
+- **Receive** (thread 0, tick 1 clock): after every edge that `WAITE`
+  takes as a cell boundary, one `SHI` samples the line 0.75 of a nominal
+  bit later (about 112 to 115 clocks; a bit is 151.5 clocks), and the
+  NRZI decoder gives a 1 for two edges since the last sample and a 0 for
+  one. Every cell re-times the receiver, so a rate error does not build
+  up: at 270 kbit/s a 1's middle edge comes 84 clocks after the
+  boundary, at 330 kbit/s the next boundary 138 clocks after it, both
+  more than 20 clocks from the sample. The hunt looks for three Sync-1
+  in the last 15 bits; then Sync-2 must follow, then data symbols until
+  the EOP. A missing edge (none 120 clocks after a sample) ends the
+  message.
+- **CRC-32**: the bit engine's CRC register holds 16 bits, so the CRC
+  runs in software, as `flexray_rx` runs its CRC-24: a 16-entry table of
+  32-bit entries (the reflected CRC of each nibble), one step a nibble in
+  two registers. The receiver runs the step during the message, in the
+  work slots of the second bit of the next symbol (22 of 25 slots used),
+  and at the EOP compares the register with the residue 0xDEBB20E3, so
+  the check costs nothing after the EOP. CRC-32/ISO-HDLC in the RevEng
+  catalogue (check 0xCBF43926, residue 0xDEBB20E3, both checked by the
+  model).
+- **After the EOP**: the length must be 12 + 8 x NumDataObjects nibbles
+  and the CRC register must hold the residue. A good message other than
+  a GoodCRC is answered with a GoodCRC (control message 1, no data
+  object, the received MessageID and revision, power role sink, data
+  role UFP).
+- **Send** (thread 1, tick half a bit, 75 + 192/256 clocks: 300 kbit/s
+  exactly at 45.45 MHz): a GoodCRC asked for by thread 0, or a message
+  from the host. It copies the message into its buffer, appends the
+  CRC-32, and sends TXEN high, the preamble, SOP, the 4b5b symbols of
+  every nibble and EOP, one `SHO` a half-cell (each edge 0 to 3 clocks
+  after its tick). After the EOP it sends a final edge, a fall half a
+  bit later if that left the line high, holds the line low half a bit
+  and drops TXEN.
+- **Host words**: OUTQ[0], for every message after an SOP: a status
+  word (bit 15 set; bits 2:0 NumDataObjects; bit 8 CRC error; bit 9
+  symbol error; bit 10 length error; bit 12 GoodCRC sent), then, if
+  there was no error, the header and each data object, low half first.
+  INQ[1]: a message to send, the header and then two words a data
+  object; the program adds the preamble, SOP, CRC and EOP and sends it
+  once. A GoodCRC from the far end is reported like any message.
+- **Timing, measured on the model**: the GoodCRC's first edge comes 16
+  to 19 us after the source's last edge (270 to 330 kbit/s, one to seven
+  data objects). After every message it sends, TXEN falls 1.62 or 3.29
+  us after the last bit and 1.56 to 1.65 us after the final fall, inside
+  both windows of the TI TUSB422 data sheet (below); every scenario that
+  sends, on the model and the RTL, asserts it. Every edge interval the
+  sink sends is 75.75 or 151.5 clocks within 4 clocks. `--strict`:
+  thread 0 6 deadline pairs, worst slack 13 clocks; thread 1 12 pairs,
+  worst slack 7 clocks; no `.bounded`.
+- **Weaker than the sources, or unchecked**:
+  - The USB Power Delivery specification was not read: usb.org
+    publishes it only as a zip archive, which was not downloaded. The
+    coding follows open code: Chromium EC (branch firmware-samus-6300.B:
+    `chip/stm32/usb_pd_phy.c`, `common/usb_pd_protocol.c`,
+    `common/crc.c`; `include/usb_pd.h` on master), Linux
+    `include/linux/usb/pd.h`, and the RevEng catalogue for the CRC.
+  - The line timing is from the TI TUSB422 data sheet (SLLSEW6C, 6.6
+    Timing Requirements, CC pins in PD mode): a bit rate of 270 to 330
+    kbit/s (300 typical); tEndDriveBMC, the end of the last bit to the
+    end of driving, at most 23 us; tHoldLowBMC, the final high-to-low
+    transition to the end of driving, 1 to 23 us. Both are met as
+    measured above.
+  - The GoodCRC reply deadline, tTransmit, 195 us, is from memory: no
+    free source for it was found, so it is unchecked. The reply measured
+    16 to 19 us.
+  - The host owns MessageIDs, retries and the policy (which power offer
+    to request); the firmware sends what it is given once.
+  - Hard Reset and Cable Reset are not detected (they never match the
+    SOP and are ignored); SOP' and SOP'' are ignored too. There is no
+    collision avoidance: the program does not check that the line is
+    idle before it sends.
+  - One sample a bit, so no glitch filter; jitter tolerance was not
+    measured; an SOP needs all four K-codes right. The first edge of a
+    preamble may be missed while the receiver is busy (the preamble
+    absorbs it). While the host drains OUTQ the receiver does not listen;
+    in the normal exchange the next message is the sink's own Request,
+    so nothing is lost.
+  - It takes the whole chip: threads 0 and 1, and threads 2 and 3 must
+    not be started.
+
+### Tests: USB Power Delivery
+
+Reference model: `tools/protomodels/usbpd.py` (the BMC and 4b5b coding,
+the CRC-32, and messages built and decoded). Tests: `tools/tests/test_fw_usbpd.py`, 8 on
+the model, all at 45.45 MHz and the real 300 kbit/s (no scaling). On the
+RTL, 3 of 3: `test_usbpd_source_caps_goodcrc`, `test_usbpd_request_sent`
+and `test_usbpd_crc_error` (151 s of Icarus in all). On the model only:
+the rate corners (270 and 330 kbit/s), seven data objects, a bad
+symbol, and the model's self-test. One bug was found on the model
+before the RTL ran: an extra CRC step at the EOP. The director's check
+after the merge: the program assembles clean under `--strict` (409
+words), 31 Python tests passed, and the RTL 3 of 3.
+
+- **Timestamps** (Eastern, 2026-12-23, from the agent's log): first line
+  about 02:19, assembled clean about 02:21, green on the model about
+  02:23, on the RTL 02:27 (the run from 02:24 to 02:27 by the WSL
+  clock).
+- **PHY-GL-SDF candidate**: `test_usbpd_crc_error` (about 3.0 ms
+  simulated, the shortest RTL scenario; it runs the whole receive path).
+  Gate-level run: group q55 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q55].
+
+Not done: no USB-C port, CC transceiver, charger or cable was used; the
+USB Power Delivery specification was not read; tTransmit is unchecked;
+Hard Reset detection, collision avoidance, SOP' and SOP'' are not built;
+the host, not the firmware, owns MessageIDs, retries and the policy.

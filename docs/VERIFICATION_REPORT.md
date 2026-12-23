@@ -101,21 +101,22 @@ here.
   so every built feature is exercised; 578 coverage bins, 33 empty with a
   recorded reason each; four of five hand-written mutants killed at the first
   seed.
-- L3 protocol: 2,091 scenarios on the model and 797 of them on the RTL in
-  every CI run, in 158 test modules over 264 programs (counted at 29ee426,
+- L3 protocol: 2,104 scenarios on the model and 802 of them on the RTL in
+  every CI run, in 160 test modules over 266 programs (counted at b61e193,
   with the HP-IL loop device and the LocalTalk, Maple bus, Z-Wave, SD
   card host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`,
-  FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V and SRXL2 programs merged,
-  on 2026-12-23 by `tools/counts.py`; 264 includes `eth_tx`,
+  FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2,
+  quad-SPI flash and USB Power Delivery programs merged,
+  on 2026-12-23 by `tools/counts.py`; 266 includes `eth_tx`,
   `eth_rx` and `eth_echo`, the three programs for new hardware, and
   `hc595_seg7`, the 2026-11-19 judge-style trial;
   15 written with the
-  hardware, two of them small UART demos, and 245 after it was complete for protocols Loom was not designed
+  hardware, two of them small UART demos, and 247 after it was complete for protocols Loom was not designed
   for: D-035 and the backlog since, `docs/FLEXIBILITY.md`). Two runs four
   programs at once, one per thread, and checks that each one's pin edges
   fall on the same clock as when it runs alone (`test_fw_four_at_once`
   with design targets, `test_fw_four_at_once_d035` with post-hardware
-  programs only: ISO-1 on the pins). The 1,294 left out of the routine RTL
+  programs only: ISO-1 on the pins). The 1,302 left out of the routine RTL
   run are slow cases, each marked with the reason: 115200-baud UART reception, most of the SPI mode
   sweep, the longest PS/2 frames, the USB host at +-0.25 per cent of the bit
   rate, the 257-byte EEPROM read, and the long cases of the later programs;
@@ -170,15 +171,20 @@ here.
   Printer and console on two threads; 3.31 ms simulated, 1,921 s, 05:26
   to 05:59 UTC), run the same way, passed: q47 to q49, 3 of 3; and q50 (the line 21 caption pair; 2.27 ms
   simulated, 1,242 s) and q51 (the FlexRay transmitter's conformance
-  codeword; 1.28 ms simulated, 830 s), 2 of 2; so 125
-  groups and 188 scenario runs in all (187
+  codeword; 1.28 ms simulated, 830 s), 2 of 2; and q52 (the NFC-V
+  reader's INVENTORY; 3.45 ms simulated, 1,782 s, 06:52 to 07:23 UTC),
+  q53 (the SRXL2 device answering a handshake; 4.32 ms simulated,
+  2,274 s, 07:05 to 07:44 UTC) and q54 (the quad-SPI flash reader's
+  JEDEC ID; 0.85 ms simulated, 736 s, 07:27 to 07:41 UTC), 3 of 3
+  (q47 to q54, 8 of 8); so 128
+  groups and 191 scenario runs in all (190
   distinct:
   q23 re-runs a gate 7 scenario on the corrected MBP firmware), none
-  failing. q52 (the NFC-V reader's INVENTORY) and q53 (the SRXL2
-  device answering a handshake) are [pending: gate-level q52/q53]. Of
-  the README's 143 post-hardware protocol rows, every one but NFC-V and
-  SRXL2 has a scenario that passed at gate level; those two are
-  [pending: gate-level q52/q53]. The
+  failing. q55 (the USB Power Delivery sink given a message with a CRC
+  error) is [pending: gate-level q55]. Of
+  the README's 145 post-hardware protocol rows, every one but the USB
+  Power Delivery sink has a scenario that passed at gate level; that one
+  is [pending: gate-level q55]. The
   hosted precheck passed on the packaged files (erx run 49607293025,
   main run 49629084110), whose SHA-256 equal the build's.
 - L5 physical, earlier netlists: DRC, LVS and antenna clean; precheck clean; `gl_test` 109 of
@@ -483,38 +489,39 @@ script, `python -m tools.counts`, which measures the tree; the rows marked
 marked "measured, 2026-12-15" were re-counted on the submission's tree
 (`win` at ab4c70f, which holds main 033939f's `firmware/`, `test/` and
 `docs/BUGS.md`) with `ls` and `grep` using the script's rules; the rows
-marked "29ee426" were measured on 2026-12-23 with `python -m tools.counts`
-at 29ee426 (main a103fdc, which holds the HP-IL loop device, the
+marked "b61e193" were measured on 2026-12-23 with `python -m tools.counts`
+at b61e193 (main a103fdc, which holds the HP-IL loop device, the
 LocalTalk, Maple bus, Z-Wave, SD card host, Disk II, Nexa and ADS-B
 programs, the ARINC 717 and C64 tape programs and the `eth_ping`,
 FDX-B, Game Boy Printer, line 21 caption and FlexRay programs, commits
-321cd42, b5f7282, 473194b, 7f2751e and ec91572, with the NFC-V and
-SRXL2 programs merged: commits aeba092 and 8b596ff),
+321cd42, b5f7282, 473194b, 7f2751e and ec91572, with the NFC-V,
+SRXL2, quad-SPI flash and USB Power Delivery programs merged: commits
+aeba092, 8b596ff, a1bd7dd and 7c08c82),
 after the ten programs of
 2026-12-15/16, the eight of 2026-12-17, the thirteen of 2026-12-18,
-the eighteen of 2026-12-19, the sixteen of 2026-12-20/21, the five of 2026-12-22 and the eight of 2026-12-23 were added (its `src/` is the submission's). The script counts every program
+the eighteen of 2026-12-19, the sixteen of 2026-12-20/21, the five of 2026-12-22 and the ten of 2026-12-23 were added (its `src/` is the submission's). The script counts every program
 that is not one of the fifteen design targets as written after the
-hardware (249); the 245 for protocols Loom was not designed for are those minus
+hardware (251); the 247 for protocols Loom was not designed for are those minus
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, a split made by hand
 from `docs/FLEXIBILITY.md`.
 
 | What | Count | Source |
 |---|---|---|
-| `.loom` programs in `firmware/` | 264 | 29ee426 |
-| written with the hardware (13 design targets and two M1 UART demos) | 15 | 29ee426 |
-| written after the hardware was complete | 249 in all: 245 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL; `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513; and `crsf_rx`, `crsf_tx`, `spdif_rx`, `midi_in`, `midi_out`, `iso7816_card`, `iso7816_reader`, `sport_sensor`, `sport_poller`, `ps2_device`, `cctalk_host`, `cctalk_device`, `sio_device`, `sio_computer`, `amiga_kbd`, `amiga_host`, `mbus_master`, `mbus_meter`, `profibus_master`, `profibus_slave`, `loconet_node`, `mm_central`, `mm_decoder`, `xt_kbd`, `xt_host`, `pjon_node`, `hart_master`, `j1850_pwm`, `opentherm_master`, `opentherm_slave`, `tilink_node`, `asi_master`, `asi_slave`, `psx_pad`, `psx_host`, `pulse_dial_tx`, `pulse_dial_rx`, `somfy_tx`, `somfy_rx`, `m0110_kbd`, `m0110_host`, `updi_host`, `oregon_tx`, `oregon_rx`, `bell103_orig`, `bell103_answer_rx`, `df1_node`, `wwvb_gen`, `hpil_device`, `ltalk_node`, `ltalk_send`, `maple_host`, `maple_dev`, `zwave_tx`, `zwave_rx`, `sd_host`, `disk2_write`, `disk2_read`, `nexa_tx`, `nexa_rx`, `adsb_rx`, `a717_tx`, `a717_rx`, `c64tape_save`, `c64tape_load`, `eth_ping`, `fdxb_tag`, `fdxb_reader`, `gbprinter_dev`, `gbprinter_host`, `cc608_enc`, `cc608_dec`, `flexray_tx`, `flexray_rx`, `nfcv_card`, `nfcv_reader`, `srxl2_device` and `srxl2_master` on the submitted RTL; `ps2_device` is the device side of the design-target PS/2 protocol), plus `eth_tx` for the Ethernet serializer, `eth_rx` and `eth_echo` for the receiver, and `hc595_seg7`, the 2026-11-19 judge-style trial | 29ee426 |
-| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 158 | 29ee426 |
-| L3 scenarios on the model | 2,091 | 29ee426 |
-| of them on the RTL in every CI run | 797 | 29ee426 |
-| on the model only (`model_only`, each with its reason) | 1,294 | 29ee426 |
-| `.bounded` declarations | 173 | 29ee426 |
-| programs using `.bounded` | 106 | 29ee426 |
+| `.loom` programs in `firmware/` | 266 | b61e193 |
+| written with the hardware (13 design targets and two M1 UART demos) | 15 | b61e193 |
+| written after the hardware was complete | 251 in all: 247 for protocols Loom was not designed for (157 for D-035 on the unchanged fdd16ef RTL; `mfm_write`, `mfm_read`, `gen2_tag`, `gen2_reader`, `zb868_tx`, `zb868_rx`, `rds_enc`, `rds_dec`, `nfca_card` and `nfca_reader` on 19a5513; and `crsf_rx`, `crsf_tx`, `spdif_rx`, `midi_in`, `midi_out`, `iso7816_card`, `iso7816_reader`, `sport_sensor`, `sport_poller`, `ps2_device`, `cctalk_host`, `cctalk_device`, `sio_device`, `sio_computer`, `amiga_kbd`, `amiga_host`, `mbus_master`, `mbus_meter`, `profibus_master`, `profibus_slave`, `loconet_node`, `mm_central`, `mm_decoder`, `xt_kbd`, `xt_host`, `pjon_node`, `hart_master`, `j1850_pwm`, `opentherm_master`, `opentherm_slave`, `tilink_node`, `asi_master`, `asi_slave`, `psx_pad`, `psx_host`, `pulse_dial_tx`, `pulse_dial_rx`, `somfy_tx`, `somfy_rx`, `m0110_kbd`, `m0110_host`, `updi_host`, `oregon_tx`, `oregon_rx`, `bell103_orig`, `bell103_answer_rx`, `df1_node`, `wwvb_gen`, `hpil_device`, `ltalk_node`, `ltalk_send`, `maple_host`, `maple_dev`, `zwave_tx`, `zwave_rx`, `sd_host`, `disk2_write`, `disk2_read`, `nexa_tx`, `nexa_rx`, `adsb_rx`, `a717_tx`, `a717_rx`, `c64tape_save`, `c64tape_load`, `eth_ping`, `fdxb_tag`, `fdxb_reader`, `gbprinter_dev`, `gbprinter_host`, `cc608_enc`, `cc608_dec`, `flexray_tx`, `flexray_rx`, `nfcv_card`, `nfcv_reader`, `srxl2_device`, `srxl2_master`, `qspi_flash` and `usbpd_sink` on the submitted RTL; `ps2_device` is the device side of the design-target PS/2 protocol), plus `eth_tx` for the Ethernet serializer, `eth_rx` and `eth_echo` for the receiver, and `hc595_seg7`, the 2026-11-19 judge-style trial | 29ee426 |
+| firmware test modules in `test/test_fw.py` MODULES (each on model and RTL) | 160 | b61e193 |
+| L3 scenarios on the model | 2,104 | b61e193 |
+| of them on the RTL in every CI run | 802 | b61e193 |
+| on the model only (`model_only`, each with its reason) | 1,302 | b61e193 |
+| `.bounded` declarations | 173 | b61e193 |
+| programs using `.bounded` | 106 | b61e193 |
 | `.staged_late` declarations (one a program) | 19 | measured, 2026-12-15 |
-| rows in `docs/BUGS.md` | 15 | 29ee426 (row 15 added 2026-12-19) |
+| rows in `docs/BUGS.md` | 15 | b61e193 (row 15 added 2026-12-19) |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f; 909 of 909 in CI `test` run 50479032433 on main 77be7cf (2026-12-19, the run's `TESTS=909 PASS=909 FAIL=0 SKIP=0` line), which holds every program counted at 819dd09 | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), 37 of 37 in 37 groups q1 to q37 run on 2026-12-20, 9 of 9 in groups q38 to q46 run on 2026-12-21 and 5 of 5 in q47 to q51 (`eth_ping`, FDX-B, the Game Boy Printer, the line 21 captions and FlexRay) run on 2026-12-23, with the same netlist, SDF and cell-model files: 188 scenario runs in 125 groups, 187 distinct scenarios (q23 re-runs a gate 7 scenario on the corrected MBP firmware); q52 and q53 (NFC-V and SRXL2) [pending: gate-level q52/q53]; before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
-| protocols (a transmitter and its receiver count once) | 143 (10 design targets, 133 post-hardware) | `docs/FAMILIES.md`, by hand |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), 37 of 37 in 37 groups q1 to q37 run on 2026-12-20, 9 of 9 in groups q38 to q46 run on 2026-12-21 and 5 of 5 in q47 to q51 (`eth_ping`, FDX-B, the Game Boy Printer, the line 21 captions and FlexRay) run on 2026-12-23, with the same netlist, SDF and cell-model files, and 3 of 3 in q52 to q54 (NFC-V, SRXL2 and the quad-SPI flash reader) run on 2026-12-23 the same way: 191 scenario runs in 128 groups, 190 distinct scenarios (q23 re-runs a gate 7 scenario on the corrected MBP firmware); q55 (the USB Power Delivery sink) [pending: gate-level q55]; before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
+| protocols (a transmitter and its receiver count once) | 145 (10 design targets, 135 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
 ## 10. Changelog

@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 264 programs: the 260 counted on this page, and
+`firmware/` holds 266 programs: the 262 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -43,7 +43,8 @@ program that needed a new idiom and what the later members reused.
   receiver, two ARINC 717 programs and two Commodore 64 tape programs on
   2026-12-21, and the ping station `eth_ping`, two FDX-B and two Game
   Boy Printer programs on 2026-12-22, and two line 21 caption, two
-  FlexRay, two NFC-V and two SRXL2 programs on 2026-12-23.
+  FlexRay, two NFC-V and two SRXL2 programs, the quad-SPI flash reader
+  and the USB Power Delivery sink on 2026-12-23.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -57,10 +58,10 @@ program that needed a new idiom and what the later members reused.
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 49 (4 / 45) | 25 (1 / 24) | `lin_master`, `lin_slave` | 2026-10-25 |
-| F2 | Synchronous serial with a separate clock line | 29 (4 / 25) | 17 (3 / 14) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F2 | Synchronous serial with a separate clock line | 30 (4 / 26) | 18 (3 / 15) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 45 (2 / 43) | 25 (2 / 23) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 46 (2 / 44) | 26 (2 / 24) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 41 (1 / 40) | 22 (1 / 21) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 7 (0 / 7) | 5 (0 / 5) | `hub75` | 2026-11-07 |
@@ -68,9 +69,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **260 (15 / 245)** | **143 (10 / 133)** | | |
+| | **Total** | **262 (15 / 247)** | **145 (10 / 135)** | | |
 
-In one line: **12 families, 143 protocols (133 of them post-hardware), 260
+In one line: **12 families, 145 protocols (135 of them post-hardware), 262
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -262,6 +263,7 @@ recovers timing.
 | Sega Dreamcast Maple bus (two lines taking turns as clock and data) | `maple_host`, `maple_dev` | 2026-12-21 |
 | SD memory card, SD bus mode (card identification on CMD) | `sd_host` | 2026-12-21 |
 | Game Boy link port and the Game Boy Printer (packets on a clocked byte exchange) | `gbprinter_dev`, `gbprinter_host` | 2026-12-22 |
+| Quad-SPI NOR flash (JEDEC ID, quad enable, Fast Read Quad Output) | `qspi_flash` | 2026-12-23 |
 
 - **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
 - **Idiom it needed first:** a data line that changes direction inside
@@ -336,6 +338,19 @@ recovers timing.
   bytes, the per-byte time-out, the busy and print times and the
   compression are unchecked; the RTL ran a scaled clock with one-tile
   packets (headers of `gbprinter_dev.loom` and `gbprinter_host.loom`).
+- `qspi_flash` (a quad-SPI NOR flash reader on the Tiny Tapeout QSPI
+  Pmod, 2026-12-23) makes a mode-0 clock and sends the command and
+  address one bit a clock, as `spi_master` does, then turns IO0, IO2 and
+  IO3 round to inputs (`PIN_OE`) before eight dummy clocks and gathers
+  four data lines a clock into bytes through one `IN` group: four data
+  lines that change direction inside one transaction. It reads the
+  JEDEC ID, writes the quad enable bit as a volatile write and reads
+  with Fast Read Quad Output (6Bh), from the Winbond W25Q128JV data
+  sheet. The quad clock is 1.42 MHz, about a hundred times below the
+  flash's limit, because a data half period is one tick and the schedule
+  is proved only down to 16 clocks; SCK's high phase after each byte is
+  stretched from 16 to 80 clocks while the byte is stored. Which flash
+  the Pmod carries was not checked (header of `qspi_flash.loom`).
 
 ## F3. Open-drain two-wire clocked bus
 
@@ -493,6 +508,7 @@ on transitions.
 | ARINC 717 flight data recorder link (Harvard bi-phase) | `a717_tx`, `a717_rx` | 2026-12-21 |
 | FDX-B animal identification (ISO 11784/11785, differential biphase, at baseband) | `fdxb_tag`, `fdxb_reader` | 2026-12-22 |
 | IPv4 ping over 10BASE-T (ARP and ICMP echo; Manchester and CRC-32 in the Ethernet blocks) | `eth_ping` | 2026-12-22 |
+| USB Power Delivery sink on CC (BMC at 300 kbit/s, 4b5b, CRC-32, GoodCRC) | `usbpd_sink` | 2026-12-23 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -681,6 +697,22 @@ on transitions.
   pulses on, and no captured frame was replayed (header of
   `eth_ping.loom`). Unlike `eth_tx`, `eth_rx` and `eth_echo`, it was
   written after the Ethernet blocks, on the submitted RTL, so it counts.
+- `usbpd_sink` (USB Power Delivery, a sink on the CC wire, 2026-12-23)
+  is biphase mark code at 300 kbit/s, as `spdif_tx` and `spdif_rx` are,
+  through the bit engine's NRZI decoder and encoder (built for USB, where
+  a 0 is a transition), with the receiver re-timed by `WAITE` on every
+  cell boundary. What is new is above the bits: 5-bit 4b5b symbols with
+  K-codes, a 64-bit preamble and the SOP ordered set, a CRC-32 run in
+  software from a nibble table (the bit engine's CRC unit holds 16 bits)
+  and checked against its residue during the message, and a GoodCRC
+  reply to every good message, measured 16 to 19 us after it, sent by a
+  second thread. The USB PD specification was not read (usb.org
+  publishes it only as an archive): the coding comes from Chromium EC
+  and Linux sources, the bit-rate window and the end-of-message drive
+  from the TI TUSB422 data sheet (SLLSEW6C 6.6), both measured inside
+  their windows; the reply deadline tTransmit, 195 us, is unchecked. No
+  Hard Reset detection, no collision avoidance; the host owns MessageIDs
+  and retries; it takes the whole chip (header of `usbpd_sink.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -1485,3 +1517,12 @@ the submission, 033939f (`src/` unchanged at 29ee426, which holds both),
 under the same rules as the 157, so they count: 245 post-hardware
 programs, 157 on fdd16ef's RTL, ten on 19a5513's and 78 on 033939f's.
 264 files, 260 of them in exactly one row.
+
+Added 2026-12-23 at a1bd7dd and 7c08c82 (two programs, two new
+protocols, in the count): `qspi_flash` (F2: a quad-SPI NOR flash
+reader) and `usbpd_sink` (F5: a USB Power Delivery sink on the CC
+wire). Written on 2026-12-23 on the RTL of the submission, 033939f
+(`src/` unchanged at b61e193, which holds both), under the same rules as
+the 157, so they count: 247 post-hardware programs, 157 on fdd16ef's
+RTL, ten on 19a5513's and 80 on 033939f's. 266 files, 262 of them in
+exactly one row.

@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 245 programs written after the hardware froze (244 for
+There are 247 programs written after the hardware froze (246 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 249 `.loom` files that are not design targets, which include
+the 251 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -88,9 +88,11 @@ and `flexray_rx` (FlexRay frame coding at 2.5 Mbit/s). Four more were
 written later that night, on the same RTL: `nfcv_card` and
 `nfcv_reader` (an ISO/IEC 15693 vicinity card and reader at baseband)
 and `srxl2_device` and `srxl2_master` (both ends of Spektrum's SRXL2
-receiver link).
+receiver link). Two more were written after them, on the same RTL:
+`qspi_flash` (a quad-SPI NOR flash reader) and `usbpd_sink` (a USB
+Power Delivery sink on the CC wire).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 245.
+judge-style trial, which is not one of the 247.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -352,7 +354,9 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `nfcv_reader` | 2026-12-23 | about 01:36 | about 01:38 | 01:41 (model about 01:40), the RTL at the same doubled rate | about 6 min | 224 | aeba092 |
 | `srxl2_device` | 2026-12-23 | 01:27 | 01:33 | 01:41 (model 01:40), the real 115200 baud | 14 min | 370, and a 40-word buffer | 8b596ff |
 | `srxl2_master` | 2026-12-23 | 01:43 | 01:45 | 01:49 (model 01:46), the real 115200 baud | 6 min | 337, and a 40-word buffer | 8b596ff |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 245, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `qspi_flash` | 2026-12-23 | 02:11 | 02:12 | 02:22 (model 02:19), `TICK_INT` 16 at 45.45 MHz (1.42 MHz in the quad phase) | 11 min | 126 | a1bd7dd |
+| `usbpd_sink` | 2026-12-23 | about 02:19 | about 02:21 | 02:27 (model about 02:23), the real 300 kbit/s | about 8 min | 409 | 7c08c82 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 247, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -718,6 +722,18 @@ Programs written in later nights are added here as they are integrated.
   and `srxl2_master` were green on the RTL at 01:41 and 01:49 at the
   real 115200 baud; the device's half-bit tick was first computed wrong
   by hand (68/256 for 73/256) and fixed on the way.
+- Then quad-SPI flash and USB Power Delivery (two agents started at
+  02:06 on 2026-12-23) took 11 and about 8 minutes from the first line,
+  each spending its first minutes on the sources (the Winbond W25Q128JV
+  data sheet; Chromium EC and Linux code, since the USB PD specification
+  was not downloaded) before the first line. `qspi_flash` was green on
+  the RTL at 02:22 and `usbpd_sink` at 02:27, both at their real rates.
+  One bug each was found on the model and fixed before the RTL ran: the
+  flash reader's nibble gather shifted one place too few, and the PD
+  receiver ran an extra CRC step at the EOP. After the director found
+  the TI TUSB422 data sheet's timing table, the PD agent cited it and
+  measured the line after the end of each message inside its windows
+  before the merge; that check is not in the time to green.
 
 ## Three time measures
 
@@ -800,7 +816,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 245) and
+(ten of the 247) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -809,7 +825,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V and SRXL2 rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash and USB Power Delivery rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -844,8 +860,10 @@ commits 1c4f278, 4f2a4de and 98396ba), the SD host and Disk II rows
 tape rows (2026-12-21, commits ea06a85 and 549d288), the `eth_ping`,
 FDX-B and Game Boy Printer rows (2026-12-22, commits 321cd42, b5f7282
 and 473194b), the line 21 caption and FlexRay rows (2026-12-23,
-commits 7f2751e and ec91572) and the NFC-V and SRXL2 rows (2026-12-23,
-commits aeba092 and 8b596ff) were written on that RTL: `src/` at those commits
+commits 7f2751e and ec91572), the NFC-V and SRXL2 rows (2026-12-23,
+commits aeba092 and 8b596ff) and the quad-SPI flash and USB Power
+Delivery rows (2026-12-23, commits a1bd7dd and 7c08c82) were written on
+that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

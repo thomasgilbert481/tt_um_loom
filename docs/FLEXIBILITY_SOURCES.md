@@ -358,9 +358,18 @@ are all from that agent's log: `srxl2_device` first line 01:27, clean
 01:33, model 01:40, RTL 01:41; `srxl2_master` first line 01:43, clean
 01:45, model 01:46, RTL 01:49.
 
+The quad-SPI flash and USB Power Delivery rows (2026-12-23, inside the
+247) were added by hand on 2026-12-23 the same way, all from the
+agents' logs. `qspi_flash`: first line 02:11, clean 02:12 and model
+02:19 from the log, RTL 02:22 from the timestamps line in the summary
+at the end of the same file. `usbpd_sink`: first line about 02:19,
+clean about 02:21 and model about 02:23 (the log marks them "~"), RTL
+02:27, the end of the RTL run the log gives as 02:24 to 02:27 by the
+WSL clock.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines, one FDX-B line, one caption line, four FlexRay lines and eight NFC-V lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines, one FDX-B line, one caption line, four FlexRay lines and eight NFC-V lines) from the agent's draft write-up, or (one quad-SPI flash line) from the summary at the end of the same file; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -1230,3 +1239,11 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `srxl2_master` | 2026-12-23 | 01:45 | log | - B4 master: first line 01:43, clean --strict 01:45, model green 01:46, RTL green 01:49. |
 | `srxl2_master` | 2026-12-23 | 01:46 | log | - B4 master: first line 01:43, clean --strict 01:45, model green 01:46, RTL green 01:49. |
 | `srxl2_master` | 2026-12-23 | 01:49 | log | - B4 master: first line 01:43, clean --strict 01:45, model green 01:46, RTL green 01:49. |
+| `qspi_flash` | 2026-12-23 | 02:11 | log | - 02:11 program first line written; 02:12 assembled clean (147 words first, cut to 127, then 126). |
+| `qspi_flash` | 2026-12-23 | 02:12 | log | - 02:11 program first line written; 02:12 assembled clean (147 words first, cut to 127, then 126). |
+| `qspi_flash` | 2026-12-23 | 02:19 | log | - 02:19 model 6/6 green. MODULES line added. RTL run started 02:21 (background). |
+| `qspi_flash` | 2026-12-23 | 02:22 | summary | Timestamps: first line 02:11, assembled clean 02:12, model green 02:19, RTL green 02:22 (run 81 s). |
+| `usbpd_sink` | 2026-12-23 | about 02:19 | log | - ~02:19 first line of usbpd_sink.loom; ~02:21 assembled clean --strict. |
+| `usbpd_sink` | 2026-12-23 | about 02:21 | log | - ~02:19 first line of usbpd_sink.loom; ~02:21 assembled clean --strict. |
+| `usbpd_sink` | 2026-12-23 | about 02:23 | log | step had already run in the EOP's bit 1); removed. ~02:23 model green (8 passed). |
+| `usbpd_sink` | 2026-12-23 | 02:27 | log | - 02:24-02:27 (WSL clock) RTL: 3/3 pass, 151 s. |
