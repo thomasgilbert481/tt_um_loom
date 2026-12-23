@@ -1,0 +1,310 @@
+; msf_rx.loom
+; MSF time code decoder on IN0, for the logic output of an MSF 60 kHz
+; receiver module, delivering each checked minute (or the fault that ended
+; it) to the host through OUTQ[2].
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names MSF.
+; It times every edge with the timed waits (`WAITP ... T`, SEMANTICS 6.4)
+; against deadlines written at run time (`CSRW TD`), built for the timeouts
+; of PS/2 and I2C clock stretching, filters glitches with `DLY` (DT is
+; separate from TD, so the filter never moves a deadline), and checks the
+; parities with PAR (the parity of a register, built for UART parity).
+; What the firmware does that no hardware does: the classing of each
+; second by its edges into the marker or one of the four bit pairs (A and
+; B), finding the minute marker, the 01111110 identifier, the four odd
+; parities over A bits laid out by field group, the 61-second minute of a
+; leap second, and the report. It does not check that the BCD digits are
+; digits or that minutes follow each other: the host, which gets every
+; minute, does that, as for dcf77_rx. New against dcf77_rx: two bits a
+; second read from up to three edges, a marker that is a long off rather
+; than a missing pulse, and positions read from the end of the minute.
+;
+; Pin: RX = IN0, high while the carrier is off, as msf_gen.loom drives it.
+; For an inverted module swap PULSE and IDLE.
+;
+; Result format (FIFO space read, thread 2). Bits 15:14 of the first word
+; give the kind:
+;   minute: four words.
+;           word A  bits 15:14 = 01; bit 13 a 61-second minute (a leap
+;                   second); bits 10:8 A of seconds 49..51 (minute 4 2 1);
+;                   bits 6:0 B of seconds 53..59 (53B at bit 6: the
+;                   summer-time warning, 54B..57B the parities, 58B summer
+;                   time, 59B); bits 12:11 and 7 are 0.
+;           word B  A of seconds 17..32 (17 at bit 15), word C A of 33..48:
+;                   msf_gen.loom's words 0 and 1.
+;           word D  B of seconds 1..16 (01B at bit 15): DUT1.
+;           Seconds 17 and on are counted back from the marker, so in a
+;           61-second minute they are the starred positions of [NPL] p. 1.
+;           The minute is reported at the marker that ends it, about 0.7 s
+;           into that second; its time is that of the minute that marker
+;           starts [NPL].
+;   error:  one word, bits 15:14 = 11; bits 11:8 the fault, bits 5:0 the
+;           second it was found in (0..61): 1 the off period shorter than
+;           40 ms, 2 longer than 600 ms (or B's off past 400 ms), 3 a
+;           second early (its start less than 900 ms after the last one), 4 a
+;           second missing (none 1100 ms after the last one; bits 5:0 the
+;           last second seen), 5 a parity
+;           (bits 5:2 say which failed: bit 5 54B .. bit 2 57B), 6 the
+;           identifier is not 01111110 (second 60, or 61), 7 a marker before
+;           second 60, or second 61 not a marker.
+; After an error the receiver hunts for the next marker; a minute is
+; reported whole or not at all. The host must have read the previous
+; report by the time a minute ends (OUTQ holds one); a full OUTQ blocks
+; the PUSH, and edges are then timed late.
+;
+; Wire format: NPL, "MSF 60 kHz Time and Date Code" (two pages, Crown
+; Copyright March 2019, from npl.co.uk/msf-signal, read 2026-12-23), page 1
+; figure and text, page 2 tables. Citations: tools/protomodels/msf.py.
+;
+; Tick (set by the host before RUN): one tick is 1 ms, as for the generator.
+;   45.45 MHz: TICK_INT 45450, TICK_FRAC 0. Scaled time (the RTL tests):
+;   TICK_INT 2. TICK_INT must be 2 or more: the longest stretch of code
+;   with no wait, the checks at the marker, is about 110 slots, 220 ticks
+;   at 2 clocks a tick, between the marker's fall (500 ms) and the 900 ms
+;   window of the next second.
+;
+; Windows, in ms from the start of a second (the rise). [NPL] gives the
+; transmitter's edges to 1 ms but no receiver module's error, so these are
+; this program's choice, halfway between the nominal edges: the first fall
+; before 40 ms is an error; 40..150 ms A = 0 (then a rise before 250 ms is
+; B = 1, whose fall must come before 400 ms); 150..250 ms A = 1, B = 0;
+; 250..400 ms A = 1, B = 1; 400..600 ms the minute marker; none by 600 ms
+; an error. The next second starts 900..1100 ms after this one.
+;
+; Glitch filter. An edge counts only if the new level is still there G =
+; 10 ms later; a shorter spike is ignored and the wait it interrupted goes
+; on against the same deadline. The edge's time, read when it was first
+; seen, is what the windows count from, so the filter adds no error. An
+; edge is timed one to two slots late (WAITP sees it, CSRR reads NOW a slot
+; later): within 4 ms at the scaled tick, under 0.2 us at 45.45 MHz. There
+; is no WAITD in the program, so the deadline checker has no pair to prove.
+;
+; Bits. Every second's A is shifted into a three-word window (r1 r2 r3, in
+; at r3 bit 0) and its B into r6, and B of seconds 1..16 into r4. At the
+; marker the window holds A of the last 48 seconds; a 5-place shift puts
+; seconds 17..32 in r1, 33..48 in r2 and 49..59 at r3 bits 15:5, whether
+; the minute had 60 seconds or 61.
+;
+; Registers: r0 the second number (63 while hunting); r1 r2 r3 the A
+; window; r4 B of 1..16; r5 the start of the second; r6 B of the last 16
+; seconds; r7 the edge time from widle / wpulse, the bits, scratch.
+;
+; Size: 180 words, 0x100..0x1B3: thread 2's quarter, spilling 52 into
+; thread 3's; msf_gen.loom fits thread 0's, so the two run together.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 2
+        .pins   RX = IN0
+        .tick   2                       ; TICK_INT 2 or more (header)
+        .equ    PULSE = 1
+        .equ    IDLE  = 0
+        .equ    G     = 10              ; glitch filter, ticks
+        .equ    MIN0  = 40              ; the windows, ms from a second's start
+        .equ    W1    = 150
+        .equ    W2    = 250
+        .equ    W3    = 400
+        .equ    W5    = 600
+        .equ    NEXT0 = 900
+        .equ    NEXT1 = 1100
+        .equ    HUNT  = 63              ; r0 while no marker has been seen
+
+; Hunt: the carrier on, then a second's start; the marker begins a minute.
+hunt:   LDI     r0, HUNT
+h1:     SETD    255                     ; re-armed every 255 ticks
+        CALL    widle
+        BT      h1
+h2:     SETD    255
+        CALL    wpulse
+        BT      h2
+
+; A second has started at r7. Class it by its falls and rises.
+sec:    MOV     r5, r7
+        LDI     r7, MIN0
+        CALL    tidle
+        BT      s1
+        JMP     eshort                  ; off for less than 40 ms
+s1:     LDI     r7, W1
+        CALL    tidle
+        BNT     a0                      ; on by 150 ms: A = 0
+        LDI     r7, W2
+        CALL    tidle
+        BNT     a1b0                    ; on by 250 ms: A = 1, B = 0
+        MOV16   r7, W3
+        CALL    tidle
+        BNT     a1b1                    ; on by 400 ms: A = 1, B = 1
+        MOV16   r7, W5
+        CALL    tidle
+        BT      elong
+        JMP     mark                    ; on by 600 ms: the minute marker
+a1b1:   LDI     r7, 3
+        JMP     file
+a1b0:   LDI     r7, 1
+        JMP     file
+a0:     LDI     r7, W2                  ; off again by 250 ms: B = 1
+        CALL    tpulse
+        BT      a0b0
+        MOV16   r7, W3                  ; and on again by 400 ms
+        CALL    tidle
+        BT      elong
+        LDI     r7, 2
+        JMP     file
+a0b0:   LDI     r7, 0
+
+; File second r0's bits (r7: bit 0 A, bit 1 B).
+file:   CMPI    r0, HUNT
+        BZ      gap
+        CMPI    r0, 61
+        BC      emark                   ; second 61 must be the marker
+        SHLI    r1, 1                   ; A into the window r1 r2 r3
+        SHLI    r2, 1
+        BNC     f1
+        ORI     r1, 1
+f1:     SHLI    r3, 1
+        BNC     f2
+        ORI     r2, 1
+f2:     SHRI    r7, 1
+        BNC     f3
+        ORI     r3, 1
+f3:     SHLI    r6, 1                   ; B into r6
+        OR      r6, r6, r7
+        CMPI    r0, 17
+        BC      gap
+        SHLI    r4, 1                   ; and 01B..16B into r4
+        OR      r4, r4, r7
+
+; The next second starts 900..1100 ms after this one.
+gap:    MOV16   r7, NEXT0
+        CALL    tpulse
+        BNT     eearly
+        MOV16   r7, NEXT1
+        CALL    tpulse
+        BT      emiss
+        CMPI    r0, HUNT
+        BZ      sec
+        INC     r0
+        JMP     sec
+
+; The minute marker. While hunting it starts the first minute; else it
+; ends one, which must have had 60 or 61 seconds.
+mark:   CMPI    r0, HUNT
+        BZ      m0
+        CMPI    r0, 60
+        BNC     emark                   ; a marker before second 60
+        LDI     r7, 5                   ; the window 5 places on: 17..32 in
+rl:     SHLI    r1, 1                   ; r1, 33..48 in r2, 49..59 at r3
+        SHLI    r2, 1                   ; bits 15:5
+        BNC     rl1
+        ORI     r1, 1
+rl1:    SHLI    r3, 1
+        BNC     rl2
+        ORI     r2, 1
+rl2:    DJNZ    r7, rl
+        MOV     r7, r3                  ; 52A..58A = 0111111
+        SHLI    r7, 3
+        SHRI    r7, 9
+        CMPI    r7, 63
+        BNZ     eid
+        MOV     r7, r3                  ; 59A = 0
+        ANDI    r7, 32
+        BNZ     eid
+        CMPI    r0, 61                  ; 61 seconds: a leap second, noted
+        BNZ     k0                      ; at r3 bit 0 (free after the shift)
+        ORI     r3, 1
+
+; The parities: r0 gets the parity of each group's A bits at the place of
+; its B bit in r6 (bit 5 54B .. bit 2 57B); with r6 every pair is odd.
+k0:     LDI     r0, 0
+        MOV     r7, r1                  ; 17A..24A, the year
+        SHRI    r7, 8
+        PAR     r7, r7
+        BNC     k1
+        XORI    r0, 32
+k1:     MOV     r7, r2                  ; 25A..35A: r1 bits 7:0 and r2 15:13
+        SHRI    r7, 13                  ; (r1's high byte shifted out)
+        XOR     r7, r7, r1
+        SHLI    r7, 8
+        PAR     r7, r7
+        BNC     k2
+        XORI    r0, 16
+k2:     MOV     r7, r2                  ; 36A..38A, the weekday
+        SHLI    r7, 3
+        SHRI    r7, 13
+        PAR     r7, r7
+        BNC     k3
+        XORI    r0, 8
+k3:     MOV     r7, r3                  ; 39A..51A: r2 bits 9:0 and r3 15:13
+        SHRI    r7, 13
+        XOR     r7, r7, r2
+        SHLI    r7, 6
+        PAR     r7, r7
+        BNC     k4
+        XORI    r0, 4
+k4:     XOR     r0, r0, r6
+        ANDI    r0, 60
+        XORI    r0, 60                  ; the groups that are not odd
+        BNZ     epar
+
+; The report: word A, then r1, r2, r4.
+        MOV     r0, r3
+        SHRI    r0, 13                  ; A of 49..51
+        MOV     r7, r3
+        ANDI    r7, 1
+        SHLI    r7, 5                   ; the leap second, to bit 13
+        OR      r0, r0, r7
+        ADDI    r0, 63                  ; the kind, 01, to bits 15:14
+        ADDI    r0, 1
+        SHLI    r0, 8
+        LDI     r7, 0x7F                ; B of 53..59
+        AND     r7, r7, r6
+        OR      r0, r0, r7
+        PUSH    r0                      ; blocks while OUTQ is full
+        PUSH    r1
+        PUSH    r2
+        PUSH    r4
+m0:     LDI     r0, 0                   ; this is second 0
+        JMP     gap
+
+; Errors: the second (or the parity mask) in r0, the fault set into its
+; high byte, pushed unless hunting. Then hunt.
+emiss:  LDIH    r0, 0xC4
+        JMP     err
+eshort: LDIH    r0, 0xC1
+        JMP     err
+elong:  LDIH    r0, 0xC2
+        JMP     err
+eearly: LDIH    r0, 0xC3
+        JMP     err
+epar:   LDIH    r0, 0xC5
+        JMP     err
+eid:    LDIH    r0, 0xC6
+        JMP     err
+emark:  LDIH    r0, 0xC7
+err:    MOV     r7, r0
+        ANDI    r7, HUNT
+        CMPI    r7, HUNT
+        BZ      eh                      ; no minute yet: nothing to report
+        PUSH    r0
+eh:     JMP     hunt
+
+; tidle / tpulse: TD = r5 + r7, then widle / wpulse.
+; widle / wpulse: wait until RX is idle / in a pulse, or TD is reached,
+; through the glitch filter. T = 1: TD came first. T = 0: the new level
+; held G ticks; r7 is NOW when the edge was first seen. A level that does
+; not hold is a glitch, and the wait goes on against the same TD.
+tidle:  ADD     r7, r7, r5
+        CSRW    TD, r7
+widle:  WAITP   RX, IDLE, T
+        BT      wir
+        CSRR    r7, NOW
+        DLY     G
+        JP      RX, PULSE, widle        ; back in the pulse: a glitch
+wir:    RET
+tpulse: ADD     r7, r7, r5
+        CSRW    TD, r7
+wpulse: WAITP   RX, PULSE, T
+        BT      wpr
+        CSRR    r7, NOW
+        DLY     G
+        JP      RX, IDLE, wpulse        ; idle again: a glitch
+wpr:    RET
