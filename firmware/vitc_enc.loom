@@ -1,0 +1,411 @@
+; vitc_enc.loom
+; Vertical interval time code (VITC) on composite NTSC: composite_ntsc.loom's
+; raster (525 lines, 2:1 interlace, the serrated vertical interval, eight
+; bars) with a 90-bit VITC code word on line 14 of field 1 and line 277 of
+; field 2, the time counted by the program, one count a frame, from a start
+; time the host sets.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Hardware it uses and what that
+; was built for: the fractional tick of SEMANTICS 4 (built for baud rates
+; such as 115200 that are no whole number of clocks), here making the line
+; an exact 1592 ticks; the deadline-latched pin write of SEMANTICS 6.10
+; (built for clock-exact serial edges, ws2812 and DShot), here putting every
+; sync edge and every one of the 90 bit edges on its tick; the data memory
+; of SEMANTICS 6.11 (built for device emulation, a 24C02), here holding the
+; time, the count limits and the line's five words; the host FIFO (INQ) for
+; the start time. No hardware knows television or time code: the raster, the
+; line count that finds line 14, the sync bit pairs, the NRZ bit cells, the
+; field flag, the CRC and the frame counter are firmware.
+;
+; What is new against cc608_enc.loom (line 21 captions on the same raster)
+; and ltc_gen.loom (the same time fields as linear time code): the code
+; word sits inside the vertical interval (line 14 / 277), not on a picture
+; line; it goes out on both fields, with a field flag (bit 35) that is 0 in
+; field 1 and 1 in field 2; every 8 data bits follow a "1 0" sync bit pair,
+; nine pairs a word; the ninth group is a CRC (X^8 + 1 over bits 0 to 81);
+; the bits are NRZ at 115 times the line rate, not biphase mark.
+;
+; Sources (tools/protomodels/vitc.py cites each figure): Recommendation
+; ITU-R BR.780-2 (2005) sections 6.15 to 6.20, Tables 8 to 10 and Figure 4a
+; (the 525/59.94 word); IS 12429 (Part 2): 1988, Appendix A (the CRC
+; division); the open reader FFmpeg libavfilter/vf_readvitc.c (the CRC byte
+; and the read order, checked against the model). SMPTE ST 12-1 (12M) is
+; sold and was not read. The raster follows SMPTE 170M as composite_ntsc.loom
+; does (its header gives the clauses).
+;
+; Pins and board: composite_ntsc's two outputs and resistor DAC, unchanged:
+;     SYNC  = OUT0 (uo_out[0]) --[ 620 ohm ]--+--> video out (75 ohm load)
+;     VIDEO = OUT1 (uo_out[1]) --[ 240 ohm ]--+
+; three levels: 0 V sync tip, 0.28 V blanking (0 IRE), 1.00 V white (100
+; IRE). A VITC 0 goes out at blanking, inside BR.780-2 Table 10's 0 to 10
+; IRE. A VITC 1 goes out at white, 100 IRE, above Table 10's 70 to 90 IRE:
+; a reader that slices half way between the word's two levels reads it, one
+; that checks the amplitude may reject it. 80 IRE needs a third level, a
+; resistor from a spare pin driven instead of VIDEO for the code word, as
+; cc608_enc.loom says for its 50 IRE: a board change and another program.
+; Rise and fall times are the pins' (6.18.2 asks 200 +-50 ns; the board would
+; need a filter, 7.1 of IS 12429 Part 2 says why).
+;
+; Rate: TICK_INT 1, TICK_FRAC 255, one tick 511/256 clock, 39.92 ns at
+; 50 MHz, composite_ntsc's board clock (not the signed-off 45.45 MHz: the
+; whole raster is counted in these ticks). The bit cell is 14 ticks, 558.9
+; ns: 6.18 asks 1/(115 fH) = 552.66 ns +-2 %, and 14 ticks is +1.13 %. (The
+; exact cell would be 13.84 ticks; a uniform 14 is inside the tolerance,
+; where a 13/14 mix would put a tick of jitter on the edges.) The word is
+; 90 cells, 1260 ticks, 50.30 us (Figure 4a: 49.739 us nominal).
+; Line 14 / 277, ticks after the H reference:
+;     H sync rises       118   (4.711 us)
+;     bit 0 rises        265   (10.58 us; 6.19.1: no earlier than 10.0 us)
+;     bit n starts       265 + 14 n
+;     bit 89 ends        1525  (60.88 us; 6.19.1: no later than 2.1 us
+;                        before the next H reference, 61.456 us = 1539.5)
+;     next H reference   1592
+; The word is centred in 6.19.1's window (14.5 ticks to spare each side).
+;
+; Frame: as composite_ntsc.loom (its header): lines 10 .. 20 and 273 .. 283
+; carry H sync only, except lines 14 and 277, which carry the code word
+; (6.20.1; the optional second copy on line 16 / 279 is not sent). Both
+; fields have 242 picture lines (21 .. 262, 284 .. 525) of eight bars. No
+; colour burst (monochrome), so the colour frame flag (bit 15) means
+; nothing here; it goes out as the host set it.
+;
+; Time and count: four 16-bit words, LTC's bits 0 .. 63 in ltc_gen.loom's
+; layout (word 0 bit 0 is LTC bit 0: frame units in bits 3:0, user group 1
+; in 7:4, frame tens in 9:8, the drop and colour flags in 10 and 11, ...),
+; which are VITC's data bits in the same order (BR.780-2 Tables 6 to 8): LTC
+; bit n is VITC bit 10 (n / 8) + 2 + n mod 8. The program replaces LTC's
+; bit 27 (the polarity bit) with the field flag. Both fields of a frame
+; carry the same time (IS 12429 Part 2, 6.1: the word belongs to its
+; field's frame); the count steps after line 277, one field a line on
+; lines 278 .. 281 (frames, seconds, minutes, hours), so the next frame's
+; line 14 has the next time. It counts 30 frames a second without drop
+; frame (00 to 29 frames, then seconds, minutes, hours to 23:59:59:29 and
+; round to 00:00:00:00); the user bits and the flags pass unchanged. The
+; host must leave the drop flag (word 0 bit 10) 0: the drop-frame rule is
+; not built, so a time sent with the flag set would be labelled wrongly.
+;
+; Host: four INQ[0] words after RUN, word 0 first: the start time in the
+; layout above (a valid time, BCD). The raster starts when the fourth word
+; is popped; the first frame carries the start time. Nothing goes to OUTQ.
+; To set a new time, reset the thread and send four words again.
+;
+; Memory: 254 words of thread 0, 0x000 .. 0x0FD, code and data (the time,
+; the count masks and wrap values, the line's five words; LD/ST, 6.11). It
+; spills past 0x07F into thread 1's quarter, so thread 1 must not run;
+; threads 2 and 3 are free. 71 deadline pairs, worst slack 8 clocks as the
+; checker counts it. `.tick 2` tells the checker a tick is 2 clocks; it is
+; 511/256 = 1.996, so on the longest pair (255 ticks) the checker may count
+; one clock too many, which the 8 clocks of slack cover. (`.csr TICK_INT, 1`
+; alone would declare 1 clock, and no 14-tick bit cell would check.) A bit
+; cell is 7 slots; an edge staged in a stretch of 6 slots or more may land
+; a clock late (6.10 rule 2), so each bit takes 5 slots and the 8-bit
+; loop is unrolled (bits8, called for both groups of a word).
+;
+; Measured on the model (2026-12-23), lines 14 and 277: bit 0 rises
+; 10.580 us after H (6.19.1: 10.0 or later), bit 89 ends 2.67 us before the
+; next H (2.1 or more); the bit period from the sync falls 559.0 and 558.75
+; ns, +1.15 % and +1.10 % of 1/(115 fH) (+-2 %); every edge within 14 ns of
+; the uniform grid.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   SYNC = OUT0, VIDEO = OUT1
+        .equ    HALF = 796              ; half a line, ticks
+        .equ    LINE = 2 * HALF         ; 1592 ticks = 63.5556 us
+        .equ    HSW = 118               ; H sync low (and the serration high)
+        .equ    EQW = 58                ; equalising pulse low
+        .equ    BRW = HALF - HSW        ; broad pulse low, 678
+        .equ    VON = 231               ; H ref to the end of blanking
+        .equ    FP = 38                 ; the front porch: blanking to H ref
+        .equ    VOFF = LINE - FP        ; 1554, the end of the picture window
+        .equ    NBLANK = 11             ; H-sync-only lines after the pulses
+        .equ    NACT = 242              ; picture lines a field
+        .equ    VLN = 7                 ; the blank-line count at line 14 / 277
+        .equ    TE = 14                 ; a VITC bit cell, ticks
+        .equ    BIT0 = 265              ; H ref to bit 0's rise
+        .equ    WEND = BIT0 + 90 * TE   ; 1525: bit 89 ends
+        .equ    MSK = 4                 ; data offsets from tc: count masks,
+        .equ    LIM = 8                 ; the counts' wrap values,
+        .equ    BUF = 12                ; the line's five words
+
+; Registers: r0 a data pointer, r1 the field flag (0 in field 1, 0x0800 in
+; field 2), r2 the bits being sent (and scratch), r3 r4 r7 scratch (r7 also
+; .csr's), r5 the count's carry (and the word count on line 14 / 277), r6
+; the loop count.
+
+start:  .csr    TICK_INT, 1             ; one tick = 511/256 clock (header)
+        .csr    TICK_FRAC, 255
+        .tick   2
+        LDI     r0, tc
+        LDI     r6, 4
+host:   POP     r2                      ; the host's start time, word 0 first
+        ST      r2, r0, 0
+        ADDI    r0, 1
+        DJNZ    r6, host
+        SETP    VIDEO, 0
+        SETP    SYNC, 1                 ; blanking level until the first pulse
+        SETD    0
+        SETP    SYNC, 0, D
+        WAITD   64                      ; line 1, field 1: the first pulse falls
+frame:  LDI     r1, 0                   ; field 1: no field flag
+        LDI     r5, 0                   ; and no count
+
+; ----------------------------------------------- the 9-line vertical interval
+; 18 half lines from the field's start: 6 equalising, 6 broad, 6 equalising.
+vint:   LDI     r6, 6
+pre:    SETP    SYNC, 1, D
+        WAITD   EQW                     ; an equalising pulse rises
+        WAITD   255
+        WAITD   255
+        SETP    SYNC, 0, D
+        WAITD   HALF - EQW - 510        ; the next half line's pulse falls
+        DJNZ    r6, pre
+        LDI     r6, 6
+broad:  WAITD   255
+        WAITD   255
+        SETP    SYNC, 1, D
+        WAITD   BRW - 510               ; the serration: SYNC rises
+        SETP    SYNC, 0, D
+        WAITD   HSW                     ; the next half line's pulse falls
+        DJNZ    r6, broad
+        LDI     r6, 5
+post:   SETP    SYNC, 1, D
+        WAITD   EQW
+        WAITD   255
+        WAITD   255
+        SETP    SYNC, 0, D
+        WAITD   HALF - EQW - 510
+        DJNZ    r6, post
+        SETP    SYNC, 1, D              ; the 18th pulse (line 9 or mid 272)
+        WAITD   EQW
+        WAITD   255
+        WAITD   255
+        TEST    r1, r1
+        BZ      hsync1
+        WAITD   255                     ; field 2: half a line with no pulse
+        WAITD   255                     ; (the second half of line 272)
+        WAITD   255
+        WAITD   HALF - 765
+hsync1: SETP    SYNC, 0, D
+        WAITD   HALF - EQW - 510        ; H ref of line 10 or 273
+
+; ----------------------------------------------- lines with H sync only
+; Line 13 / 276 builds the line's words, line 14 / 277 is the code word,
+; lines 278 .. 281 step the count (field 2 only: r5, the carry, is 0 in
+; field 1).
+        LDI     r6, NBLANK
+bline:  CMPI    r6, VLN
+        BZ      vline
+        SETP    SYNC, 1, D
+        WAITD   HSW                     ; H sync rises
+        CMPI    r6, VLN + 1
+        BNZ     nobld
+; The line's five words at tc + BUF: the four time words, the field flag in
+; word 1 bit 11 (VITC bit 35), and the CRC. The CRC of X^8 + 1 is a parity
+; per bit position mod 8 (header); a group g byte lands 2 g places on, so
+; with A0 = D0^D4, A2 = D1^D5, A4 = D2^D6, A6 = D3^D7 (D the data bytes)
+; it is A0 ^ rotl8(A2, 2) ^ rotl8(A4, 4) ^ rotl8(A6, 6) ^ 0x40, the 0x40
+; from the nine sync 1s. Only its low byte is sent.
+        LDI     r0, tc
+        LD      r2, r0, 0
+        ST      r2, r0, BUF
+        LD      r3, r0, 1
+        LDI     r7, 0xFF
+        LDIH    r7, 0xF7
+        AND     r3, r3, r7              ; LTC's bit 27 out
+        OR      r3, r3, r1              ; the field flag in (r1)
+        ST      r3, r0, BUF + 1
+        LD      r4, r0, 2
+        ST      r4, r0, BUF + 2
+        XOR     r2, r2, r4              ; A0 | A2 << 8
+        LD      r4, r0, 3
+        ST      r4, r0, BUF + 3
+        XOR     r3, r3, r4              ; A4 | A6 << 8
+        MOV     r4, r2
+        SHRI    r4, 8                   ; A2
+        MOV     r7, r4
+        SHLI    r7, 2
+        SHRI    r4, 6
+        OR      r4, r4, r7
+        XOR     r2, r2, r4              ; ^ rotl8(A2, 2)
+        MOV     r4, r3
+        SHLI    r4, 8
+        SHRI    r4, 8                   ; A4
+        MOV     r7, r4
+        SHLI    r7, 4
+        SHRI    r4, 4
+        OR      r4, r4, r7
+        XOR     r2, r2, r4              ; ^ rotl8(A4, 4)
+        SHRI    r3, 8                   ; A6
+        MOV     r7, r3
+        SHLI    r7, 6
+        SHRI    r3, 2
+        OR      r3, r3, r7
+        XOR     r2, r2, r3              ; ^ rotl8(A6, 6)
+        LDI     r7, 0x40
+        XOR     r2, r2, r7
+        ST      r2, r0, BUF + 4
+nobld:  WAITD   255
+; The count: on the lines with r6 = 6 .. 3 (278 .. 281), field k = 6 - r6
+; (frames, seconds, minutes, hours) takes the carry r5: units + 1, a units
+; 10 carries into the tens, and the field's wrap value (30, 60, 60, 24)
+; becomes 0 and carries on.
+        CMPI    r6, 3
+        BNC     nocnt                   ; r6 < 3: lines 282, 283
+        TEST    r5, r5
+        BZ      nocnt                   ; no carry (or field 1)
+        LDI     r0, tc + 6
+        SUB     r0, r0, r6              ; tc + k
+        LD      r2, r0, 0               ; the word
+        LD      r3, r0, MSK             ; its count's bits
+        LD      r4, r0, LIM             ; and wrap value
+        AND     r3, r2, r3              ; the count
+        XOR     r2, r2, r3              ; the word without it
+        ADDI    r3, 1
+        LDI     r7, 0x0F
+        AND     r7, r3, r7
+        CMPI    r7, 10
+        BNZ     cnt1
+        SUBI    r3, 10                  ; units 10: 0, and tens + 1
+        LDI     r7, 0
+        LDIH    r7, 1
+        ADD     r3, r3, r7
+cnt1:   LDI     r5, 0
+        CMP     r3, r4
+        BNZ     cnt2
+        LDI     r3, 0                   ; the wrap value: 0, carry on
+        LDI     r5, 1
+cnt2:   OR      r2, r2, r3
+        ST      r2, r0, 0
+nocnt:  WAITD   255
+        WAITD   255
+        WAITD   255
+        WAITD   255
+        WAITD   VOFF - HSW - 1275       ; H ref + 1554
+        SETP    SYNC, 0, D
+        WAITD   FP                      ; the next line's H ref
+        DJNZ    r6, bline
+        LDI     r6, NACT                ; the picture: 21 .. 262 or 284 .. 525
+        JMP     pline
+
+; ----------------------------------------------- line 14 / 277: the code word
+; Ticks after this H ref in the comments (the header has the grid). Each
+; edge is a staged SETP that the next WAITD lands: the cell starting at the
+; deadline gets the staged level.
+vline:  SETP    SYNC, 1, D
+        WAITD   HSW                     ; + 118: H sync rises
+        LDI     r0, tc + BUF - 1
+        LDI     r5, 5                   ; four time words and the CRC word
+        WAITD   BIT0 - HSW - TE         ; + 251 (nothing lands)
+        JMP     otail
+; An odd group (1, 3, 5, 7): its sync pair, then the word's high byte.
+og:     SETP    VIDEO, 1, D
+        WAITD   TE
+        SETP    VIDEO, 0, D
+        CALL    bits8                   ; (C holds the group's first bit)
+; An even group (0, 2, .. 8): its sync 1, a new word, its sync 0, the low byte.
+otail:  SETP    VIDEO, 1, D
+        LD      r2, r0, 1               ; the next word: two groups' data
+        WAITD   TE                      ; + 265 for bit 0: a sync 1
+        SETP    VIDEO, 0, D
+        ADDI    r0, 1
+        SHRI    r2, 1                   ; C = its first bit, LSB first
+        CALL    bits8
+        DJNZ    r5, og                  ; (no flags: C holds the odd group's first bit)
+        SETP    VIDEO, 0, D             ; the CRC group was the last
+        WAITD   TE                      ; + 1525: bit 89 ends, blanking
+        SETP    SYNC, 0, D
+        WAITD   LINE - WEND             ; H ref of line 15 / 278
+        LDI     r6, VLN - 1             ; six more blank lines
+        MOV     r5, r1                  ; the count's carry: set in field 2 only
+        JMP     bline
+; Lands the staged sync 0, then stages and lands 8 bits from C and r2. Each
+; bit is five slots (the cell is seven), so the loop is unrolled: a DJNZ
+; would make six, and an edge staged in a six-slot stretch may land a clock
+; late (SEMANTICS 6.10 rule 2). C is shifted one bit ahead.
+bits8:  WAITD   TE
+        SETP    VIDEO, 0, D             ; data bit 0 of the group
+        BNC     b0w
+        SETP    VIDEO, 1, D
+b0w:    SHRI    r2, 1
+        WAITD   TE
+        SETP    VIDEO, 0, D             ; data bit 1 of the group
+        BNC     b1w
+        SETP    VIDEO, 1, D
+b1w:    SHRI    r2, 1
+        WAITD   TE
+        SETP    VIDEO, 0, D             ; data bit 2 of the group
+        BNC     b2w
+        SETP    VIDEO, 1, D
+b2w:    SHRI    r2, 1
+        WAITD   TE
+        SETP    VIDEO, 0, D             ; data bit 3 of the group
+        BNC     b3w
+        SETP    VIDEO, 1, D
+b3w:    SHRI    r2, 1
+        WAITD   TE
+        SETP    VIDEO, 0, D             ; data bit 4 of the group
+        BNC     b4w
+        SETP    VIDEO, 1, D
+b4w:    SHRI    r2, 1
+        WAITD   TE
+        SETP    VIDEO, 0, D             ; data bit 5 of the group
+        BNC     b5w
+        SETP    VIDEO, 1, D
+b5w:    SHRI    r2, 1
+        WAITD   TE
+        SETP    VIDEO, 0, D             ; data bit 6 of the group
+        BNC     b6w
+        SETP    VIDEO, 1, D
+b6w:    SHRI    r2, 1
+        WAITD   TE
+        SETP    VIDEO, 0, D             ; data bit 7 of the group
+        BNC     b7w
+        SETP    VIDEO, 1, D
+b7w:    SHRI    r2, 1
+        WAITD   TE
+        RET
+
+; ----------------------------------------------- the picture lines
+pline:  SETP    SYNC, 1, D
+        WAITD   HSW                     ; H sync rises
+        SETP    VIDEO, 1, D
+        WAITD   VON - HSW               ; H ref + 231: bar 0, white
+        SETP    VIDEO, 0, D
+        WAITD   165                     ; + 396: bar 1, black
+        SETP    VIDEO, 1, D
+        WAITD   166                     ; + 562: bar 2
+        SETP    VIDEO, 0, D
+        WAITD   165                     ; + 727: bar 3
+        SETP    VIDEO, 1, D
+        WAITD   166                     ; + 893: bar 4
+        SETP    VIDEO, 0, D
+        WAITD   165                     ; + 1058: bar 5
+        SETP    VIDEO, 1, D
+        WAITD   166                     ; + 1224: bar 6
+        SETP    VIDEO, 0, D
+        WAITD   165                     ; + 1389: bar 7, black to the end
+        SETP    SYNC, 0, D
+        WAITD   LINE - 1389             ; the next line's H ref
+        DJNZ    r6, pline
+        TEST    r1, r1
+        BZ      end263
+        JMP     frame                   ; field 2 is over: line 1 of field 1
+
+; Field 1 ends with line 263: H sync, then field 2's first pulse at 0.5H.
+end263: SETP    SYNC, 1, D
+        WAITD   HSW
+        WAITD   255
+        WAITD   255
+        SETP    SYNC, 0, D
+        WAITD   HALF - HSW - 510        ; mid 263: field 2 starts
+        LDI     r1, 0
+        LDIH    r1, 0x08                ; field 2: r1 = 0x0800, the field flag
+        JMP     vint
+
+; ----------------------------------------------- data (LD/ST, SEMANTICS 6.11)
+tc:     .word   0, 0, 0, 0              ; the frame's time, LTC words 0 .. 3
+        .word   0x030F, 0x070F, 0x070F, 0x030F  ; + MSK: frames, s, min, h bits
+        .word   0x0300, 0x0600, 0x0600, 0x0204  ; + LIM: wrap at 30, 60, 60, 24
+        .word   0, 0, 0, 0, 0           ; + BUF: the line's five words
