@@ -122,3 +122,4 @@ q43	test_fw	test_fw_nexa	test_nexa_rx_decodes_the_captured_kaku_frame$
 q44	test_fw	test_fw_adsb	test_adsb_rx_decodes_the_riddle_df17$
 q45	test_fw	test_fw_a717	test_a717_together$
 q46	test_fw	test_fw_c64tape	test_c64tape_load_fault$
+q47	test_fw	test_fw_ethping	test_ethping_arp_request_answered$
