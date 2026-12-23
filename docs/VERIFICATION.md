@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 57 groups (q1 to q57), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q55 on 2026-12-23, 9 of 9 passed; q56 and q57 [pending: gate-level q56/q57] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 57 groups (q1 to q57), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q57 on 2026-12-23, 11 of 11 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -901,7 +901,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   encoder, line 14 of field 1 with the host's start time, at the real bit
   rate on the 50 MHz board clock) and q57 (the MSF generator sending one
   minute on the scaled tick, `TICK_INT` 2), to run with the same netlist,
-  SDF and cell-model files: [pending: gate-level q56/q57].
+  SDF and cell-model files. q56 ran from 08:21 to 08:42 UTC and q57
+  from 08:28 to 08:56 UTC: **2 of 2 passed, none failing.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -960,18 +961,18 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q53 | SRXL2 device (`test_srxl2_handshake_answered`, the real 115200 baud) | 4.32 ms | 38 min |
 | q54 | Quad-SPI flash reader (`test_qspi_jedec_id`, `TICK_INT` 16 at 45.45 MHz) | 0.85 ms | 12 min |
 | q55 | USB Power Delivery sink (`test_usbpd_crc_error`, the real 300 kbit/s) | 3.00 ms | 19 min |
-| q56 | VITC encoder (`test_vitc_line14_field1`, the real bit rate, 50 MHz board clock) | [pending: gate-level q56] | [pending: gate-level q56] |
-| q57 | MSF generator (`test_msf_gen_minute`, scaled tick, `TICK_INT` 2) | [pending: gate-level q57] | [pending: gate-level q57] |
+| q56 | VITC encoder (`test_vitc_line14_field1`, the real bit rate, 50 MHz board clock) | 2.30 ms | 20 min |
+| q57 | MSF generator (`test_msf_gen_minute`, scaled tick, `TICK_INT` 2) | 3.25 ms | 27 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
   Nexa, ARINC 717, C64 tape, FDX-B and Game Boy Printer scenarios run
   their scaled bit times, ticks, fields or clocks, as on the RTL. With
-  gate 7 and q47 to q55 that is 129 groups and 192 scenario runs on the
-  submitted netlist (191 distinct scenarios: q23 is a second run of one
+  gate 7 and q47 to q57 that is 131 groups and 194 scenario runs on the
+  submitted netlist (193 distinct scenarios: q23 is a second run of one
   of gate 7's), none failing. Of the 147 rows of the README's
-  post-hardware protocol table, every one but VITC and MSF has a scenario
-  that passed on the netlist; those two are [pending: gate-level q56/q57].
+  post-hardware protocol table, every one has a scenario that passed on
+  the netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

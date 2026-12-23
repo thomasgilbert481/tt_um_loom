@@ -18677,8 +18677,10 @@ of 1.
   about 03:01, assembled clean about 03:07, green on the model 03:10, on
   the RTL 03:11.
 - **PHY-GL-SDF candidate**: `test_vitc_line14_field1` (about 2.3 ms
-  simulated). Gate-level run: group q56 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q56/q57].
+  simulated). Gate-level run: group q56 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted
+  netlist on 2026-12-23 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no real television, VITC reader or recorder was used; SMPTE 12M
 was not read; a VITC 1 is at 100 IRE, not 70 to 90; the rise time is not
@@ -18810,8 +18812,10 @@ the RTL 3 of 3.
   on the model 03:13, on the RTL 03:14.
 - **PHY-GL-SDF candidate**: `test_msf_gen_minute` (130 k clocks, 2.9 ms
   at 45.45 MHz; every shape, the marker and every edge checked to the
-  tick). Gate-level run: group q57 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q56/q57].
+  tick). Gate-level run: group q57 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted
+  netlist on 2026-12-23 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no real MSF receiver module, antenna or clock was used; the RTL
 ran a scaled tick, and real seconds only on the model; the receiver's
