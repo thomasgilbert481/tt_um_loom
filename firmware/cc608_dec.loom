@@ -1,0 +1,121 @@
+; cc608_dec.loom
+; A line 21 caption decoder: reads the composite sync and the picture level
+; that cc608_enc.loom (or composite_ntsc's resistor DAC) makes, finds field 1
+; from its vertical interval, counts to line 21 and samples the line 21 data
+; signal of 47 CFR 73.699 Figure 17 at its bit-cell centres: the second 0
+; start bit, the 1 start bit, then 16 data bits, least significant first.
+; Each frame's pair goes to the host as one word.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035), the partner of cc608_enc.loom
+; on the same chip. Hardware it uses and what that was built for: the
+; fractional tick of SEMANTICS 4 (built for baud rates), making the bit cell
+; 49.75 ticks; the edge waits with a deadline timeout (WAITE ... T, built
+; for receivers that must give up), which tell field 1 from field 2; the
+; host FIFO (OUTQ). No hardware knows television: the sync separation by
+; pulse width, the field test, the line count and the sampling are firmware.
+;
+; It is a slicer on logic levels, not an analogue decoder: it takes two
+; logic inputs, CSYNC (low in every sync pulse) and CVID (high above the
+; slice line), so it reads cc608_enc's pins through board wires, or a real
+; signal through a sync separator and a comparator at 25 IRE (not built,
+; not tested). It does not lock to the run-in (a real decoder does, Figure
+; 17 note 5): it times every sample from the H sync's fall, which is enough
+; at a sample error of well under a quarter of a bit cell.
+;
+; Pins: CSYNC = IN0 (ui_in[0]), CVID = IN1 (ui_in[1]). With cc608_enc on
+; the same chip the board wires OUT0 to IN0 and OUT1 to IN1 (CVID is VIDEO:
+; VIDEO is only ever high while SYNC is high).
+;
+; Field test (SMPTE 170M Figure 7, as composite_ntsc.loom's header): a
+; broad pulse is still low 200 ticks (8 us) after its fall, an H sync (4.7
+; us) or an equalising pulse (2.3 us) is not. After the broad run come six
+; equalising pulses; field 1's line 10 H sync falls half a line (796 ticks)
+; after the last of them, field 2's first H sync a whole line after it. The
+; program waits 765 ticks and then up to 63 more for a fall: one means field
+; 1, a timeout field 2 (and it waits for the next vertical interval).
+;
+; Line 21 (Figure 17, ticks of 39.92 ns after the H sync's fall; the
+; program's anchor is that fall seen through the input synchroniser, 3 to
+; 6 ticks late, which moves every sample the same way): the second 0 start
+; bit's centre 663 (ideal 662.8), the 1 start bit's 712 (712.5), data bit
+; i's 762 + 49.75 i (49 or 50 ticks apart). A frame whose two start-bit
+; samples are not 0 then 1 is skipped (nothing pushed).
+;
+; Host: thread 2 pushes one word a frame to OUTQ[2]: bits 7:0 the first
+; byte as received, 15:8 the second, parity bits included; the host checks
+; odd parity (47 CFR 79.101(j)) and drops 0x80 nulls. If OUTQ is full the
+; frame's word is dropped (a test, never a stall). Nothing is read from INQ.
+;
+; Rate: TICK_INT 1, TICK_FRAC 255 at 50 MHz, as cc608_enc.
+;
+; Memory: thread 2's quarter (0x100 on); runs beside cc608_enc on thread 0
+; (which spills into thread 1's quarter), thread 3 free.
+
+        .imem   512
+        .thread 2
+        .pins   CSYNC = IN0, CVID = IN1
+        .equ    BROAD = 200             ; a broad pulse is still low here
+        .equ    S0 = 663                ; the second 0 start bit's centre
+        .equ    S1 = 712                ; the 1 start bit's centre
+        .equ    D0 = 762                ; data bit 0's centre
+
+; Registers: r2 the pair as it arrives, r3 scratch, r4 0x8000 (the bit that
+; enters at the top), r5 3 (the cell-width mask), r6 counts, r7 .csr.
+start:  .csr    TICK_INT, 1
+        .csr    TICK_FRAC, 255
+        LDI     r4, 0
+        LDIH    r4, 0x80
+        LDI     r5, 3
+
+; A vertical interval: a pulse still low BROAD ticks after its fall.
+vsync:  WAITE   CSYNC, FALL
+        SETD    0
+        WAITD   BROAD
+        JP      CSYNC, 1, vsync         ; risen: not a broad pulse
+brun:   WAITE   CSYNC, FALL             ; the rest of the broad run
+        SETD    0
+        WAITD   BROAD
+        JP      CSYNC, 0, brun          ; this fall was the first equalising pulse
+        LDI     r6, 5
+eqs:    WAITE   CSYNC, FALL             ; equalising pulses 2 .. 6
+        DJNZ    r6, eqs
+        SETD    0
+        WAITD   255
+        WAITD   255
+        WAITD   255                     ; 765 ticks after the last one
+        CSRR    r3, TD
+        ADDI    r3, 63
+        CSRW    TD, r3                  ; a fall by 828 ticks, or a timeout
+        WAITE   CSYNC, FALL, T
+        BT      vsync                   ; field 2: try the next interval
+        LDI     r6, 11
+lines:  WAITE   CSYNC, FALL             ; line 10 seen: lines 11 .. 21
+        DJNZ    r6, lines
+
+; Line 21 of field 1.
+        SETD    0
+        LDI     r2, 0
+        WAITD   255
+        WAITD   255
+        WAITD   S0 - 510
+        JP      CVID, 1, again          ; the second start bit must be 0
+        WAITD   S1 - S0
+        JP      CVID, 0, again          ; and the third a 1
+        WAITD   D0 - S1
+        LDI     r6, 16
+bit:    SHRI    r2, 1
+        JP      CVID, 0, zero
+        OR      r2, r2, r4
+zero:   DJNZ    r6, next
+        WAITB   OUTQ_NF, T              ; a test: TD has been reached
+        BT      again                   ; full: drop this frame's word
+        .bounded "the WAITB OUTQ_NF, T just before completed by its condition, and only this thread pushes OUTQ[2]"
+        PUSH    r2
+again:  JMP     vsync
+next:   TEST    r6, r5
+        BZ      n49
+        WAITD   50                      ; the next cell's centre
+        JMP     bit
+n49:    WAITD   49                      ; (every fourth gap)
+        JMP     bit
