@@ -27,17 +27,21 @@ Sources (read 2026-12-23):
   14:12, extended 15), GoodCRC = control type 1, Source_Capabilities = data
   type 1, Request = data type 2.
 
+* USB Power Delivery Specification, Revision 3.3, Version 1.0 (October
+  2026, usb.org), read 2026-12-23: Table 5.9, fBitRate 270 / 300 / 330
+  kbit/s; Table 5.10, tEndDriveBMC (time to cease driving after the end
+  of the last bit of the frame) at most 23 us, tHoldLowBMC (time to cease
+  driving after the final high-to-low transition) at least 1 us,
+  tInterFrameGap at least 25 us, tStartDrive -1 to 1 us; 5.3.4.9, the
+  next frame's transmitter waits tInterFrameGap after a frame it sent or
+  received, a GoodCRC reply included; Table 7.10 and 7.31.1, tTransmit at
+  most 195 us, from the last bit of the received EOP to the first bit of
+  the GoodCRC's preamble; 5.3.2.2, a receiver Shall take four right SOP
+  K-codes as valid and May take three (this model and the firmware
+  require four, as the specification recommends).
 * TI TUSB422 data sheet, SLLSEW6C, 6.6 Timing Requirements, "CC pins in PD
-  mode": Fbr_PD 270 / 300 / 330 kbit/s; tEndDriveBMC ("time to cease
-  driving the line after the end of the last bit of a frame") at most 23
-  us; tHoldLowBMC ("time to cease driving the line after the final
-  high-to-low transition") 1 to 23 us; tInterFrameCap 25 us minimum.
-
-Unchecked (the USB Power Delivery Specification was not read: usb.org
-publishes it only as a zip archive, which was not downloaded; no free
-source found): tTransmit (195 us, the GoodCRC reply deadline, from memory),
-and whether a receiver may accept an SOP with one K-code wrong (this model
-and the firmware require all four).
+  mode": the same bit rate, tEndDriveBMC and tHoldLowBMC (1 to 23 us),
+  and an inter-frame gap of at least 25 us.
 """
 
 from __future__ import annotations

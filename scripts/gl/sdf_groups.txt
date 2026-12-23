@@ -133,3 +133,4 @@ q54	test_fw	test_fw_qspi	test_qspi_jedec_id$
 q55	test_fw	test_fw_usbpd	test_usbpd_crc_error$
 q56	test_fw	test_fw_vitc	test_vitc_line14_field1$
 q57	test_fw	test_fw_msf	test_msf_gen_minute$
+q58	test_fw	test_fw_usbpd	test_usbpd_source_caps_goodcrc$

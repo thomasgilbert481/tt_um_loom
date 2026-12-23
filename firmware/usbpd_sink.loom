@@ -21,9 +21,10 @@
 ; GoodCRC with the received MessageID, and the preamble, SOP, CRC and EOP of
 ; every message it sends.
 ;
-; Sources. The USB Power Delivery Specification was not read: usb.org
-; publishes it only as a zip archive, which was not downloaded. The
-; program follows open code, read 2026-12-23: Chromium EC (branch
+; Sources. The program was first written from open code, read
+; 2026-12-23, and its timing then checked against the USB Power Delivery
+; Specification, Revision 3.3, Version 1.0 (October 2026, usb.org), read
+; the same day (below). Open code: Chromium EC (branch
 ; firmware-samus-6300.B) chip/stm32/usb_pd_phy.c (300 kbit/s; a 64-bit
 ; preamble of alternating bits that starts with 0 and ends with 1; a
 ; symbol is 10 BMC half-cells; a final edge after the EOP, then low),
@@ -35,15 +36,22 @@
 ; 0xCBF43926, residue 0xDEBB20E3); the header fields from Chromium EC
 ; include/usb_pd.h and Linux include/linux/usb/pd.h (GoodCRC is control
 ; message 1, Source_Capabilities data message 1, Request data message 2).
-; The line timing is from the TI TUSB422 data sheet (SLLSEW6C, 6.6 Timing
-; Requirements, CC pins in PD mode): bit rate 270 to 330 kbit/s (300
-; typical); tEndDriveBMC, the end of the last bit to the end of driving,
-; at most 23 us; tHoldLowBMC, the final high-to-low transition to the end
-; of driving, 1 to 23 us. Measured on the model after every GoodCRC: TXEN
-; falls 1.6 or 3.3 us after the last bit and 1.56 to 1.65 us after the
-; final fall, inside both. Unchecked (no free source found): the GoodCRC
-; reply deadline tTransmit, 195 us from memory; measured on the model, the
-; reply's first edge comes 16 to 19 us after the source's last edge.
+; The line timing is from the specification: Table 5.9, bit rate 270 to
+; 330 kbit/s (300 nominal); Table 5.10, tEndDriveBMC (the end of the last
+; bit to the end of driving) at most 23 us, tHoldLowBMC (the final
+; high-to-low transition to the end of driving) at least 1 us,
+; tInterFrameGap at least 25 us and tStartDrive -1 to 1 us; 5.3.4.9, a
+; port waits tInterFrameGap after a frame it received or sent before the
+; preamble of its next one, a GoodCRC included; Table 7.10 and 7.31.1, the
+; GoodCRC's first preamble bit at most tTransmit = 195 us after the last
+; bit of the received EOP; 5.3.2.2, a receiver Shall take all four SOP
+; K-codes as valid and May take three (this one requires four, as the
+; specification recommends). The TI TUSB422 data sheet (SLLSEW6C, 6.6) gives
+; the same bit-rate, end-of-drive and gap figures. Reading the
+; specification found two faults in the first version, both fixed: the
+; GoodCRC went out 18 to 19 us after the source's last bit (under
+; tInterFrameGap), and TXEN rose 2.4 to 3.9 us before the first edge
+; (over tStartDrive).
 ;
 ; Pins (the logic side of a CC transceiver): RX = IN0, the line as a
 ; level; TX = OUT0, the level to send; TXEN = OUT1, high while sending. The
@@ -84,7 +92,8 @@
 ; kbit/s exactly). Its work: a GoodCRC asked for by thread 0, or a message
 ; from the host in INQ[1] (the header, then two words per data object, low
 ; half first). It copies the message into its buffer, appends the CRC-32,
-; and sends TXEN high, the preamble, SOP, the 4b5b symbols of every nibble
+; waits GAPT half-bits (26.7 us, tInterFrameGap), and sends TXEN high with
+; the first edge, the preamble, SOP, the 4b5b symbols of every nibble
 ; and EOP, one SHO a half-cell (each edge 0 to 3 clocks after its tick),
 ; then the final edge, low half a bit later if that left the line high, a
 ; half-bit low, and TXEN low. The host owns MessageIDs and retries: the
@@ -92,12 +101,18 @@
 ; back like any message (status, header). It does not check that the line
 ; is idle before it sends (the spec's collision avoidance is not done).
 ;
-; Measured on the model: the GoodCRC's first edge comes 16 to 19 us after
-; the source's last edge (270 to 330 kbit/s, one to seven data objects).
+; Measured on the model (270, 300 and 330 kbit/s, one and seven data
+; objects): the GoodCRC's first edge comes 45.5 to 47.1 us after the end
+; of the source's last bit (25 to 195 us allowed); TXEN rises one clock
+; (22 ns) before the first edge; TXEN falls 1.62 to 1.71 us after the end
+; of the last bit and 1.56 to 1.65 us after the final fall. A Request the
+; host pushes while the GoodCRC is going out follows it 61.7 us after the
+; GoodCRC's last bit (300 kbit/s).
 ;
-; Size: 409 words, a whole-chip program (start threads 0 and 1 only).
+; Size: 419 words, a whole-chip program (start threads 0 and 1 only).
 ; Thread 0: 0x000..0x075 (118 words) and 0x1A0..0x1E3 (68: the checks and
-; the report, which do not fit its quarter). Thread 1: 0x080..0x0FA (123).
+; the report, which do not fit its quarter). Thread 1: 0x080..0x0F5 (118)
+; and 0x1E4..0x1F2 (15: the gap and the first half-cell).
 ; Tables 0x100..0x154 (85: decode 32, CRC 32, encode 16, K-codes 5) and
 ; crcnib 0x155..0x163 (15), shared. Not loaded: the GoodCRC mailbox 0x16F,
 ; the receive buffer 0x170..0x181 and the send buffer 0x188..0x198.
@@ -119,6 +134,7 @@
         .equ    RXEND = RXBUF + 18
         .equ    TXBUF = 0x188           ; 17 words
         .equ    GC    = 0               ; SFLAGS[0]: send a GoodCRC
+        .equ    GAPT  = 16              ; half-bits of quiet before a frame: 26.7 us
         .equ    K_S2  = 0x22            ; decode table: Sync-2
         .equ    K_EOP = 0x25            ; EOP (other K-codes 0x21..0x26, bad 0x40)
 
@@ -371,11 +387,7 @@ bword:  LD      r6, r7, 0
 
 ; Send: TXEN, preamble, SOP, symbols, EOP, the final edge. One SHO a tick.
         .csr    BE_CFG, CFG, r0         ; LVL = 0: the line is low
-        SETP    TXEN, 1
-        LDI     r1, 16
-        MOV16   r0, 0x2222              ; bits 0, 1, 0, 1 as half-cells
-        LDI     r3, 8                   ; 8 words: 64 bits
-        SETD    1
+        JMP     gap                     ; the inter-frame gap, then TXEN (0x1E4)
 pre:    LDSR    r0
         CSRW    CNT, r1
 preb:   WAITD   1
@@ -458,3 +470,27 @@ crcnib: XOR     r0, r0, r2
         LD      r0, r1, 16
         XOR     r3, r3, r0
         RET
+
+; gap (thread 1, before every frame it sends; outside its quarter, which is
+; full). tInterFrameGap: wait GAPT half-bits (26.7 us; the specification's
+; minimum is 25 us) after the frame just received or sent. Then the first
+; preamble half-cell is shifted out with TXEN still low (TX goes high, the
+; wire stays idle), and at the next tick TXEN rises: the wire's first edge
+; is TXEN itself, on the half-cell grid like every later edge (tStartDrive:
+; start driving within 1 us of the first bit). Then back into the preamble
+; loop with 15 half-cells of the first word left.
+        .org    0x1E4
+gap:    SETD    1
+        LDI     r3, GAPT
+gapw:   WAITD   1
+        DJNZ    r3, gapw
+        LDI     r1, 16
+        MOV16   r0, 0x2222              ; bits 0, 1, 0, 1 as half-cells
+        LDI     r3, 8                   ; 8 words: 64 bits
+        LDSR    r0
+        CSRW    CNT, r1
+        WAITD   1
+        SHO                             ; the first half-cell: TX high, TXEN low
+        WAITD   1
+        SETP    TXEN, 1                 ; the first edge on the wire
+        JMP     preb                    ; CNT 15: the next half-cell a tick on
