@@ -367,6 +367,14 @@ clean about 02:21 and model about 02:23 (the log marks them "~"), RTL
 02:27, the end of the RTL run the log gives as 02:24 to 02:27 by the
 WSL clock.
 
+The VITC and MSF rows (2026-12-23, inside the 250) were added by hand on
+2026-12-23 the same way, all from the agents' logs. `vitc_enc`: first
+line about 03:01 and clean about 03:07 (the log's step line is headed
+"03:0x" and marks both "~"), model 03:10, RTL 03:11. `msf_gen`: first
+line 03:02, clean 03:05, model 03:07 (the log line of the generator's
+model run), RTL 03:10. `msf_rx`: first line 03:08, clean 03:11, model
+03:13, RTL 03:14 (the run of all three RTL scenarios).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
 file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines, one FDX-B line, one caption line, four FlexRay lines and eight NFC-V lines) from the agent's draft write-up, or (one quad-SPI flash line) from the summary at the end of the same file; each program's lines come from the log of the agent that wrote it.
@@ -1247,3 +1255,15 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `usbpd_sink` | 2026-12-23 | about 02:21 | log | - ~02:19 first line of usbpd_sink.loom; ~02:21 assembled clean --strict. |
 | `usbpd_sink` | 2026-12-23 | about 02:23 | log | step had already run in the EOP's bit 1); removed. ~02:23 model green (8 passed). |
 | `usbpd_sink` | 2026-12-23 | 02:27 | log | - 02:24-02:27 (WSL clock) RTL: 3/3 pass, 151 s. |
+| `vitc_enc` | 2026-12-23 | about 03:01 | log | - 03:0x B3: firmware/vitc_enc.loom first line written ~03:01; assembled clean --strict ~03:07: |
+| `vitc_enc` | 2026-12-23 | about 03:07 | log | - 03:0x B3: firmware/vitc_enc.loom first line written ~03:01; assembled clean --strict ~03:07: |
+| `vitc_enc` | 2026-12-23 | 03:10 | log | - 03:10 model green (6/6, long ones 70 s); 03:11 RTL green (test_vitc_line14_field1 PASS, |
+| `vitc_enc` | 2026-12-23 | 03:11 | log | - 03:10 model green (6/6, long ones 70 s); 03:11 RTL green (test_vitc_line14_field1 PASS, |
+| `msf_gen` | 2026-12-23 | 03:02 | log | - msf_gen.loom: first line 03:02; assembled clean --strict 03:05 (118 words, 16 pairs, |
+| `msf_gen` | 2026-12-23 | 03:05 | log | - msf_gen.loom: first line 03:02; assembled clean --strict 03:05 (118 words, 16 pairs, |
+| `msf_gen` | 2026-12-23 | 03:07 | log | - 03:07 model: 6 passed (2 model, gen minute, leap+next, outage, real seconds). Gen RTL |
+| `msf_gen` | 2026-12-23 | 03:10 | log | - 03:10 gen RTL: test_msf_gen_minute PASS (29 s wall). msf_gen green on both backends. |
+| `msf_rx` | 2026-12-23 | 03:08 | log | - msf_rx.loom: first line 03:08; assembled clean --strict 03:11 (180 words, 0x100..0x1B3, |
+| `msf_rx` | 2026-12-23 | 03:11 | log | - msf_rx.loom: first line 03:08; assembled clean --strict 03:11 (180 words, 0x100..0x1B3, |
+| `msf_rx` | 2026-12-23 | 03:13 | log | error pass 03:13 (a test bug, the source scheduled at cycle 0, fixed). RTL run of the |
+| `msf_rx` | 2026-12-23 | 03:14 | log | - 03:14 RTL all three PASS (rtl_all1.log). Model-only rx scenarios added and passing. |

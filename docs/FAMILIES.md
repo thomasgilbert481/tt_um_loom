@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 266 programs: the 262 counted on this page, and
+`firmware/` holds 269 programs: the 265 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -44,7 +44,8 @@ program that needed a new idiom and what the later members reused.
   2026-12-21, and the ping station `eth_ping`, two FDX-B and two Game
   Boy Printer programs on 2026-12-22, and two line 21 caption, two
   FlexRay, two NFC-V and two SRXL2 programs, the quad-SPI flash reader
-  and the USB Power Delivery sink on 2026-12-23.
+  and the USB Power Delivery sink, the VITC encoder and two MSF programs
+  on 2026-12-23.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -62,16 +63,16 @@ program that needed a new idiom and what the later members reused.
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 46 (2 / 44) | 26 (2 / 24) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 41 (1 / 40) | 22 (1 / 21) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F6 | Pulse width, pulse distance and pulse position | 43 (1 / 42) | 23 (1 / 22) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
-| F8 | Video and display scan timing | 7 (0 / 7) | 5 (0 / 5) | `hub75` | 2026-11-07 |
+| F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **262 (15 / 247)** | **145 (10 / 135)** | | |
+| | **Total** | **265 (15 / 250)** | **147 (10 / 137)** | | |
 
-In one line: **12 families, 145 protocols (135 of them post-hardware), 262
+In one line: **12 families, 147 protocols (137 of them post-hardware), 265
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -744,6 +745,7 @@ places edges on exact ticks.
 | Mode S / ADS-B replies (1090 MHz pulse position), at baseband | `adsb_rx` | 2026-12-21 |
 | Commodore 64 Datasette tape (KERNAL format) | `c64tape_save`, `c64tape_load` | 2026-12-21 |
 | ISO/IEC 15693 (NFC-V) vicinity card and reader ("1 out of 4" pulse position), at baseband | `nfcv_card`, `nfcv_reader` | 2026-12-23 |
+| MSF time code (UK, NPL, 60 kHz), at baseband | `msf_gen`, `msf_rx` | 2026-12-23 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -862,6 +864,26 @@ places edges on exact ticks.
   rate (the host sets the timing; the programs do not change), the model
   the real rate. The two run one at a time (headers of
   `nfcv_card.loom` and `nfcv_reader.loom`).
+- `msf_gen` and `msf_rx` (the UK's MSF 60 kHz time code at baseband,
+  2026-12-23) are the same kind of line as `dcf77_gen` and `wwvb_gen`
+  (off periods once a second, the host sending each minute) but a
+  different code: two bits a second, so a second has one of four shapes
+  (100, 200 or 300 ms off, or off 100, on 100, off 100); the marker is a
+  long off of 500 ms, where DCF77's is a missing pulse; odd parity runs
+  over groups of A bits that are whole fields; and an identifier,
+  01111110 on 52A to 59A, names the next second 0. The generator lands
+  every edge with the deadline-latched write on a 1 ms tick and takes
+  the bits from the shifter's carry out, as `wwvb_gen` does; the receiver
+  times edges with timed waits, filters glitches with `DLY`, checks the
+  parities with `PAR` and reads the minute back from its end at the
+  marker, so a 61-second minute needs no flag. Every constant is from
+  NPL's two-page "MSF 60 kHz Time and Date Code" (2019), cited by page
+  and heading. Where a leap second goes inside the minute NPL does not
+  say, so its placement is the generator's choice, and negative leap
+  seconds are not built; the receiver's windows are the author's
+  midpoints between the nominal edges, and it needs TICK_INT 2 or more;
+  the host sends every minute. The RTL ran a scaled tick, real seconds
+  only on the model (headers of `msf_gen.loom` and `msf_rx.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -974,6 +996,7 @@ timed inside it.
 | TI TLC5940 | `tlc5940_host` | 2026-11-07 |
 | Monochrome composite video (NTSC-M timing) | `composite_ntsc` | 2026-11-08 |
 | Line 21 closed captions on composite NTSC (the EIA/CEA-608 waveform) | `cc608_enc`, `cc608_dec` | 2026-12-23 |
+| Vertical interval time code (VITC) on composite NTSC (line 14 / 277) | `vitc_enc` | 2026-12-23 |
 
 - **First post-hardware:** `hub75` (2026-11-07, 12:11). No design target.
 - **Idiom it needed first:** two threads splitting one interface. Thread 0
@@ -1002,6 +1025,22 @@ timed inside it.
   encoder spills into thread 1's quarter; the decoder works on logic
   levels only, and no real television or decoder was tried (headers of
   `cc608_enc.loom` and `cc608_dec.loom`).
+- `vitc_enc` (vertical interval time code on composite NTSC,
+  2026-12-23) is `composite_ntsc`'s raster with a 90-bit VITC code word
+  on line 14 of field 1 and line 277 of field 2: nine "1 0" sync bit
+  pairs, each before 8 NRZ data bits at 115 times the line rate, the last
+  group a CRC (X^8 + 1 over bits 0 to 81) computed in closed form, and a
+  field flag. Unlike `cc608_enc` the word sits inside the vertical
+  interval and goes out on both fields, and the program keeps the time,
+  counting 30 frames a second with no drop frame from a host start time.
+  Every edge is a deadline-latched write on the fractional tick, at 50
+  MHz; the bit cell is a uniform 14 ticks, +1.13 percent, inside the 2
+  percent window. The sources are ITU-R BR.780-2 (read from an archived
+  copy), IS 12429 Part 2 Appendix A for the CRC and FFmpeg's reader;
+  SMPTE 12M is sold and was not read. A VITC 1 is at 100 IRE, where
+  BR.780-2 asks 70 to 90 (a third resistor would be needed), the rise
+  time is not shaped, and the program spills into thread 1's quarter
+  (header of `vitc_enc.loom`).
 
 ## F9. Parallel strobe and handshake
 
@@ -1195,7 +1234,7 @@ and one thread replacing its own program while the others run.
 
 F10 (multi-phase motion) has two protocols and three programs, and
 `bldc_6step` is the only motor-drive program. F8 (video and display) has
-three protocols, and `tlc5940_host` is there for its grey-scale schedule
+six protocols, and `tlc5940_host` is there for its grey-scale schedule
 rather than a raster. F3 has six post-hardware protocols (TM1637, the
 Commodore serial bus, MIPI I3C Basic, the Amiga keyboard link, the
 IBM PC/XT keyboard link and the TI graphing-calculator link) beside
@@ -1526,3 +1565,12 @@ wire). Written on 2026-12-23 on the RTL of the submission, 033939f
 the 157, so they count: 247 post-hardware programs, 157 on fdd16ef's
 RTL, ten on 19a5513's and 80 on 033939f's. 266 files, 262 of them in
 exactly one row.
+
+Added 2026-12-23 at d0495e8 and 1046f2c (three programs, two new
+protocols, in the count): `vitc_enc` (F8: vertical interval time code on
+composite NTSC) and `msf_gen` and `msf_rx` (F6: the MSF time code at
+baseband). Written on 2026-12-23 on the RTL of the submission, 033939f
+(`src/` unchanged at 3bf8b7b, which holds all three), under the same
+rules as the 157, so they count: 250 post-hardware programs, 157 on
+fdd16ef's RTL, ten on 19a5513's and 83 on 033939f's. 269 files, 265 of
+them in exactly one row.

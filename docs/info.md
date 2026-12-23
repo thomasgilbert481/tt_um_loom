@@ -71,11 +71,11 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-266 programs come with the design (the `.loom` files in `firmware/` at
-b61e193, with the HP-IL loop device and the LocalTalk, Maple bus,
+269 programs come with the design (the `.loom` files in `firmware/` at
+3bf8b7b, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
-SRXL2, quad-SPI flash and USB Power Delivery programs
+SRXL2, quad-SPI flash, USB Power Delivery, VITC and MSF programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -84,7 +84,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-247 more were written after the hardware was complete: 246 for
+250 more were written after the hardware was complete: 249 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -129,12 +129,14 @@ side of the PS/2 host above). By date and RTL:
 - 5 on 2026-12-22/23: an Ethernet station that answers ARP and ping
   (`eth_ping`), an FDX-B animal identification tag and reader at
   baseband, and a Game Boy Printer and the console's side of its link.
-- 10 on 2026-12-23: a closed-caption encoder that adds the line 21 data
+- 13 on 2026-12-23: a closed-caption encoder that adds the line 21 data
   signal to the composite NTSC picture, a caption decoder for it on logic
   levels, a FlexRay frame transmitter and receiver at 2.5 Mbit/s, an
   ISO/IEC 15693 (NFC-V) vicinity card and reader at baseband, both
-  ends of Spektrum's SRXL2 receiver link, a quad-SPI NOR flash reader
-  and a USB Power Delivery sink on the CC wire.
+  ends of Spektrum's SRXL2 receiver link, a quad-SPI NOR flash reader,
+  a USB Power Delivery sink on the CC wire, a VITC encoder that adds
+  vertical interval time code to the composite NTSC picture, and an MSF
+  time code generator and receiver at baseband.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -148,8 +150,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 247. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 247 (the repository's
+the 250. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 250 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -299,7 +301,17 @@ serializer and with the receiver and still pass. Among the 247 (the repository's
   100 IRE, not 50, because the two-pin DAC has no 50 IRE level, and the
   run-in square; at 50 MHz, the composite program's clock; the encoder
   spills into thread 1's quarter; the decoder works on logic levels only,
-  and no real television or decoder was tried), and a USB Power
+  and no real television or decoder was tried), vertical interval time
+  code (VITC) on the same picture (a 90-bit word on lines 14 and 277,
+  nine "1 0" sync bit pairs, NRZ cells and a CRC, the frames counted by
+  the program from a host start time, 30 a second with no drop frame;
+  from ITU-R BR.780-2, read from an archived copy, IS 12429 Part 2
+  Appendix A for the CRC and FFmpeg's reader; SMPTE 12M is sold and was
+  not read; a uniform 14-tick cell, +1.13 percent, inside the 2 percent
+  window; a 1 at 100 IRE where BR.780-2 asks 70 to 90 (a third
+  resistor would be needed), and no rise-time shaping; the encoder spills into
+  thread 1's quarter; at 50 MHz, the real bit rate on the RTL), and a
+  USB Power
   Delivery sink on the CC wire, the logic side of its transceiver (BMC
   at 300 kbit/s through the bit engine's NRZI coder built for USB, 4b5b
   symbols, a software CRC-32 by a nibble table because the CRC unit
@@ -345,7 +357,16 @@ serializer and with the receiver and still pass. Among the 247 (the repository's
   29, 39, 49 and 59; the bit table is from Wikipedia, unchecked against
   NIST's figure; no receiver; the host sends every minute; the RTL and
   the model run a scaled 1 ms tick, the model also one minute at real
-  seconds on an 8 kHz board), and Z-Wave (ITU-T G.9959) at the data
+  seconds on an 8 kHz board), an MSF time code generator and receiver,
+  the baseband code of the UK's 60 kHz time signal (two bits a second,
+  so four second shapes, a 500 ms marker, odd parities over whole fields
+  and the minute identifier; from NPL's two-page document, cited by page
+  and heading; where a leap second goes inside the minute NPL does not
+  say, so its placement is the generator's choice, and negative leap
+  seconds are not built; the receiver's windows are the author's
+  midpoints and it needs TICK_INT 2 or more; the host sends every minute;
+  the RTL runs a scaled 1 ms tick, the model also real seconds), and
+  Z-Wave (ITU-T G.9959) at the data
   pins of an FSK radio module, a transmitter and a receiver at R2 (40
   kbit/s NRZ) and R1 (9.6 kbit/s Manchester) (no R3 and no MAC; no
   over-the-air capture was available; the RTL runs R2 at the real rate,

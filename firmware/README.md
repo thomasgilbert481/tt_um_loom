@@ -197,6 +197,8 @@
 - [Spektrum SRXL2: srxl2_device.loom and srxl2_master.loom](#spektrum-srxl2-srxl2_deviceloom-and-srxl2_masterloom)
 - [Quad-SPI NOR flash reader: qspi_flash.loom](#quad-spi-nor-flash-reader-qspi_flashloom)
 - [USB Power Delivery sink on CC: usbpd_sink.loom](#usb-power-delivery-sink-on-cc-usbpd_sinkloom)
+- [Vertical interval time code (VITC) on composite NTSC: vitc_enc.loom](#vertical-interval-time-code-vitc-on-composite-ntsc-vitc_encloom)
+- [MSF time code (UK, 60 kHz), at baseband: msf_gen.loom and msf_rx.loom](#msf-time-code-uk-60-khz-at-baseband-msf_genloom-and-msf_rxloom)
 
 </details>
 
@@ -505,6 +507,9 @@ own from the bit rate it measures on every sync byte.
 | `srxl2_master.loom` | LINE = BIDIR0 (the SRXL2 wire; push-pull while sending, released otherwise) | 337 in the image plus a 40-word buffer: code 0x000-0x117 (only thread 0 runs), data 0x180-0x1E2; does not load with `srxl2_device` | half a bit from the host (197 + 73/256 at 45.45 MHz); proved down to 190 clocks | 0 clocks at the 190-clock floor (12 pairs; the tightest is `SETD 0` then `WAITD 1` in the idle loop); 2 `.bounded` (the status `PUSH`, the INQ `POP`) | 115200 baud at 45.45 MHz: the handshake with a model device and the broadcast (RTL and model); frames with telemetry, a channel update, the frame period, a silent device, a broken and a missing answer (model) |
 | `qspi_flash.loom` | CS_N = BIDIR0, IO0 = BIDIR1, IO1 = BIDIR2, SCK = BIDIR3, IO2 = BIDIR4, IO3 = BIDIR5 (the Tiny Tapeout QSPI Pmod's flash); the two PSRAM selects, BIDIR6 and BIDIR7, held high | 126: thread 0's quarter; threads 1 to 3 free | `TICK_INT` from the host; proved down to 16 clocks (a single-bit half period is 3 ticks, a dummy or data half period 1) | 0 clocks at the 16-clock floor (13 pairs, on the data phase's rise-to-fall pair; no `.bounded`) | at 45.45 MHz and `TICK_INT` 16 (SCK 473 kHz single-bit, 1.42 MHz quad): the JEDEC ID, quad enable then a 16-byte read checked against the model flash's memory (RTL and model); a 256-byte read across a 64 KiB boundary, a read without QE, status reads with a dropped word, `TICK_INT` 32 (model); no clock in which chip and flash drive one line at once |
 | `usbpd_sink.loom` | RX = IN0 (the CC line as a level), TX = OUT0 (the level to send), TXEN = OUT1 (high while sending): the logic side of a CC transceiver | 409, whole chip (threads 0 and 1 only): thread 0 118 at 0x000 and 68 at 0x1A0, thread 1 123 at 0x080, shared tables and the CRC nibble table 100 at 0x100-0x163; buffers 0x16F-0x198 not loaded | thread 0: 1 clock; thread 1: half a bit, 75 + 192/256 clocks (300 kbit/s at 45.45 MHz, set by the program) | 13 clocks (thread 0, 6 pairs), 7 clocks (thread 1, 12 pairs); no `.bounded` | 300 kbit/s at 45.45 MHz: Source_Capabilities answered with a GoodCRC, a Request sent, a CRC error answered with silence (RTL and model); 270 and 330 kbit/s, seven data objects, a bad symbol (model) |
+| `vitc_enc.loom` | SYNC = OUT0, VIDEO = OUT1 (composite_ntsc's resistor DAC, unchanged) | 254: thread 0, 0x000-0x0FD, past 0x07F into thread 1's quarter, so thread 1 must not run; threads 2 and 3 free | 511/256 clock at 50 MHz (TICK_INT 1, TICK_FRAC 255); `.tick 2` declared to the checker, against the real 1.996 clocks | 8 clocks (71 pairs; no `.bounded`; no late staged edge) | 50 MHz, composite_ntsc's board clock, the real bit rate: line 14 of field 1 with the host's start time, the word, CRC, field flag, bit period, edges and window checked (RTL and model); two and a half frames through midnight, every field read, and both fields' bit cells against BR.780-2 (model) |
+| `msf_gen.loom` | MSF = OUT0 (the logic output of an MSF receiver module: high while the carrier is off) | 118: thread 0, 0x000-0x075 | 1 ms from the host (TICK_INT 45450 at 45.45 MHz); proved down to 2 clocks | 168 clocks (16 pairs; 3 `.bounded` POPs) | scaled: TICK_INT 2 (a minute in 120 k clocks), one minute with every edge exact against NPL's figure, read back and decoded (RTL and model); the leap second and the next minute, an outage and restart, real seconds on an 8 kHz board at TICK_INT 8, and into `msf_rx` on one chip across a 61-second minute (model) |
+| `msf_rx.loom` | RX = IN0 (high while the carrier is off, as `msf_gen` drives it) | 180: thread 2, 0x100-0x1B3, 52 words into thread 3's quarter; loads with `msf_gen` | 1 ms, as the generator's; TICK_INT must be 2 or more | no deadline pairs (no `WAITD`; no `.bounded`) | scaled: TICK_INT 2: a minute reported, then a missing second when the signal stops; an hour bit flipped, reported as a parity fault (RTL and model); glitches under the filter, a missing second, an identifier fault, a marker before second 60, real seconds, and from `msf_gen` through a stand-in module 3 ms late (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -18546,3 +18551,269 @@ Not done: no USB-C port, CC transceiver, charger or cable was used; the
 USB Power Delivery specification was not read; tTransmit is unchecked;
 Hard Reset detection, collision avoidance, SOP' and SOP'' are not built;
 the host, not the firmware, owns MessageIDs, retries and the policy.
+
+## Vertical interval time code (VITC) on composite NTSC: vitc_enc.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names
+VITC. Vertical interval time code carries a frame's time (hours, minutes,
+seconds, frames) inside the video signal, as a 90-bit code word on a line
+of the vertical interval. `vitc_enc` is `composite_ntsc`'s NTSC raster
+(525 lines, 2:1 interlace, the serrated vertical interval, eight bars)
+with a VITC code word on line 14 of field 1 and line 277 of field 2
+(BR.780-2 6.20.1; the optional second copy on lines 16 and 279 is not
+sent). The program keeps the time: the host sends a start time once, and
+the program counts one frame a frame. It runs on thread 0 and spills into
+thread 1's quarter.
+
+- **Hardware reused**: the fractional tick (SEMANTICS 4, built for baud
+  rates such as 115200 that are no whole number of clocks), here making
+  the line an exact 1592 ticks; the deadline-latched pin write (6.10,
+  built for clock-exact serial edges, WS2812 and DShot), here putting every
+  sync edge and every one of the 90 bit edges on its tick; the data memory
+  (6.11, built for device emulation, a 24C02), here holding the time, the
+  count limits and the line's five words; INQ for the start time.
+- **What the firmware does that no hardware does**: the raster, the line
+  count that finds line 14, the "1 0" sync bit pairs, the NRZ bit cells,
+  the field flag, the CRC and the frame counter. Nothing in Loom knows
+  television or time code.
+- **New against `cc608_enc`** (a data line on the same raster) **and
+  `ltc_gen`** (the same time fields as linear time code): the word sits
+  inside the vertical interval, not on a picture line; it goes out on both
+  fields, with a field flag (bit 35) that is 0 in field 1 and 1 in field
+  2; every 8 data bits follow a "1 0" sync bit pair, nine pairs a word; the
+  ninth group is a CRC; the bits are NRZ at 115 times the line rate, not
+  biphase mark.
+- **Pins**: `composite_ntsc`'s two outputs and resistor DAC, unchanged:
+  SYNC = OUT0 through 620 ohm and VIDEO = OUT1 through 240 ohm into a 75
+  ohm load, three levels: 0 V sync tip, 0.28 V blanking (0 IRE) and 1.00 V
+  white (100 IRE). A VITC 0 goes out at blanking, a VITC 1 at white.
+- **Size**: 254 words, 0x000-0x0FD, code and data. It spills past 0x07F
+  into thread 1's quarter, so thread 1 must not run; threads 2 and 3 are
+  free.
+- **Host words** (INQ[0], four after RUN, word 0 first): the start time as
+  LTC's bits 0 to 63 in `ltc_gen`'s layout, which are VITC's data bits in
+  the same order (BR.780-2 Tables 6 to 8): LTC bit n is VITC bit
+  10 (n / 8) + 2 + n mod 8. The program replaces LTC's bit 27 (the
+  polarity bit) with the field flag. The raster starts when the fourth
+  word is popped, and the first frame carries the start time. Nothing goes
+  to OUTQ. To set a new time, the host resets the thread and sends four
+  words again.
+- **Counting**: both fields of a frame carry the same time (IS 12429 Part
+  2, 6.1). The count steps after line 277, on lines 278 to 281 (frames,
+  seconds, minutes, hours), so the next frame's line 14 has the next time.
+  It counts 30 frames a second with no drop frame, through 23:59:59:29
+  round to 00:00:00:00; the user bits and the other flags pass unchanged.
+- **CRC**: X^8 + 1 over bits 0 to 81 (BR.780-2 6.16.6), which is a parity
+  for each bit position mod 8. The firmware computes it in closed form from
+  the four words with shifts and XORs, on line 13 / 276. The model's CRC
+  was checked against FFmpeg's `get_vitc_crc` on 2000 random words.
+- **Rate**: TICK_INT 1 and TICK_FRAC 255, one tick 511/256 clock, 39.92 ns
+  at 50 MHz, `composite_ntsc`'s board clock, not the signed-off 45.45 MHz:
+  the whole raster is counted in these ticks. The bit cell is a uniform 14
+  ticks, 558.9 ns: 6.18 asks 1/(115 fH) = 552.66 ns within +-2 percent,
+  and 14 ticks is +1.13 percent. The exact cell would be 13.84 ticks; a
+  13/14 mix would put a tick of jitter on the edges, and the uniform 14 is
+  inside the window. The word is 90 cells, 1260 ticks, 50.30 us (Figure 4a:
+  49.739 us nominal). Bit 0 rises 265 ticks (10.58 us) after the H
+  reference and bit 89 ends at 1525 (60.88 us); 6.19.1 asks 10.0 us or
+  later and 2.1 us or more before the next H, so the word is centred with
+  14.5 ticks to spare each side.
+- **Schedule**: 71 deadline pairs, worst slack 8 clocks as the checker
+  counts it, no late staged edge, no `.bounded`. `.tick 2` tells the
+  checker a tick is 2 clocks; the real tick is 511/256 = 1.996, so on the
+  longest pair (255 ticks) the checker may count one clock too many, and
+  the 8 clocks of slack cover that. (`.csr TICK_INT, 1` alone would declare
+  1 clock, and no 14-tick bit cell would check.) A bit cell is 7 slots, and
+  an edge staged in a stretch of 6 slots or more may land a clock late
+  (6.10 rule 2), so each bit takes 5 slots and the 8-bit loop is unrolled.
+- **Timing, measured on the model** (lines 14 and 277): bit 0 rises 10.580
+  us after H, bit 89 ends 2.67 us before the next H, the bit period from
+  the sync falls is 559.0 and 558.75 ns (+1.15 and +1.10 percent), and
+  every edge is within 14 ns of a uniform grid. The model holds the edges
+  to 50 ns, its own choice: BR.780-2 prints no edge tolerance, only the
+  period's +-2 percent and a 200 +-50 ns rise time.
+- **Weaker than the sources, or unchecked**:
+  - SMPTE ST 12-1 (12M), the VITC standard, is sold and was not read. The
+    sources are Recommendation ITU-R BR.780-2 (2005), 6.15 to 6.20, Tables
+    6 to 10 and Figure 4a (the 525/59.94 word), read from an archived copy
+    because the ITU site did not serve it; IS 12429 (Part 2): 1988,
+    Appendix A, for the CRC division (its 625-line figures are not used);
+    and the open reader FFmpeg `libavfilter/vf_readvitc.c`
+    (`get_vitc_crc`, lines 64 to 80, and `read_vitc_line`, 86 to 136). The
+    raster follows SMPTE 170M as `composite_ntsc.loom` does.
+  - Level: a VITC 1 goes out at 100 IRE, where BR.780-2 Table 10 asks 70
+    to 90 IRE (a 0 at blanking meets its 0 to 10 IRE). A reader that
+    slices half way between the word's two levels reads it; one that
+    checks the amplitude may reject it. 80 IRE needs a third resistor from
+    a spare pin, driven instead of VIDEO for the word: a board change and
+    another program, as for `cc608_enc`'s 50 IRE.
+  - Rise time: the pins switch in nanoseconds; 6.18.2 asks 200 +-50 ns,
+    which needs a low-pass filter on the board. No rise-time shaping is
+    done.
+  - No drop frame: at 29.97 Hz the label runs 0.1 percent slow against the
+    clock. The drop-frame rule (`ltc_gen` has it) is not built, so the host
+    must leave the drop flag (word 0 bit 10) 0. There is no colour burst,
+    so the colour frame flag means nothing here.
+  - It takes threads 0 and 1.
+
+### Tests: VITC
+
+Reference model: `tools/protomodels/vitc.py` (the code word, the CRC, and
+a reader: a composite monitor that allows white only on the VITC lines,
+finds each group's sync fall and samples 8 bits from it, as an NRZ reader
+must, then checks the word, the CRC, the field flag, the bit period, the
+edges and the window). Tests: `tools/tests/test_fw_vitc.py`, 6 on the
+model. On the RTL, 1 of 1: `test_vitc_line14_field1` (line 14 of field 1
+with the host's start time, one field to line 15, 2.30 ms simulated with
+the host load, 22 s of Icarus, at the real bit rate; no scaling needed).
+On the model only: two and a half frames through midnight (every field
+read, the count, the field flags), and both fields' bit cells against
+BR.780-2. The director's check after the merge: the program assembles
+clean under `--strict` (254 words), 29 Python tests passed, and the RTL 1
+of 1.
+
+- **Timestamps** (Eastern, 2026-12-23, from the agent's log): first line
+  about 03:01, assembled clean about 03:07, green on the model 03:10, on
+  the RTL 03:11.
+- **PHY-GL-SDF candidate**: `test_vitc_line14_field1` (about 2.3 ms
+  simulated). Gate-level run: group q56 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q56/q57].
+
+Not done: no real television, VITC reader or recorder was used; SMPTE 12M
+was not read; a VITC 1 is at 100 IRE, not 70 to 90; the rise time is not
+shaped; drop frame and the second copy on lines 16 and 279 are not built.
+
+## MSF time code (UK, 60 kHz), at baseband: msf_gen.loom and msf_rx.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names MSF,
+the UK's 60 kHz time signal from Anthorn. The transmitter switches its
+carrier off for 100 to 500 ms at the start of each second, and the
+lengths of the off periods carry the time and date of the next minute.
+Both programs work on the logic output of a receiver module (high while
+the carrier is off), not on the 60 kHz carrier. `msf_gen` sends a minute
+at a time from three host words; `msf_rx` decodes the signal and reports
+each minute. They load together: the generator on thread 0, the receiver
+on thread 2.
+
+- **Hardware reused**: the generator lands every edge with the
+  deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10, D-016),
+  built so that WS2812 pulses land on the exact clock, here on the exact
+  tick of a 1 ms grid; it takes the A bits from the shifter's carry out
+  (`SHLI`) and the minutes from INQ (`POP`, `WAITB INQ_NE`). The receiver
+  times edges with the timed waits (`WAITP ... T` against a `CSRW TD`
+  deadline), built for PS/2 and I2C time-outs, filters glitches with `DLY`,
+  and checks the parities with `PAR`, built for UART parity.
+- **What the firmware does that no hardware does**: the second grid, the
+  four second shapes, the 500 ms minute marker, the DUT1 pattern, the
+  minute identifier, the parities (the generator counts each group's ones
+  as the bits go out and sends the parity bits itself), the leap second,
+  the classing of seconds by their edges, finding the marker, reading the
+  minute back from its end, and the report.
+- **New against `dcf77_gen`, `dcf77_rx` and `wwvb_gen`**: two bits a
+  second (A in 100 to 200 ms, B in 200 to 300 ms), so a second has one of
+  four shapes (100, 200 or 300 ms off, or off 100, on 100, off 100); a
+  marker that is a long off (500 ms), where DCF77's is a missing pulse;
+  odd parity over groups of A bits that are whole fields (year; month and
+  day; weekday; hour and minute); and an identifier, 01111110 on 52A to
+  59A, that names the next second 0.
+- **Source**: NPL Time & Frequency Services, "MSF 60 kHz Time and Date
+  Code" (two pages, Crown Copyright March 2019, the PDF linked from NPL's
+  MSF page, read 2026-12-23). It has no numbered sections or tables, so
+  the programs and `tools/protomodels/msf.py` cite it by page and heading
+  (page 1: the figure, the text, "Minute Identifier", the leap-second note;
+  page 2: "DUT Code", the BCD table, "Parity Bits", "Summer Time"). Every
+  constant was read there: the marker, the slots ("1 = off"), the field
+  positions and BCD weights, weekday 0 = Sunday, the identifier, odd
+  parity of 54B with 17A to 24A, 55B with 25A to 35A, 56B with 36A to 38A
+  and 57B with 39A to 51A, DUT1 in unary on 01B to 08B (plus) or 09B to
+  16B (minus), 53B the summer-time warning, 58B summer time, and the code
+  naming the minute that follows.
+- **Pins**: `msf_gen`: MSF = OUT0, push-pull, high while the carrier is
+  off. `msf_rx`: RX = IN0, the same polarity.
+- **Size**: `msf_gen` 118 words, thread 0's quarter (0x000-0x075);
+  `msf_rx` 180 words, 0x100-0x1B3, thread 2's quarter and 52 words into
+  thread 3's. The two run together; thread 1 is free.
+- **Host words, generator** (INQ[0], three a minute): A of seconds 17 to
+  32 (17 at bit 15); A of 33 to 48; then A of 49 to 51 in bits 15:13 with
+  the flags in bits 7:0 (3:0 DUT1 in tenths, 0 to 8; 4 DUT1 negative; 5
+  53B; 6 58B; 7 a leap second in this minute). The program makes the
+  identifier, the parities and the DUT1 pattern; the reserved bits are 0.
+  The next minute's words must be in INQ 300 ms into the current minute's
+  last second; if they are not, the carrier stays on, as in a transmitter
+  outage, and the marker follows 1.5 s after they come.
+- **Report, receiver** (OUTQ[2]): a minute is four words: a header (bits
+  15:14 = 01, bit 13 a 61-second minute, bits 10:8 A of 49 to 51, bits 6:0
+  B of 53 to 59), A of 17 to 32, A of 33 to 48 (the generator's words 0
+  and 1) and B of 1 to 16 (DUT1). A fault is one word (bits 15:14 = 11,
+  bits 11:8 the fault, bits 5:0 the second): an off period under 40 ms,
+  one too long, a second early, a second missing, a parity (with which
+  group failed), the identifier, or a marker before second 60 or none at
+  second 61. After a fault it hunts for the next marker; minutes are
+  reported whole or not at all.
+- **Rate**: one tick is 1 ms: TICK_INT 45450 at 45.45 MHz, exact. Every
+  generator edge is a `SETP ... D` and the `WAITD` that lands it, so a
+  second starts exactly 1000 ticks after the last and the slot edges fall
+  exactly at 100, 200 and 300 ticks (500 in the marker); NPL asks for
+  better than 1 ms. `--strict`: `msf_gen` 16 deadline pairs, worst slack
+  168 clocks, 3 `POP`s bounded by declaration; `msf_rx` has no `WAITD` and
+  no pairs.
+- **Receiver windows**: 40 to 150 ms for A = 0, 150 to 250 for A = 1 and B
+  = 0, 250 to 400 for A = 1 and B = 1, 400 to 600 for the marker, and 900
+  to 1100 ms between second starts. These are the author's choice, the
+  midpoints between the nominal edges: NPL gives the transmitter's edges to
+  1 ms but no receiver module's error. A 10 ms glitch filter rejects short
+  pulses. The minute is read back from its end, at the marker, so a
+  61-second minute needs no flag.
+- **Weaker than the source, or unchecked**:
+  - Where a leap second's extra second goes inside the minute NPL does not
+    say; it says only that the starred positions move by one. The
+    generator sends it as an extra second 17 with A = 0 and B = 0, every
+    later second one place on: that placement is the generator's choice.
+    The receiver does not depend on where it is. Negative leap seconds (a
+    59-second minute) are not built.
+  - The receiver's windows are the author's midpoints, not NPL's figures;
+    no real receiver module's timing error was measured.
+  - The receiver needs TICK_INT 2 or more: at the marker it shifts its
+    window and checks the minute in about 110 slots, which at 2 clocks a
+    tick must end before the next second's 900 ms window.
+  - Neither program keeps time: the host sends every minute, and checks
+    that the reported digits are digits and that minutes follow each other.
+    An MSF simulator or decoder chip that counts time is stronger there.
+  - The generator sends the digits as given (not checked to be BCD).
+
+### Tests: MSF
+
+Reference model: `tools/protomodels/msf.py` (the code, the four shapes
+and the parities, cited to NPL's pages). Tests: `tools/tests/test_fw_msf.py`,
+13 on the model. On the RTL, 3 of 3, on a scaled time base, TICK_INT 2 (a
+"millisecond" in 2 clocks, a minute in 120 k clocks; the waveform in ticks
+is the same): `test_msf_gen_minute` (every edge exact against NPL's figure,
+read back from the pin by a reader written from the document alone, then
+decoded), `test_msf_rx_minute` (the minute reported, then the signal
+stopping reported as a missing second) and `test_msf_rx_parity_error` (an
+hour bit flipped after the parities were made: a parity fault naming
+57B). On the model only: the model against hand-worked parities and the
+four shapes; the leap second and the next minute; an outage and restart;
+the generator at real seconds (an 8 kHz board, TICK_INT 8, every edge
+exact); glitches under the filter; a missing second; an identifier fault
+and a marker before second 60; the receiver at real seconds; and both
+programs on one Loom across a 61-second minute, through a stand-in module
+3 ms late. The director's check after the merge: both programs assemble
+clean under `--strict` (118 and 180 words), 36 Python tests passed, and
+the RTL 3 of 3.
+
+- **Timestamps** (Eastern, 2026-12-23, from the agent's log): `msf_gen`
+  first line 03:02, assembled clean 03:05, green on the model 03:07, on
+  the RTL 03:10; `msf_rx` first line 03:08, assembled clean 03:11, green
+  on the model 03:13, on the RTL 03:14.
+- **PHY-GL-SDF candidate**: `test_msf_gen_minute` (130 k clocks, 2.9 ms
+  at 45.45 MHz; every shape, the marker and every edge checked to the
+  tick). Gate-level run: group q57 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q56/q57].
+
+Not done: no real MSF receiver module, antenna or clock was used; the RTL
+ran a scaled tick, and real seconds only on the model; the receiver's
+windows are the author's, not measured on a module; neither program keeps
+time; negative leap seconds are not built.
