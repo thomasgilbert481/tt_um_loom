@@ -1,0 +1,305 @@
+; nfcv_reader.loom
+; An ISO/IEC 15693 reader (VCD, NFC-V) at baseband: for each host word it
+; sends INVENTORY (one slot, no mask) or READ SINGLE BLOCK in "1 out of 4"
+; pulse-position coding, reads the card's answer on one 423.75 kHz
+; subcarrier at the high data rate, checks its SOF, Manchester bits, EOF
+; and CRC, and reports the answer's bytes and a status.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; NFC. It sends with the deadline-latched pin write (`SETP ... D`, 6.10,
+; built for exact edges) on a fractional tick of 128/fc (TICK_FRAC, built
+; for UART baud rates); it receives with the edge and level waits and
+; their deadline timeout (`WAITE`/`WAITP ..., T`, built for I2C and SPI),
+; the deadline moved by `CSRW TD` to end each half-bit window; its buffers
+; live in the data memory (`LD`/`ST`, 6.11, built for device emulation).
+; What the firmware does that no hardware does: the pulse-position coder,
+; the subcarrier detector, the Manchester, SOF and EOF decoder and the CRC.
+; A dedicated 15693 reader IC does all of that in hardware.
+;
+; Baseband only: no 13.56 MHz carrier, no RF. TX = OUT0 is the field, high
+; = carrier, low = a pause (100 % ASK). RX = IN0 is the card's load
+; modulation as a logic level, high = loaded, the subcarrier on it.
+;
+; Sources (tools/protomodels/nfcv.py cites them item by item): the ST LRI2K
+; data sheet (DocID12112 Rev 9: 3.2 to 3.4, 5.1.1, 6.1.1, 6.3.1, 9.1, 13 to
+; 15, 19.1 Table 19, 20.1, 20.3, Annex B); Proxmark3 armsrc/iso15693.c and
+; include/protocols.h; the RevEng CRC catalogue (CRC-16/IBM-SDLC).
+; ISO/IEC 15693 itself is sold and was not read.
+;
+; Sending (tick T = 128/fc = 9.44 us; TICK_INT/TICK_FRAC from the host).
+; Each pause is one tick, two staged edges. The SOF pauses in ticks 0 and
+; 5 of 8; symbol k (one per bit pair, the least significant pair first)
+; pauses in tick 2v + 1 of its 8 for the pair v; the EOF pauses in tick 2
+; of 4. Between frames the field stays on.
+;
+; Receiving (tick 1 clock). The first rising edge on RX within TMO of the
+; EOF's rise is the first of the SOF's 24 pulses; the half-bit grid (H =
+; 256/fc) is anchored H/32 (a quarter subcarrier period) before it. Each
+; half is a window ended by `CSRW TD`, in which `WAITP RX, 1, T` / `WAITP
+; RX, 0, T` count the high runs: 8 in a modulated half, 0 in another; 4 or
+; more is modulated (the bookkeeping at a byte's end can cost two). The
+; first five halves must be the SOF's 1 1 1 0 1; then each pair is a bit,
+; 1 0 = 0, 0 1 = 1, LSB first; 1 1 is the EOF, which must follow its
+; logic 0 at a byte's start.
+;
+; Host words (INQ thread 0), after RUN: 1. TICK_INT and 2. TICK_FRAC of T;
+; 3. H in clocks; 4. TMO, clocks from the EOF's rise to give up on an
+; answer (t1 max, 4384/fc, and the SOF's 768/fc unmodulated, with margin).
+; Then one word a request: 0 = INVENTORY (26h 01h 00h and the CRC),
+; 100h | n = READ SINGLE BLOCK n, not addressed (02h 20h n and the CRC).
+; Report (OUTQ thread 0): STATUS | N << 8, then N bytes two to a word,
+; the first in the low byte, the CRC left out (an odd N's last high byte
+; is the CRC's first). STATUS 0 an answer with a
+; good CRC; 1 no answer; 2 a coding error (SOF, a bit with the subcarrier
+; in neither half, EOF, not whole bytes, over 15 bytes; N = 0); 3 a CRC
+; error (the bytes are reported). An answer's error flag is in its bytes.
+;
+; Limits, honestly: one slot only (no 16-slot inventory, so one card in
+; the field: two answering at once read as a coding or CRC error), high
+; data rate and one subcarrier only, 1 out of 4 only. The answer's grid
+; comes from a whole-clock H, not from the carrier: it drifts under 0.1
+; clock a half bit, inside the windows' margin.
+;
+; Memory: BASE = 0x1C0: +0/+1 TICK_INT/TICK_FRAC, +2 H, +3 TMO, +4 H/32.
+; TXB = 0x1D0 (5 bytes), RXB = 0x1E0 (15 bytes).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0, TX = OUT0
+
+        .tick   214                     ; T at the doubled rate, 45.45 MHz
+        .equ    BASE = 0x1C0
+        .equ    TXB = 0x1D0
+        .equ    RXB = 0x1E0
+        .equ    TH = 4                  ; 4 high runs or more of 8
+
+        SETP    TX, 1                   ; the field on
+        MOV16   r6, BASE
+        POP     r0                      ; 1. TICK_INT of T
+        ST      r0, r6, 0
+        POP     r0                      ; 2. TICK_FRAC of T
+        ST      r0, r6, 1
+        POP     r0                      ; 3. H
+        ST      r0, r6, 2
+        SHRI    r0, 5
+        ST      r0, r6, 4               ; H/32
+        POP     r0                      ; 4. TMO
+        ST      r0, r6, 3
+        JMP     main
+
+; crc: r2 = the CRC register over r5 bytes at r1, preset FFFFh, 8408h
+; backward, not complemented (r1 moves on, r5 ends 0; r0, r3, r4)
+crc:    MOV16   r2, 0xFFFF
+        MOV16   r3, 0x8408
+cr1:    LD      r0, r1, 0
+        XOR     r2, r2, r0
+        LDI     r4, 8
+cr2:    SHRI    r2, 1
+        BNC     cr3
+        XOR     r2, r2, r3
+cr3:    DJNZ    r4, cr2
+        ADDI    r1, 1
+        DJNZ    r5, cr1
+        RET
+
+; ---------------------------------------------------------------- request
+main:   POP     r0                      ; a request
+        MOV16   r1, TXB
+        MOV     r2, r0
+        SHRI    r2, 8
+        BNZ     mread
+        LDI     r2, 0x26                ; INVENTORY: high rate, inventory, one slot
+        ST      r2, r1, 0
+        LDI     r2, 0x01
+        ST      r2, r1, 1
+        LDI     r2, 0                   ; mask length 0
+        ST      r2, r1, 2
+        JMP     mcrc
+mread:  LDI     r2, 0x02                ; READ SINGLE BLOCK: high rate
+        ST      r2, r1, 0
+        LDI     r2, 0x20
+        ST      r2, r1, 1
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ST      r0, r1, 2               ; the block number
+mcrc:   LDI     r5, 3
+        CALL    crc
+        MOV16   r0, 0xFFFF
+        XOR     r2, r2, r0              ; the ones' complement
+        MOV     r0, r2
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ST      r0, r1, 0               ; least significant byte first
+        SHRI    r2, 8
+        ST      r2, r1, 1
+
+; ------------------------------------------------------------------- send
+; r1 the byte pointer, r2 the byte, r3 pairs left in it, r5 bytes left
+        MOV16   r6, BASE
+        LD      r0, r6, 0
+        LD      r7, r6, 1
+        CSRW    TICK_FRAC, r7
+        CSRW    TICK_INT, r0            ; the grid restarts here (SEMANTICS 4)
+        MOV16   r1, TXB
+        LDI     r5, 5
+        SETD    2
+        SETP    TX, 0, D
+        WAITD   1                       ; the SOF: a pause in tick 0
+        SETP    TX, 1, D
+        WAITD   1
+        SETP    TX, 0, D
+        WAITD   4                       ; and in tick 5
+        SETP    TX, 1, D
+        WAITD   1
+        WAITD   2                       ; symbol 0 starts
+sb:     LD      r2, r1, 0
+        ADDI    r1, 1
+        LDI     r3, 4
+sp:     MOV     r0, r2
+        ANDI    r0, 3
+        SHRI    r2, 2
+        CMPI    r0, 1
+        BZ      p1
+        CMPI    r0, 2
+        BZ      p2
+        CMPI    r0, 3
+        BZ      p3
+        SETP    TX, 0, D                ; 00: a pause in tick 1
+        WAITD   1
+        SETP    TX, 1, D
+        WAITD   1
+        WAITD   6
+        JMP     pn
+p1:     SETP    TX, 0, D                ; 01: tick 3
+        WAITD   3
+        SETP    TX, 1, D
+        WAITD   1
+        WAITD   4
+        JMP     pn
+p2:     SETP    TX, 0, D                ; 10: tick 5
+        WAITD   5
+        SETP    TX, 1, D
+        WAITD   1
+        WAITD   2
+        JMP     pn
+p3:     SETP    TX, 0, D                ; 11: tick 7
+        WAITD   7
+        SETP    TX, 1, D
+        WAITD   1                       ; the next symbol starts at once
+pn:     DJNZ    r3, sp
+        DJNZ    r5, sb
+        SETP    TX, 0, D                ; the EOF: a pause in tick 2
+        WAITD   2
+        SETP    TX, 1, D
+        WAITD   1                       ; its rise: t1 counts from here
+        LDI     r7, 0
+        CSRW    TICK_FRAC, r7
+        LDI     r7, 1
+        CSRW    TICK_INT, r7            ; tick = 1 clock
+        CSRR    r4, NOW
+
+; ---------------------------------------------------------------- receive
+; r0 the high runs, r1 halves to a decision, r2 the halves seen (newest in
+; bit 0), r3 the byte, r4 the window's end, r5 H, r6 the byte pointer, r7
+; the bit mask (0 during the SOF).
+        MOV16   r6, BASE
+        LD      r5, r6, 2
+        LD      r7, r6, 3
+        ADD     r7, r7, r4
+        CSRW    TD, r7                  ; TMO from the EOF's rise
+        LDI     r7, 1                   ; status 1 if nothing comes
+        LDI     r3, 0
+        WAITE   RX, RISE, T             ; the SOF's first pulse
+        BT      nans
+        CSRR    r4, NOW
+        LD      r0, r6, 4
+        SUB     r4, r4, r0              ; the grid, H/32 before the stamp
+        MOV16   r6, RXB
+        LDI     r7, 0
+        LDI     r1, 5                   ; the SOF's five halves
+        LDI     r2, 0
+hl:     ADD     r4, r4, r5
+        CSRW    TD, r4                  ; this half's end
+        LDI     r0, 0
+c1:     WAITP   RX, 1, T                ; count the high runs
+        BT      ce
+        ADDI    r0, 1
+        WAITP   RX, 0, T
+        BNT     c1
+ce:     SHLI    r2, 1
+        CMPI    r0, TH
+        BNC     h0
+        ORI     r2, 1                   ; modulated
+h0:     SUBI    r1, 1
+        BNZ     hl
+        LDI     r1, 2
+        CMPI    r7, 0
+        BNZ     dpair
+        ANDI    r2, 31
+        CMPI    r2, 29                  ; 1 1 1 0 1
+        BNZ     bad
+        LDI     r7, 1
+        JMP     hl
+dpair:  ANDI    r2, 3
+        CMPI    r2, 2
+        BZ      d0                      ; 1 0: a 0
+        CMPI    r2, 1
+        BZ      d1                      ; 0 1: a 1
+        CMPI    r2, 3
+        BZ      dend                    ; 1 1: the EOF
+        JMP     bad                     ; 0 0: no subcarrier
+d1:     OR      r3, r3, r7
+d0:     SHLI    r7, 1
+        MOV     r0, r7
+        SHRI    r0, 8
+        BZ      hl                      ; not a whole byte yet
+        ST      r3, r6, 0
+        ADDI    r6, 1
+        LDI     r3, 0
+        LDI     r7, 1
+        MOV     r0, r6
+        ANDI    r0, 15
+        BNZ     hl
+        JMP     bad                     ; 16 bytes: too long
+
+; dend: the EOF's logic 0 must be the only bit of a new byte
+dend:   CMPI    r7, 2
+        BNZ     bad
+        CMPI    r3, 0
+        BNZ     bad
+        MOV16   r1, RXB
+        SUB     r5, r6, r1
+        CMPI    r5, 3
+        BNC     bad                     ; a byte and the CRC at least
+        MOV     r6, r5
+        CALL    crc
+        LDI     r7, 0
+        MOV16   r0, 0xF0B8
+        CMP     r2, r0
+        BZ      rpt
+        LDI     r7, 3                   ; a CRC error
+rpt:    MOV     r5, r6
+        SUBI    r5, 2                   ; N, the CRC left out
+        JMP     report
+bad:    LDI     r7, 2
+nans:   LDI     r5, 0
+
+; report: r7 = STATUS, r5 = N bytes at RXB
+report: MOV     r0, r5
+        SHLI    r0, 8
+        OR      r0, r0, r7
+        PUSH    r0
+        MOV16   r1, RXB
+        ADDI    r5, 1
+        SHRI    r5, 1                   ; words
+        BNZ     rw
+        JMP     main
+rw:     LD      r0, r1, 0
+        LD      r2, r1, 1
+        SHLI    r2, 8
+        OR      r0, r0, r2
+        PUSH    r0
+        ADDI    r1, 2
+        DJNZ    r5, rw
+        JMP     main
