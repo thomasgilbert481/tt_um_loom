@@ -1,0 +1,198 @@
+; gbprinter_host.loom
+; The console side of the Game Boy link port, talking to a Game Boy
+; Printer: as clock master it sends printer packets built from host words
+; (88h 33h, command, compression, length, data, the checksum it computes,
+; two 00h), one byte both ways per eight clocks, MSB first, and reports the
+; two bytes the printer answers in the last two slots: 81h and the status.
+;
+; Written on 2026-12-22, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): the Game Boy link port and
+; its printer are in no Loom design document. Nintendo's manual is not
+; free; every figure comes from Pan Docs ("Serial Data Transfer (Link
+; Cable)" and "Game Boy Printer") and the open arduino-gameboy-printer-
+; emulator, cited by section and by file and line in
+; tools/protomodels/gbprinter.py. The program uses:
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10, D-016),
+;     built for the clock-exact bit edges of the serial transmitters: every
+;     SCK edge lands on the exact clock of its tick;
+;   - the bit engine's shift register in manual mode (SHI, SEMANTICS 6.9),
+;     built for the synchronous serial programs, as the SIN sampler, MSB
+;     first (BE_CFG DIR), with its counter CNT as the bit count;
+;   - the pin group write (OUT, SEMANTICS 6.3) with a one-pin group, as the
+;     SOUT shifter (the byte goes out bit-reversed, REV);
+;   - the FIFOs (SEMANTICS 6.7) for the packet words and the answers.
+; What the firmware does that no hardware does: the packet (magic, fields,
+; length, the 16-bit checksum), the two answer slots, the host-set clock
+; and byte gap, and the report.
+; Weaker than the console, said plainly: a data byte the host has not yet
+; pushed stretches the gap before it (the printer has an undocumented
+; per-byte time-out, Pan Docs; keep INQ ahead); the gap is G to G + 2
+; ticks (the program re-anchors after taking each byte, one or two ticks
+; after the last edge, by the path through the packet); the Game Boy
+; Color's fast clocks (262 and 524 kHz, Pan Docs) are not reached exactly:
+; the half period is whole microseconds, 2 at least (250 kHz).
+;
+; Timing (sources: tools/protomodels/gbprinter.py; ticks of 1 us):
+;     SCK      idles high (the emulator's CPOL=1); per bit H ticks low,
+;              then H high; H = 61 after reset (61 us halves, 8197 Hz,
+;              0.06 per cent from Pan Docs' 8192 Hz), 2 to 255 by host
+;              command. The emulator measured a real Game Boy's bit at
+;              127.63 us; Pan Docs' 8192 Hz is the figure used
+;     SOUT     changes just after each SCK fall (the emulator: change on
+;              the fall, check on the rise)
+;     SIN      sampled at each SCK rise, through the synchroniser (0.1 to
+;              0.2 us after it; the printer holds it until the next fall)
+;     gap      the next byte's first fall comes H + G to H + G + 2 ticks
+;              after a byte's last rise; G = 229 after reset (the
+;              emulator's measured 229.26 us; Pan Docs only asks for "a
+;              short delay"), 2 to 4095 by host command
+; The program sets its own tick: TICK_INT 45, TICK_FRAC 115, 45.45 clocks,
+; 1.000 us at the signed-off 45.45 MHz.
+;
+; Pins: SCK = OUT0, SOUT = OUT1 (push-pull; both high at start); SIN =
+; IN0, which the board pulls up (Pan Docs: a disconnected master reads
+; FFh). With gbprinter_dev.loom on thread 1: OUT2 to IN0.
+;
+; Host commands (INQ[0]):
+;     0x1000 | E << 11 | C << 8 | K, N, then N words D
+;                   one packet: command K, compression flag C (bit 8), N
+;                   data bytes (D in bits 7:0 of each word; N in 0 to
+;                   65535, Pan Docs allows 640 at most). E = 1 sends the
+;                   checksum one too high (a corrupted packet, for tests).
+;                   Reply: one word.
+;     0x2000 | H    the clock half, H ticks (bits 7:0; under 2 taken as 2).
+;     0x3000 | G    the gap, G ticks (bits 11:0; under 2 taken as 2).
+;     other words   ignored.
+; Reply (OUTQ[0]), one word a packet: the printer's acknowledge in bits
+; 15:8 (81h) and its status in bits 7:0. FFFFh: no printer.
+;
+; Registers: r0 the byte going out (bit-reversed in the shifter); r1 the
+; byte in, and the command word; r2 the tick count; r3 H - 1; r4 the
+; checksum; r5 the bytes left, then the acknowledge; r6 G - 1; r7 the packet
+; word, and .csr scratch.
+;
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   SCK = OUT0, SOUT = OUT1, SIN = IN0
+        .equ    TK = 45                 ; 45 + 115/256 clocks: 1.000 us at 45.45 MHz
+        .equ    FRAC = 115
+        .equ    H0 = 61                 ; 61 us halves: 8192 Hz (Pan Docs)
+        .equ    G0 = 229                ; 229 us between bytes (measured)
+
+start:  SETP    SCK, 1                  ; SCK idles high
+        SETP    SOUT, 1
+        .csr    TICK_INT, TK
+        .csr    TICK_FRAC, FRAC
+        .csr    OUTGRP, pin(SOUT) | (1 << 5) ; OUT drives SOUT alone
+        .csr    BE_PINS, pin(SIN) << 5  ; SHI reads SIN
+        .csr    BE_CFG, 2               ; DIR: MSB first
+        LDI     r3, H0 - 1
+        LDI     r6, G0 - 1
+
+cmd:    POP     r1
+        MOV     r0, r1
+        SHRI    r0, 12
+        CMPI    r0, 1
+        BZ      send
+        SHLI    r1, 4
+        SHRI    r1, 4                   ; the operand, bits 11:0
+        CMPI    r0, 3
+        BZ      gap
+        CMPI    r0, 2
+        BNZ     cmd                     ; not a command
+        SHLI    r1, 8
+        SHRI    r1, 8                   ; H, bits 7:0
+        CMPI    r1, 2
+        BC      hok                     ; C: H >= 2
+        LDI     r1, 2
+hok:    MOV     r3, r1
+        SUBI    r3, 1
+        JMP     cmd
+gap:    CMPI    r1, 2
+        BC      gok                     ; C: G >= 2
+        LDI     r1, 2
+gok:    MOV     r6, r1
+        SUBI    r6, 1
+        JMP     cmd
+
+; One packet (Pan Docs, "Game Boy Printer"): every byte through tx.
+send:   MOV     r7, r1                  ; keep the packet word
+        LDI     r0, 0x88
+        CALL    tx                      ; the magic
+        LDI     r0, 0x33
+        CALL    tx
+        MOV     r4, r7
+        SHLI    r4, 8
+        SHRI    r4, 8                   ; the sum starts with the command
+        MOV     r0, r4
+        CALL    tx
+        SWAP    r0, r7
+        ANDI    r0, 1                   ; the compression flag
+        ADD     r4, r4, r0
+        CALL    tx
+        POP     r5                      ; N
+        MOV     r0, r5
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ADD     r4, r4, r0
+        CALL    tx                      ; length, low byte
+        SWAP    r0, r5
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ADD     r4, r4, r0
+        CALL    tx                      ; length, high byte
+        TEST    r5, r5
+        BZ      csum
+dl:     POP     r0                      ; a data byte; a late one stretches the gap
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ADD     r4, r4, r0
+        CALL    tx
+        SUBI    r5, 1
+        BNZ     dl
+csum:   MOV     r0, r7
+        SHRI    r0, 11
+        ANDI    r0, 1                   ; E: one too high
+        ADD     r4, r4, r0
+        MOV     r0, r4
+        CALL    tx                      ; checksum, low byte
+        SWAP    r0, r4
+        CALL    tx                      ; checksum, high byte
+        LDI     r0, 0
+        CALL    tx                      ; the printer's acknowledge
+        SWAP    r5, r1
+        LDI     r0, 0
+        CALL    tx                      ; the printer's status
+        OR      r5, r5, r1
+        PUSH    r5                      ; between packets: may wait for room
+        JMP     cmd
+
+; One byte both ways: the low byte of r0 out on SOUT, MSB first, SOUT set
+; after each SCK fall; SIN in at each rise; the byte in returned in r1.
+; The first fall comes G + 1 ticks after the SETD; every half is H ticks.
+tx:     REV     r0, r0
+        SHRI    r0, 8                   ; bit 7 in bit 0
+        LDI     r2, 8
+        CSRW    CNT, r2                 ; SHI counts the bits
+        SETD    1                       ; anchor
+        MOV     r2, r6
+tg:     WAITD   1
+        DJNZ    r2, tg                  ; the gap
+xb:     SETP    SCK, 0, D
+        WAITD   1                       ; SCK falls
+        OUT     r0                      ; SOUT: this bit
+        SHRI    r0, 1
+        MOV     r2, r3
+xl:     WAITD   1
+        DJNZ    r2, xl
+        SETP    SCK, 1, D
+        WAITD   1                       ; SCK rises: both ends sample
+        SHI                             ; SIN; Z: the 8th bit
+        MOV     r2, r3                  ; MOV and DJNZ keep Z
+xh:     WAITD   1
+        DJNZ    r2, xh
+        BNZ     xb
+        STSR    r1
+        SHLI    r1, 8
+        SHRI    r1, 8                   ; SR[7:0]: the byte
+        RET
