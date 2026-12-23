@@ -18538,8 +18538,9 @@ words), 31 Python tests passed, and the RTL 3 of 3.
   clock).
 - **PHY-GL-SDF candidate**: `test_usbpd_crc_error` (about 3.0 ms
   simulated, the shortest RTL scenario; it runs the whole receive path).
-  Gate-level run: group q55 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q55].
+  Gate-level run: group q55 in `scripts/gl/sdf_groups.txt`, passed on the submitted
+  netlist on 2026-12-23 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no USB-C port, CC transceiver, charger or cable was used; the
 USB Power Delivery specification was not read; tTransmit is unchecked;

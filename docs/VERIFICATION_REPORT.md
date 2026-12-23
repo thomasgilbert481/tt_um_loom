@@ -176,15 +176,15 @@ here.
   q53 (the SRXL2 device answering a handshake; 4.32 ms simulated,
   2,274 s, 07:05 to 07:44 UTC) and q54 (the quad-SPI flash reader's
   JEDEC ID; 0.85 ms simulated, 736 s, 07:27 to 07:41 UTC), 3 of 3
-  (q47 to q54, 8 of 8); so 128
-  groups and 191 scenario runs in all (190
+  (q47 to q54, 8 of 8); and q55 (the USB Power Delivery sink given a
+  message with a CRC error; 3.00 ms simulated, 1,169 s, 07:44 to 08:05
+  UTC) passed; so 129
+  groups and 192 scenario runs in all (191
   distinct:
   q23 re-runs a gate 7 scenario on the corrected MBP firmware), none
-  failing. q55 (the USB Power Delivery sink given a message with a CRC
-  error) is [pending: gate-level q55]. Of
-  the README's 145 post-hardware protocol rows, every one but the USB
-  Power Delivery sink has a scenario that passed at gate level; that one
-  is [pending: gate-level q55]. The
+  failing. Of
+  the README's 145 post-hardware protocol rows, every one has a
+  scenario that passed at gate level. The
   hosted precheck passed on the packaged files (erx run 49607293025,
   main run 49629084110), whose SHA-256 equal the build's.
 - L5 physical, earlier netlists: DRC, LVS and antenna clean; precheck clean; `gl_test` 109 of
@@ -520,7 +520,7 @@ from `docs/FLEXIBILITY.md`.
 | rows in `docs/BUGS.md` | 15 | b61e193 (row 15 added 2026-12-19) |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f; 909 of 909 in CI `test` run 50479032433 on main 77be7cf (2026-12-19, the run's `TESTS=909 PASS=909 FAIL=0 SKIP=0` line), which holds every program counted at 819dd09 | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), 37 of 37 in 37 groups q1 to q37 run on 2026-12-20, 9 of 9 in groups q38 to q46 run on 2026-12-21 and 5 of 5 in q47 to q51 (`eth_ping`, FDX-B, the Game Boy Printer, the line 21 captions and FlexRay) run on 2026-12-23, with the same netlist, SDF and cell-model files, and 3 of 3 in q52 to q54 (NFC-V, SRXL2 and the quad-SPI flash reader) run on 2026-12-23 the same way: 191 scenario runs in 128 groups, 190 distinct scenarios (q23 re-runs a gate 7 scenario on the corrected MBP firmware); q55 (the USB Power Delivery sink) [pending: gate-level q55]; before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), 37 of 37 in 37 groups q1 to q37 run on 2026-12-20, 9 of 9 in groups q38 to q46 run on 2026-12-21 and 5 of 5 in q47 to q51 (`eth_ping`, FDX-B, the Game Boy Printer, the line 21 captions and FlexRay) run on 2026-12-23, with the same netlist, SDF and cell-model files, and 4 of 4 in q52 to q55 (NFC-V, SRXL2, the quad-SPI flash reader and the USB Power Delivery sink) run on 2026-12-23 the same way: 192 scenario runs in 129 groups, 191 distinct scenarios (q23 re-runs a gate 7 scenario on the corrected MBP firmware); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 145 (10 design targets, 135 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
