@@ -1,0 +1,229 @@
+; qspi_flash.loom
+; Quad-SPI NOR flash reader: JEDEC ID, quad enable, and Fast Read Quad Output.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the BIDIR pins, their
+; per-pin output enables (PIN_OE) and the OUT and IN groups, built so that a
+; program can drive and read a group of pins in one slot; nothing in Loom
+; knows SPI, let alone quad SPI. The firmware does everything: the mode-0
+; clock, the single-bit command and address, the turnaround of IO0, IO2 and
+; IO3 from outputs to inputs, the dummy clocks, and gathering four data
+; lines a clock back into bytes. A dedicated quad-SPI controller would clock
+; the flash at tens of MHz; this one clocks it at about 1.4 MHz (below),
+; which a NOR flash accepts (its clock runs from D.C.).
+;
+; Source: Winbond W25Q128JV-DTR data sheet, Revision C (2018-03-27):
+; 6.1.1 (SPI modes 0 and 3; DI latched on the rising edge of CLK, DO
+; shifted out on the falling edge), 6.1.3 (quad instructions use IO0..IO3,
+; IO2 and IO3 are the /WP and /HOLD pins, and need QE set), 6.1.6 (with
+; QE = 0 IO3 is /HOLD), 7.1.10 and Figure 4b (QE is S9, bit 1 of Status
+; Register-2; 0 from the factory on the IM/JM parts, 1 on the IQ/JQ parts),
+; 8.2.2 (50h makes the next Write Status Register volatile), 8.2.4 (35h
+; reads Status Register-2), 8.2.5 (31h writes it; a volatile write takes
+; effect within tSHSL2 and BUSY stays 0), 8.2.10 and Figure 20 (6Bh: 24-bit
+; address, 8 dummy clocks, the IO pins high-impedance before data; data
+; four bits a clock, IO3..IO0 = bits 7..4 then 3..0), 8.2.30 (9Fh: EFh and
+; two device ID bytes, MSB first) and 9.6 (AC characteristics).
+;
+; Pins: the Tiny Tapeout QSPI Pmod (https://tinytapeout.com/specs/pinouts/):
+; CS0 (flash) uio[0], SD0 = IO0 uio[1], SD1 = IO1 uio[2], SCK uio[3],
+; SD2 = IO2 uio[4], SD3 = IO3 uio[5], the two PSRAM selects uio[6] and
+; uio[7]. The program holds both PSRAM selects high (deselected) so that
+; neither RAM can answer on the shared IO lines. The six flash pins are one
+; OUT group (uio[0..5]) and IO0..IO3 one IN group (uio[1..5]); the nibble
+; gather below depends on that layout, so this program does not re-pin.
+;
+; Host command format (FIFO space, thread 0); a word not listed is dropped:
+;     0x009F  JEDEC ID: three result words, manufacturer, type, capacity
+;     0x0035  read Status Register-2: one result word
+;     0x0031  quad enable: read Status Register-2 (35h), write it back with
+;             QE set as a volatile write (50h, then 31h), read it again; one
+;             result word, the register after the write (bit 1 is QE)
+;     0x006B  quad read, followed by three words: address bits 23:16,
+;             address bits 15:0, and the byte count N (N = 0 reads 65536)
+; Result format (FIFO space read): one word per byte, bits 7:0.
+;
+; QE: the 6Bh read needs QE = 1 (8.2.10). An IQ/JQ part has it from the
+; factory; an IM/JM part needs 0x0031 after every power-up. The write here
+; is volatile on purpose: it wears no status-register bit and is undone by
+; a power cycle, as a reader should leave a flash. Without QE the flash
+; ignores 6Bh and drives nothing, and the host reads the pull-ups.
+;
+; Clock: SPI mode 0 (SCK low between transactions). TICK_INT is set by the
+; host (debug space) before RUN; the schedule is proved for TICK_INT >= 16
+; (.tick below). A single-bit half period is HS = 3 ticks, a dummy or data
+; half period HQ = 1 tick: at 45.45 MHz and TICK_INT 16, 473 kHz single-bit
+; and 1.42 MHz quad, one byte every 128 clocks (355 kbytes/s) while the host
+; keeps up. After each data byte (and each single-bit byte)
+; the high phase is stretched by the few slots that store the byte, as
+; spi_master does between bytes: legal, since the master owns the clock and
+; the flash is static. While the flash is selected, IO2 (/WP) and IO3
+; (/HOLD) are driven high in every single-bit phase, so a part with QE = 0
+; never sees /HOLD float, and IO0, IO2 and IO3 are released (PIN_OE) after
+; the last address bit, before the first dummy clock.
+;
+; Registers: r0 byte to send (sbyte) or the 0xC0 mask (data phase), r1 bit
+; or byte count, r2 the rising pattern (data), r3 scratch and the gathered
+; byte, r4 OUT pattern or address bits 23:16, r5 byte received or scratch,
+; r6 address bits 15:0, the new Status Register-2, the dummy count or
+; scratch, r7 the 0x3C mask.
+
+        .imem   512
+        .thread 0
+        .pins   CS_N = BIDIR0, IO0 = BIDIR1, IO1 = BIDIR2, SCK = BIDIR3
+        .pins   IO2 = BIDIR4, IO3 = BIDIR5, RAMA_N = BIDIR6, RAMB_N = BIDIR7
+        .tick   16                      ; the fastest tick the schedule is proved for
+        .equ    HS = 3                  ; ticks per half SCK period, single-bit phases
+        .equ    HQ = 1                  ; ticks per half SCK period, dummy and data
+        ; OUT group: the six flash pins, uio[0..5]. Bits of an OUT word:
+        .equ    MCS = 1 << pin(CS_N)    ; CS_n
+        .equ    BIO0 = pin(IO0)         ; IO0's place
+        .equ    MSCK = 1 << pin(SCK)
+        .equ    MHOLD = (1 << pin(IO2)) | (1 << pin(IO3))   ; /WP, /HOLD high
+        ; PIN_OE: CS_n, SCK and both PSRAM selects always; IO0, IO2 and IO3
+        ; only in single-bit phases; IO1 never (the flash's output).
+        .equ    OE_DATA = MCS | MSCK | (1 << pin(RAMA_N)) | (1 << pin(RAMB_N))
+        .equ    OE_CMD = OE_DATA | (1 << pin(IO0)) | MHOLD
+        .equ    MIDLE = MCS | MHOLD | (1 << pin(RAMA_N)) | (1 << pin(RAMB_N))
+
+start:  .csr    OUTGRP, pin(CS_N) | (6 << 5)        ; uio[0..5]
+        .csr    INGRP, pin(IO0) | (5 << 5)          ; IO0, IO1, SCK, IO2, IO3
+        LDI     r4, MIDLE
+        CSRW    PIN_OUT, r4             ; CS_n and both PSRAM selects high, SCK low
+        CALL    drive                   ; then drive them
+
+cmd:    POP     r0                      ; next command (blocks while INQ is empty)
+        LDI     r3, 0x9F
+        CMP     r0, r3
+        BZ      jedec
+        LDI     r3, 0x6B
+        CMP     r0, r3
+        BZ      qread
+        CMPI    r0, 0x35
+        BZ      rdsr2
+        CMPI    r0, 0x31
+        BNZ     cmd                     ; anything else is dropped
+
+qe:     CALL    getsr2                  ; r5 = Status Register-2
+        MOV     r6, r5
+        ORI     r6, 2                   ; QE (S9) is bit 1
+        LDI     r0, 0x50                ; the next status write is volatile
+        CALL    csbyte
+        CALL    desel
+        LDI     r0, 0x31                ; Write Status Register-2
+        CALL    csbyte
+        MOV     r0, r6
+        CALL    sbyte
+        CALL    desel                   ; then read it back: QE should be 1
+rdsr2:  CALL    getsr2
+        PUSH    r5
+        JMP     cmd
+
+jedec:  LDI     r0, 0x9F
+        CALL    csbyte                  ; leaves r0 = 0, sent as don't-care
+        LDI     r6, 3
+jbyte:  CALL    sbyte                   ; EFh, memory type, capacity
+        PUSH    r5
+        DJNZ    r6, jbyte
+        JMP     dcmd
+
+getsr2: LDI     r0, 0x35                ; Read Status Register-2
+        CALL    csbyte
+        CALL    sbyte                   ; r5 = the register
+        JMP     desel                   ; desel returns to our caller
+
+qread:  POP     r4                      ; address bits 23:16
+        POP     r6                      ; address bits 15:0
+        LDI     r0, 0x6B                ; Fast Read Quad Output
+        CALL    csbyte
+        MOV     r0, r4
+        CALL    sbyte                   ; A23..A16
+        SWAP    r0, r6
+        CALL    sbyte                   ; A15..A8
+        MOV     r0, r6
+        CALL    sbyte                   ; A7..A0, latched on this rising edge
+        LDI     r4, OE_DATA
+        CSRW    PIN_OE, r4              ; release IO0, IO2, IO3 (turnaround)
+        POP     r1                      ; N (pushed with the address)
+        LDI     r7, 0x3C
+        LDI     r0, 0xC0
+        LDI     r2, MSCK                ; rising pattern: CS_n low, SCK high
+        LDI     r4, 0                   ; falling pattern
+        LDI     r6, 8
+        SETD    1
+dummy:  WAITD   HQ
+        OUT     r4                      ; SCK falls
+        WAITD   HQ
+        OUT     r2                      ; SCK rises: a dummy clock
+        DJNZ    r6, dummy
+        ; Data: each falling edge shifts out a nibble on IO3..IO0, high
+        ; nibble first; each is read just after the rising edge. IN gives
+        ; {IO3, IO2, SCK, IO1, IO0} in bits 4..0, so the two samples a
+        ; (high) and b (low) make v = a << 5 | b, which holds the byte's
+        ; bits 1:0 in v[1:0], 3:2 in v[4:3], 5:4 in v[6:5], 7:6 in v[9:8].
+qbyte:  WAITD   HQ
+        OUT     r4                      ; SCK falls: bits 7..4 out
+        WAITD   HQ
+        OUT     r2                      ; SCK rises
+        IN      r3                      ; a
+        SHLI    r3, 5
+        WAITD   HQ
+        OUT     r4                      ; SCK falls: bits 3..0 out
+        WAITD   HQ
+        OUT     r2                      ; SCK rises
+        IN      r5                      ; b
+        OR      r3, r3, r5              ; v
+        MOV     r5, r3
+        SHRI    r5, 1
+        AND     r5, r5, r7              ; bits 5:2
+        MOV     r6, r3
+        SHRI    r6, 2
+        AND     r6, r6, r0              ; bits 7:6
+        ANDI    r3, 3                   ; bits 1:0
+        OR      r3, r3, r5
+        OR      r3, r3, r6              ; the byte
+        PUSH    r3                      ; blocks while OUTQ is full: SCK waits high
+        SETD    1                       ; re-anchor after the (unbounded) PUSH
+        DJNZ    r1, qbyte
+dcmd:   CALL    desel
+        JMP     cmd
+
+; csbyte: CS_n falls (SCK low, IO2 and IO3 high), then sbyte.
+; sbyte: one single-bit byte, mode 0, MSB first. Sends r0[7:0] on IO0 with
+; IO2 and IO3 high, returns the byte read on IO1 in r5. Ends just after the
+; eighth rising edge, SCK high, with r0 = r0[15:8] << 8 (0 after an LDI).
+; Clobbers r0, r1, r3.
+csbyte: LDI     r3, MHOLD
+        OUT     r3                      ; CS_n falls
+sbyte:  SWAP    r0, r0                  ; the byte to r0[15:8]
+        LDI     r1, 8
+        LDI     r5, 0
+        SETD    1                       ; re-anchor: the caller's time is unbounded
+sbit:   MOV     r3, r0
+        SHRI    r3, 15                  ; the bit ...
+        SHLI    r3, BIO0                ; ... in IO0's place
+        ORI     r3, MHOLD
+        SHLI    r0, 1
+        WAITD   HS
+        OUT     r3                      ; SCK falls, IO0 = the bit
+        ORI     r3, MSCK
+        WAITD   HS
+        OUT     r3                      ; SCK rises: the flash latches IO0
+        SHLI    r5, 1
+        JP      IO1, 0, s0              ; the flash's bit, out since the fall
+        ORI     r5, 1
+s0:     DJNZ    r1, sbit
+        RET
+
+; desel: SCK low, then CS_n high, then drive IO0, IO2 and IO3 again (the
+; flash lets go of the IO lines within tSHQZ of CS_n rising).
+desel:  LDI     r4, MHOLD
+        SETD    1
+        WAITD   HS
+        OUT     r4                      ; SCK falls
+        ORI     r4, MCS
+        WAITD   HS
+        OUT     r4                      ; CS_n rises
+drive:  LDI     r4, OE_CMD
+        CSRW    PIN_OE, r4
+        RET
