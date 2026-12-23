@@ -1,0 +1,214 @@
+; gbprinter_dev.loom
+; A Game Boy Printer on the Game Boy link port: the printer side. It
+; follows the console's clock, exchanges one byte both ways per eight
+; clocks, MSB first, parses the printer packets (88h 33h, command,
+; compression, length, data, checksum), hands the command and every data
+; byte to the host, and answers each packet with the acknowledge 81h and a
+; status byte whose bit 0 says whether the checksum matched.
+;
+; Written on 2026-12-22, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): the Game Boy link port and
+; its printer are in no Loom design document. Nintendo's manual is not
+; free; every figure comes from Pan Docs ("Serial Data Transfer (Link
+; Cable)" and "Game Boy Printer") and the open arduino-gameboy-printer-
+; emulator, cited by section and by file and line in
+; tools/protomodels/gbprinter.py. The program uses:
+;   - the bit engine's shift register in manual mode (SHI, SEMANTICS 6.9),
+;     built for the synchronous serial programs, as the input shifter: MSB
+;     first (BE_CFG DIR), and its bit counter CNT as the loop count;
+;   - the pin group write (OUT, SEMANTICS 6.3) with a one-pin group, as the
+;     output shifter: the byte goes out bit-reversed (REV), one bit an OUT;
+;   - the timed waits (WAITP ... T, SEMANTICS 6.4), built for the
+;     receivers' time-outs, as the printer's 100 ms packet time-out;
+;   - the FIFOs (SEMANTICS 6.7) to the host, pushed only into free room.
+; What the firmware does that no hardware does: finding the magic, the
+; packet's fields and its length, the checksum, the answer bytes and when
+; they go out, the time-out, and the host words.
+;
+; Weaker than a real printer, said plainly: it prints nothing (the host
+; gets the bytes); the status bits 7:1 (busy, unprocessed data, full,
+; jam, battery) are what the host last set, not the firmware's own state;
+; compressed packets are passed on as they come (Pan Docs does not
+; describe the compression); a byte the host has no room for is dropped
+; and flagged, not waited for (the console is the master: waiting would
+; miss its clock edges).
+;
+; Timing: the program sets its own tick, TICK_INT 45 and TICK_FRAC 115,
+; 1.000 us at the signed-off 45.45 MHz. SOUT changes 0.2 to 0.4 us after
+; each SCK fall (the synchroniser, the slot grid, two slots); the console
+; samples at the rise, 61 us later at 8192 Hz, so any half period longer
+; than about 0.5 us works. After a byte's last rise the program needs
+; about 2 us (the slowest field, the checksum) before the next byte's
+; first fall: a Game Boy waits 229 us there (measured, the emulator's
+; README). With no SCK edge for 100 ms (PIECE x TMO ticks) inside a byte
+; or between two, the packet is dropped (Pan Docs: the packet time-out).
+;
+; Pins: SCK = IN2, SIN = IN3 (the console's serial out), SOUT = OUT2 (to
+; the console's serial in), push-pull. With gbprinter_host.loom on thread
+; 0 the board wires are OUT0 to IN2, OUT1 to IN3 and OUT2 to IN0.
+;
+; Host words in (INQ[1]): the printer's status bits 7:1 (bit 0 and bits
+; 15:8 are ignored), taken one a byte; the answer to a packet carries the
+; last word taken before its checksum's high byte. Starts at 0.
+; Host words out (OUTQ[1]):
+;     0x2000 | C << 8 | K   after the compression byte: K the command, C
+;                           the compression flag (0 or 1, as Pan Docs)
+;     0x00BB                each data byte, in order
+;     0x4000 | L | S        after the packet: S the status byte sent, L =
+;                           0x0100 if a word was dropped since the last
+;                           end word the host got (a header with no end
+;                           word: the packet was dropped on the time-out)
+;
+; Registers: r0 the byte going out, bit-reversed (next bit in bit 0); r1
+; the end word's high byte (40h, 41h once a word was dropped); r2 the
+; byte in; r3 the field (0 and 1 the magic, 2 command, 3 compression,
+; 4 and 5 length, 6 data, 7 and 8 checksum, 9 the acknowledge slot, 10
+; the status slot); r4 the command, the length left, the checksum sent,
+; the status; r5 the sum; r6 the host's status word; r7 scratch, the
+; time-out count.
+;
+; Memory: 128 words, 0x080-0x0FF, thread 1's quarter (.imem 512).
+;
+; Deadline proof: no pair. Every wait is on the console, with a piece of
+; PIECE ticks as its time-out; the program keeps no schedule of its own.
+;
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   SCK = IN2, SIN = IN3, SOUT = OUT2
+        .equ    TK = 45                 ; 45 + 115/256 clocks: 1.000 us at 45.45 MHz
+        .equ    FRAC = 115
+        .equ    PIECE = 250             ; 250 us pieces ...
+        .equ    TMO = 400               ; ... 400 of them: 100 ms
+        .equ    MAGIC0 = 0x88
+        .equ    MAGIC1 = 0x33
+        .equ    ACKB = 0x81             ; its own bit reversal
+
+start:  SETP    SOUT, 1
+        .csr    TICK_INT, TK
+        .csr    TICK_FRAC, FRAC
+        .csr    OUTGRP, pin(SOUT) | (1 << 5) ; OUT drives SOUT alone
+        .csr    BE_PINS, pin(SIN) << 5  ; SHI reads SIN
+        .csr    BE_CFG, 2               ; DIR: MSB first
+        LDI     r1, 0x40                ; nothing dropped (r6, the status, resets to 0)
+        WAITP   SCK, 1                  ; SCK idle high first: a console pin rising
+                                        ; from its reset level is not a clock
+hunt:   LDI     r3, 0                   ; looking for the magic
+        LDI     r0, 0                   ; 00h out
+byte:   SETD    0
+        WAITB   INQ_NE, T               ; a test: TD = NOW
+        BT      go
+        POP     r6                      ; new status bits from the host
+go:     CALL    xfer
+        BT      hunt                    ; no clock for 100 ms: drop the packet
+        CMPI    r3, 2
+        BC      fld                     ; C: past the magic
+        LDI     r7, MAGIC0
+        CMP     r2, r7
+        BZ      m1                      ; 88h: the magic starts (again)
+        CMPI    r3, 1
+        BNZ     hunt
+        CMPI    r2, MAGIC1
+        BNZ     hunt
+        JMP     adv                     ; 88h 33h: a packet
+
+fld:    CMPI    r3, 7
+        BC      tail                    ; C: the checksum and the answer
+        CMPI    r3, 2
+        BNZ     f3
+        MOV     r5, r2                  ; command: the sum starts here
+        MOV     r4, r2
+        JMP     adv
+f3:     ADD     r5, r5, r2
+        CMPI    r3, 3
+        BNZ     f4
+        ORI     r2, 0x20                ; compression: the header word
+        SWAP    r7, r2                  ; 2000h | C << 8 ...
+        OR      r7, r7, r4              ; ... | K
+        CALL    put
+        JMP     adv
+f4:     CMPI    r3, 4
+        BNZ     f5
+        MOV     r4, r2                  ; length, low byte
+        JMP     adv
+f5:     CMPI    r3, 5
+        BNZ     f6
+        SWAP    r7, r2
+        OR      r4, r4, r7              ; length, high byte
+        LDI     r3, 6
+        TEST    r4, r4
+        BNZ     byte                    ; data follows
+        JMP     adv                     ; no data: the checksum next
+f6:     MOV     r7, r2                  ; a data byte to the host
+        CALL    put
+        SUBI    r4, 1
+        BNZ     byte
+        JMP     adv                     ; the last: the checksum next
+m1:     LDI     r3, 0                   ; ... so the next is the 33h
+adv:    ADDI    r3, 1
+        JMP     byte
+
+tail:   CMPI    r3, 7
+        BNZ     t8
+        MOV     r4, r2                  ; checksum, low byte
+        JMP     adv
+t8:     CMPI    r3, 8
+        BNZ     t9
+        SWAP    r7, r2
+        OR      r4, r4, r7              ; the checksum as sent
+        MOV     r7, r6
+        SHLI    r7, 8
+        SHRI    r7, 9
+        SHLI    r7, 1                   ; the host's bits 7:1
+        CMP     r4, r5
+        MOV     r4, r7                  ; MOV keeps Z
+        BZ      ok
+        ORI     r4, 1                   ; bit 0: checksum error
+ok:     LDI     r0, ACKB                ; the next byte answers 81h
+        JMP     adv
+t9:     CMPI    r3, 9
+        BNZ     t10
+        REV     r0, r4
+        SHRI    r0, 8                   ; then the status, bit-reversed
+        JMP     adv
+t10:    SWAP    r7, r1                  ; the packet is done: 4000h | L ...
+        OR      r7, r7, r4              ; ... | S
+        CALL    put
+        BT      hunt                    ; dropped too: L stays for the next
+        LDI     r1, 0x40                ; reported: nothing dropped since
+        JMP     hunt
+
+; r7 to OUTQ if there is room, else the dropped flag.
+put:    SETD    0
+        WAITB   OUTQ_NF, T              ; a test: TD = NOW
+        BT      lost
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ[1]"
+        PUSH    r7
+        RET
+lost:   ORI     r1, 1                   ; 0100h in the end word
+        RET
+
+; One byte both ways: r0 (bit-reversed) out on SOUT at each SCK fall, SIN
+; in at each rise, MSB first; the byte in returned in r2 with T = 0. T = 1:
+; no SCK edge for 100 ms.
+xfer:   LDI     r7, 8
+        CSRW    CNT, r7                 ; SHI counts the bits
+xf:     MOV16   r7, TMO
+xw:     SETD    PIECE
+        WAITP   SCK, 0, T
+        BNT     fell
+        DJNZ    r7, xw
+        RET                             ; T = 1
+fell:   OUT     r0                      ; this bit
+        SHRI    r0, 1
+        MOV16   r7, TMO
+xr:     SETD    PIECE
+        WAITP   SCK, 1, T
+        BNT     rose
+        DJNZ    r7, xr
+        RET                             ; T = 1
+rose:   SHI                             ; SIN at the rise; Z: the 8th bit
+        BNZ     xf
+        STSR    r2
+        SHLI    r2, 8
+        SHRI    r2, 8                   ; SR[7:0]: the byte
+        RET
