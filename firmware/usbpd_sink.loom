@@ -1,0 +1,460 @@
+; usbpd_sink.loom
+; USB Power Delivery on CC, the logic side of a sink's transceiver: the BMC
+; physical layer at 300 kbit/s, 4b5b symbols, the SOP ordered set, CRC-32,
+; and the GoodCRC reply, at the signed-off 45.45 MHz clock (22 ns).
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Power Delivery, for biphase mark code at this rate or for 4b5b. The
+; program uses hardware built for other jobs: the bit engine's NRZI decoder
+; and encoder (SEMANTICS 6.9.1, built for USB, where a 0 is a transition)
+; turn BMC into bits and bits into BMC half-cells; WAITE (built for
+; edge-triggered protocols) is the receiver's clock recovery; the data
+; memory (6.11, built for device emulation) holds the 4b5b decode and
+; encode tables, a CRC-32 nibble table and the message buffers; a shared
+; flag hands the GoodCRC from the receiving thread to the sending one.
+; What the firmware does that no hardware does: the bit timing on every
+; cell boundary, the preamble and SOP search, the 4b5b decoding and
+; encoding, the CRC-32 (the bit engine's CRC register holds 16 bits, so the
+; firmware runs it in software, a 16-entry nibble table of 32-bit entries
+; as flexray_rx.loom does with its CRC-24), the message checks, the
+; GoodCRC with the received MessageID, and the preamble, SOP, CRC and EOP of
+; every message it sends.
+;
+; Sources. The USB Power Delivery Specification was not read: usb.org
+; publishes it only as a zip archive, which was not downloaded. The
+; program follows open code, read 2026-12-23: Chromium EC (branch
+; firmware-samus-6300.B) chip/stm32/usb_pd_phy.c (300 kbit/s; a 64-bit
+; preamble of alternating bits that starts with 0 and ends with 1; a
+; symbol is 10 BMC half-cells; a final edge after the EOP, then low),
+; common/usb_pd_protocol.c (the 4b5b table bmc4b5b; SOP = Sync-1, Sync-1,
+; Sync-1, Sync-2; header, data objects, CRC, EOP; least significant symbol
+; and bit first), common/crc.c (CRC-32, polynomial 0x04C11DB7 reflected,
+; initial value all ones, the result complemented, over header and data
+; objects), checked against the RevEng catalogue (CRC-32/ISO-HDLC: check
+; 0xCBF43926, residue 0xDEBB20E3); the header fields from Chromium EC
+; include/usb_pd.h and Linux include/linux/usb/pd.h (GoodCRC is control
+; message 1, Source_Capabilities data message 1, Request data message 2).
+; The line timing is from the TI TUSB422 data sheet (SLLSEW6C, 6.6 Timing
+; Requirements, CC pins in PD mode): bit rate 270 to 330 kbit/s (300
+; typical); tEndDriveBMC, the end of the last bit to the end of driving,
+; at most 23 us; tHoldLowBMC, the final high-to-low transition to the end
+; of driving, 1 to 23 us. Measured on the model after every GoodCRC: TXEN
+; falls 1.6 or 3.3 us after the last bit and 1.56 to 1.65 us after the
+; final fall, inside both. Unchecked (no free source found): the GoodCRC
+; reply deadline tTransmit, 195 us from memory; measured on the model, the
+; reply's first edge comes 16 to 19 us after the source's last edge.
+;
+; Pins (the logic side of a CC transceiver): RX = IN0, the line as a
+; level; TX = OUT0, the level to send; TXEN = OUT1, high while sending. The
+; receiver ignores the line while TXEN is high (it would hear itself).
+;
+; Receive (thread 0, tick = 1 clock). A bit cell always starts with an
+; edge; a 1 has a second one in the middle. After every edge WAITE takes as
+; a cell boundary, one SHI samples the line 0.75 of a nominal bit later
+; (about 112 to 115 clocks after the edge; a bit is 151.5 clocks): the NRZI
+; decoder gives 1 when the level equals the last sample (two edges since,
+; a 1) and 0 when it differs (one edge, a 0). Then WAITE takes the next
+; edge, which is the next boundary, the mid-cell edge of a 1 having come
+; before the sample. Every cell re-times the receiver, so rate error never
+; builds up: a 1's middle edge (half a bit, 84 clocks at 270 kbit/s) and
+; the next boundary (a bit, 138 clocks at 330 kbit/s) are both more than
+; 20 clocks from the sample; jitter tolerance was not measured. Started on a 1's
+; middle edge, the receiver is right again after the next 0, which the
+; alternating preamble gives at once. The hunt looks for three Sync-1 in the
+; last 15 bits, then the symbols follow, 5 bits each: the next must be
+; Sync-2, then data symbols until the EOP. Each symbol is decoded (table),
+; packed into 16-bit words and stored in the work slots of its next symbol's
+; first bit; its CRC step runs in those of the second bit. A missing edge
+; (no edge 120 clocks after a sample) ends the message.
+;
+; After the EOP: the length must be 12 + 8 x NumDataObjects nibbles and the
+; CRC register must hold the residue 0xDEBB20E3. A good message other than
+; a GoodCRC is answered with a GoodCRC (control message 1, no data object,
+; the received MessageID and revision, power role sink, data role UFP):
+; thread 0 leaves its header in a mailbox and signals SFLAGS[0]. Then thread
+; 0 pushes to OUTQ[0] a status word and, if the message was good, its
+; header and data objects, low half first. Status word: bit 15 set; bits
+; 2:0 NumDataObjects; bit 8 CRC error; bit 9 symbol error (a bad symbol or
+; K-code after the SOP, no Sync-2, or the line stopped inside a symbol);
+; bit 10 length error; bit 12 a GoodCRC was sent. A Hard Reset, Cable
+; Reset, SOP' or SOP'' never matches the SOP and is ignored.
+;
+; Send (thread 1, tick = a half-bit, 75.75 clocks: TICK 75 + 192/256, 300
+; kbit/s exactly). Its work: a GoodCRC asked for by thread 0, or a message
+; from the host in INQ[1] (the header, then two words per data object, low
+; half first). It copies the message into its buffer, appends the CRC-32,
+; and sends TXEN high, the preamble, SOP, the 4b5b symbols of every nibble
+; and EOP, one SHO a half-cell (each edge 0 to 3 clocks after its tick),
+; then the final edge, low half a bit later if that left the line high, a
+; half-bit low, and TXEN low. The host owns MessageIDs and retries: the
+; firmware sends what it is given once and reports the GoodCRC that comes
+; back like any message (status, header). It does not check that the line
+; is idle before it sends (the spec's collision avoidance is not done).
+;
+; Measured on the model: the GoodCRC's first edge comes 16 to 19 us after
+; the source's last edge (270 to 330 kbit/s, one to seven data objects).
+;
+; Size: 409 words, a whole-chip program (start threads 0 and 1 only).
+; Thread 0: 0x000..0x075 (118 words) and 0x1A0..0x1E3 (68: the checks and
+; the report, which do not fit its quarter). Thread 1: 0x080..0x0FA (123).
+; Tables 0x100..0x154 (85: decode 32, CRC 32, encode 16, K-codes 5) and
+; crcnib 0x155..0x163 (15), shared. Not loaded: the GoodCRC mailbox 0x16F,
+; the receive buffer 0x170..0x181 and the send buffer 0x188..0x198.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   RX = IN0
+        .pins   TX = OUT0
+        .pins   TXEN = OUT1
+        .equ    CFG   = 1 << 3          ; BE_CFG: ENC NRZI, LSB first
+        .equ    SAMP  = 97              ; SETD to the sample: WAITD 1 makes it 98
+        .equ    TMO   = 120             ; no edge this long after a sample: the end
+        .equ    SOP3  = 0x6318          ; Sync-1 x3 as 15 bits, first in bit 0
+        .equ    DECT  = 0x100           ; 4b5b decode: 32 words
+        .equ    CRCT  = 0x120           ; CRC-32 nibble table: low halves, then high
+        .equ    ENCT  = 0x140           ; 4b5b encode to half-cells: 16 words
+        .equ    KSOP  = ENCT + 16       ; Sync-1 x3, Sync-2, EOP as half-cells
+        .equ    MBOX  = 0x16F           ; the GoodCRC header, thread 0 to thread 1
+        .equ    RXBUF = 0x170           ; 18 words: 17 and one over
+        .equ    RXEND = RXBUF + 18
+        .equ    TXBUF = 0x188           ; 17 words
+        .equ    GC    = 0               ; SFLAGS[0]: send a GoodCRC
+        .equ    K_S2  = 0x22            ; decode table: Sync-2
+        .equ    K_EOP = 0x25            ; EOP (other K-codes 0x21..0x26, bad 0x40)
+
+; ---------------------------------------------------------- thread 0: receive
+; r0 the symbol, r1 scratch, r3:r2 the CRC register, r4 the buffer pointer,
+; r5 the nibble count (0x8000 until Sync-2), r6 the word being packed (the
+; hunt pattern while hunting), r7 the decode table.
+        .thread 0
+        .tick   1
+        .csr    BE_PINS, pin(RX) << 5
+        .csr    BE_CFG, CFG
+        MOV16   r7, DECT
+idle:   WAITE   RX, ANY                 ; the first edge: a cell boundary
+        JP      TXEN, 1, idle           ; our own transmission
+        SETD    SAMP
+        MOV16   r6, SOP3
+        JMP     hsamp
+hunt:   SETD    TMO
+        WAITE   RX, ANY, T
+        BT      idle                    ; quiet: start again
+        SETD    SAMP
+        JP      TXEN, 1, idle
+        STSR    r0                      ; the bits up to the last one
+        SHRI    r0, 1
+        CMP     r0, r6
+        BZ      sop                     ; Sync-1 x3 just ended
+hsamp:  WAITD   1
+        SHI
+        JMP     hunt
+
+sop:    MOV16   r5, 0x8000              ; Sync-2 next
+        MOV16   r2, 0xFFFF              ; the CRC's initial value
+        MOV     r3, r2
+        MOV16   r4, RXBUF
+        LDI     r0, K_S2                ; no CRC step in the next bit
+        LDI     r1, 5
+        CSRW    CNT, r1
+        JMP     bit0
+
+; Bit 0 of a symbol was decided in "sym" below; bit 1 runs the CRC step of
+; the nibble in r0 (skipped for a K-code); bits 2, 3, 4 do nothing else.
+bit0:   WAITD   1
+        SHI                             ; bit 0
+        SETD    TMO
+        WAITE   RX, ANY, T
+        BT      tmo
+        SETD    SAMP
+        CMPI    r0, 16
+        BC      b1                      ; a K-code: no CRC step
+        XOR     r1, r2, r0              ; the CRC step for nibble r0
+        ANDI    r1, 15
+        ADD     r1, r1, r7
+        ADDI    r1, CRCT - DECT
+        SHRI    r2, 4
+        MOV     r0, r3
+        SHLI    r0, 12
+        OR      r2, r2, r0
+        SHRI    r3, 4
+        LD      r0, r1, 0
+        XOR     r2, r2, r0
+        LD      r0, r1, 16
+        XOR     r3, r3, r0
+        MOV16   r1, RXEND
+        CMP     r4, r1
+        BC      long                    ; 18 words stored: too long
+b1:     WAITD   1
+        SHI                             ; bit 1
+bitn:   SETD    TMO
+        WAITE   RX, ANY, T
+        BT      tmo
+        SETD    SAMP
+        WAITD   1
+        SHI                             ; bits 2, 3, 4
+        BNZ     bitn
+        SETD    TMO
+        WAITE   RX, ANY, T
+        BT      tmo0                    ; quiet after a whole symbol: EOP?
+        SETD    SAMP
+sym:    STSR    r0                      ; the symbol in SR[15:11]
+        SHRI    r0, 11
+        ADD     r0, r0, r7
+        LD      r0, r0, 0               ; decoded: 0..15, or a K-code
+        CMPI    r0, 16
+        BC      kcode
+        SHRI    r6, 4                   ; pack the nibble, first in bits 3:0
+        MOV     r1, r0
+        SHLI    r1, 12
+        OR      r6, r6, r1
+        INC     r5
+        MOV     r1, r5
+        ANDI    r1, 3
+        BNZ     s1
+        ST      r6, r4, 0               ; every fourth nibble: a word
+        ADDI    r4, 1
+s1:     LDI     r1, 5
+        CSRW    CNT, r1
+        JMP     bit0
+kcode:  CMPI    r0, K_EOP
+        BZ      eopj
+        CMPI    r0, K_S2
+        BNZ     serr                    ; any other K-code, or not a symbol
+        MOV16   r1, 0x8000
+        CMP     r5, r1
+        BNZ     serr                    ; Sync-2 only right after the SOP's Sync-1s
+        LDI     r5, 0
+        LDI     r1, 5
+        CSRW    CNT, r1
+        JMP     bit0
+
+; The line went quiet. After a whole symbol that may be the EOP's (if the
+; sender gave no final edge); anywhere else it is an error.
+tmo0:   STSR    r0
+        SHRI    r0, 11
+        ADD     r0, r0, r7
+        LD      r0, r0, 0
+        CMPI    r0, K_EOP
+        BZ      eopj
+tmo:
+serr:   MOV16   r6, 0x8200              ; symbol error
+        JMP     report
+long:   MOV16   r6, 0x8400              ; length error
+        JMP     report
+eopj:   JMP     eop
+
+; The rest of thread 0 does not fit its quarter: it lives after the buffers.
+        .org    0x1A0
+
+; The EOP: the checks (the last nibble had its CRC step in the EOP's bit
+; 1). r6 = the status word.
+eop:    MOV16   r6, 0x8000
+        MOV16   r1, 0x8000
+        TEST    r5, r1
+        BNZ     nos2                    ; no Sync-2
+        MOV16   r1, RXBUF
+        LD      r0, r1, 0               ; the header
+        SHRI    r0, 12
+        ANDI    r0, 7
+        OR      r6, r6, r0              ; NumDataObjects
+        SHLI    r0, 3
+        ADDI    r0, 12
+        CMP     r0, r5
+        BZ      eop1
+        MOV16   r1, 0x0400
+        OR      r6, r6, r1              ; length error
+eop1:   MOV16   r1, 0x20E3              ; the residue 0xDEBB20E3
+        CMP     r2, r1
+        BNZ     crcbad
+        MOV16   r1, 0xDEBB
+        CMP     r3, r1
+        BZ      crcok
+crcbad: MOV16   r1, 0x0100
+        OR      r6, r6, r1              ; CRC error
+crcok:  MOV16   r1, 0x0700
+        TEST    r6, r1
+        BNZ     report                  ; any error: the status word only
+        MOV16   r1, RXBUF
+        LD      r0, r1, 0
+        MOV16   r1, 0x701F
+        AND     r1, r1, r0
+        CMPI    r1, 1
+        BZ      push                    ; a GoodCRC is not answered
+        MOV16   r1, 0x0EC0              ; MessageID and revision
+        AND     r0, r0, r1
+        ORI     r0, 1                   ; GoodCRC, sink, UFP, no object
+        MOV16   r1, MBOX
+        ST      r0, r1, 0
+        SIG     GC
+        MOV16   r1, 0x1000
+        OR      r6, r6, r1              ; a GoodCRC was sent
+push:   PUSH    r6
+        MOV16   r4, RXBUF
+        MOV     r5, r6
+        ANDI    r5, 7
+        SHLI    r5, 1
+        INC     r5                      ; the header and two words an object
+pushw:  LD      r0, r4, 0
+        PUSH    r0
+        ADDI    r4, 1
+        DJNZ    r5, pushw
+        JMP     idle
+nos2:   JMP     serr
+report: PUSH    r6
+        JMP     idle
+
+; ------------------------------------------------------------- thread 1: send
+; r0 the symbol, r1 10 (half-cells a symbol), r2 a pointer, r3 a count, r4
+; the buffer, r5 the words to send, r6 the word being sent, r7 the encode
+; table (CRC: r3:r2 the register, r7 the pointer).
+        .thread 1
+        .csr    TICK_INT, 75            ; a half-bit: 75 + 192/256 = 75.75 clocks
+        .csr    TICK_FRAC, 192
+        .csr    BE_PINS, pin(TX)
+        SETP    TX, 0
+        SETP    TXEN, 0
+wait:   SETD    1
+        WAITS   GC, T                   ; a GoodCRC to send?
+        BNT     gc
+        WAITB   INQ_NE, T               ; a message from the host?
+        BNT     host
+        JMP     wait
+gc:     MOV16   r1, MBOX
+        LD      r0, r1, 0
+        MOV16   r4, TXBUF
+        ST      r0, r4, 0
+        LDI     r5, 1
+        JMP     build
+host:   MOV16   r4, TXBUF
+        POP     r0                      ; the header
+        ST      r0, r4, 0
+        MOV     r5, r0
+        SHRI    r5, 12
+        ANDI    r5, 7
+        SHLI    r5, 1                   ; two words a data object
+        MOV     r3, r5
+        INC     r5
+        TEST    r3, r3
+        BZ      build
+        MOV     r2, r4
+hostw:  ADDI    r2, 1
+        POP     r0
+        ST      r0, r2, 0
+        DJNZ    r3, hostw
+
+; The CRC over the r5 words at r4, appended complemented, low half first.
+build:  MOV16   r2, 0xFFFF
+        MOV     r3, r2
+        MOV     r7, r4
+bword:  LD      r6, r7, 0
+        MOV     r0, r6
+        CALL    crcnib
+        SHRI    r6, 4
+        MOV     r0, r6
+        CALL    crcnib
+        SHRI    r6, 4
+        MOV     r0, r6
+        CALL    crcnib
+        SHRI    r6, 4
+        MOV     r0, r6
+        CALL    crcnib
+        ADDI    r7, 1
+        SUB     r0, r7, r4
+        CMP     r0, r5
+        BNZ     bword
+        NOT     r2, r2
+        NOT     r3, r3
+        ST      r2, r7, 0
+        ST      r3, r7, 1
+        ADDI    r5, 2
+        MOV16   r7, ENCT
+
+; Send: TXEN, preamble, SOP, symbols, EOP, the final edge. One SHO a tick.
+        .csr    BE_CFG, CFG, r0         ; LVL = 0: the line is low
+        SETP    TXEN, 1
+        LDI     r1, 16
+        MOV16   r0, 0x2222              ; bits 0, 1, 0, 1 as half-cells
+        LDI     r3, 8                   ; 8 words: 64 bits
+        SETD    1
+pre:    LDSR    r0
+        CSRW    CNT, r1
+preb:   WAITD   1
+        SHO
+        BNZ     preb
+        DJNZ    r3, pre
+        LDI     r1, 10
+        LDI     r3, 4
+        MOV     r2, r7
+sopl:   LD      r0, r2, 16              ; Sync-1, Sync-1, Sync-1, Sync-2
+        ADDI    r2, 1
+        LDSR    r0
+        CSRW    CNT, r1
+sopb:   WAITD   1
+        SHO
+        BNZ     sopb
+        DJNZ    r3, sopl
+dword:  LD      r6, r4, 0
+        ADDI    r4, 1
+        LDI     r3, 4
+dnib:   MOV     r0, r6
+        ANDI    r0, 15
+        SHRI    r6, 4
+        ADD     r0, r0, r7
+        LD      r0, r0, 0
+        LDSR    r0
+        CSRW    CNT, r1
+dbit:   WAITD   1
+        SHO
+        BNZ     dbit
+        DJNZ    r3, dnib
+        DJNZ    r5, dword
+        LD      r0, r7, 20              ; EOP
+        LDSR    r0
+        CSRW    CNT, r1
+eopb:   WAITD   1
+        SHO
+        BNZ     eopb
+        LDI     r0, 0                   ; a 0 half-cell is an edge
+        LDSR    r0
+        WAITD   1
+        SHO                             ; the final edge
+        JP      TX, 0, low
+        WAITD   1
+        SHO                             ; high: down half a bit later
+low:    WAITD   1
+        SETP    TXEN, 0                 ; low for half a bit, then let go
+        JMP     wait
+
+; ----------------------------------------------------------- tables, shared
+        .org    DECT
+        .word   0x0040, 0x0040, 0x0040, 0x0040, 0x0040, 0x0040, 0x0026, 0x0023
+        .word   0x0040, 0x0001, 0x0004, 0x0005, 0x0040, 0x0025, 0x0006, 0x0007
+        .word   0x0040, 0x0022, 0x0008, 0x0009, 0x0002, 0x0003, 0x000A, 0x000B
+        .word   0x0021, 0x0024, 0x000C, 0x000D, 0x000E, 0x000F, 0x0000, 0x0040
+; CRCT: entry i is the reflected CRC-32 of nibble i: low halves, high halves
+        .word   0x0000, 0x1064, 0x20C8, 0x30AC, 0x4190, 0x51F4, 0x6158, 0x713C
+        .word   0x8320, 0x9344, 0xA3E8, 0xB38C, 0xC2B0, 0xD2D4, 0xE278, 0xF21C
+        .word   0x0000, 0x1DB7, 0x3B6E, 0x26D9, 0x76DC, 0x6B6B, 0x4DB2, 0x5005
+        .word   0xEDB8, 0xF00F, 0xD6D6, 0xCB61, 0x9B64, 0x86D3, 0xA00A, 0xBDBD
+; ENCT: nibble -> its 4b5b code as 10 half-cells (0, ~b per bit, LSB first)
+        .word   0x0002, 0x0228, 0x008A, 0x0088, 0x0222, 0x0220, 0x0202, 0x0200
+        .word   0x00A2, 0x00A0, 0x0082, 0x0080, 0x0022, 0x0020, 0x000A, 0x0008
+; KSOP: Sync-1, Sync-1, Sync-1, Sync-2, then EOP
+        .word   0x002A, 0x002A, 0x002A, 0x00A8, 0x0208
+
+; crcnib: the CRC register r3:r2 after the nibble r0[3:0] (LSB first, as
+; sent). Uses r0, r1. Called by both threads, outside their timed loops.
+crcnib: XOR     r0, r0, r2
+        ANDI    r0, 15
+        MOV16   r1, CRCT
+        ADD     r1, r1, r0
+        SHRI    r2, 4
+        MOV     r0, r3
+        SHLI    r0, 12
+        OR      r2, r2, r0
+        SHRI    r3, 4
+        LD      r0, r1, 0
+        XOR     r2, r2, r0
+        LD      r0, r1, 16
+        XOR     r3, r3, r0
+        RET
