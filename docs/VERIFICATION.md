@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 51 groups (q1 to q51), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q49 on 2026-12-23, 3 of 3 passed; q50 and q51 [pending: gate-level q50/q51] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 51 groups (q1 to q51), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q51 on 2026-12-23, 5 of 5 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -883,7 +883,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   more groups were added for the four programs written on 2026-12-23:
   q50 (the line 21 caption encoder sending a pair) and q51 (the FlexRay
   transmitter sending the conformance codeword), run with the same
-  netlist, SDF and cell-model files: [pending: gate-level q50/q51].
+  netlist, SDF and cell-model files. q50 ran from 06:04 to 06:26 UTC
+  and q51 from 06:11 to 06:26 UTC: **2 of 2 passed, none failing.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -936,19 +937,18 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q47 | ARP and ping station (`test_ethping_arp_request_answered`) | 2.21 ms | 25 min |
 | q48 | FDX-B tag (`test_fdxb_tag_to_model_reader`, scaled field) | 3.55 ms | 32 min |
 | q49 | Game Boy Printer and console (`test_gbprinter_host_and_printer_on_two_loom_threads`, scaled clock) | 3.31 ms | 32 min |
-| q50 | Line 21 caption encoder (`test_cc608_line21_pair`, 50 MHz board clock) | [pending: gate-level q50] | [pending: gate-level q50] |
-| q51 | FlexRay transmitter (`test_flexray_tx_codeword`, the real 2.5 Mbit/s) | [pending: gate-level q51] | [pending: gate-level q51] |
+| q50 | Line 21 caption encoder (`test_cc608_line21_pair`, 50 MHz board clock) | 2.27 ms | 21 min |
+| q51 | FlexRay transmitter (`test_flexray_tx_codeword`, the real 2.5 Mbit/s) | 1.28 ms | 14 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
   Nexa, ARINC 717, C64 tape, FDX-B and Game Boy Printer scenarios run
   their scaled bit times, ticks, fields or clocks, as on the RTL. With
-  gate 7 and q47 to q49 that is 123 groups and 186 scenario runs on the
-  submitted netlist (185 distinct scenarios: q23 is a second run of one
+  gate 7 and q47 to q51 that is 125 groups and 188 scenario runs on the
+  submitted netlist (187 distinct scenarios: q23 is a second run of one
   of gate 7's), none failing. Of the 141 rows of the README's
-  post-hardware protocol table, every one but the line 21 captions and
-  FlexRay has a scenario that passed on the netlist; those two are
-  [pending: gate-level q50/q51].
+  post-hardware protocol table, every one has a scenario that passed on
+  the netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

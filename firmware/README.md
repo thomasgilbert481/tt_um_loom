@@ -17818,8 +17818,9 @@ director's check after the merge: both programs assemble clean under
   on the model 00:47 and on the RTL 00:50.
 - **PHY-GL-SDF candidate**: `test_cc608_line21_pair` (every kind of sync
   pulse and the whole caption line, every edge a latched write).
-  Gate-level run: group q50 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q50/q51].
+  Gate-level run: group q50 in `scripts/gl/sdf_groups.txt`, passed on
+  the submitted netlist on 2026-12-23 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no real television, caption decoder or composite signal was
 used; the data and run-in are at 100 IRE, not 50; the programs run only
@@ -17985,7 +17986,9 @@ the RTL 3 of 3 at 2.5 Mbit/s.
 - **PHY-GL-SDF candidate**: `test_flexray_tx_codeword` (1.3 ms simulated
   on the RTL, most of it the program load; the frame itself is about
   1,950 clocks). Gate-level run: group q51 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q50/q51].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-23 with gate 7's cell-model files
+  (`docs/reviews/d037-q-results.txt`).
 
 Not done: no bus driver, no FlexRay node and no real bus were used; the
 electrical physical layer specification and the conformance test

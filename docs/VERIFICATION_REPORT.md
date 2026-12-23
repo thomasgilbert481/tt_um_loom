@@ -168,15 +168,14 @@ here.
   q38 to q46), passed; and q48 (the FDX-B tag against a model reader;
   3.55 ms simulated, 1,904 s, 05:14 to 05:46 UTC) and q49 (the Game Boy
   Printer and console on two threads; 3.31 ms simulated, 1,921 s, 05:26
-  to 05:59 UTC), run the same way, passed: q47 to q49, 3 of 3; so 123
-  groups and 186 scenario runs in all (185
+  to 05:59 UTC), run the same way, passed: q47 to q49, 3 of 3; and q50 (the line 21 caption pair; 2.27 ms
+  simulated, 1,242 s) and q51 (the FlexRay transmitter's conformance
+  codeword; 1.28 ms simulated, 830 s), 2 of 2; so 125
+  groups and 188 scenario runs in all (187
   distinct:
   q23 re-runs a gate 7 scenario on the corrected MBP firmware), none
-  failing. q50 (the line 21 caption pair) and q51 (the FlexRay
-  transmitter's conformance codeword) are [pending: gate-level q50/q51].
-  Of the README's 141 post-hardware protocol rows, every one but the
-  line 21 captions and FlexRay has a scenario that passed at gate level;
-  those two are [pending: gate-level q50/q51]. The
+  failing. Of the README's 141 post-hardware protocol rows, every one
+  has a scenario that passed at gate level. The
   hosted precheck passed on the packaged files (erx run 49607293025,
   main run 49629084110), whose SHA-256 equal the build's.
 - L5 physical, earlier netlists: DRC, LVS and antenna clean; precheck clean; `gl_test` 109 of
@@ -510,7 +509,7 @@ from `docs/FLEXIBILITY.md`.
 | rows in `docs/BUGS.md` | 15 | 00b6929 (row 15 added 2026-12-19) |
 | cocotb tests in CI's `test` job | 808 of 808 on the dry run of the merge (main 0de5295 + `erx`, 2026-12-10/11, run locally); 808 of 808 in CI `test` run 49629084090 on main 033939f; 909 of 909 in CI `test` run 50479032433 on main 77be7cf (2026-12-19, the run's `TESTS=909 PASS=909 FAIL=0 SKIP=0` line), which holds every program counted at 819dd09 | given |
 | Python tests in the `tools` suite | 3,726 passed, 1 skipped, on the merge 033939f before the push (eight shards); the one failure is a test that fails only in a git worktree and passes from the main checkout | given, 2026-12-15 |
-| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), 37 of 37 in 37 groups q1 to q37 run on 2026-12-20, 9 of 9 in groups q38 to q46 run on 2026-12-21 and 3 of 3 in q47 to q49 (`eth_ping`, FDX-B and the Game Boy Printer) run on 2026-12-23, with the same netlist, SDF and cell-model files: 186 scenario runs in 123 groups, 185 distinct scenarios (q23 re-runs a gate 7 scenario on the corrected MBP firmware); q50 and q51 (the line 21 captions and FlexRay) [pending: gate-level q50/q51]; before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
+| PHY-GL-SDF scenarios passed on the netlist with cell delays | 137 of 137 in 74 groups on the submitted netlist (Hazel job 2790176), 37 of 37 in 37 groups q1 to q37 run on 2026-12-20, 9 of 9 in groups q38 to q46 run on 2026-12-21 and 5 of 5 in q47 to q51 (`eth_ping`, FDX-B, the Game Boy Printer, the line 21 captions and FlexRay) run on 2026-12-23, with the same netlist, SDF and cell-model files: 188 scenario runs in 125 groups, 187 distinct scenarios (q23 re-runs a gate 7 scenario on the corrected MBP firmware); before it, 130 in 71 groups on 19a5513's, 83 on the Ethernet netlist (060094f), 122 on fdd16ef's; none failing | `docs/VERIFICATION.md` |
 | protocols (a transmitter and its receiver count once) | 141 (10 design targets, 131 post-hardware) | `docs/FAMILIES.md`, by hand |
 | line-discipline families | 12 (5 with no design target) | `docs/FAMILIES.md`, by hand |
 
