@@ -1,0 +1,172 @@
+; fdxb_tag.loom
+; An ISO 11784/11785 FDX-B animal identification tag (the 134.2 kHz pet and
+; livestock microchip) at logic level: the tag counts the cycles of the
+; reader's field on RF and sends its 128-bit telegram on MOD in differential
+; biphase at RF/32, repeated for as long as it runs.
+;
+; Written on 2026-12-22, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; RFID. The tag keeps no time of its own: every bit time is a count of field
+; edges (no SETD, no WAITD), as in em4100_tag.loom, whose transmit loop this
+; is. It uses:
+;   - the NRZI encoder of the bit engine (SEMANTICS 6.9.1, ENC = 1), built
+;     for USB, where a 0 toggles the line. Differential biphase is that
+;     code on half-bits: each bit b is the half-symbol pair (0, b), so the
+;     line changes at every bit boundary and again in the middle of a 0.
+;     One SHO per half-bit, 16 a word, 8 telegram bits a word;
+;   - the bit engine's CRC (6.9, built for USB and CAN), run on pin index
+;     15, which drives no pin, over the 64 data bits: CRC-16/KERMIT, which
+;     the serial MSB-first register gives bit-reversed (REV fixes it);
+;   - the data memory (LD/ST, 6.11, built for device emulation): the 256
+;     half-symbols are built once into 16 words of this thread's quarter;
+;   - WAITP on the field pin and DJNZ as an edge counter (em4100_tag.loom).
+; What the firmware does that no hardware does: the telegram (the header,
+; the thirteen groups of eight bits and a control 1, the CRC placement, the
+; extension bits), the expansion into half-symbols, the division of the
+; field by 16 per half-bit, and the endless repetition. New against the
+; EM4100 tag: the differential code through NRZI instead of Manchester, the
+; CRC, and a telegram (128 bits) too long for the registers, so it lives in
+; the data memory. Weaker than a real FDX-B chip: the tag needs a host to
+; give it its code, and its MOD edge lags the field edge by 12 to 15 clocks
+; (a chip's logic is clocked by the field directly).
+;
+; Sources (tools/protomodels/fdxb.py cites them item by item). ISO 11784
+; and ISO 11785 are sold by ISO and were not read; free secondary sources
+; were: the Proxmark3 FDX-B client (client/src/cmdlffdxb.c, lines 33-55,
+; 69-70, 99, 102-104: the 11-bit header 00000000001, eight data bits then a
+; control 1, LSB first; 38-bit national code, 10-bit country code, data
+; block flag, 14 reserved bits, animal flag, CRC over the 64 bits, low byte
+; first, 24 extension bits; rf/32) and its common/crc16.c (FDX-B "uses
+; KERMIT/CCITT"); the RevEng CRC catalogue (CRC-16/KERMIT, check 0x2189);
+; the Flipper Zero FDX-B protocol (a 1 is one long pulse, a 0 two short
+; ones, the level changing at the end of each); US patent 7,432,825 B2
+; (134.2 kHz, differential biphase, 4194 bit/s, 128 bits). Not in any of
+; them, chosen here: the tag counts rising edges of RF; the line polarity
+; (the code is differential: the first half-bit drives MOD low).
+;
+; Pins: RF = IN1, the reader's field as a logic square wave; MOD = OUT1,
+; push-pull, the load modulator. MOD is 1 from the start until the first
+; half-bit. With fdxb_reader.loom on the same chip the bench wires the
+; reader's OUT0 to IN1 and OUT1 to the reader's IN0.
+;
+; Host words, INQ[2], six of them, read once after RUN, each LSB first as
+; sent: data[15:0] (national code bits 15:0), data[31:16], data[47:32]
+; (national code bits 37:32 in 5:0, the country code in 15:6), data[63:48]
+; (bit 0 the data block flag, bits 14:1 reserved, bit 15 the animal flag),
+; extension[15:0], extension[23:16] (bits 7:0). The tag pops them as it
+; builds, so the host may push into free room. Nothing goes on OUTQ[2].
+;
+; Build (MOD stays 1; the tag waits in POP for the host): r0 collects pairs
+; (app: r0 = r0 << 2 | b, so the first half of the word's first bit ends up
+; in bit 15) and goes to memory every eight telegram bits; the four data
+; words are run through the CRC first, then their groups appended.
+;
+; Transmit: r5 = 16 field cycles a half-bit. Each half-bit is 16 passes of
+; WAITP RF, 0; WAITP RF, 1; DJNZ, then SHO. After a word's sixteenth SHO the
+; next half-bit's count is split into three chunks of one field cycle each,
+; in which the next word is loaded (LD, LDSR, CNT = 16), so the telegram
+; runs on with no gap and telegram after telegram. Field rise to MOD edge
+; is 12 to 15 clocks, as in em4100_tag.loom. The longest path from a
+; completed WAITP RF, 1 to the next WAITP RF, 0 is five slots (x+20), so
+; the field period must be at least 24 clocks at 50 % duty. 134.2 kHz is
+; 339 clocks at 45.45 MHz; the RTL tests run a 32-clock field.
+;
+; Registers: r0 the word being built; r1 the store pointer, then the word
+; index; r2 telegram bits left in r0, then the buffer's address; r3
+; scratch; r4 the host word, then the field-cycle count; r5 16; r6 the bit
+; count of a group, then 16; r7 the bit to append. Memory (.imem 512):
+; thread 2's quarter from 0x100, code below BUF, the telegram's 16 words at
+; BUF; fdxb_reader.loom runs beside it on threads 0 and 1.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   RF = IN1, MOD = OUT1
+        .equ    BUF = 0x170             ; the 16 words of half-symbols
+        .equ    CRCCFG = 1 << 9         ; NRZ, LSB first, CRC_EN
+        .equ    TXCFG = (1 << 7) | (1 << 3) | (1 << 1)  ; INV, NRZI, MSB first
+
+        .thread 2
+        SETP    MOD, 1                  ; no load until the first half-bit
+        .csr    BE_PINS, 15             ; out = index 15: no pin, CRC only
+        .csr    BE_CFG, CRCCFG
+        .csr    CRC_POLY, 0x1021        ; CRC = 0 (reset), the KERMIT init
+        MOV16   r1, BUF
+        LDI     r2, 8
+        LDI     r7, 0
+        LDI     r5, 10
+hd:     CALL    app                     ; the header: ten 0s ...
+        DJNZ    r5, hd
+        LDI     r7, 1
+        CALL    app                     ; ... and a 1
+        LDI     r5, 4                   ; the four data words
+dw:     POP     r4
+        LDSR    r4
+        LDI     r6, 16
+        CSRW    CNT, r6
+cr:     SHO                             ; the CRC takes the word LSB first
+        BNZ     cr
+        CALL    grp
+        CALL    grp
+        DJNZ    r5, dw
+        STCRC   r4
+        REV     r4, r4                  ; CRC-16/KERMIT, sent LSB first
+        CALL    grp
+        CALL    grp
+        POP     r4                      ; extension[15:0]
+        CALL    grp
+        CALL    grp
+        POP     r4                      ; extension[23:16]
+        CALL    grp                     ; 128 bits: 16 words stored
+
+        .csr    BE_PINS, pin(MOD)       ; out = MOD
+        .csr    BE_CFG, TXCFG           ; also clears LVL (6.9.1)
+        LDI     r1, 0                   ; the word being sent
+        MOV16   r2, BUF
+        LD      r3, r2, 0
+        LDSR    r3
+        LDI     r6, 16                  ; half-symbols a word
+        CSRW    CNT, r6
+        LDI     r5, 16                  ; field cycles a half-bit
+        MOV     r4, r5
+
+; ---------------------------------------------------------------- transmit
+c1:     WAITP   RF, 0                   ; one field cycle: a low ...
+        WAITP   RF, 1                   ; ... and the rising edge after it
+        DJNZ    r4, c1
+        SHO                             ; one half-bit: Z = the word is out
+        MOV     r4, r5
+        BNZ     c1
+        WAITP   RF, 0                   ; next half-bit, chunk 1: the address
+        WAITP   RF, 1
+        ADDI    r1, 1
+        ANDI    r1, 15                  ; 16 words, then the telegram again
+        ADD     r3, r1, r2
+        SUBI    r4, 3                   ; three of the 16 cycles are spent here
+        WAITP   RF, 0                   ; chunk 2: the word
+        WAITP   RF, 1
+        LD      r3, r3, 0
+        LDSR    r3
+        WAITP   RF, 0                   ; chunk 3: its count
+        WAITP   RF, 1
+        CSRW    CNT, r6
+        JMP     c1
+
+; ------------------------------------------------------------- telegram build
+; grp: append the low 8 bits of r4, LSB first, then a control 1; r4 >>= 8
+grp:    LDI     r6, 8
+gb:     LDI     r7, 0
+        SHRI    r4, 1                   ; C = the bit
+        BNC     g0
+        LDI     r7, 1
+g0:     CALL    app
+        DJNZ    r6, gb
+        LDI     r7, 1                   ; the control bit
+        JMP     app                     ; its RET returns to grp's caller
+
+; app: append bit r7 as the half-symbols (0, r7); store r0 every 8 bits
+app:    SHLI    r0, 2
+        OR      r0, r0, r7
+        DJNZ    r2, ar
+        ST      r0, r1, 0
+        ADDI    r1, 1
+        LDI     r2, 8
+ar:     RET
