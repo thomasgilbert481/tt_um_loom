@@ -126,3 +126,4 @@ q47	test_fw	test_fw_ethping	test_ethping_arp_request_answered$
 q48	test_fw	test_fw_fdxb	test_fdxb_tag_to_model_reader$
 q49	test_fw	test_fw_gbprinter	test_gbprinter_host_and_printer_on_two_loom_threads$
 q50	test_fw	test_fw_cc608	test_cc608_line21_pair$
+q51	test_fw	test_fw_flexray	test_flexray_tx_codeword$
