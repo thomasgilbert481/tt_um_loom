@@ -1,0 +1,525 @@
+; nfcv_card.loom
+; An ISO/IEC 15693 vicinity card (VICC, NFC-V) at baseband: it reads the
+; reader's "1 out of 4" pulse-position requests, checks their CRC, answers
+; INVENTORY (one slot, with a mask and AFI) with its DSFID and 8-byte UID,
+; and READ SINGLE BLOCK (addressed or not, with the option flag) with a
+; 4-byte block, on one 423.75 kHz subcarrier at the high data rate.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; NFC. The program times the reader's pauses with the level waits (`WAITP`,
+; built for I2C and SPI, the deadline timeout `T` as the end of a symbol)
+; and reads of the `NOW` tick counter (the deadline timebase, SEMANTICS 4).
+; It makes the fc/32 subcarrier with the deadline-latched pin write (`SETP
+; ... D`, 6.10, built for exact edges) on a tick of half a subcarrier
+; period, a fractional tick (TICK_FRAC, built for UART baud rates) written
+; at run time. Its tables live in the data memory (`LD`/`ST`, 6.11, built
+; for device emulation). What the firmware does that no hardware does: the
+; pulse-position decoder, the Manchester-on-subcarrier coder with its SOF
+; and EOF, the CRC, the t1 response delay, INVENTORY's mask and the
+; commands.
+;
+; Baseband only: there is no 13.56 MHz carrier and no RF. ENV = IN0 is the
+; reader's field as a logic level, high = carrier on, low = a pause (100 %
+; ASK). LM = OUT0 is the load modulation switch, high = loaded; the
+; subcarrier is a square wave on it, high first. A front end makes the
+; field and loads the coil.
+;
+; Sources (tools/protomodels/nfcv.py cites them item by item): the ST LRI2K
+; data sheet (DocID12112 Rev 9; an ISO/IEC 15693 tag that restates the air
+; interface: 3.2 to 3.4, 5.1.1, 6.1.1, 6.3.1, 9.1, 13 to 15, 19.1 Table 19,
+; 20.1, 20.3, Annex B); Proxmark3 armsrc/iso15693.c (the 1 out of 4 table,
+; SOF 84h, EOF 20h; the tag's SOF 1Dh, EOF B8h); the RevEng CRC catalogue
+; (CRC-16/IBM-SDLC). ISO/IEC 15693 itself is sold and was not read.
+;
+; Receiving (tick 1 clock; T = 128/fc = 9.44 us, the pause and half a
+; period). Pauses are timed by their rises. The SOF is two pauses whose
+; rises are 5 T apart (4.5 T or more is taken); symbol k starts 2 T after
+; the second. A symbol's pause rises 2, 4, 6 or 8 T after its start for the
+; pairs 00, 01, 10, 11 (thresholds 2.5 T, 5 T, 7 T); 3 T (under 3.5 T) is
+; the EOF. Each symbol's start is re-anchored on the last rise, so the
+; reader's clock, not this one, sets the grid. Pairs fill a byte from bit 0;
+; no pause within 7.5 T of a symbol's start, a broken byte or 15 bytes
+; drops the frame.
+;
+; Replying (tick h = 16/fc, half a subcarrier period). The SOF starts t1 =
+; 4352/fc (320.9 us) after the EOF's rising edge: 48 ticks unmodulated, 24
+; pulses, a logic 1. A logic 0 is 8 pulses then 16 ticks unmodulated, a 1
+; the reverse; the EOF is a logic 0, 24 pulses, then the line stays low.
+; The next bit is fetched in each bit's unmodulated half; the one step with
+; one tick to spare is a 1 followed by a 0 (5 slots, 20 clocks; h is 26.8
+; clocks at the doubled rate the RTL tests use, 53.6 at the real one).
+;
+; Host words (INQ thread 0), after RUN: 1. TICK_INT and 2. TICK_FRAC of h;
+; 3. T in clocks; 4. t1 in clocks; 5. DSFID | AFI << 8; 6. NB, the
+; number of blocks (0 to 4); 7. to 10. the UID, two bytes a word, UID0
+; (sent first) in the low byte of word 7; then NB times two words, a
+; block's bytes 0 | 1 << 8 and 2 | 3 << 8. Nothing is reported on OUTQ.
+;
+; What it answers: requests with the high data rate flag, one subcarrier
+; and no protocol extension. INVENTORY with the inventory and one-slot
+; flags, an optional AFI (answered if it is 0 or the card's), a mask of 0
+; to 64 bits compared with the UID from bit 0: flags 00h, DSFID, UID, CRC.
+; READ SINGLE BLOCK without the inventory or select flags, addressed (the
+; UID must be this card's) or not: flags 00h, the lock status 00h if the
+; option flag is set, 4 bytes, CRC; a block past NB gets flags 01h and the
+; error 10h. Anything else, or a bad CRC, gets silence.
+;
+; Limits, honestly: no 16-slot inventory (its slot EOFs), no low data rate
+; or two subcarriers, no 1 out of 256, no STAY QUIET, SELECT or write
+; commands; staying silent on what it does not support is this program's
+; reading, not the standard's (which was not read). The card's grid comes
+; from its own clock, not from the reader's carrier as a real card's does;
+; the fractional tick keeps the subcarrier within 1 clock of fc/32.
+;
+; Memory: BASE = 0x1B0: +0/+1 TICK_INT/TICK_FRAC, +2 T, +3 2.5 T, +4 3.5 T,
+; +5 5 T, +6 7 T, +7 t1 less the lead, +8 4.5 T, +9 5.5 T, +10..+13 the
+; next symbol's start from a rise (6 T, 4 T, 2 T, 0 for 00 .. 11), +14
+; DSFID, +15 AFI, +16 NB, +19 7.5 T, +20 16 T, +24..+31 the UID, +32..+47
+; the blocks, +17 the EOF's rise, +18 a byte count. RXB = 0x1E0 (15
+; bytes), TXB = 0x1F0 (12 bytes).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   ENV = IN0, LM = OUT0
+
+        .equ    HMIN = 26               ; clocks: the shortest h (doubled rate)
+        .tick   HMIN
+        .equ    BASE = 0x1B0
+        .equ    RXB = 0x1E0
+        .equ    TXB = 0x1F0
+        .equ    LAG = 11                ; clocks from the t1 wait to the new grid
+
+        SETP    LM, 0                   ; unloaded
+        MOV16   r6, BASE
+        POP     r0                      ; 1. TICK_INT of h
+        ST      r0, r6, 0
+        POP     r0                      ; 2. TICK_FRAC of h
+        ST      r0, r6, 1
+        POP     r0                      ; 3. T
+        ST      r0, r6, 2
+        MOV     r1, r0
+        SHRI    r1, 1                   ; T/2
+        ADD     r2, r0, r0              ; 2 T
+        ADD     r3, r2, r1
+        ST      r3, r6, 3               ; 2.5 T
+        ADD     r3, r3, r0
+        ST      r3, r6, 4               ; 3.5 T
+        ADD     r3, r3, r0
+        ST      r3, r6, 8               ; 4.5 T
+        ADD     r3, r3, r0
+        ST      r3, r6, 9               ; 5.5 T
+        ADD     r3, r3, r2
+        ST      r3, r6, 19              ; 7.5 T
+        ADD     r4, r2, r2              ; 4 T
+        ST      r4, r6, 11
+        ST      r2, r6, 12
+        LDI     r3, 0
+        ST      r3, r6, 13
+        ADD     r3, r4, r2
+        ST      r3, r6, 10              ; 6 T
+        ADD     r3, r4, r0
+        ST      r3, r6, 5               ; 5 T
+        ADD     r3, r3, r2
+        ST      r3, r6, 6               ; 7 T
+        ADD     r3, r4, r4
+        ADD     r3, r3, r3
+        ST      r3, r6, 20              ; 16 T: a quiet line
+        POP     r0                      ; 4. t1
+        SUBI    r0, LAG
+        ST      r0, r6, 7
+        POP     r0                      ; 5. DSFID | AFI << 8
+        MOV     r1, r0
+        SHLI    r1, 8
+        SHRI    r1, 8
+        ST      r1, r6, 14
+        SHRI    r0, 8
+        ST      r0, r6, 15
+        POP     r5                      ; 6. NB
+        ST      r5, r6, 16
+        MOV     r1, r6
+        ADDI    r1, 24
+        ADD     r5, r5, r5
+        ADDI    r5, 4                   ; 4 UID words and 2 a block
+ul:     POP     r0                      ; 7. on: the UID, then the blocks
+        MOV     r2, r0
+        SHLI    r2, 8
+        SHRI    r2, 8
+        ST      r2, r1, 0
+        SHRI    r0, 8
+        ST      r0, r1, 1
+        ADDI    r1, 2
+        DJNZ    r5, ul
+
+; ---------------------------------------------------------------- receive
+; r7 = BASE, r6 the symbol's start, r4 the byte pointer, r5 the byte, r3
+; its next pair's shift (0, 2, 4, 6), r0..r2 scratch.
+rx:     MOV16   r7, BASE
+        WAITP   ENV, 1                  ; the field, no pause
+        WAITP   ENV, 0                  ; a pause: maybe the SOF's first
+sof1:   WAITP   ENV, 1
+        CSRR    r1, NOW                 ; its rise
+sof2:   LD      r0, r7, 9
+        ADD     r0, r0, r1
+        CSRW    TD, r0                  ; the next pause must start by 5.5 T
+        WAITP   ENV, 0, T
+        BT      rx
+        WAITP   ENV, 1
+        CSRR    r0, NOW
+        SUB     r2, r0, r1              ; rise to rise
+        MOV     r1, r0
+        LD      r0, r7, 8
+        CMP     r2, r0
+        BNC     sof2                    ; under 4.5 T: this one is a new first
+        LD      r0, r7, 12
+        ADD     r6, r1, r0              ; symbol 0 starts 2 T after the rise
+        MOV16   r4, RXB
+        LDI     r5, 0
+        LDI     r3, 0
+sym:    LD      r0, r7, 19
+        ADD     r0, r0, r6
+        CSRW    TD, r0                  ; a pause must start by 7.5 T
+        WAITP   ENV, 0, T
+        BT      drop
+        WAITP   ENV, 1
+        CSRR    r0, NOW
+        SUB     r2, r0, r6              ; the rise, from the symbol's start
+        LDI     r1, 0
+        LD      r6, r7, 3
+        CMP     r2, r6
+        BNC     vst                     ; under 2.5 T: 00
+        LD      r6, r7, 4
+        CMP     r2, r6
+        BNC     eof                     ; under 3.5 T: the EOF
+        LDI     r1, 1
+        LD      r6, r7, 5
+        CMP     r2, r6
+        BNC     vst                     ; under 5 T: 01
+        LDI     r1, 2
+        LD      r6, r7, 6
+        CMP     r2, r6
+        BNC     vst                     ; under 7 T: 10
+        LDI     r1, 3                   ; 11
+vst:    ADD     r2, r7, r1
+        LD      r6, r2, 10
+        ADD     r6, r6, r0              ; the next symbol's start
+        SHL     r1, r1, r3
+        OR      r5, r5, r1
+        ADDI    r3, 2
+        CMPI    r3, 8
+        BNZ     sym
+        ST      r5, r4, 0               ; a whole byte
+        LDI     r5, 0
+        LDI     r3, 0
+        ADDI    r4, 1
+        MOV     r0, r4
+        ANDI    r0, 15
+        CMPI    r0, 15
+        BNZ     sym
+drop:   WAITP   ENV, 1                  ; drop the frame: wait for a quiet line
+        LD      r0, r7, 20
+        CSRR    r1, NOW
+        ADD     r0, r0, r1
+        CSRW    TD, r0
+        WAITP   ENV, 0, T
+        BNT     drop
+        JMP     rx
+
+; crc: r2 = the CRC register over r5 bytes at r1, preset FFFFh, 8408h
+; backward, not complemented (r1 moves on, r5 ends 0; r0, r3, r4)
+crc:    MOV16   r2, 0xFFFF
+        MOV16   r3, 0x8408
+cr1:    LD      r0, r1, 0
+        XOR     r2, r2, r0
+        LDI     r4, 8
+cr2:    SHRI    r2, 1
+        BNC     cr3
+        XOR     r2, r2, r3
+cr3:    DJNZ    r4, cr2
+        ADDI    r1, 1
+        DJNZ    r5, cr1
+        RET
+
+; eof: r0 = the EOF's rise. Whole bytes, 4 or more, and the residue F0B8h.
+eof:    ST      r0, r7, 17
+        CMPI    r3, 0
+        BNZ     quiet                   ; a broken byte
+        MOV16   r1, RXB
+        SUB     r5, r4, r1
+        CMPI    r5, 4
+        BNC     quiet                   ; under 4 bytes
+        ST      r5, r7, 18
+        CALL    crc
+        MOV16   r0, 0xF0B8
+        CMP     r2, r0
+        BNZ     quiet                   ; a CRC error: silent
+        MOV16   r6, RXB
+        LD      r0, r6, 0               ; the flags
+        ANDI    r0, 0x0B
+        CMPI    r0, 2
+        BNZ     quiet                   ; not high rate, one subcarrier, no extension
+        LD      r5, r7, 18              ; r5 = n from here on
+        LD      r1, r6, 1               ; the command
+        CMPI    r1, 1
+        BZ      inv
+        CMPI    r1, 0x20
+        BZ      rsb
+quiet:  JMP     rx
+
+; INVENTORY: the inventory and one-slot flags; [AFI]; mask length; mask
+inv:    LD      r0, r6, 0
+        ANDI    r0, 0x24
+        CMPI    r0, 0x24
+        BNZ     quiet
+        LDI     r2, 2                   ; the mask length's index
+        LD      r0, r6, 0
+        ANDI    r0, 0x10
+        BZ      noafi
+        LD      r0, r6, 2               ; the AFI: 0 or the card's
+        CMPI    r0, 0
+        BZ      afiok
+        LD      r1, r7, 15
+        CMP     r0, r1
+        BNZ     quiet
+afiok:  LDI     r2, 3
+noafi:  ADD     r1, r6, r2
+        LD      r4, r1, 0               ; L, the mask's bits
+        LDI     r0, 65
+        CMP     r4, r0
+        BC      quiet                   ; over 64
+        MOV     r0, r4
+        ADDI    r0, 7
+        SHRI    r0, 3                   ; its bytes
+        ADD     r0, r0, r2
+        ADDI    r0, 3
+        CMP     r0, r5
+        BNZ     quiet                   ; the length is not the request's
+        ADDI    r1, 1                   ; the mask
+        MOV     r2, r7
+        ADDI    r2, 24                  ; the UID
+mk:     CMPI    r4, 0
+        BZ      mok
+        LD      r0, r1, 0
+        LD      r3, r2, 0
+        XOR     r0, r0, r3
+        CMPI    r4, 8
+        BC      mfull
+        LDI     r3, 1                   ; the last, partial byte: its low bits
+        SHL     r3, r3, r4
+        SUBI    r3, 1
+        AND     r0, r0, r3
+        LDI     r4, 8
+mfull:  CMPI    r0, 0
+        BNZ     quiet                   ; not this card's UID
+        SUBI    r4, 8
+        ADDI    r1, 1
+        ADDI    r2, 1
+        JMP     mk
+mok:    MOV16   r1, TXB                 ; flags 00h, DSFID, the UID
+        LDI     r0, 0
+        ST      r0, r1, 0
+        LD      r0, r7, 14
+        ST      r0, r1, 1
+        MOV     r2, r7
+        ADDI    r2, 24
+        LDI     r4, 8
+cu:     LD      r0, r2, 0
+        ST      r0, r1, 2
+        ADDI    r1, 1
+        ADDI    r2, 1
+        DJNZ    r4, cu
+        LDI     r5, 10
+        JMP     reply
+
+; READ SINGLE BLOCK: no inventory or select flag; [UID]; the block number
+rsb:    LD      r0, r6, 0
+        ANDI    r0, 0x14
+        BNZ     quiet
+        LDI     r2, 2                   ; the block number's index
+        LD      r0, r6, 0
+        ANDI    r0, 0x20
+        BZ      rna
+        MOV     r1, r6                  ; addressed: the UID must be this card's
+        ADDI    r1, 2
+        MOV     r2, r7
+        ADDI    r2, 24
+        LDI     r4, 8
+ra:     LD      r0, r1, 0
+        LD      r3, r2, 0
+        CMP     r0, r3
+        BNZ     quiet
+        ADDI    r1, 1
+        ADDI    r2, 1
+        DJNZ    r4, ra
+        LDI     r2, 10
+rna:    MOV     r0, r2
+        ADDI    r0, 3
+        CMP     r0, r5
+        BNZ     quiet                   ; the length is not the request's
+        ADD     r1, r6, r2
+        LD      r4, r1, 0               ; the block
+        MOV16   r1, TXB
+        LD      r0, r7, 16
+        CMP     r4, r0
+        BC      rerr                    ; past NB
+        LDI     r0, 0
+        ST      r0, r1, 0               ; flags 00h
+        ADDI    r1, 1
+        LDI     r5, 5
+        LD      r3, r6, 0
+        SHRI    r3, 6                   ; the option flag (40h)
+        BZ      rno
+        ST      r0, r1, 0               ; the option flag: lock status 00h
+        ADDI    r1, 1
+        LDI     r5, 6
+rno:    SHLI    r4, 2
+        ADD     r2, r7, r4
+        ADDI    r2, 32
+        LDI     r4, 4
+rc:     LD      r0, r2, 0
+        ST      r0, r1, 0
+        ADDI    r1, 1
+        ADDI    r2, 1
+        DJNZ    r4, rc
+        JMP     reply
+rerr:   LDI     r0, 1                   ; flags 01h, error 10h: no such block
+        ST      r0, r1, 0
+        LDI     r0, 0x10
+        ST      r0, r1, 1
+        LDI     r5, 2
+
+; ------------------------------------------------------------------ reply
+; In: r5 bytes at TXB, r7 = BASE. The CRC is appended, then the frame goes
+; out t1 after the EOF's rise. Registers: r1 the byte pointer, r2 the byte,
+; r3 bits left in it, r5 bytes left, r6 the next bit (0, 1, 2 = the EOF's
+; pulses), r7 0 until the EOF's logic 0 is fetched, r4 the pulse count.
+reply:  ST      r5, r7, 18
+        MOV16   r1, TXB
+        CALL    crc
+        MOV16   r0, 0xFFFF
+        XOR     r2, r2, r0              ; the ones' complement
+        MOV     r0, r2
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ST      r0, r1, 0               ; least significant byte first
+        SHRI    r2, 8
+        ST      r2, r1, 1
+        LD      r5, r7, 18
+        ADDI    r5, 2
+        LD      r0, r7, 17
+        LD      r4, r7, 7
+        ADD     r4, r4, r0
+        CSRW    TD, r4                  ; t1 after the EOF's rise, less the lead
+        LD      r0, r7, 0
+        LD      r4, r7, 1
+        MOV16   r1, TXB
+        LDI     r3, 0
+        LDI     r7, 0
+        WAITD   0
+        CSRW    TICK_FRAC, r4
+        CSRW    TICK_INT, r0            ; the grid restarts here: the SOF
+        SETD    0
+        SETP    LM, 1, D
+        WAITD   48                      ; 3 halves unmodulated, then 24 pulses
+        LDI     r4, 24
+ms:     SETP    LM, 0, D
+        WAITD   1
+        DJNZ    r4, msr
+        WAITD   1                       ; the SOF's logic 1
+        JMP     b1
+msr:    SETP    LM, 1, D
+        WAITD   1
+        JMP     ms
+
+; b1: a logic 1, entered at its start (line low): fetch the next bit in
+; the unmodulated half, then 8 pulses
+b1:
+        CMPI    r3, 0                   ; fetch the next bit into r6
+        BNZ     f1a
+        CMPI    r5, 0
+        BZ      f1e
+        SUBI    r5, 1
+        LD      r2, r1, 0
+        ADDI    r1, 1
+        LDI     r3, 8
+f1a:    MOV     r6, r2
+        ANDI    r6, 1
+        SHRI    r2, 1
+        SUBI    r3, 1
+        JMP     f1d
+f1e:    LDI     r6, 0                   ; none left: the EOF's logic 0,
+        CMPI    r7, 0
+        LDI     r7, 1
+        BZ      f1d
+        LDI     r6, 2                   ; then its pulses
+f1d:
+        SETP    LM, 1, D
+        WAITD   16                      ; the modulated half's first rise
+        LDI     r4, 8
+m1:     SETP    LM, 0, D
+        WAITD   1
+        DJNZ    r4, m1r
+        CMPI    r6, 1                   ; the last fall: one tick to the next bit
+        BZ      m1u
+        SETP    LM, 1, D                ; a 0 (or the EOF's): pulses at once
+        WAITD   1
+        JMP     b0
+m1u:    WAITD   1
+        JMP     b1
+m1r:    SETP    LM, 1, D
+        WAITD   1
+        JMP     m1
+
+; b0: a logic 0, entered on its first rise: 8 pulses, then the
+; unmodulated half, in which the next bit is fetched
+b0:     LDI     r4, 8
+m0:     SETP    LM, 0, D
+        WAITD   1
+        DJNZ    r4, m0r
+        WAITD   1                       ; the unmodulated half
+        CMPI    r3, 0                   ; fetch the next bit into r6
+        BNZ     f0a
+        CMPI    r5, 0
+        BZ      f0e
+        SUBI    r5, 1
+        LD      r2, r1, 0
+        ADDI    r1, 1
+        LDI     r3, 8
+f0a:    MOV     r6, r2
+        ANDI    r6, 1
+        SHRI    r2, 1
+        SUBI    r3, 1
+        JMP     f0d
+f0e:    LDI     r6, 0                   ; none left: the EOF's logic 0,
+        CMPI    r7, 0
+        LDI     r7, 1
+        BZ      f0d
+        LDI     r6, 2                   ; then its pulses
+f0d:
+        CMPI    r6, 1
+        BZ      n1
+        CMPI    r6, 2
+        BZ      nt
+        SETP    LM, 1, D
+        WAITD   16                      ; the next 0's first rise
+        JMP     b0
+n1:     WAITD   16
+        JMP     b1
+nt:     SETP    LM, 1, D
+        WAITD   16                      ; the EOF's 24 pulses
+        LDI     r4, 24
+mt:     SETP    LM, 0, D
+        WAITD   1
+        DJNZ    r4, mtr
+        WAITD   1                       ; the line stays low: done
+        LDI     r7, 0
+        CSRW    TICK_FRAC, r7
+        LDI     r7, 1
+        CSRW    TICK_INT, r7            ; tick = 1 clock again
+        JMP     rx
+mtr:    SETP    LM, 1, D
+        WAITD   1
+        JMP     mt
+m0r:    SETP    LM, 1, D
+        WAITD   1
+        JMP     m0
