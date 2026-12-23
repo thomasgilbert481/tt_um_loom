@@ -71,11 +71,11 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-260 programs come with the design (the `.loom` files in `firmware/` at
-00b6929, with the HP-IL loop device and the LocalTalk, Maple bus,
+264 programs come with the design (the `.loom` files in `firmware/` at
+29ee426, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
-(`eth_ping`), FDX-B, Game Boy Printer, line 21 caption and FlexRay
-programs
+(`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V
+and SRXL2 programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -84,7 +84,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-241 more were written after the hardware was complete: 240 for
+245 more were written after the hardware was complete: 244 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -129,9 +129,11 @@ side of the PS/2 host above). By date and RTL:
 - 5 on 2026-12-22/23: an Ethernet station that answers ARP and ping
   (`eth_ping`), an FDX-B animal identification tag and reader at
   baseband, and a Game Boy Printer and the console's side of its link.
-- 4 on 2026-12-23: a closed-caption encoder that adds the line 21 data
+- 8 on 2026-12-23: a closed-caption encoder that adds the line 21 data
   signal to the composite NTSC picture, a caption decoder for it on logic
-  levels, and a FlexRay frame transmitter and receiver at 2.5 Mbit/s.
+  levels, a FlexRay frame transmitter and receiver at 2.5 Mbit/s, an
+  ISO/IEC 15693 (NFC-V) vicinity card and reader at baseband, and both
+  ends of Spektrum's SRXL2 receiver link.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -145,8 +147,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 241. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 241 (the repository's
+the 245. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 245 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -226,7 +228,17 @@ serializer and with the receiver and still pass. Among the 241 (the repository's
   a central and a locomotive decoder (no primary source was read: the
   rules come from an open decoder and the pulse widths are unchecked;
   no idle packet; the RTL runs a scaled tick, the model also the real
-  one).
+  one), and Spektrum SRXL2, a device (a flight controller) and a
+  receiver-side master on one half-duplex wire at 115200 baud, with
+  addressed packets under a CRC-16, a handshake and an answer slot
+  (from Spektrum's specification Rev K and its reference code; neither
+  gives an answer window, so the device's turnaround is the program's
+  choice, and so is push-pull drive, on which the specification is
+  silent; not done: unit ID 0's unprompted handshake, 400000 baud,
+  failsafe's disabling of unsent channels, the return to the handshake
+  after 50 ms without the master; errors noticed in the specification
+  were not used; the two run one at a time, on thread 0 only; the RTL
+  runs the real rate).
 - Consumer and retro computers: HDMI-CEC, Apple Desktop Bus, the N64 and
   GameCube controller bus, a PS/2 device (the keyboard side, both
   directions), the Atari 8-bit SIO bus (a peripheral and the
@@ -336,7 +348,17 @@ serializer and with the receiver and still pass. Among the 241 (the repository's
   the CRC-24 remainder in software; it needs a clock of 44 MHz or more,
   misses a reply that arrives while it decodes the last one, and
   corrects no bit; ICAO Annex 10 was not read; the RTL runs the real
-  rate).
+  rate), and an ISO/IEC 15693 (NFC-V) vicinity card and reader with no
+  13.56 MHz carrier ("1 out of 4" pulse-position requests, the answer
+  as Manchester on a 423.75 kHz subcarrier, INVENTORY with one slot,
+  a mask and AFI, and READ SINGLE BLOCK; ISO/IEC 15693 is sold and was
+  not read: the figures come from the ST LRI2K data sheet, DocID12112
+  Rev 9, from Proxmark3 and from the RevEng catalogue, whose
+  CRC-16/IBM-SDLC has the same parameters as ISO/IEC 14443-3 B's CRC;
+  one slot, so one card in the field; the card stays silent on requests
+  it does not support, the safer reading, unchecked; the pause length's
+  tolerance is unsourced; the RTL runs a doubled carrier rate set by the
+  host, the model also the real rate; the two run one at a time).
 - Storage: an SD memory card host in SD bus mode (commands and
   responses on CMD with their CRC7, the host side running card
   identification; no block read; the RTL runs a scaled 1.89 MHz clock,

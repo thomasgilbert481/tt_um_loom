@@ -193,6 +193,8 @@
 - [Game Boy Printer: gbprinter_dev.loom and gbprinter_host.loom](#game-boy-printer-gbprinter_devloom-and-gbprinter_hostloom)
 - [Line 21 closed captions: cc608_enc.loom and cc608_dec.loom](#line-21-closed-captions-cc608_encloom-and-cc608_decloom)
 - [FlexRay frame coding at 2.5 Mbit/s: flexray_tx.loom and flexray_rx.loom](#flexray-frame-coding-at-25-mbits-flexray_txloom-and-flexray_rxloom)
+- [ISO/IEC 15693 (NFC-V) at baseband: nfcv_card.loom and nfcv_reader.loom](#isoiec-15693-nfc-v-at-baseband-nfcv_cardloom-and-nfcv_readerloom)
+- [Spektrum SRXL2: srxl2_device.loom and srxl2_master.loom](#spektrum-srxl2-srxl2_deviceloom-and-srxl2_masterloom)
 
 </details>
 
@@ -495,6 +497,10 @@ own from the bit rate it measures on every sync byte.
 | `cc608_dec.loom` | CSYNC = IN0, CVID = IN1 (logic levels; beside `cc608_enc` the board wires OUT0 to IN0 and OUT1 to IN1) | 54: thread 2's quarter | the same 511/256-clock tick (a bit cell is 49.75 ticks) | 17 clocks (16 pairs; one `PUSH` `.bounded`) | 50 MHz: with `cc608_enc` on one chip, the pair 'A' 'C' (RTL and model); three frames, field 2 ignored (model); no real composite signal |
 | `flexray_tx.loom` | TXD = OUT0, TXEN = OUT1 (active low), to a FlexRay bus driver; both idle high | 212: code 0x000-0x0B2 and the configuration word and nibble table at 0x0B3-0x0D3 (past thread 0's quarter), the frame buffer at 0x100-0x183; runs alone, and does not load with `flexray_rx` | one bit, 18 + 46/256 clocks at 45.45 MHz (set by the program) | 2 clocks (26 pairs; no `.bounded`; no late staged edge) | 2.5 Mbit/s at 45.45 MHz: the conformance codeword (frame CRC F3 39 C1 appended), TxEN low for exactly the coded bits, every TxD edge 6 to 9 clocks after its tick, the specification's decoder at all 8 sample phases (RTL and model); channel B and a 15-bit TSS, two frames (model) |
 | `flexray_rx.loom` | RX = IN0 (RxD from a FlexRay bus driver; idles high) | 276: code 0x000-0x0F2 and the configuration word and nibble table at 0x0F3-0x113, a spare word at 0x117 and the frame buffer at 0x118-0x19A; runs alone, and does not load with `flexray_tx` | one bit, 18 + 46/256 clocks (set by the program; timeouts only, the samples are timed in slots) | no deadline pairs: each byte is a straight-line block timed in 4-clock slots from the wait that found its BSS edge | 2.5 Mbit/s at 45.45 MHz: the conformance codeword, a frame CRC error and then a broken BSS (RTL and model); a wrong header CRC (the catalogue's third codeword), +-1500 ppm (a model sweep decodes up to +-3 %), length, FES and TSS errors, the transmitter's recorded TxD replayed into the receiver (model) |
+| `nfcv_card.loom` | ENV = IN0 (the reader's field as a logic level; low = a pause), LM = OUT0 (the load switch, the subcarrier on it) | 418 in the image: code from 0x000, past thread 0's quarter; its table at 0x1B0 and its buffers at 0x1E0 and 0x1F0; runs alone, and does not load with `nfcv_reader` (642 words together) | 26 clocks (h = 16/fc at the doubled carrier rate; the host sets h, T and t1) | 6 clocks (25 pairs; no `.bounded`; no late staged edge) | at 45.45 MHz with a doubled carrier rate (every time halved, set by the host): a request with a CRC error gets silence, then INVENTORY gets its answer (RTL and model); the real 13.56 MHz timings, every pause and subcarrier edge on its grid, the first edge inside t1's window; the mask, AFI and READ SINGLE BLOCK cases (model) |
+| `nfcv_reader.loom` | TX = OUT0 (the field; low = a pause), RX = IN0 (the card's load modulation as a logic level) | 224 in the image: code from 0x000, past thread 0's quarter; its table at 0x1C0 and its buffers at 0x1D0 and 0x1E0; runs alone, and does not load with `nfcv_card` | 214 clocks (T = 128/fc at the doubled carrier rate, set by the host) | 142 clocks (37 pairs; no `.bounded`; no late staged edge) | at the doubled carrier rate: INVENTORY sent, a model card's answer decoded and reported (RTL and model); the real rate, READ SINGLE BLOCK, the card's error answer, a CRC error, no card and two cards at once (model) |
+| `srxl2_device.loom` | LINE = BIDIR0 (the SRXL2 wire; push-pull while answering, released by `OEP` otherwise; the board's pull-up holds the idle high) | 370 in the image plus a 40-word buffer: code 0x000-0x12D (it spills through thread 1's quarter into thread 2's; threads 1 and 2 must not be started), data 0x180-0x1EB; does not load with `srxl2_master` | half a bit from the host (197 + 73/256 at 45.45 MHz); proved down to 190 clocks | 60 clocks at the 190-clock floor (8 pairs); 2 `.bounded` (the INQ `POP` and the status `PUSH`, each behind a timed `WAITB`) | 115200 baud at 45.45 MHz: a handshake answered, a bad-CRC control packet ignored then a good one answered with telemetry and its channels taken (RTL and model); the specification's channel example, silence when not asked, the baud broadcast, a telemetry update, a gap inside a packet, a full 32-channel packet from a master 2 % fast, exact and 2 % slow (model) |
+| `srxl2_master.loom` | LINE = BIDIR0 (the SRXL2 wire; push-pull while sending, released otherwise) | 337 in the image plus a 40-word buffer: code 0x000-0x117 (only thread 0 runs), data 0x180-0x1E2; does not load with `srxl2_device` | half a bit from the host (197 + 73/256 at 45.45 MHz); proved down to 190 clocks | 0 clocks at the 190-clock floor (12 pairs; the tightest is `SETD 0` then `WAITD 1` in the idle loop); 2 `.bounded` (the status `PUSH`, the INQ `POP`) | 115200 baud at 45.45 MHz: the handshake with a model device and the broadcast (RTL and model); frames with telemetry, a channel update, the frame period, a silent device, a broken and a missing answer (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -17994,3 +18000,275 @@ Not done: no bus driver, no FlexRay node and no real bus were used; the
 electrical physical layer specification and the conformance test
 specification were not read; no start-up, clock synchronisation or
 schedule; the transmitter and receiver do not load together.
+
+## ISO/IEC 15693 (NFC-V) at baseband: nfcv_card.loom and nfcv_reader.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names
+NFC. ISO/IEC 15693 is the "vicinity" card standard (NFC-V): library and
+ski-pass tags, read from further away than ISO/IEC 14443 cards. The
+reader sends with 100 % ASK pauses in its 13.56 MHz field; the card
+answers by switching a load on and off at a subcarrier. `nfcv_card` is a
+card, `nfcv_reader` a reader. Both work at baseband: there is no carrier
+and no RF, and a front end would make the field and load the coil. Loom
+already ships ISO/IEC 14443 A (`nfca_card`, `nfca_reader`); these two
+reuse their structure. Each runs alone on thread 0.
+
+- **Hardware reused**: the level and edge waits with the deadline
+  timeout (`WAITP`/`WAITE ... T`, built for I2C and SPI) and `NOW` reads
+  (the deadline timebase) to time the reader's pauses; the
+  deadline-latched pin write (`SETP ... D`, built for exact edges) on a
+  fractional tick (`TICK_FRAC`, built for UART baud rates) for every
+  pause and every subcarrier edge; `CSRW TD` to end the reader's
+  half-bit windows; the data memory (`LD`/`ST`, built for device
+  emulation) for tables and buffers.
+- **What the firmware does that no hardware does**: the "1 out of 4"
+  pulse-position coder and decoder, the subcarrier Manchester coder and
+  detector with their SOF and EOF, the CRC, the card's t1 response
+  delay, INVENTORY's mask and AFI, and the commands. A dedicated 15693
+  reader IC does all of that in hardware.
+- **New against NFC-A**: reader to card, "1 out of 4" pulse-position
+  coding: a 9.44 us pause (128/fc) in one of four 18.88 us periods
+  carries two bits, least significant pair first, 75.52 us a symbol. The
+  card classifies each pause by its rise's distance from the symbol's
+  start (thresholds 2.5, 3.5, 5 and 7 T) and re-anchors the next symbol
+  on that rise, so the reader's clock sets the grid. Card to reader, a
+  subcarrier of fc/32 (423.75 kHz; NFC-A uses fc/16): a logic 0 is 8
+  pulses then 18.88 us unmodulated, a 1 the reverse; the SOF and EOF
+  are their own patterns; no parity bits.
+- **Pins**: card ENV = IN0 (the field, low = a pause), LM = OUT0 (the
+  load switch, high = loaded, the subcarrier as a square wave, high
+  first); reader TX = OUT0 (the field), RX = IN0 (the load modulation).
+- **Size**: `nfcv_card` 418 words, `nfcv_reader` 224. Together 642, over
+  the 512-word memory, so, like the NFC-A pair, they run one at a time
+  and each is tested against a model of the other.
+- **CRC**: ISO/IEC 13239's, as the LRI2K data sheet gives it: preset
+  FFFFh, x^16 + x^12 + x^5 + 1 reflected, the ones' complement sent, low
+  byte first. In the RevEng catalogue this is CRC-16/IBM-SDLC (check
+  906Eh), whose alias list includes CRC-16/ISO-IEC-14443-3-B: the 15693
+  CRC and ISO/IEC 14443-3 B's CRC have the same parameters (NFC-A's
+  CRC_A, preset 6363h, is the different one). The data sheet's worked
+  example, 01 02 03 04 -> 91h 39h, is checked in the model.
+- **Commands**: requests with the high data rate flag, one subcarrier
+  and no protocol extension. INVENTORY with the inventory and one-slot
+  flags, an AFI (answered if it is 0 or the card's) and a mask of 0 to
+  64 bits; the answer is flags, DSFID and the 8-byte UID. READ SINGLE
+  BLOCK, addressed or not, with the option flag's lock status byte, and
+  error 10h past the card's last block (up to 4 blocks). The card
+  answers t1 = 4352/fc (320.9 us) after the rising edge of the reader's
+  EOF.
+- **Host words, card** (INQ[0]): TICK_INT and TICK_FRAC of h = 16/fc,
+  T = 128/fc and t1 in clocks, DSFID | AFI << 8, the number of blocks,
+  the UID and the blocks. Nothing is reported.
+- **Host words, reader** (INQ[0]): TICK_INT and TICK_FRAC of T, H =
+  256/fc and the answer timeout; then one word a request, 0 for
+  INVENTORY or 100h | n for READ SINGLE BLOCK n. Report (OUTQ[0]):
+  STATUS | N << 8, then the N answer bytes without the CRC. STATUS 0 a
+  good answer, 1 no answer, 2 a coding error, 3 a CRC error.
+- **Timing, measured on the model at the real rate**: the reader's
+  pauses 9.44 us within 0.05 us and its symbol 75.52 us, every pause on
+  the 128/fc grid within 3 clocks; the card's first edge inside t1's
+  318.6 to 323.3 us window (plus the SOF's 56.64 us unmodulated), every
+  subcarrier edge on the fc/32 grid. `--strict`: card 25 deadline pairs,
+  worst slack 6 clocks at its 26-clock tick; reader 37 pairs, worst slack
+  142 clocks at 214; no `.bounded` in either.
+- **Weaker than the sources, or unchecked**:
+  - ISO/IEC 15693 is sold and was not read. Every figure comes from the
+    ST LRI2K data sheet (DocID12112 Rev 9, an ISO/IEC 15693 tag that
+    restates the air interface: sections 3.2 to 3.4, 5.1.1, 6.1.1,
+    6.3.1, 9.1, 13 to 15, 19.1 Table 19, 20.1, 20.3 and Annex B), from
+    Proxmark3 (RfidResearchGroup `armsrc/iso15693.c`,
+    `include/protocols.h`, `common/iso15693tools.h`) and from the RevEng
+    CRC catalogue.
+  - One slot only: no 16-slot anticollision, so one card in the field;
+    two answering at once read as a coding or CRC error. The high data
+    rate and one subcarrier only, "1 out of 4" only (no 1 out of 256), no
+    STAY QUIET, SELECT, write or custom commands.
+  - The card stays silent on requests it does not support (and on a bad
+    CRC). That is the safer reading, since a reader that times out is
+    not confused by an answer at a rate it did not expect; whether the
+    standard asks for an error answer there was not checked.
+  - The pause length's tolerance was not found in a free source. The
+    card times rises only, so the pause length does not enter its
+    decoding; the reader sends 9.44 us. The AFI rule is read from LRI2K
+    Figure 35 and is unchecked against the standard.
+  - The card's subcarrier comes from its own clock through a tick set
+    in 1/256 clock, not from the reader's carrier as a real card's does:
+    its edges drift up to 1/512 clock a half period, about 6 clocks
+    (0.13 us) over a 12-byte answer at 45.45 MHz. The reader's windows
+    come from a whole-clock H (under 0.1 clock a half bit).
+
+### Tests: NFC-V
+
+Reference model: `tools/protomodels/nfcv.py` (the codings, the CRC, a
+card and a reader). Tests: `tools/tests/test_fw_nfcv.py`. A real
+INVENTORY and its answer is about 270 k clocks at 45.45 MHz, so the RTL
+scenarios give both programs the timings of a doubled carrier rate
+(every time halved, set by the host; nothing in the programs changes),
+and the real rate runs on the model. On the RTL, 2 of 2:
+`test_nfcv_card_inventory` (a request with a CRC error gets silence,
+then INVENTORY gets the answer; 6.70 ms simulated) and
+`test_nfcv_reader_inventory` (INVENTORY sent, the answer decoded and
+reported; 3.45 ms simulated). On the model, 7: those two, both at the
+real rate, the card's mask, AFI and READ SINGLE BLOCK cases, and the
+reader's READ SINGLE BLOCK, the card's error answer, a CRC error, no
+card and two cards at once. The director's check after the merge: both
+programs assemble clean under `--strict` (418 and 224 words), 30 Python
+tests passed, and the RTL 2 of 2.
+
+- **Timestamps** (Eastern, 2026-12-23, from WSL `date` and the log
+  stamps): `nfcv_card` first line about 01:26, assembled clean about
+  01:31, green on the model about 01:33, on the RTL 01:36;
+  `nfcv_reader` first line about 01:36, assembled clean about 01:38,
+  green on the model about 01:40, on the RTL 01:41.
+- **PHY-GL-SDF candidate**: `test_nfcv_reader_inventory` (one exchange
+  at the doubled rate, 3.45 ms simulated including the program load).
+  Gate-level run: group q52 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q52/q53].
+
+Not done: no real card, reader, coil or front end was used; the
+standard was not read; 16-slot inventory, the low data rate, two
+subcarriers and the write commands are not built; the two programs do
+not load together.
+
+## Spektrum SRXL2: srxl2_device.loom and srxl2_master.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names
+SRXL2. SRXL2 is Spektrum's two-way serial link between an RC receiver
+(the bus master) and the devices on its bus (flight controllers, speed
+controllers, servos, telemetry sensors), on one half-duplex wire. It is
+UART 8N1 at 115200 baud (400000 optional), not inverted; no device
+drives the wire while idle, and weak pull-ups hold it high. A packet is
+0xA6, a packet type, the length of the whole packet (5 to 80 bytes), the
+payload (multi-byte fields little endian) and a CRC-16/XMODEM over all
+of it, high byte first. The master runs a handshake (type 0x21) with
+each device, then sends one control packet (0xCD) per RF frame, every
+5.5 or 11 ms, with channel data and a ReplyID naming the one device that
+may answer, with telemetry (0x80). `srxl2_device` is a flight
+controller on the bus; `srxl2_master` is the receiver side.
+
+- **Hardware reused**: the bit engine's manual mode (`SHI`, SEMANTICS
+  6.9, built for the synchronous serial programs) to take the data bits;
+  its CRC unit (built for USB's CRC5/CRC16 and CAN's CRC15) given
+  0x1021, fed as in `crsf_rx` by eight `SHO` to pin index 31, which no
+  write reaches, because the UART sends least significant bit first and
+  the CRC is defined most significant bit first; `OUT` through a one-pin
+  `OUTGRP` to drive the answer, so `SHO` stays free for the CRC; `OEP`
+  to turn the wire round (built for open-drain and bidirectional pins);
+  the tick divider's restart on a `TICK_INT` write (SEMANTICS 4) to lock
+  the bit grid to every start edge; `LD`/`ST` (6.11) for the packets and
+  the channel table.
+- **What the firmware does that no hardware does**: the 8N1 framing, the
+  length rule, the CRC feed and check, the handshake, the channel mask,
+  the reply decision, the turnaround and both answer packets. No
+  hardware knows SRXL2 or a UART.
+- **New against CRSF and S.Port**: CRSF is two one-way wires, and
+  S.Port's answer is a fixed 8 bytes with a byte-sum checksum. SRXL2 has
+  the turnaround on one pin, as S.Port does, but with addressed packets
+  of variable length under a CRC-16, a handshake that tells the device
+  its master, and a reply slot opened by a field inside a packet whose
+  CRC is known only at its last byte. So the device decides to answer
+  between the master's last stop bit and its own first start bit.
+- **Pins**: LINE = BIDIR0 in both, the SRXL2 signal at 3.3 V logic,
+  released while idle (the board's pull-up holds it high), driven
+  push-pull while the program sends.
+- **Size**: `srxl2_device` 370 words in the image plus a 40-word receive
+  buffer (code 0x000-0x12D, so it spills through thread 1's quarter into
+  thread 2's and threads 1 and 2 must not be started; data
+  0x180-0x1EB); `srxl2_master` 337 plus 40 (code 0x000-0x117, data
+  0x180-0x1E2; only thread 0 runs). They do not fit one image together,
+  so each is tested against a model of the other.
+- **Rate**: two ticks a bit. The host sets the tick to half a bit: 115200
+  baud at 45.45 MHz is 394.57 clocks a bit, a half bit of 197 + 73/256.
+  The deadline pairs are proved for ticks of 190 clocks or more.
+- **Host words, device** (INQ[0]): the device ID first (0x31 to 0x3F;
+  see below for 0x30), then telemetry updates, `(k << 8) | byte` for
+  telemetry byte k, taken while the line is idle. Status (OUTQ[0]), one
+  word a packet acted on: 0x1000 | the master's ID for a handshake
+  answered, 0x2000 | the baud byte for the master's broadcast, 0x3000 |
+  command << 8 | rssi for a control packet, with 0x0200 if telemetry was
+  sent and 0x0400 if the length did not match the mask.
+- **Host words, master** (INQ[0]): `master << 8 | device` (for example
+  0x2131), then channel updates, `k << 11 | v` setting channel k + 1 (1
+  to 8) to `v << 5`. Status (OUTQ[0]): 0x1000 | device for a handshake
+  answered (the baud broadcast follows), 0x1F00 no handshake answer,
+  0x3000 | DestID for telemetry taken, 0x3E00 an answer that was not good
+  telemetry, 0x3F00 no answer.
+- **The answer** (device): the wire is driven high from half a bit after
+  the end of the master's last stop bit, the first start edge comes 1.5
+  bits after that end, the bytes go back to back on the device's
+  half-bit grid, and the wire is released at the end of the last stop
+  bit. Measured on the model at 45.45 MHz (the RTL scenarios check the
+  same windows): the first start edge 1.5 bits + 18.2 clocks after the
+  master's last stop bit for a handshake and + 21.2 for telemetry
+  (window 1.5 bits + 0 to 23 clocks); its edges -0.5 to 3.5 clocks off
+  the 115200-baud grid of its first start edge (window 5 clocks); no
+  contention. `--strict`: 8 deadline pairs, worst slack 60 clocks at the
+  190-clock floor, 2 `.bounded` (the INQ `POP` and the status `PUSH`,
+  each behind a timed `WAITB`).
+- **The frames** (master): a handshake, then the broadcast, then frames
+  of a 30-byte control packet (ReplyID the device, rssi 100, 0 frame
+  losses, mask 0xFF and channels 1 to 8) and the answer window, 20 bit
+  times. Measured on the model: edges -3.1 to 3.5 clocks off the grid;
+  frames 5.4996 ms apart with telemetry. `--strict`: 12 pairs, worst
+  slack 0 clocks at the 190-clock floor (`SETD 0` then `WAITD 1` in the
+  idle loop), 2 `.bounded`.
+- **Weaker than the sources, or unchecked**:
+  - Neither Spektrum's "Specification for Spektrum SRXL2" (Rev K) nor
+    its reference code (SpektrumRC/SRXL2, `spm_srxl.c` and `spm_srxl.h`)
+    gives an answer window or a turnaround time; the reference code
+    answers as soon as it has parsed the packet. The 1.5-bit turnaround
+    is this program's choice, safe for a master that turns its UART
+    round within half a bit, and checked only against the model master.
+    The master's 20-bit answer window is its choice too.
+  - Drive: the specification says the bus idles in high impedance on
+    weak pull-ups and never says open drain or push-pull. Both programs
+    drive push-pull while sending, as an STM32 half-duplex UART does.
+  - Not done: the unprompted handshake of a device whose unit ID is 0
+    (7.2.1 step 3), so the default flight-controller ID 0x30 works only
+    with a master that polls it; 400000 baud (the handshake offers 115200
+    only, so the master keeps the bus there); failsafe's "disable the
+    channels not sent" (7.7.2; the status word carries the command and
+    the host can do it); the return to the handshake after 50 ms without
+    the master; bind, parameter and signal-quality packets, which are
+    ignored.
+  - The specification has errors of its own, noticed and not used:
+    Table 2 gives the Parameter Configuration packet as 14 bytes where
+    7.4 and the reference code's struct give 15; the VTX example in
+    7.7.3 has no Command byte and a length the code's formula does not
+    give; the handshake example (7.2.2) reads "TODO".
+  - The master talks to one device with eight fixed channels, a fixed
+    rssi and loss count, and no RF; its frame period is set from the end
+    of each exchange, not by a timer (a frame with no answer is about
+    1.7 ms shorter).
+  - The CRC is checked against the RevEng catalogue's CRC-16/XMODEM
+    (check value 0x31C3).
+
+### Tests: SRXL2
+
+Reference model: `tools/protomodels/srxl2.py` (CRC-16/XMODEM, the
+packets, a master and a device, citing the specification by section and
+the reference code by file and line). Tests:
+`tools/tests/test_fw_srxl2.py`, 13 on the model (one pure model check
+and 12 backend bodies), all at 115200 baud and 45.45 MHz. On the RTL, 3
+of 3: `test_srxl2_handshake_answered` (4.3 ms simulated),
+`test_srxl2_bad_crc_ignored_then_telemetry` (8.1 ms) and
+`test_srxl2_master_handshakes` (5.3 ms). The director's check after the
+merge: both programs assemble clean under `--strict` (370 and 337
+words), 36 Python tests passed, and the RTL 3 of 3.
+
+- **Timestamps** (Eastern, 2026-12-23): `srxl2_device` first line 01:27,
+  assembled clean 01:33, green on the model 01:40, on the RTL 01:41;
+  `srxl2_master` first line 01:43, assembled clean 01:45, green on the
+  model 01:46, on the RTL 01:49.
+- **PHY-GL-SDF candidate**: `test_srxl2_handshake_answered` (4.3 ms
+  simulated; a 14-byte handshake and its 14-byte answer at 115200 baud
+  are 3.6 ms of wire time, and no shorter scenario exercises the
+  turnaround). Gate-level run: group q53 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q52/q53].
+
+Not done: no real Spektrum receiver, flight controller or servo was
+used; 400000 baud, unit ID 0's announce, failsafe channel disable and
+the 50 ms re-handshake are not built; the two programs do not load
+together, and each runs on thread 0 only.

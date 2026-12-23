@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 260 programs: the 256 counted on this page, and
+`firmware/` holds 264 programs: the 260 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -42,8 +42,8 @@ program that needed a new idiom and what the later members reused.
   two Apple II Disk II programs, two Nexa programs, the ADS-B
   receiver, two ARINC 717 programs and two Commodore 64 tape programs on
   2026-12-21, and the ping station `eth_ping`, two FDX-B and two Game
-  Boy Printer programs on 2026-12-22, and two line 21 caption and two
-  FlexRay programs on 2026-12-23.
+  Boy Printer programs on 2026-12-22, and two line 21 caption, two
+  FlexRay, two NFC-V and two SRXL2 programs on 2026-12-23.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -56,21 +56,21 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 47 (4 / 43) | 24 (1 / 23) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 49 (4 / 45) | 25 (1 / 24) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 29 (4 / 25) | 17 (3 / 14) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 45 (2 / 43) | 25 (2 / 23) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 39 (1 / 38) | 21 (1 / 20) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F6 | Pulse width, pulse distance and pulse position | 41 (1 / 40) | 22 (1 / 21) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 7 (0 / 7) | 5 (0 / 5) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **256 (15 / 241)** | **141 (10 / 131)** | | |
+| | **Total** | **260 (15 / 245)** | **143 (10 / 133)** | | |
 
-In one line: **12 families, 141 protocols (131 of them post-hardware), 256
+In one line: **12 families, 143 protocols (133 of them post-hardware), 260
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -107,6 +107,7 @@ receiver times every bit from that edge. No clock line.
 | Microchip UPDI, programmer side (8E2 on one open-drain wire) | `updi_host` | 2026-12-19 |
 | Allen-Bradley DF1 full duplex (8N1, DLE framing, CRC-16) | `df1_node` | 2026-12-19 |
 | FlexRay frame coding at 2.5 Mbit/s (a byte start sequence before every byte) | `flexray_tx`, `flexray_rx` | 2026-12-23 |
+| Spektrum SRXL2, half duplex (8N1 at 115200 baud on one wire, addressed packets under a CRC-16) | `srxl2_device`, `srxl2_master` | 2026-12-23 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -215,6 +216,27 @@ receiver times every bit from that edge. No clock line.
   schedule; the two programs do not load together; the electrical
   specification was not read (headers of `flexray_tx.loom` and
   `flexray_rx.loom`).
+- `srxl2_device` and `srxl2_master` (Spektrum SRXL2, the link between an
+  RC receiver, the bus master, and the devices on its bus, 2026-12-23)
+  are 8N1 characters at 115200 baud on one half-duplex wire, as
+  `sport_sensor` and `sport_poller` are, but with addressed packets of 5
+  to 80 bytes under a CRC-16/XMODEM, a handshake that tells a device its
+  master, and an answer slot opened by a field (ReplyID) inside a packet
+  whose CRC is known only at its last byte: the device decides to answer
+  between the master's last stop bit and its own first start bit. The
+  CRC runs on the bit engine's CRC unit, fed by `SHO` to pin index 31 as
+  in `crsf_rx`; the bit grid restarts on every start edge (a `TICK_INT`
+  write); `OEP` turns the wire round. Neither Spektrum's specification
+  (Rev K) nor its reference code gives an answer window or a turnaround
+  time, so the device's first start bit 1.5 bits after the master's
+  last stop bit is the program's choice; push-pull drive while sending
+  is too (the specification does not say). Not done: the unprompted
+  handshake of a unit ID 0, 400000 baud, failsafe's disabling of the
+  channels not sent, and the return to the handshake after 50 ms
+  without the master. Errors noticed in the specification itself were
+  not used. The two do not fit one image together and each runs on
+  thread 0 only (headers of `srxl2_device.loom` and
+  `srxl2_master.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -689,6 +711,7 @@ places edges on exact ticks.
 | Nexa / HomeEasy self-learning remote (433.92 MHz OOK), at baseband | `nexa_tx`, `nexa_rx` | 2026-12-21 |
 | Mode S / ADS-B replies (1090 MHz pulse position), at baseband | `adsb_rx` | 2026-12-21 |
 | Commodore 64 Datasette tape (KERNAL format) | `c64tape_save`, `c64tape_load` | 2026-12-21 |
+| ISO/IEC 15693 (NFC-V) vicinity card and reader ("1 out of 4" pulse position), at baseband | `nfcv_card`, `nfcv_reader` | 2026-12-23 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -787,6 +810,26 @@ places edges on exact ticks.
   loader's windows fixed midpoints; the loader was not tested at the
   real rate and the RTL ran a 1.5 MHz board (headers of
   `c64tape_save.loom` and `c64tape_load.loom`).
+- `nfcv_card` and `nfcv_reader` (ISO/IEC 15693, NFC-V vicinity cards, at
+  baseband, 2026-12-23) are placed here for the reader's "1 out of 4"
+  pulse-position coding: two bits a symbol, carried by which of four
+  18.88 us periods holds a 9.44 us pause. The card times each pause by
+  its rise from the symbol's start and re-anchors the next symbol on
+  that rise, so the reader's clock sets the grid. The card's answer is
+  Manchester on a 423.75 kHz subcarrier (fc/32) with its own SOF and
+  EOF, made with `SETP ... D` on a fractional tick of half a subcarrier
+  period, as `nfca_card` (F11) makes its subcarrier; the reader counts
+  high runs in `CSRW TD` windows. There is no anticollision here, which
+  is why the pair is not in F11 beside NFC-A: one slot only, so one
+  card in the field. The CRC is CRC-16/IBM-SDLC in the RevEng catalogue,
+  whose parameters are those of ISO/IEC 14443-3 B's CRC. ISO/IEC 15693
+  is sold and was not read; every figure comes from the ST LRI2K data
+  sheet (DocID12112 Rev 9), Proxmark3 and RevEng. The card stays silent
+  on requests it does not support (the safer reading, unchecked); the
+  pause length's tolerance is unsourced. The RTL runs a doubled carrier
+  rate (the host sets the timing; the programs do not change), the model
+  the real rate. The two run one at a time (headers of
+  `nfcv_card.loom` and `nfcv_reader.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -1433,3 +1476,12 @@ RTL of the submission, 033939f (`src/` unchanged at 00b6929, which holds
 both), under the same rules as the 157, so they count: 241
 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 74
 on 033939f's. 260 files, 256 of them in exactly one row.
+
+Added 2026-12-23 at aeba092 and 8b596ff (four programs, two new
+protocols, in the count): `nfcv_card` and `nfcv_reader` (F6: ISO/IEC
+15693, NFC-V vicinity cards at baseband) and `srxl2_device` and
+`srxl2_master` (F1: Spektrum SRXL2). Written on 2026-12-23 on the RTL of
+the submission, 033939f (`src/` unchanged at 29ee426, which holds both),
+under the same rules as the 157, so they count: 245 post-hardware
+programs, 157 on fdd16ef's RTL, ten on 19a5513's and 78 on 033939f's.
+264 files, 260 of them in exactly one row.

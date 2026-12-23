@@ -345,9 +345,22 @@ about 00:44 (both from the draft write-up, which gives them "to within
 a few minutes"), model 00:48, RTL 01:01; `flexray_rx` first line about
 00:49, clean about 00:52 (the same), model 00:56, RTL 01:01.
 
+The NFC-V and SRXL2 rows (2026-12-23, inside the 245) were added by
+hand on 2026-12-23 the same way. The NFC-V times are all from the
+agent's draft write-up, which takes them from WSL `date` and the log
+stamps: `nfcv_card` first line about 01:26, clean about 01:31, model
+about 01:33, RTL 01:36 (01:36:42); `nfcv_reader` first line about
+01:36, clean about 01:38, model about 01:40, RTL 01:41 (01:41:38). The
+agent's log gives earlier figures for the card (a first line "01:00
+approx (real ~01:15)") and itself says its first times were estimates,
+too late against the clock; the write-up's are used. The SRXL2 times
+are all from that agent's log: `srxl2_device` first line 01:27, clean
+01:33, model 01:40, RTL 01:41; `srxl2_master` first line 01:43, clean
+01:45, model 01:46, RTL 01:49.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines, one FDX-B line, one caption line and four FlexRay lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines, one FDX-B line, one caption line, four FlexRay lines and eight NFC-V lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -1201,3 +1214,19 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `flexray_rx` | 2026-12-23 | about 00:52 | draft write-up | flexray_rx first line about 00:49, assembled clean about 00:52, green on the model 00:56 and with its error scenarios about 00:59; |
 | `flexray_rx` | 2026-12-23 | 00:56 | log | - 00:42 model done; 00:48 TX green (model); 00:56 RX green (model); 00:59 all 11 model |
 | `flexray_rx` | 2026-12-23 | 01:01 | log | tests; 01:01 RTL 3/3; 01:05 RTL rerun on final files 3/3. |
+| `nfcv_card` | 2026-12-23 | about 01:26 | draft write-up | nfcv_card first line about 01:26, assembled clean about 01:31, green on the model about 01:33, on the RTL 01:36:42; |
+| `nfcv_card` | 2026-12-23 | about 01:31 | draft write-up | nfcv_card first line about 01:26, assembled clean about 01:31, green on the model about 01:33, on the RTL 01:36:42; |
+| `nfcv_card` | 2026-12-23 | about 01:33 | draft write-up | nfcv_card first line about 01:26, assembled clean about 01:31, green on the model about 01:33, on the RTL 01:36:42; |
+| `nfcv_card` | 2026-12-23 | 01:36 | draft write-up | nfcv_card first line about 01:26, assembled clean about 01:31, green on the model about 01:33, on the RTL 01:36:42; |
+| `nfcv_reader` | 2026-12-23 | about 01:36 | draft write-up | nfcv_reader first line about 01:36, assembled clean about 01:38, green on the model about 01:40, on the RTL 01:41:38 (both RTL scenarios, 117 s wall: card 6.70 ms simulated, |
+| `nfcv_reader` | 2026-12-23 | about 01:38 | draft write-up | nfcv_reader first line about 01:36, assembled clean about 01:38, green on the model about 01:40, on the RTL 01:41:38 (both RTL scenarios, 117 s wall: card 6.70 ms simulated, |
+| `nfcv_reader` | 2026-12-23 | about 01:40 | draft write-up | nfcv_reader first line about 01:36, assembled clean about 01:38, green on the model about 01:40, on the RTL 01:41:38 (both RTL scenarios, 117 s wall: card 6.70 ms simulated, |
+| `nfcv_reader` | 2026-12-23 | 01:41 | draft write-up | nfcv_reader first line about 01:36, assembled clean about 01:38, green on the model about 01:40, on the RTL 01:41:38 (both RTL scenarios, 117 s wall: card 6.70 ms simulated, |
+| `srxl2_device` | 2026-12-23 | 01:27 | log | - B2 01:30 model. B3 device: first line 01:27, clean --strict 01:33, model green 01:40, RTL green 01:41. |
+| `srxl2_device` | 2026-12-23 | 01:33 | log | - B2 01:30 model. B3 device: first line 01:27, clean --strict 01:33, model green 01:40, RTL green 01:41. |
+| `srxl2_device` | 2026-12-23 | 01:40 | log | - B2 01:30 model. B3 device: first line 01:27, clean --strict 01:33, model green 01:40, RTL green 01:41. |
+| `srxl2_device` | 2026-12-23 | 01:41 | log | - B2 01:30 model. B3 device: first line 01:27, clean --strict 01:33, model green 01:40, RTL green 01:41. |
+| `srxl2_master` | 2026-12-23 | 01:43 | log | - B4 master: first line 01:43, clean --strict 01:45, model green 01:46, RTL green 01:49. |
+| `srxl2_master` | 2026-12-23 | 01:45 | log | - B4 master: first line 01:43, clean --strict 01:45, model green 01:46, RTL green 01:49. |
+| `srxl2_master` | 2026-12-23 | 01:46 | log | - B4 master: first line 01:43, clean --strict 01:45, model green 01:46, RTL green 01:49. |
+| `srxl2_master` | 2026-12-23 | 01:49 | log | - B4 master: first line 01:43, clean --strict 01:45, model green 01:46, RTL green 01:49. |
