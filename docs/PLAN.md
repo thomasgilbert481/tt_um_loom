@@ -1724,3 +1724,26 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   gate-level scenario (docs/reviews/d037-q-results.txt). Counts at
   767c0f4: 251 programs, 232 written after the hardware for protocols,
   136 protocols.
+- 2026-12-22/23 night: the chip was not touched; the packaged netlist,
+  GDS and LEF on main still hash to the submitted values, and CI on
+  96d43c6, cc8bdd9 and d5012a1 passed. Eleven protocols (18 programs) were added in
+  firmware, each assembled with `--strict`, tested on the golden model
+  and the RTL, and run at gate level on the submitted netlist with
+  typical-corner cell delays and the build PDK's cell models: an
+  Ethernet station that answers ARP and ping by itself (RFC 826, 792,
+  1624), the ISO 11784/11785 FDX-B animal tag and reader, the Game Boy
+  link port with the Game Boy Printer protocol, line 21 closed captions
+  on the composite NTSC output, FlexRay frame coding at 2.5 Mbit/s,
+  ISO/IEC 15693 (NFC-V) card and reader, the Spektrum SRXL2 receiver
+  link, a quad-SPI flash reader, a USB Power Delivery sink on CC (BMC,
+  4b5b, a software CRC-32 and the GoodCRC reply), vertical interval time
+  code on the composite output and the UK MSF time code. Every constant
+  the night's briefs gave from memory was checked against a document
+  the program cites; two were corrected or completed that way (the
+  NFC-V CRC's catalogue name, and USB PD's bit-rate window and
+  end-of-message drive, which come from a TI transceiver data sheet;
+  tTransmit stays marked unchecked). Groups q47 to q57 all passed, so
+  with gate 7 there are 131 groups and 194 scenario runs, and every one
+  of the 147 protocol rows has a passing gate-level scenario
+  (docs/reviews/d037-q-results.txt). Counts at 3bf8b7b: 269 programs,
+  250 written after the hardware, 147 protocols.
