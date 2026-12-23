@@ -128,3 +128,4 @@ q49	test_fw	test_fw_gbprinter	test_gbprinter_host_and_printer_on_two_loom_thread
 q50	test_fw	test_fw_cc608	test_cc608_line21_pair$
 q51	test_fw	test_fw_flexray	test_flexray_tx_codeword$
 q52	test_fw	test_fw_nfcv	test_nfcv_reader_inventory$
+q53	test_fw	test_fw_srxl2	test_srxl2_handshake_answered$
