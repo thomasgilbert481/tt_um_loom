@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 57 groups (q1 to q57), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q57 on 2026-12-23, 11 of 11 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 58 groups (q1 to q58), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -902,7 +902,13 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   rate on the 50 MHz board clock) and q57 (the MSF generator sending one
   minute on the scaled tick, `TICK_INT` 2), to run with the same netlist,
   SDF and cell-model files. q56 ran from 08:21 to 08:42 UTC and q57
-  from 08:28 to 08:56 UTC: **2 of 2 passed, none failing.**
+  from 08:28 to 08:56 UTC: **2 of 2 passed, none failing.** Later that
+  day the USB PD sink's timing was checked against the USB PD
+  specification (Revision 3.3), which found its GoodCRC going out before
+  the 25 us inter-frame gap and TXEN rising too early; after the fix
+  (1ac02ba), q55 ran again on the new program and q58 (the GoodCRC reply,
+  which runs the fixed send path) was added, both with the same netlist,
+  SDF and cell-model files, from 12:02 to 12:32 UTC: **2 of 2 passed.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -963,14 +969,17 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q55 | USB Power Delivery sink (`test_usbpd_crc_error`, the real 300 kbit/s) | 3.00 ms | 19 min |
 | q56 | VITC encoder (`test_vitc_line14_field1`, the real bit rate, 50 MHz board clock) | 2.30 ms | 20 min |
 | q57 | MSF generator (`test_msf_gen_minute`, scaled tick, `TICK_INT` 2) | 3.25 ms | 27 min |
+| q55, again | USB Power Delivery sink after the timing fix (`test_usbpd_crc_error`) | 3.05 ms | 27 min |
+| q58 | USB Power Delivery sink's GoodCRC reply (`test_usbpd_source_caps_goodcrc`, the real 300 kbit/s) | 3.33 ms | 29 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
   Nexa, ARINC 717, C64 tape, FDX-B and Game Boy Printer scenarios run
   their scaled bit times, ticks, fields or clocks, as on the RTL. With
-  gate 7 and q47 to q57 that is 131 groups and 194 scenario runs on the
-  submitted netlist (193 distinct scenarios: q23 is a second run of one
-  of gate 7's), none failing. Of the 147 rows of the README's
+  gate 7 and q47 to q58 that is 132 groups and 196 scenario runs on the
+  submitted netlist (194 distinct scenarios: q23 is a second run of one
+  of gate 7's, and q55 ran twice, before and after the USB PD timing
+  fix), none failing. Of the 147 rows of the README's
   post-hardware protocol table, every one has a scenario that passed on
   the netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the

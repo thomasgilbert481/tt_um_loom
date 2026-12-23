@@ -18484,31 +18484,44 @@ would do the analogue part. It is a whole-chip program: threads 0
   INQ[1]: a message to send, the header and then two words a data
   object; the program adds the preamble, SOP, CRC and EOP and sends it
   once. A GoodCRC from the far end is reported like any message.
-- **Timing, measured on the model**: the GoodCRC's first edge comes 16
-  to 19 us after the source's last edge (270 to 330 kbit/s, one to seven
-  data objects). After every message it sends, TXEN falls 1.62 or 3.29
-  us after the last bit and 1.56 to 1.65 us after the final fall, inside
-  both windows of the TI TUSB422 data sheet (below); every scenario that
-  sends, on the model and the RTL, asserts it. Every edge interval the
-  sink sends is 75.75 or 151.5 clocks within 4 clocks. `--strict`:
-  thread 0 6 deadline pairs, worst slack 13 clocks; thread 1 12 pairs,
+- **Timing, measured on the model** (270, 300 and 330 kbit/s, one and
+  seven data objects): the GoodCRC's first edge comes 45.5 to 47.1 us
+  after the end of the source's last bit, inside the specification's 25
+  us (tInterFrameGap) to 195 us (tTransmit); TXEN rises one clock (22
+  ns) before the first edge (tStartDrive, within 1 us); after every
+  message it sends, TXEN falls 1.62 to 1.71 us after the last bit and
+  1.56 to 1.65 us after the final fall (tEndDriveBMC at most 23 us,
+  tHoldLowBMC at least 1 us). A Request the host pushes while the
+  GoodCRC is going out follows 61.7 us after the GoodCRC's last bit.
+  Every scenario that sends, on the model and the RTL, asserts these
+  windows. Every edge interval the sink sends is 75.75 or 151.5 clocks
+  within 4 clocks. `--strict`:
+  thread 0 6 deadline pairs, worst slack 13 clocks; thread 1 16 pairs,
   worst slack 7 clocks; no `.bounded`.
 - **Weaker than the sources, or unchecked**:
-  - The USB Power Delivery specification was not read: usb.org
-    publishes it only as a zip archive, which was not downloaded. The
-    coding follows open code: Chromium EC (branch firmware-samus-6300.B:
-    `chip/stm32/usb_pd_phy.c`, `common/usb_pd_protocol.c`,
-    `common/crc.c`; `include/usb_pd.h` on master), Linux
-    `include/linux/usb/pd.h`, and the RevEng catalogue for the CRC.
-  - The line timing is from the TI TUSB422 data sheet (SLLSEW6C, 6.6
-    Timing Requirements, CC pins in PD mode): a bit rate of 270 to 330
-    kbit/s (300 typical); tEndDriveBMC, the end of the last bit to the
-    end of driving, at most 23 us; tHoldLowBMC, the final high-to-low
-    transition to the end of driving, 1 to 23 us. Both are met as
-    measured above.
-  - The GoodCRC reply deadline, tTransmit, 195 us, is from memory: no
-    free source for it was found, so it is unchecked. The reply measured
-    16 to 19 us.
+  - The coding was first written from open code: Chromium EC (branch
+    firmware-samus-6300.B: `chip/stm32/usb_pd_phy.c`,
+    `common/usb_pd_protocol.c`, `common/crc.c`; `include/usb_pd.h` on
+    master), Linux `include/linux/usb/pd.h`, and the RevEng catalogue
+    for the CRC, with the line timing from the TI TUSB422 data sheet
+    (SLLSEW6C, 6.6).
+  - The same day the USB Power Delivery Specification, Revision 3.3,
+    Version 1.0 (October 2026) was downloaded from usb.org and the timing
+    checked against it: Table 5.9 (bit rate 270 to 330 kbit/s), Table
+    5.10 (tEndDriveBMC at most 23 us, tHoldLowBMC at least 1 us,
+    tInterFrameGap at least 25 us, tStartDrive -1 to 1 us), 5.3.4.9 (a
+    GoodCRC waits tInterFrameGap after the frame it answers), and Table
+    7.10 with 7.31.1 (tTransmit at most 195 us, from the last bit of the
+    received EOP to the first bit of the GoodCRC's preamble). Two
+    faults turned up and were fixed: the first version answered 18 to 19
+    us after the source's last bit, under tInterFrameGap, and raised
+    TXEN 2.4 to 3.9 us before the first edge, over tStartDrive. The
+    program now waits 16 half-bits (26.7 us) before every frame and
+    shifts the first half-cell out with TXEN still low, so TXEN's rise
+    is the first edge. The tests check both windows; run against the
+    first version they fail. The specification's 5.3.2.2 lets a
+    receiver take an SOP with three of four K-codes right; this one
+    requires four, as the specification recommends.
   - The host owns MessageIDs, retries and the policy (which power offer
     to request); the firmware sends what it is given once.
   - Hard Reset and Cable Reset are not detected (they never match the
@@ -18527,15 +18540,20 @@ would do the analogue part. It is a whole-chip program: threads 0
 ### Tests: USB Power Delivery
 
 Reference model: `tools/protomodels/usbpd.py` (the BMC and 4b5b coding,
-the CRC-32, and messages built and decoded). Tests: `tools/tests/test_fw_usbpd.py`, 8 on
+the CRC-32, and messages built and decoded). Tests: `tools/tests/test_fw_usbpd.py`, 9 on
 the model, all at 45.45 MHz and the real 300 kbit/s (no scaling). On the
 RTL, 3 of 3: `test_usbpd_source_caps_goodcrc`, `test_usbpd_request_sent`
 and `test_usbpd_crc_error` (151 s of Icarus in all). On the model only:
 the rate corners (270 and 330 kbit/s), seven data objects, a bad
-symbol, and the model's self-test. One bug was found on the model
-before the RTL ran: an extra CRC step at the EOP. The director's check
-after the merge: the program assembles clean under `--strict` (409
-words), 31 Python tests passed, and the RTL 3 of 3.
+symbol, a Request sent right after the sink's own GoodCRC (the gap
+between them), and the model's self-test. One bug was found on the
+model before the RTL ran: an extra CRC step at the EOP. The director's
+check after the merge: the program assembles clean under `--strict`
+(409 words), 31 Python tests passed, and the RTL 3 of 3. After the
+timing fix (inter-frame gap and TXEN, from the specification): 419
+words, `--strict` clean, 32 Python tests passed, the RTL 3 of 3 (96 s
+of Icarus); the new gap and TXEN checks fail 6 of 9 model tests when run
+against the first version.
 
 - **Timestamps** (Eastern, 2026-12-23, from the agent's log): first line
   about 02:19, assembled clean about 02:21, green on the model about
@@ -18545,10 +18563,11 @@ words), 31 Python tests passed, and the RTL 3 of 3.
   simulated, the shortest RTL scenario; it runs the whole receive path).
   Gate-level run: group q55 in `scripts/gl/sdf_groups.txt`, passed on the submitted
   netlist on 2026-12-23 with gate 7's cell-model files
-  (`docs/reviews/d037-q-results.txt`).
+  (`docs/reviews/d037-q-results.txt`). After the timing fix, q55 was run
+  again on the new program and group q58 (`test_usbpd_source_caps_goodcrc`,
+  the GoodCRC reply, so the fixed send path) was added; both passed on the submitted netlist on 2026-12-23 (q55 again: 3.05 ms simulated, 1,627 s; q58: 3.33 ms simulated, 1,764 s; 12:02 to 12:32 UTC).
 
-Not done: no USB-C port, CC transceiver, charger or cable was used; the
-USB Power Delivery specification was not read; tTransmit is unchecked;
+Not done: no USB-C port, CC transceiver, charger or cable was used;
 Hard Reset detection, collision avoidance, SOP' and SOP'' are not built;
 the host, not the firmware, owns MessageIDs, retries and the policy.
 

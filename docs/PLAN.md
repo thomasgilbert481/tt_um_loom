@@ -1747,3 +1747,20 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   of the 147 protocol rows has a passing gate-level scenario
   (docs/reviews/d037-q-results.txt). Counts at 3bf8b7b: 269 programs,
   250 written after the hardware, 147 protocols.
+- 2026-12-23 (day): the USB Power Delivery Specification, Revision 3.3,
+  Version 1.0, was downloaded from usb.org and the `usbpd_sink` timing
+  checked against it. tTransmit is at most 195 us (Table 7.10), and
+  requiring all four SOP K-codes is what 5.3.2.2 recommends, so both
+  open items are settled. The check also found two faults: the GoodCRC
+  went out 18 to 19 us after the source's last bit, under the 25 us
+  tInterFrameGap that 5.3.4.9 requires before a reply, and TXEN rose
+  2.4 to 3.9 us before the first edge, beyond tStartDrive (1 us). Fixed
+  in firmware (1ac02ba): a 26.7 us gap before every frame, and TXEN
+  raised as the first edge. The reply now comes 45.5 to 47.1 us after
+  the message on the model, at 270, 300 and 330 kbit/s. New tests check
+  both windows and the gap after the sink's own GoodCRC; they fail 6 of
+  9 model tests on the first version. The RTL passed 3 of 3. At gate
+  level on the submitted netlist, q55 ran again on the new program and
+  q58 (the GoodCRC reply) was added: 2 of 2 passed, so there are 132
+  groups and 196 scenario runs (docs/reviews/d037-q-results.txt). The
+  chip was not touched.

@@ -315,12 +315,12 @@ serializer and with the receiver and still pass. Among the 250 (the repository's
   Delivery sink on the CC wire, the logic side of its transceiver (BMC
   at 300 kbit/s through the bit engine's NRZI coder built for USB, 4b5b
   symbols, a software CRC-32 by a nibble table because the CRC unit
-  holds 16 bits, and the GoodCRC reply, measured 16 to 19 us after the
-  message; the USB PD specification was not read, since usb.org
-  publishes it only as an archive: the coding is from Chromium EC and
-  Linux sources, the bit-rate window and the end-of-message drive from
-  the TI TUSB422 data sheet, SLLSEW6C 6.6, and measured inside both
-  windows; the 195 us reply deadline tTransmit is unchecked; no Hard
+  holds 16 bits, and the GoodCRC reply, measured 45.5 to 47.1 us after
+  the message; the coding is from Chromium EC and Linux sources, the
+  timing checked against the USB PD Specification, Revision 3.3 (bit
+  rate, end-of-message drive, the 25 us inter-frame gap and the 195 us
+  reply deadline), which found two timing faults in the first version,
+  both fixed; no Hard
   Reset detection and no collision avoidance; the host owns MessageIDs
   and retries; it takes the whole chip; the RTL runs the real rate).
 - Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone

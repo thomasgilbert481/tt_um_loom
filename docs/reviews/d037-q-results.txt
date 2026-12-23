@@ -1,4 +1,4 @@
-# PHY-GL-SDF groups q1 to q57: the programs added after gate 7 of D-037, on the submitted netlist,
+# PHY-GL-SDF groups q1 to q58: the programs added after gate 7 of D-037, on the submitted netlist,
 # typical-corner cell delays, with the build PDK's cell models
 #
 # Run with scripts/gl/sdf_groups.sh on a local machine (WSL on a Windows laptop, Icarus Verilog and
@@ -24,6 +24,8 @@
 #   q55:        alone, started 2026-12-23 07:44:59 UTC, ended 2026-12-23 08:05:07 UTC.
 #   q56:        alone, started 2026-12-23 08:21:14 UTC, ended 2026-12-23 08:42:03 UTC.
 #   q57:        alone, started 2026-12-23 08:28:29 UTC, ended 2026-12-23 08:56:05 UTC.
+#   q55 again, q58: 2 at a time, started 2026-12-23 12:02:10 UTC, q55 ended 12:29:55 UTC,
+#               q58 ended 12:32:12 UTC.
 # The run logs do not record the commit of the test bench. The working tree moved from 77be7cf to
 # 444ef07 while the runs went on (the group lines q34 to q37 not yet committed); between those two
 # commits no test module, model or program that q1 to q32 load changed. q38 to q46 ran on
@@ -31,7 +33,9 @@
 # ac3e128, q43 and q44 in d0fc792, q45 in a4d7c0b, q46 in d939649). q47 to q51 ran on 2026-12-23
 # with the same netlist, SDF and cell models (group lines q47 in 29bf2e6, q48 in d518030, q49 in
 # 3d60ac6, q50 in 17b8f5b, q51 in 00b6929, q52 in fc4d7f9, q53 in 29ee426, q54 in e9c3a9c,
-# q55 in b61e193, q56 in 645ccae, q57 in 3bf8b7b).
+# q55 in b61e193, q56 in 645ccae, q57 in 3bf8b7b). q55 ran again, and q58 was added, after the
+# USB PD sink's timing fix (1ac02ba: the inter-frame gap and TXEN, checked against the USB PD
+# specification); both ran on 1ac02ba with the same netlist, SDF and cell models (group line q58 in 1ac02ba).
 # Each group's scenario is the one named in scripts/gl/sdf_groups.txt, and each group's log names the same scenario.
 # Netlist SHA-256 9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143
 #   (the packaged netlist of Hazel build 2790134, the submission; equal to verilog/tt_um_loom.nl.v
@@ -47,7 +51,8 @@
 #   sg13cmos5l_udp.v 5491a3edf7468792b5222e7abe057e0583a407c01b2086d4fd44a55b6cf88055,
 #   sg13cmos5l_io.v ae986803821a9d6c3af9c221c33c3aa58ca23c283d3ad93ed4b3a2c45d6ccb4d.
 #
-# Totals: 57 groups, 57 PASS, 0 FAIL. Scenarios: 57 run, 57 passed, 0 failed, 0 skipped.
+# Totals: 58 groups, 58 PASS, 0 FAIL. Scenarios: 59 run (q55 twice, on the first and on the fixed
+#   USB PD program), 59 passed, 0 failed, 0 skipped.
 # Group q23 re-runs a gate 7 scenario (group a6) on the corrected MBP firmware (7e69c73).
 # q31 to q33 are the PDM microphone, the Sega 6-button pad and HP-IL; q34 to q37 are the four
 # bridges that had no gate-level scenario of their own (S.BUS to servos, UART to IrDA SIR, UART to
@@ -123,6 +128,8 @@ q54   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 846  real_s 735.60  e
 q55   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2999  real_s 1169.03  exit 0  2026-12-23  test_usbpd_crc_error
 q56   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2297  real_s 1211.70  exit 0  2026-12-23  test_vitc_line14_field1
 q57   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3246  real_s 1609.99  exit 0  2026-12-23  test_msf_gen_minute
+q55   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3049  real_s 1627.16  exit 0  2026-12-23  test_usbpd_crc_error (again, on 1ac02ba)
+q58   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3333  real_s 1764.22  exit 0  2026-12-23  test_usbpd_source_caps_goodcrc
 
 # Earlier runs, other cell-model files (2026-12-18 and 2026-12-19). Superseded by the runs above;
 # kept so nothing is lost.

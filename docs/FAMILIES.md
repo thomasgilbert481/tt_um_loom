@@ -706,12 +706,13 @@ on transitions.
   K-codes, a 64-bit preamble and the SOP ordered set, a CRC-32 run in
   software from a nibble table (the bit engine's CRC unit holds 16 bits)
   and checked against its residue during the message, and a GoodCRC
-  reply to every good message, measured 16 to 19 us after it, sent by a
-  second thread. The USB PD specification was not read (usb.org
-  publishes it only as an archive): the coding comes from Chromium EC
-  and Linux sources, the bit-rate window and the end-of-message drive
-  from the TI TUSB422 data sheet (SLLSEW6C 6.6), both measured inside
-  their windows; the reply deadline tTransmit, 195 us, is unchecked. No
+  reply to every good message, sent by a second thread 45.5 to 47.1 us
+  after it. The coding comes from Chromium EC and Linux sources; the
+  timing was checked against the USB PD Specification, Revision 3.3
+  (bit rate, end-of-message drive, a 25 us inter-frame gap before the
+  reply and a 195 us reply deadline, TXEN within 1 us of the first
+  edge), which found the first version answering too soon (18 to 19 us)
+  and raising TXEN too early; both were fixed and are tested. No
   Hard Reset detection, no collision avoidance; the host owns MessageIDs
   and retries; it takes the whole chip (header of `usbpd_sink.loom`).
 

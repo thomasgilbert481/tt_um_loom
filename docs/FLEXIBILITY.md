@@ -739,7 +739,12 @@ Programs written in later nights are added here as they are integrated.
   receiver ran an extra CRC step at the EOP. After the director found
   the TI TUSB422 data sheet's timing table, the PD agent cited it and
   measured the line after the end of each message inside its windows
-  before the merge; that check is not in the time to green.
+  before the merge; that check is not in the time to green. Later the
+  same day the USB PD specification (Revision 3.3) was downloaded and
+  read: it showed the GoodCRC going out 18 to 19 us after the message,
+  under the 25 us inter-frame gap, and TXEN rising too early before the
+  first edge. The director fixed both in the firmware and added tests
+  for them; that fix is not in the time to green either.
 - Then VITC and MSF (two agents started at 02:53 and 02:52 on
   2026-12-23) took about 10 minutes for `vitc_enc` and 8 and 6 minutes
   for `msf_gen` and `msf_rx` from the first line, each spending its first
