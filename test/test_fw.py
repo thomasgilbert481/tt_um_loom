@@ -163,6 +163,7 @@ from tools.tests import test_fw_midi                              # noqa: E402
 from tools.tests import test_fw_iso7816                           # noqa: E402
 from tools.tests import test_fw_ps2dev                            # noqa: E402
 from tools.tests import test_fw_sport                             # noqa: E402
+from tools.tests import test_fw_srxl2                             # noqa: E402
 from tools.tests import test_fw_cctalk                            # noqa: E402
 from tools.tests import test_fw_atari_sio                         # noqa: E402
 from tools.tests import test_fw_amiga_kbd                         # noqa: E402
@@ -241,7 +242,7 @@ MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
            test_fw_sdcard, test_fw_disk2,
            test_fw_nexa,
            test_fw_adsb, test_fw_a717,
-           test_fw_c64tape)
+           test_fw_c64tape, test_fw_srxl2)
 
 
 def _make(scenario):

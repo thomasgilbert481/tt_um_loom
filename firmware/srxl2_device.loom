@@ -1,0 +1,458 @@
+; srxl2_device.loom
+; A Spektrum SRXL2 bus device, a flight controller (device type 3): on the
+; one half-duplex wire of an SRXL2 receiver it answers the handshake
+; addressed to it, takes the channel data from every control packet into
+; a table for the host, and answers with a telemetry packet when a
+; control packet's ReplyID names it, turning the line round itself.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): SRXL2 is in no design
+; document. It uses the M2 core (pins, deadlines, a timed WAITP for the
+; gap inside a packet, the FIFOs), OEP for the turn-around, OUT to drive
+; the wire bit by bit, the tick divider's restart on a TICK_INT write
+; (SEMANTICS 4) to lock its bit grid to every start edge, the bit engine
+; in manual mode (SHI, SEMANTICS 6.9, built for the synchronous serial
+; programs) and its CRC unit (built for USB's CRC5/CRC16 and CAN's CRC15)
+; given SRXL2's polynomial 0x1021, and LD/ST to data memory (6.11). As in
+; crsf_rx.loom, the CRC is fed by SHO most significant bit first to pin
+; index 31, which no write reaches (6.3): the UART sends a byte least
+; significant bit first, the CRC is defined on bytes taken most
+; significant bit first. Received bytes reach the CRC straight from SR,
+; where SHI left them. No hardware knows SRXL2 or even a UART: the 8N1
+; framing, the packet length rule, the CRC feed and check, the handshake,
+; the channel mask, the reply decision, the turn-around and the telemetry
+; packet are firmware.
+;
+; The protocol (Spektrum's "Specification for Spektrum SRXL2", Rev K, and
+; its reference code; tools/protomodels/srxl2.py cites both by section and
+; line): UART 8N1 at 115200 baud, not inverted, one wire that no device
+; drives while idle (6.1, 6.2 a; section 5: 3.3 V levels, held high by
+; weak pull-ups). A packet is 0xA6, the type, the length of the whole
+; packet (5 .. 80), the payload and a CRC-16/XMODEM (polynomial 0x1021,
+; initial 0) over all of it, sent high byte first (7.1, 8.1); payload
+; fields are little endian. The packets this device takes:
+;   handshake 0x21, 14 bytes: SrcID, DestID, priority, baud rate, info,
+;     UID (7.2). DestID = this device: it answers with its own handshake,
+;     DestID = the master's SrcID (7.2.1 step 5; spm_srxl.c 952, 579).
+;     DestID = 0xFF: the master's baud-rate broadcast (step 6), reported.
+;   control data 0xCD: command, ReplyID, then for channel data (0) and
+;     failsafe (1) rssi, frame losses, a 32-bit channel mask and one
+;     16-bit value per set bit (7.7, 7.7.1), so 14 + 2N bytes. ReplyID =
+;     this device: it answers with telemetry 0x80, 22 bytes: DestID (the
+;     master's ID from the last handshake, 0xFF before one, 7.6) and the
+;     16 telemetry bytes the host gave. VTX data (2) is not for a flight
+;     controller (7.7) and is not answered.
+; Everything else (other types, other IDs) is ignored (6.2 l).
+;
+; Pins: LINE = BIDIR0, the SRXL2 signal (3.3 V logic). Released while
+; idle (the board's pull-up holds it high); driven push-pull (high) from one
+; bit before its answer's first start bit to the end of its last stop
+; bit. The specification gives no answer window and no turn-around time
+; (srxl2.py marks it unchecked); this device starts its answer's first
+; start bit 1.5 bits after the end of the master's last stop bit, and
+; drives the line only from half a bit after the master's stop bit has
+; ended.
+;
+; Rate: two ticks a bit. The host sets TICK_INT/TICK_FRAC to half a bit
+; before RUN: 115200 baud at the signed-off 45.45 MHz is 394.57 clocks a
+; bit, a half-bit of 197 + 73/256. The program writes TICK_INT back on
+; every start edge it hears, which restarts the tick there; each bit is
+; sampled at its middle on that grid (sport_sensor.loom's receiver). The
+; answer goes out on the same half-bit grid, every edge right after its
+; WAITD. The deadline pairs are proved for ticks of 190 clocks or more
+; (.tick below). 400000 baud is not offered (the handshake says 0, 115200
+; only), so the master keeps the bus at 115200.
+;
+; A byte: the start bit must still be low at its middle (else a glitch);
+; the previous byte, still in SR 15:8, goes to the CRC in the start bit;
+; SHI takes the 8 data bits at their middles; the stop bit is sampled at
+; its middle and the byte stored (two to a word, low byte first, so the
+; 16-bit fields land whole). A packet starts with a 0xA6 heard while
+; hunting; its third byte is the length, 5 .. 80, else it is dropped; a
+; low stop bit, a glitch or 40 ticks (20 bit times, two characters) of
+; idle after a byte drop it too. After its last byte the CRC must be 0.
+;
+; Host (INQ[0]): first the device ID (0x30 .. 0x3F for a flight
+; controller; a unit ID of 0 asks for the unprompted handshake of 7.2.1
+; step 3, which this program does not send, so give 0x31 .. 0x3F or use a
+; master that polls). Then any number of telemetry updates, one word
+; each, (k << 8) | byte sets telemetry byte k (0 .. 15); others are
+; ignored. Updates are taken while the line is idle, so one pushed before
+; a control packet starts is in that packet's answer.
+;
+; Status (OUTQ[0]), one word for each good packet it acts on, dropped if
+; OUTQ is full:
+;     0x1000 | master's ID   a handshake to this device, answered
+;     0x2000 | baud byte     the master's broadcast handshake (DestID 0xFF)
+;     0x3000 | cmd << 8 | rssi, plus 0x0200 if telemetry was sent and
+;            0x0400 if the length did not match the mask (no channel taken)
+;
+; Data memory (thread 3's quarter; the host reads it through IMEM space
+; with the thread halted; priority, baud, info and the UID in HPK may be
+; changed before RUN):
+;     0x180 .. 0x193  TPK   the telemetry packet's 20 bytes before its CRC:
+;                           A6 80 16, DestID, the 16 telemetry bytes (0)
+;     0x194 .. 0x19F  HPK   the handshake answer's 12 bytes before its CRC:
+;                           A6 21 0E, SrcID, DestID, priority 10, baud 0,
+;                           info 0, UID 0x4C4F4F4D little endian
+;     0x1A0 .. 0x1C7  BUF   the packet being received, two bytes a word
+;     0x1C8 .. 0x1E7  CH    channels 1 .. 32, the last value of each (0)
+;     0x1E8  FLOSS  frame losses, 0x1E9 MASKLO, 0x1EA MASKHI: the last
+;                   channel packet's; 0x1EB BADC: packets with a bad CRC
+;
+; Words: 370 in the image, plus BUF's 40 (no image: every word is stored
+; before it is read). Code 0x000 .. 0x12D, so it spills from thread 0's quarter
+; through thread 1's into thread 2's (threads 1 and 2 must not be
+; started), data 0x180 .. 0x1EB in thread 3's quarter. 102 words are
+; free (0x12E .. 0x17F, 0x1EC .. 0x1FF). The three CRC feeds are written
+; out (8 SHO each) rather than called, to keep the deadline checker's
+; call graph simple; that costs about 20 words.
+;
+; Weaker than a dedicated SRXL2 peripheral (a UART with a FIFO and an
+; idle-line interrupt): a start edge is found to within a slot, and the
+; bytes of one packet must keep coming with their stop-bit work done
+; before the next start edge (about 20 slots, under a half-bit); a
+; master 2 % fast or slow is received (tested on a full 32-channel
+; packet). After a packet the program is busy, not listening: about 2
+; bits deciding it, the answer itself, then up to about 5 bit times
+; copying 32 channels; the master's next packet comes 5.5 or 11 ms
+; later, but another device answering the master within that time would
+; be missed (and is not for this device anyway). Not implemented: the
+; unprompted handshake of a unit ID 0 (7.2.1 step 3), the 50 ms listen
+; after reset (step 2), the return to the handshake after 50 ms without
+; the master, 400000 baud, failsafe's "disable the channels not sent"
+; (7.7.2: failsafe values are taken like channel data and reported with
+; command 1 in the status), and the other packet types (bind, parameter,
+; signal quality), which are ignored.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .tick   190                     ; the shortest tick the pairs are proved for
+        .pins   LINE = BIDIR0
+        .equ    NOPIN = 31              ; SHO's pin: no write reaches it (6.3)
+        .equ    CFG_RX = 0              ; SHI: NRZ, LSB first, no CRC
+        .equ    CFG_CRC = 0x202         ; SHO: MSB first (DIR), CRC_EN
+        .equ    GAPT = 41               ; ticks from a stop bit's middle: 20 bits of idle
+        .equ    TPK = 0x180             ; data memory (header)
+        .equ    HPK = TPK + 20
+        .equ    BUF = HPK + 12
+        .equ    CH = BUF + 40
+        .equ    INFO = CH + 32          ; FLOSS, MASKLO, MASKHI, BADC
+        .equ    HANDSHAKE_W = 0x21 << 8 | 0xA6  ; the first word of a handshake in BUF
+        .equ    CONTROL_W = 0xCD << 8 | 0xA6    ; and of a control packet
+
+; Registers: r0 the byte; r1 bytes of the packet so far; r2 this device's
+; ID; r3 the master's ID (0xFF until a handshake); r4 the packet's length
+; (0 until its third byte); r5 the even byte held for the next; r6 the
+; half-bit tick (TICK_INT); r7 scratch.
+start:  .csr    BE_PINS, pin(LINE) << 5 | NOPIN ; SHI reads LINE, SHO no pin
+        .csr    CRC_POLY, 0x1021        ; CRC-16/XMODEM (8.1), 16 bits wide
+        .csr    CRC_INIT, 0
+        .csr    OUTGRP, (1 << 5) | pin(LINE)    ; OUT drives LINE alone
+        SETP    LINE, 1
+        OEP     LINE, 0                 ; released: the pull-up holds it high
+        CSRR    r6, TICK_INT            ; the host's half-bit
+        POP     r2                      ; this device's ID
+        LDI     r3, 0xFF                ; no master known yet
+
+; ------------------------------------------------------------- the bus
+; Hunting: the line is tested every tick, and telemetry updates are taken
+; from INQ in between.
+hunt:   .csr    BE_CFG, CFG_RX
+        LDI     r1, 0
+        LDI     r4, 0
+idle:   SETD    1
+        WAITP   LINE, 0, T              ; a start bit, or a tick of idle
+        BNT     sbit
+        WAITB   INQ_NE, T               ; TD is reached: T = 1 only if INQ is empty
+        BT      idle
+        .bounded "guarded by the WAITB above (TD reached); only this thread pops INQ"
+        POP     r0
+        MOV     r7, r0
+        SHRI    r7, 8                   ; k
+        CMPI    r7, 16
+        BC      idle                    ; not a telemetry byte: ignored
+        SHLI    r0, 8
+        SHRI    r0, 8
+        MOV16   r5, TPK + 4
+        ADD     r7, r7, r5              ; TPK + 4 + k
+        ST      r0, r7, 0
+        JMP     idle
+glitch: JMP     hunt                    ; (in JP's reach)
+
+; Inside a packet: the next start bit, or GAPT ticks of idle drop it.
+nextb:  SETD    GAPT
+        WAITP   LINE, 0, T
+        BT      hunt
+sbit:   CSRW    TICK_INT, r6            ; the tick restarts on the start edge
+        SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      LINE, 1, glitch         ; high again: a glitch
+        TEST    r1, r1
+        BZ      sdata                   ; the packet's first byte: nothing to feed
+        .csr    BE_CFG, CFG_CRC         ; the last byte, still in SR 15:8, to the CRC
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        .csr    BE_CFG, CFG_RX
+sdata:  LDI     r0, 8
+        CSRW    CNT, r0
+rbit:   WAITD   2
+        SHI
+        BNZ     rbit
+        WAITD   2                       ; the middle of the stop bit
+        JP      LINE, 0, glitch         ; a low stop bit: the packet is dropped
+        STSR    r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        TEST    r1, r1
+        BNZ     store
+        LDI     r7, 0xA6                ; the first byte must be the SRXL2 ID
+        CMP     r0, r7
+        BNZ     hunt
+        CRCI                            ; the CRC starts with it
+store:  MOV     r7, r1
+        SHRI    r7, 1                   ; C: an odd byte
+        BC      odd
+        MOV     r5, r0                  ; even: held for the next
+        CMPI    r1, 2
+        BNZ     count
+        MOV     r4, r0                  ; the length byte
+        CMPI    r4, 5
+        BNC     hunt                    ; under 5
+        LDI     r7, 81
+        CMP     r4, r7
+        BC      hunt                    ; over 80
+        JMP     count
+odd:    SWAP    r0, r0
+        OR      r0, r0, r5              ; the two bytes, low byte first
+        MOV16   r5, BUF
+        ADD     r7, r7, r5
+        ST      r0, r7, 0
+count:  INC     r1
+        CMP     r1, r4
+        BNZ     nextb
+
+; ------------------------------------------------------- a whole packet
+; At the middle of its last stop bit: the CRC byte still in SR goes to the
+; CRC, which must then read 0 (the catalogue's residue); then the packet
+; is decided and an answer started 2 ticks on, in the tx subroutine.
+        .csr    BE_CFG, CFG_CRC         ; and so it stays through an answer
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        STCRC   r0
+        TEST    r0, r0
+        BNZ     badcrc
+        MOV16   r7, BUF
+        LD      r0, r7, 0               ; 0xA6 | type << 8
+        LD      r5, r7, 1               ; length | byte 3 << 8
+        LD      r1, r7, 2               ; byte 4 | byte 5 << 8
+        MOV16   r7, HANDSHAKE_W
+        CMP     r0, r7
+        BNZ     ctrl
+        CMPI    r4, 14
+        BNZ     hdone
+        SWAP    r5, r5
+        SHLI    r5, 8
+        SHRI    r5, 8                   ; SrcID
+        SHLI    r1, 8
+        SHRI    r1, 8                   ; DestID
+        CMP     r1, r2
+        BZ      hsme
+        LDI     r7, 0xFF
+        CMP     r1, r7
+        BNZ     hdone                   ; another device's
+        MOV     r3, r5                  ; the broadcast: the master is its source
+        MOV16   r7, BUF
+        LD      r0, r7, 3               ; baud rate | info << 8
+        SHLI    r0, 8
+        SHRI    r0, 8
+        LDIH    r0, 0x20
+        JMP     report
+hsme:   MOV     r3, r5                  ; addressed here: answer the master
+        MOV16   r7, HPK
+        ST      r2, r7, 3               ; SrcID: this device
+        ST      r3, r7, 4               ; DestID: the master
+        MOV     r4, r7
+        LDI     r5, 12
+        CALL    tx
+        MOV     r0, r3
+        LDIH    r0, 0x10
+        JMP     report
+hdone:  JMP     hunt
+badcrc: MOV16   r7, INFO
+        LD      r0, r7, 3
+        INC     r0
+        ST      r0, r7, 3               ; BADC
+        JMP     hunt
+
+; Control data: command (byte 3) 0 or 1 only, a length of 14 + 2N, even.
+ctrl:   MOV16   r7, CONTROL_W
+        CMP     r0, r7
+        BNZ     hdone
+        MOV     r0, r5
+        SHRI    r0, 8                   ; the command
+        CMPI    r0, 2
+        BC      hdone                   ; VTX or reserved: not for this device
+        CMPI    r4, 14
+        BNC     hdone
+        MOV     r7, r4
+        SHRI    r7, 1
+        BC      hdone                   ; an odd length
+        SHLI    r1, 8
+        SHRI    r1, 8                   ; ReplyID
+        CMP     r1, r2
+        BNZ     chans
+        MOV16   r7, TPK                 ; telemetry, to the master
+        ST      r3, r7, 3
+        MOV     r4, r7
+        LDI     r5, 20
+        CALL    tx
+        JMP     chans
+
+; tx: send r5 bytes from data memory at r4 (one a word, each 0 .. 255),
+; then their CRC, high byte first, on the half-bit grid: the line driven
+; from the first WAITD on (2 ticks after the last deadline, the middle of
+; the master's last stop bit, so half a bit after that stop bit has
+; ended and the master has let go), the first start edge 2 ticks later,
+; the bytes back to back, the line released at the end of the last stop
+; bit. BE_CFG is CFG_CRC here. r0, r1, r4, r5, r7 clobbered.
+tx:     CRCI
+        ADDI    r5, 2                   ; and the two CRC bytes
+        LDI     r0, 1
+        OUT     r0                      ; high, the idle level
+        WAITD   2                       ; the end of the master's stop bit, and half a bit
+        OEP     LINE, 1                 ; driven
+txby:   CMPI    r5, 3
+        BNC     txc                     ; the CRC bytes
+        LD      r0, r4, 0
+        INC     r4
+        MOV     r7, r0
+        SHLI    r7, 8
+        LDSR    r7                      ; to the CRC, bit 7 first, and to no pin
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        JMP     txp
+txc:    STCRC   r0
+        CMPI    r5, 2
+        BNZ     txlo
+        SHRI    r0, 8                   ; the high byte first
+txlo:   SHLI    r0, 8
+        SHRI    r0, 8
+txp:    LDIH    r0, 1                   ; bit 8: the stop bit
+        SHLI    r0, 1                   ; bit 0: the start bit
+        LDI     r1, 10
+txb:    WAITD   2
+        OUT     r0                      ; every edge: the slot after its WAITD
+        SHRI    r0, 1
+        DJNZ    r1, txb
+        DJNZ    r5, txby
+        WAITD   2                       ; the end of the last stop bit
+        OEP     LINE, 0                 ; released
+        RET
+
+; ------------------------------------------------------------ channels
+; After any answer: the mask's bits are counted against the length, then
+; each channel sent is copied to its place in CH (the others hold their
+; last value, 7.7.1). r5 builds the status's high byte.
+chans:  MOV16   r7, BUF
+        LD      r4, r7, 1               ; length | command << 8
+        LD      r1, r7, 2               ; ReplyID | rssi << 8
+        MOV     r5, r4
+        SHRI    r5, 8
+        ORI     r5, 0x30                ; 0x30 | the command
+        SHLI    r4, 8
+        SHRI    r4, 8                   ; the length
+        SHLI    r1, 8
+        SHRI    r1, 8
+        CMP     r1, r2
+        BNZ     cnt
+        ADDI    r5, 2                   ; telemetry was sent
+cnt:    LD      r0, r7, 4               ; the mask, low half
+        LD      r1, r7, 5               ; high half
+        LDI     r7, 14                  ; the length it asks for: 14 + 2N
+pc0:    TEST    r0, r0
+        BZ      pc1
+        SHRI    r0, 1
+        BNC     pc0
+        ADDI    r7, 2
+        JMP     pc0
+pc1:    TEST    r1, r1
+        BZ      pc2
+        SHRI    r1, 1
+        BNC     pc1
+        ADDI    r7, 2
+        JMP     pc1
+pc2:    CMP     r7, r4
+        BZ      copy
+        ADDI    r5, 4                   ; the length does not match: nothing taken
+        JMP     stat
+copy:   MOV16   r7, BUF
+        LD      r0, r7, 3               ; frame losses
+        LD      r1, r7, 4
+        LD      r4, r7, 5
+        MOV16   r7, INFO
+        ST      r0, r7, 0
+        ST      r1, r7, 1               ; the mask, low half
+        ST      r4, r7, 2               ; high half
+        MOV     r0, r1
+        MOV16   r4, BUF + 6             ; the first value
+        MOV16   r1, CH
+cp0:    TEST    r0, r0
+        BZ      cp1
+        SHRI    r0, 1
+        BNC     cpn0
+        LD      r7, r4, 0
+        INC     r4
+        ST      r7, r1, 0
+cpn0:   INC     r1
+        JMP     cp0
+cp1:    MOV16   r7, INFO
+        LD      r0, r7, 2               ; channels 17 .. 32
+        MOV16   r1, CH + 16
+cp2:    TEST    r0, r0
+        BZ      stat
+        SHRI    r0, 1
+        BNC     cpn2
+        LD      r7, r4, 0
+        INC     r4
+        ST      r7, r1, 0
+cpn2:   INC     r1
+        JMP     cp2
+stat:   MOV16   r7, BUF
+        LD      r0, r7, 2
+        SHRI    r0, 8                   ; rssi
+        SHLI    r5, 8
+        OR      r0, r0, r5
+report: WAITB   OUTQ_NF, T              ; TD is reached: T = 1 only if OUTQ is full
+        BT      rdone
+        .bounded "guarded by the WAITB above (TD reached); only this thread pushes OUTQ"
+        PUSH    r0
+rdone:  JMP     hunt
+
+; The data memory, as the header gives it.
+        .org    TPK
+        .word   0xA6, 0x80, 22, 0xFF    ; the telemetry packet's header, DestID
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0xA6, 0x21, 14, 0x31, 0xFF, 10, 0, 0  ; handshake: IDs set when sent
+        .word   0x4D, 0x4F, 0x4F, 0x4C  ; UID 0x4C4F4F4D, little endian
+        .org    CH
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0              ; FLOSS, MASKLO, MASKHI, BADC
