@@ -131,3 +131,4 @@ q52	test_fw	test_fw_nfcv	test_nfcv_reader_inventory$
 q53	test_fw	test_fw_srxl2	test_srxl2_handshake_answered$
 q54	test_fw	test_fw_qspi	test_qspi_jedec_id$
 q55	test_fw	test_fw_usbpd	test_usbpd_crc_error$
+q56	test_fw	test_fw_vitc	test_vitc_line14_field1$
