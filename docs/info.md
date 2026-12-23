@@ -71,10 +71,11 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-256 programs come with the design (the `.loom` files in `firmware/` at
-3d60ac6, with the HP-IL loop device and the LocalTalk, Maple bus,
+260 programs come with the design (the `.loom` files in `firmware/` at
+00b6929, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
-(`eth_ping`), FDX-B and Game Boy Printer programs
+(`eth_ping`), FDX-B, Game Boy Printer, line 21 caption and FlexRay
+programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -83,7 +84,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-237 more were written after the hardware was complete: 236 for
+241 more were written after the hardware was complete: 240 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -128,6 +129,9 @@ side of the PS/2 host above). By date and RTL:
 - 5 on 2026-12-22/23: an Ethernet station that answers ARP and ping
   (`eth_ping`), an FDX-B animal identification tag and reader at
   baseband, and a Game Boy Printer and the console's side of its link.
+- 4 on 2026-12-23: a closed-caption encoder that adds the line 21 data
+  signal to the composite NTSC picture, a caption decoder for it on logic
+  levels, and a FlexRay frame transmitter and receiver at 2.5 Mbit/s.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -141,8 +145,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 237. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 237 (the repository's
+the 241. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 241 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -157,7 +161,16 @@ serializer and with the receiver and still pass. Among the 237 (the repository's
   were checked against the Holt HI-3717 data sheet; no source read gives
   the tolerance, the levels or the loss-of-sync rule; the RTL runs a
   scaled half-bit and short subframes, the model also 8192 words a
-  second).
+  second), and FlexRay frame coding, a transmitter and a receiver at
+  2.5 Mbit/s on the logic pins of a bus driver (the frame and byte start
+  sequences and both CRCs, from the FlexRay Protocol Specification 2.1
+  Rev. A; 2.5 Mbit/s only; no start-up, clock synchronisation or
+  schedule; the host supplies the header CRC; the receiver takes one
+  sample a bit, resynchronised on every byte start, instead of the
+  specification's eight-sample majority, because a thread has 4.5 slots
+  a bit; the frame CRC is checked after the frame, leaving a blind time;
+  TxD edges jitter 0 to 3 clocks against an electrical specification not
+  read; the two do not load together).
 - Building, industrial and motion: DALI, KNX TP1, DMX512, Modbus RTU,
   IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a
   STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), the
@@ -265,7 +278,15 @@ serializer and with the receiver and still pass. Among the 237 (the repository's
 - Sensors, displays and power: 1-Wire (with the ROM search), DHT22,
   HX711, TM1637, HD44780 LCD (4-bit), TI HDQ battery gauge, DS1302
   real-time clock, Microwire 93C46 EEPROM, MIPI I3C Basic (controller
-  and target with dynamic address assignment), monochrome composite video.
+  and target with dynamic address assignment), monochrome composite video,
+  and closed captions on its line 21 with a decoder (the line 21 data
+  signal from 47 CFR 73.699 Figure 17, read in the last versions of the
+  now reserved CFR sections; bit order from the Linux V4L2
+  documentation; CEA-608 is sold and was not read; data and run-in at
+  100 IRE, not 50, because the two-pin DAC has no 50 IRE level, and the
+  run-in square; at 50 MHz, the composite program's clock; the encoder
+  spills into thread 1's quarter; the decoder works on logic levels only,
+  and no real television or decoder was tried).
 - Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone
   receive, S/PDIF transmit and receive at 32 kHz, MIDI 1.0, Morse code, MFM floppy write and
   read (IBM double density), an EPC Gen2 UHF RFID tag and reader at

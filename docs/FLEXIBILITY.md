@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 237 programs written after the hardware froze (236 for
+There are 241 programs written after the hardware froze (240 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 241 `.loom` files that are not design targets, which include
+the 245 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -81,9 +81,12 @@ format). Five more were written the next night, 2026-12-22, on the
 same RTL: `eth_ping` (an IPv4 station that answers ARP and ping over
 10BASE-T), `fdxb_tag` and `fdxb_reader` (FDX-B animal identification)
 and `gbprinter_dev` and `gbprinter_host` (the Game Boy Printer and the
-console's side of its link).
+console's side of its link). Four more were written on 2026-12-23, on
+the same RTL: `cc608_enc` and `cc608_dec` (closed captions on line 21
+of the composite NTSC picture, and a decoder for them) and `flexray_tx`
+and `flexray_rx` (FlexRay frame coding at 2.5 Mbit/s).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 237.
+judge-style trial, which is not one of the 241.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -337,7 +340,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `fdxb_reader` | 2026-12-22 | 23:34 | 23:35 | 23:44 (model 23:37), the RTL on the same scaled field | 10 min | 126 | b5f7282 |
 | `gbprinter_dev` | 2026-12-22 | 23:25 | 23:27 | 23:50 (model about 23:28), the RTL at a scaled clock; again at 00:06 after the start-up fix | 25 min | 128 | 473194b |
 | `gbprinter_host` | 2026-12-22 | about 23:32 | 23:36 | 00:06 on 2026-12-23 (model 23:40), the RTL at the same scaled clock | about 34 min | 117 | 473194b |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 237, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `cc608_enc` | 2026-12-23 | about 00:36 | 00:38 | 00:43 (model 00:39), the RTL at 50 MHz | about 7 min | 152 | 7f2751e |
+| `cc608_dec` | 2026-12-23 | 00:45 | 00:46 | 00:50 (model 00:47), on one chip with `cc608_enc` | 5 min | 54 | 7f2751e |
+| `flexray_tx` | 2026-12-23 | about 00:42 | about 00:44 | 01:01 (model about 00:48), the real 2.5 Mbit/s | about 19 min | 212 | ec91572 |
+| `flexray_rx` | 2026-12-23 | about 00:49 | about 00:52 | 01:01 (model 00:56, its error scenarios about 00:59), the real 2.5 Mbit/s | about 12 min | 276 | ec91572 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 241, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -677,6 +684,18 @@ Programs written in later nights are added here as they are integrated.
   no gap is short), the module was green on both backends at 00:06 on
   2026-12-23, which is the console's time to green; the RTL runs a
   scaled clock with one-tile packets.
+- The same night, two more agents (line 21 captions and FlexRay,
+  2026-12-23) took 5 to about 19 minutes a program. `cc608_enc` and
+  `cc608_dec` were green on the RTL at 00:43 and 00:50 with no scaled
+  time: line 21 is the field's 21st line, so the RTL runs from the start
+  to line 22 or 23 of the first field 1. Both run at 50 MHz, the clock of
+  `composite_ntsc`, whose raster the encoder reuses. `flexray_tx` and
+  `flexray_rx` were green on the RTL together at 01:01, at the real
+  2.5 Mbit/s; the FlexRay agent spent 00:38 to 00:42 on its reference
+  model before the first line, and its times are logged only to within a
+  few minutes ("about"). Four bugs were found and fixed while it wrote
+  them (TxEN one bit early, the receive buffer over the CRC table, a
+  broken BSS that only delayed the edge, a 17-bit TSS accepted).
 
 ## Three time measures
 
@@ -759,7 +778,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 237) and
+(ten of the 241) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -768,7 +787,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B and Game Boy Printer rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption and FlexRay rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -800,9 +819,10 @@ commit 819dd09), the HP-IL row (2026-12-19, commits 4845cd9 and
 commits 1c4f278, 4f2a4de and 98396ba), the SD host and Disk II rows
 (2026-12-21, commits 2848adb and 3c9206a), the Nexa and ADS-B rows
 (2026-12-21, commits 60b7a0c and 5a73833), the ARINC 717 and C64
-tape rows (2026-12-21, commits ea06a85 and 549d288) and the `eth_ping`,
+tape rows (2026-12-21, commits ea06a85 and 549d288), the `eth_ping`,
 FDX-B and Game Boy Printer rows (2026-12-22, commits 321cd42, b5f7282
-and 473194b) were written on that RTL: `src/` at those commits
+and 473194b) and the line 21 caption and FlexRay rows (2026-12-23,
+commits 7f2751e and ec91572) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,

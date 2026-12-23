@@ -191,6 +191,8 @@
 - [A station you can ping: eth_ping.loom](#a-station-you-can-ping-eth_pingloom)
 - [FDX-B animal identification: fdxb_tag.loom and fdxb_reader.loom](#fdx-b-animal-identification-fdxb_tagloom-and-fdxb_readerloom)
 - [Game Boy Printer: gbprinter_dev.loom and gbprinter_host.loom](#game-boy-printer-gbprinter_devloom-and-gbprinter_hostloom)
+- [Line 21 closed captions: cc608_enc.loom and cc608_dec.loom](#line-21-closed-captions-cc608_encloom-and-cc608_decloom)
+- [FlexRay frame coding at 2.5 Mbit/s: flexray_tx.loom and flexray_rx.loom](#flexray-frame-coding-at-25-mbits-flexray_txloom-and-flexray_rxloom)
 
 </details>
 
@@ -489,6 +491,10 @@ own from the bit rate it measures on every sync byte.
 | `fdxb_reader.loom` | RF_CLK = OUT0 (the field clock), DEMOD = IN0 (the envelope) | 7 (thread 0) + 119 (thread 1, 0x080..0x0F6) and a 7-word buffer at 0x0F8..0x0FE | thread 0: P = half the field period (169.33: TICK_INT 169, TICK_FRAC 85 for 134.2 kHz at 45.45 MHz; at least 20); thread 1: a quarter bit, 16 P (2,709.3), at least 256 | 8 clocks (thread 0, the JMP path at P = 20); 249 clocks (thread 1 at Q = 256) | the model tag at 134.2 kHz and a 40-clock field, from bit 0 and from bit 119; with fdxb_tag.loom on one chip; CRC, control-bit and missing-boundary telegrams rejected |
 | `gbprinter_dev.loom` | SCK = IN2, SIN = IN3 (the console's serial out); SOUT = OUT2 (push-pull, to the console's serial in) | 128: thread 1, 0x080-0x0FF (with `gbprinter_host`: 245 words, each in its own quarter) | 45 + 115/256 clocks (set by the program: 1.000 us at 45.45 MHz); no deadline pair (every wait is on the console's clock, in 250 us pieces) | no pair; one `.bounded` (the `PUSH` behind a `WAITB OUTQ_NF, T` test) | 250 kHz scaled rate: INIT, a one-tile DATA packet and a STATUS with a bad checksum from a model console, stray bytes before the magic (RTL and model); with `gbprinter_host` on two threads (RTL and model); 8192 Hz, the real rate; the 100 ms packet time-out; a host that falls behind; a full 640-byte band through the pair (model) |
 | `gbprinter_host.loom` | SCK = OUT0, SOUT = OUT1 (push-pull); SIN = IN0 (the board pulls it up) | 117: thread 0, 0x000-0x074 | 45 + 115/256 clocks (set by the program: 1.000 us at 45.45 MHz); `.tick` 45 proved | 29 clocks (9 pairs); no `.bounded` (each `POP` and `PUSH` is followed by a `SETD`) | with `gbprinter_dev` on two threads at 250 kHz scaled rate (RTL and model); a model printer that reports busy and a bad checksum; no printer (FFFFh); 8192 Hz, the real rate, every edge measured (model) |
+| `cc608_enc.loom` | SYNC = OUT0, VIDEO = OUT1 (composite_ntsc's resistor DAC, unchanged) | 152: thread 0, 0x000-0x097, 24 words into thread 1's quarter, so thread 1 must not run | 1 clock as the checker counts it (it drops TICK_FRAC; the tick is 511/256 clocks at 50 MHz) | 8 clocks (71 pairs; one `POP` `.bounded`) | 50 MHz, composite_ntsc's board clock: line 21 of the first field 1 with the pair 'A' 'C' and with no word (the null pair 0x80 0x80), every edge on Figure 17's grid within 0.10 us (RTL and model); two frames and the start of a third, odd parity over all 128 characters, the grid against every number Figure 17 prints (model); never at 45.45 MHz |
+| `cc608_dec.loom` | CSYNC = IN0, CVID = IN1 (logic levels; beside `cc608_enc` the board wires OUT0 to IN0 and OUT1 to IN1) | 54: thread 2's quarter | the same 511/256-clock tick (a bit cell is 49.75 ticks) | 17 clocks (16 pairs; one `PUSH` `.bounded`) | 50 MHz: with `cc608_enc` on one chip, the pair 'A' 'C' (RTL and model); three frames, field 2 ignored (model); no real composite signal |
+| `flexray_tx.loom` | TXD = OUT0, TXEN = OUT1 (active low), to a FlexRay bus driver; both idle high | 212: code 0x000-0x0B2 and the configuration word and nibble table at 0x0B3-0x0D3 (past thread 0's quarter), the frame buffer at 0x100-0x183; runs alone, and does not load with `flexray_rx` | one bit, 18 + 46/256 clocks at 45.45 MHz (set by the program) | 2 clocks (26 pairs; no `.bounded`; no late staged edge) | 2.5 Mbit/s at 45.45 MHz: the conformance codeword (frame CRC F3 39 C1 appended), TxEN low for exactly the coded bits, every TxD edge 6 to 9 clocks after its tick, the specification's decoder at all 8 sample phases (RTL and model); channel B and a 15-bit TSS, two frames (model) |
+| `flexray_rx.loom` | RX = IN0 (RxD from a FlexRay bus driver; idles high) | 276: code 0x000-0x0F2 and the configuration word and nibble table at 0x0F3-0x113, a spare word at 0x117 and the frame buffer at 0x118-0x19A; runs alone, and does not load with `flexray_tx` | one bit, 18 + 46/256 clocks (set by the program; timeouts only, the samples are timed in slots) | no deadline pairs: each byte is a straight-line block timed in 4-clock slots from the wait that found its BSS edge | 2.5 Mbit/s at 45.45 MHz: the conformance codeword, a frame CRC error and then a broken BSS (RTL and model); a wrong header CRC (the catalogue's third codeword), +-1500 ppm (a model sweep decodes up to +-3 %), length, FES and TSS errors, the transmitter's recorded TxD replayed into the receiver (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -17534,7 +17540,9 @@ director's check after the merge: both programs assemble clean under
 - **PHY-GL-SDF candidate**: `test_fdxb_tag_to_model_reader` (the tag
   alone against the model reader's 32-clock field: build, then one whole
   telegram; about 160 k clocks, 3.55 ms simulated). Gate-level run: group
-  q48 in `scripts/gl/sdf_groups.txt`: [pending: gate-level q48/q49].
+  q48 in `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-23 (3.55 ms simulated, 1,904 s) with the same netlist, SDF and
+  cell-model files as q38 to q47 (`docs/VERIFICATION.md`).
 
 Not done: no real FDX-B tag, reader or coil was used; HDX is not done;
 the ISO texts were not read.
@@ -17661,8 +17669,325 @@ passed (`test_fw_gbprinter`, `test_counts`, `test_fw_build`), and the RTL
 - **PHY-GL-SDF candidate**:
   `test_gbprinter_host_and_printer_on_two_loom_threads` (both programs,
   about 3.3 ms simulated). Gate-level run: group q49 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q48/q49].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-23 (3.31 ms simulated, 1,921 s) with the same netlist, SDF and
+  cell-model files as q38 to q47 (`docs/VERIFICATION.md`).
 
 Not done: no real Game Boy, printer, camera or link cable was used;
 Nintendo's manual was not read; the RTL ran a scaled clock with
 one-tile packets.
+
+## Line 21 closed captions: cc608_enc.loom and cc608_dec.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names
+television captions. Analogue NTSC television carried its closed
+captions on line 21 of field 1, a line of the vertical blanking interval
+that no picture uses. The line holds a clock run-in of seven cycles at
+32 times the line rate, two 0 start bits and a 1, then two 7-bit
+characters, each with an odd parity bit, least significant bit first.
+A caption decoder in the television reads that line and draws the text.
+`cc608_enc.loom` is `composite_ntsc.loom`'s raster (525 lines, 2:1
+interlace, eight bars) with that line 21 signal added, on thread 0.
+`cc608_dec.loom` is a decoder for the same signal on logic levels, on
+thread 2. They load together.
+
+- **Hardware reused**: the fractional tick (SEMANTICS 4, built for baud
+  rates such as 115200 that are no whole number of clocks), which makes
+  the line an exact 1592 ticks and so the caption bit cell an exact 49.75
+  ticks; the deadline-latched pin write (SEMANTICS 6.10, built for
+  clock-exact serial edges, `ws2812` and DShot), which puts every sync,
+  run-in and data edge on its tick; the edge waits with a deadline
+  timeout (`WAITE ... T`, built for receivers that must give up), which
+  tell the decoder field 1 from field 2; the host FIFOs.
+- **What the firmware does that no hardware does**: the raster, the line
+  count that finds line 21, the run-in, the start bits, the bit cells
+  and the parity (encoder); the sync separation by pulse width, the field
+  test, the line count and the sampling (decoder). No hardware knows
+  television or captions.
+- **Pins**: encoder SYNC = OUT0, VIDEO = OUT1, `composite_ntsc`'s two
+  outputs and resistor DAC, unchanged; decoder CSYNC = IN0 (low in every
+  sync pulse), CVID = IN1 (high above the slice line). On one chip the
+  board wires OUT0 to IN0 and OUT1 to IN1.
+- **Size**: encoder 152 words of thread 0 (0x000 to 0x097: about 95 for
+  the raster, 57 for the caption line and its dispatch). It spills 24
+  words into thread 1's quarter, so thread 1 must not run. Decoder 54
+  words in thread 2's quarter. Together 206 of 512; thread 3 is free.
+- **Host words, encoder** (INQ[0]): one word a caption pair, bits 6:0
+  the first character, 14:8 the second (bits 7 and 15 ignored; the
+  program sets the parity). It takes at most one word a frame, at line 1
+  of field 1, without waiting, and sends it once; with none queued it
+  sends the null pair 0x80 0x80. `composite_ntsc`'s white row is not in
+  this program.
+- **Host words, decoder** (OUTQ[2]): one word a frame, bits 7:0 the
+  first byte and 15:8 the second, parity bits included; the host checks
+  odd parity and drops null pairs. A frame whose start bits are not 0, 1
+  pushes nothing. A full OUTQ drops the frame's word (tested, never a
+  stall).
+- **Frame**: as `composite_ntsc`, except that line 21 of field 1 carries
+  the caption line and no picture (field 1 has 241 picture lines, 22 to
+  262); field 2's line 284 is picture.
+- **Timing, encoder** (Figure 17; ticks of 39.92 ns after the H
+  reference): run-in from 10.074 us, 7 cycles of 32 fH = 503.497 kHz,
+  rising at 265, 315, 365, 414, 464, 514 and 564 ticks, each high 25
+  ticks; the start bit 1 at 688 ticks (27.452 us); 16 data cells of H/32
+  = 1.986 us (49, 50, 50, 50 ticks a group of four: exactly 199); data end
+  at 1534 ticks (61.216 us). Measured on the model: every edge within 40
+  ns of the grid (run-in 9 to 40 ns late, start bit 8 ns late, data -4
+  to +10 ns). `--strict`: 71 deadline pairs, worst slack 8 clocks (the
+  checker takes a tick as one clock; at 50 MHz a tick is about two), one
+  `POP` bounded by declaration, no diagnostic.
+- **Timing, decoder**: a pulse still low 200 ticks (8 us) after its fall
+  is a broad pulse (SMPTE 170M Figure 7); after the broad pulses and six
+  equalising pulses, a fall half a line later means field 1, a timeout
+  field 2. It counts H syncs to line 21 and samples the cells at their
+  centres, timed from the H sync's fall (3 to 6 ticks late through the
+  input synchroniser): the second 0 start bit at 663 ticks, the 1 at 712,
+  data bit i at 762 + 49.75 i. It does not lock to the run-in as a real
+  decoder does (Figure 17 note 5); the sample error is well under a
+  quarter of a cell. `--strict`: 16 deadline pairs, worst slack 17
+  clocks, one `PUSH` bounded by declaration.
+- **Clock**: 50 MHz, `composite_ntsc`'s board clock: the raster and the
+  caption line are counted in its 511/256-clock ticks. At the signed-off
+  45.45 MHz the line would need other tick and count values; that was
+  not done.
+- **Weaker than the sources, or unchecked**:
+  - Figure 17 draws a data 1 and the run-in crests at 50 IRE and the
+    run-in as a sine. `composite_ntsc`'s two pins make only sync tip,
+    blanking and 100 IRE white, so a data 1 and a run-in crest are 100
+    IRE and the run-in is a square wave, high where the figure's sine is
+    above its 25 IRE slice line. A decoder that sets its slicer from the
+    run-in reads the same bits; one that checks the amplitude may reject
+    them. A true 50 IRE needs a third resistor (about 480 ohm, 470 in the
+    E12 series) from a spare pin such as OUT2; it would lower every level
+    by about 10 %. That is a board change and a different program, not
+    made: the board is unchanged.
+  - Figure 17 prints 61.342 us (0.965 H) for the end of the data, but its
+    own 27.452 us start bit plus 17 cells of H/32 is 61.216 us, and
+    27.452 is exactly 10.074 + 8.75 H/32, the grid its notes 4 to 6
+    describe. The figure is marked "horizontal dimensions not to scale".
+    The program and the model use the grid (61.216 us); 61.342 would make
+    the last cell 0.126 us long.
+  - Figure 17 prints no tolerance; the model decoder's 0.10 us on every
+    edge is its own choice.
+  - No colour burst (monochrome, as `composite_ntsc`), and the rise times
+    are the pins' (Figure 17 note 2 asks for a 2T bar).
+  - The encoder spills into thread 1's quarter.
+  - The decoder works on logic levels only. A real composite signal would
+    need a sync separator and a comparator at 25 IRE in front (not built,
+    not tested). No real television or caption decoder was tried.
+- **Sources** (read 2026-12-23): the caption decoder rule the brief named,
+  47 CFR 15.119, is reserved since 2016-12-15; its text moved to 47 CFR
+  79.101, itself reserved since 2025-10-03. Both were read in their last
+  versions on eCFR: 79.101 of 2025-01-01 ((b) line 21 of field 1 by
+  73.682(a)(22); (i)(1) a lone non-printing byte 00h to 0Fh is ignored,
+  so 0x80, a 0 with its parity bit, is the filler; (j) odd parity), and
+  73.682(a)(22)(i) of 2023-03-30, which points to Figure 17 of 73.699,
+  "Line 21 field data signal format", read as an image from the 2015 CFR
+  (govinfo). Figure 17 gives every time above. Neither CFR section gives
+  the bit order: least significant bit first, parity bit last, is from
+  the Linux V4L2 sliced VBI documentation, 4.7.3.2
+  (V4L2_SLICED_CAPTION_525). CEA-608 itself is sold and was not read.
+  The raster follows SMPTE 170M as `composite_ntsc.loom` does. Each
+  figure is cited in the reference model.
+
+### Tests: line 21 captions
+
+Reference model: `tools/protomodels/cc608.py` (a byte pair to line 21
+levels and times, and a decoder from pin levels). Tests:
+`tools/tests/test_fw_cc608.py`, 9 on the model. `CompositeMonitor`
+checks the raster (SMPTE 170M) and `Cc608Decoder` reads line 21 of each
+field 1: seven run-in cycles, the start bits, 16 cells sampled at their
+centres, every edge on Figure 17's grid within 0.10 us, odd parity. Line
+21 is the field's 21st line, so the RTL needs no scaled time: it runs
+from the start to line 22 or 23 of the first field 1. On the RTL, 3 of 3
+(2.2 to 2.5 ms simulated each): `test_cc608_line21_pair` (the host pair
+'A' 'C', 0xC1 0x43), `test_cc608_null_pair` (no word: 0x80 0x80) and
+`test_cc608_encoder_to_decoder` (both programs on one chip, the
+decoder's word equal to the model decoder's). On the model only: two
+frames and the start of a third (a pair, the null pair, a pair pushed
+late; field 2 all bars) for each program, odd parity over all 128
+characters, and the grid against every number Figure 17 prints. The
+director's check after the merge: both programs assemble clean under
+`--strict` (152 and 54 words), 32 Python tests passed (`test_fw_cc608`,
+`test_counts`, `test_fw_build`), and the RTL 3 of 3.
+
+- **Timestamps** (Eastern, 2026-12-23): `cc608_enc` first line about
+  00:36, assembled `--strict` clean 00:38, green on the model 00:39 and on the
+  RTL 00:43; `cc608_dec` first line 00:45, assembled clean 00:46, green
+  on the model 00:47 and on the RTL 00:50.
+- **PHY-GL-SDF candidate**: `test_cc608_line21_pair` (every kind of sync
+  pulse and the whole caption line, every edge a latched write).
+  Gate-level run: group q50 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q50/q51].
+
+Not done: no real television, caption decoder or composite signal was
+used; the data and run-in are at 100 IRE, not 50; the programs run only
+at 50 MHz; CEA-608 was not read.
+
+## FlexRay frame coding at 2.5 Mbit/s: flexray_tx.loom and flexray_rx.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names
+FlexRay. FlexRay is the automotive time-triggered bus (X-by-wire,
+chassis and powertrain backbones). Each node has a communication
+controller beside a bus driver: the controller sends TxD and TxEN to the
+driver and receives RxD from it. These two programs are the coding half
+of a controller at FlexRay's slowest rate, 2.5 Mbit/s, on those logic
+pins. `flexray_tx` codes a frame from host words and appends the frame
+CRC; `flexray_rx` decodes frames and checks both CRCs. A frame is sent as
+a transmission start sequence (TSS, a run of LOW bits), a frame start
+sequence (FSS, one HIGH bit), every byte behind a byte start sequence
+(BSS, HIGH then LOW), and a frame end sequence (FES, LOW then HIGH).
+There is no cluster start-up, no clock synchronisation, no schedule (no
+static or dynamic segment), no symbols (CAS, MTS, wakeup) and no
+physical layer: the host decides when a frame goes out and what a
+received frame means. Each program runs alone on thread 0.
+
+- **Hardware reused**: the bit engine's shifter (`SHO`/`SHI`, built for
+  UART and SPI framing) for TxD and for collecting RxD's samples; its CRC
+  engine (built for the CRC5, CRC15 and CRC16 presets) for the 11-bit
+  header CRC, left-aligned; the deadline-latched pin write (`SETP ... D`,
+  built for WS2812) for TxEN's two edges, exact on their ticks; the data
+  memory (`LD`/`ST`, built for device emulation) for the frame buffer
+  and a 16-entry nibble table of the 24-bit frame CRC; the level waits
+  (`WAITP`, built for I2C and SPI) and the tick restart by a `TICK_INT`
+  write (the CAN receiver's hard synchronisation) for every edge the
+  receiver finds.
+- **What the firmware does that no hardware does**: the coding (TSS, FSS,
+  a BSS before every byte, FES) and the 24-bit frame CRC, which the
+  16-bit CRC engine cannot hold (transmitter); finding the TSS, the FSS
+  and every BSS, resynchronising on each BSS, checking each BSS and the
+  FES, the length check and the frame CRC (receiver). New against
+  `can_loopback`: no bit stuffing (FlexRay frames every byte instead), a
+  CRC wider than the engine, and a receiver timed in slots rather than
+  ticks.
+- **Pins**: TXD = OUT0 and TXEN = OUT1 (`flexray_tx`, both idle high,
+  TXEN active low), RX = IN0 (`flexray_rx`, idles high), logic levels for
+  a bus driver.
+- **Size**: `flexray_tx` 212 words with its configuration word and nibble
+  table (0x000-0x0D3, past thread 0's quarter) and a frame buffer at
+  0x100-0x183; `flexray_rx` 276 words with its table (0x000-0x113) and a
+  frame buffer at 0x118-0x19A. Each is a whole-chip program. They do not
+  load together, so a node that both sends and receives is not built:
+  a frame buffer for FlexRay's 254-byte payload, two programs and two CRC
+  tables do not fit the 512-word memory.
+- **Host words, transmitter** (INQ[0]): once, a configuration word (bits
+  3:0 gdTSSTransmitter, 3 to 15 bits; bit 15 channel B, frame CRC
+  initial value 0xABCDEF instead of channel A's 0xFEDCBA); then for every
+  frame its header and payload bytes two to a word, first byte in 15:8,
+  3 + L words for a payload length L (the last word's low byte is
+  ignored). The header CRC is the host's: the specification (4.5.2) says
+  the transmitting controller must not compute it.
+- **Host words, receiver**: once, the configuration word (bit 15 channel
+  B) to INQ[0]; then for every frame, to OUTQ[0], a status word
+  `n << 8 | flags` and n words, the bytes as decoded, frame CRC included,
+  two to a word (an odd last byte in 15:8). Flags: 1 header CRC, 2 frame
+  CRC, 4 coding (a BSS or the FES wrong, a TSS over 16 bits, over 3 HIGH
+  bits after it, no BSS edge by the next strobe point), 8 length (the FES
+  not after 8 + 2L bytes, or a frame over the buffer). The CRCs are
+  checked only when the FES is where the length says. After every frame
+  the receiver waits for 11 HIGH bits (cChannelIdleDelimiter) before it
+  looks for the next TSS.
+- **Timing, transmitter**: one tick a bit, TICK_INT 18, TICK_FRAC 46 at
+  45.45 MHz (18.1797 clocks, 110 ppm fast against the 1500 ppm of
+  cClockDeviationMax). Every byte is a straight-line block of ten
+  `WAITD 1; SHO` pairs with at most two other instructions between, which
+  prepare the next shift register value. So TxD does not drift, but its
+  edges lie 6 to 9 clocks after their ticks: 0 to 3 clocks (up to 66 ns,
+  16 % of a bit) of jitter from the 4-clock slot grid. A latched `SETP`
+  per bit would be exact but needs more slots than a bit has (4.5).
+  TxEN falls on the first TSS bit's tick and rises on the tick that ends
+  the FES (3.2.1.1.4), both exact; the first TxD edge trails TxEN's by 6
+  to 9 clocks. `--strict`: 26 deadline pairs, worst slack 2 clocks, no
+  `.bounded`, no late staged edge.
+- **Timing, receiver**: the specification samples 8 times a bit, votes
+  over 5 samples and strobes at sample 5 (3.2.2, 3.2.3). A thread gets a
+  slot every 4 clocks, 4.5 slots a bit, so it cannot oversample. Each
+  byte is instead a straight-line block timed in slots: a level wait
+  finds the BSS's falling edge (1 to 4 clocks late, the slot grid), nine
+  `SHI`s follow at the slots nearest the bits' centres, the next BSS's
+  HIGH bit is tested and the next edge awaited, with a timeout at the
+  next strobe point (the tick restarted inside the block). It
+  resynchronises on every BSS, as the specification does. The TSS (up
+  to 16 bits) and the 1 to 3 HIGH bits after it are timed with the tick,
+  restarted on their edges. `--strict`: no deadline pairs, no
+  diagnostic.
+- **The CRCs**: the transmitter computes the frame CRC from the buffered
+  frame before it sends (about 150 clocks a byte, so frames are always
+  more than 11 bits apart). The receiver checks both after the FES: the
+  header CRC in the engine (0x385 << 5, initial 0x01A << 5), the frame
+  CRC with the nibble table, residue 0 over the frame. The frame CRC
+  cannot run during the frame: the CRC engine is 16 bits wide, and a
+  byte's two nibble steps take 31 slots against about 20 free in its
+  block.
+- **Weaker than the specification, or unchecked**:
+  - 2.5 Mbit/s only, the slowest of FlexRay's rates.
+  - No start-up, no clock synchronisation, no schedule, no symbols, no
+    physical layer (above).
+  - The host supplies the header CRC (4.5.2).
+  - The receiver takes one sample a bit, resynchronised on every BSS,
+    instead of the specification's eight samples and majority vote,
+    because a thread has only 4.5 slots a bit. Each sample lies within
+    about 3.5 clocks (19 % of a bit) of the bit's centre, not 1 sample
+    (12.5 %), and there is no vote: a glitch at a sample point changes
+    the bit (the CRCs catch it), and any LOW level is an edge. A model
+    sweep decodes frames with the line's bit 3 % long or short (4 %
+    fails), against the 0.15 % allowed. No minimum TSS length is checked.
+  - The frame CRC is checked after the frame. That, and the host popping
+    the report (the `PUSH`es wait for it), leaves the receiver deaf for at
+    least 8 bit times a byte after each FES (2,050 clocks for a 13-byte
+    frame on the model): the next static slot's frame can be missed.
+  - TxD edges carry 0 to 3 clocks of jitter. The specification bounds
+    TxD's timing only in the electrical physical layer specification,
+    which was not read; the test runs the specification's own decoder on
+    the recorded TxD at all eight sample phases instead.
+  - The transmitter and the receiver do not load together.
+- **Sources** (read 2026-12-23): the FlexRay Communications System
+  Protocol Specification, Version 2.1 Revision A (FlexRay Consortium,
+  2005; a registered copy mirrored by a university): coding 3.2.1.1.1 to
+  3.2.1.1.6, decoding 3.2.2 to 3.2.4 and 3.2.6.3, frame format 4.2 to
+  4.4, the CRCs 4.5, constants Table A-1 and gdTSSTransmitter Table B-1.
+  The CRCs were checked against the RevEng CRC catalogue (CRC-11/FLEXRAY
+  check 0x5A3, CRC-24/FLEXRAY-A 0x7979BD, -B 0x1F23B8) and its five
+  channel-A codewords, whole frames it quotes from the FlexRay Protocol
+  Conformance Test Specification 3.0.1, section 2.7.5 (that document was
+  not read). A finding: only the first codeword (18 02 02 09 88 00 00 F3
+  39 C1: frame ID 2, a sync and startup frame, one payload word, cycle 8)
+  has the header CRC 4.5.2 gives; the other four carry header CRCs that
+  do not match. The catalogue attests only the frame CRC, so they are
+  good frame-CRC vectors, and the third one is the receiver's
+  header-CRC-error test.
+
+### Tests: FlexRay
+
+Reference model: `tools/protomodels/flexray.py` (the coding, both CRCs,
+the specification's decoder with eight samples a bit, the catalogue's
+codewords). Tests: `tools/tests/test_fw_flexray.py`, 11 on the model,
+all at the real rate, 2.5 Mbit/s at 45.45 MHz. On the RTL, 3 of 3:
+`test_flexray_tx_codeword` (the transmitter sending the conformance
+codeword), `test_flexray_rx_codeword` (the receiver decoding it) and
+`test_flexray_rx_crc_error_and_broken_bss` (a frame CRC error, then a
+broken BSS). On the model only: the transmitter on channel B with a
+15-bit TSS and two frames, a wrong header CRC, +-1500 ppm at several
+phases, length, FES and TSS errors, and the transmitter's recorded TxD
+replayed into the receiver. The director's check after the merge: both
+programs assemble clean under `--strict` (212 and 276 words), 34 Python
+tests passed (`test_fw_flexray`, `test_counts`, `test_fw_build`), and
+the RTL 3 of 3 at 2.5 Mbit/s.
+
+- **Timestamps** (Eastern, 2026-12-23, to within a few minutes): the
+  reference model 00:38 to 00:42; `flexray_tx` first line about 00:42,
+  assembled clean about 00:44, green on the model about 00:48;
+  `flexray_rx` first line about 00:49, assembled clean about 00:52,
+  green on the model 00:56 and with its error scenarios about 00:59;
+  both green on the RTL at 01:01.
+- **PHY-GL-SDF candidate**: `test_flexray_tx_codeword` (1.3 ms simulated
+  on the RTL, most of it the program load; the frame itself is about
+  1,950 clocks). Gate-level run: group q51 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q50/q51].
+
+Not done: no bus driver, no FlexRay node and no real bus were used; the
+electrical physical layer specification and the conformance test
+specification were not read; no start-up, clock synchronisation or
+schedule; the transmitter and receiver do not load together.

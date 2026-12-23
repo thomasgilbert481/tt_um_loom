@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 256 programs: the 252 counted on this page, and
+`firmware/` holds 260 programs: the 256 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -42,7 +42,8 @@ program that needed a new idiom and what the later members reused.
   two Apple II Disk II programs, two Nexa programs, the ADS-B
   receiver, two ARINC 717 programs and two Commodore 64 tape programs on
   2026-12-21, and the ping station `eth_ping`, two FDX-B and two Game
-  Boy Printer programs on 2026-12-22.
+  Boy Printer programs on 2026-12-22, and two line 21 caption and two
+  FlexRay programs on 2026-12-23.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -55,21 +56,21 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 45 (4 / 41) | 23 (1 / 22) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 47 (4 / 43) | 24 (1 / 23) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 29 (4 / 25) | 17 (3 / 14) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 45 (2 / 43) | 25 (2 / 23) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 39 (1 / 38) | 21 (1 / 20) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
-| F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
+| F8 | Video and display scan timing | 7 (0 / 7) | 5 (0 / 5) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **252 (15 / 237)** | **139 (10 / 129)** | | |
+| | **Total** | **256 (15 / 241)** | **141 (10 / 131)** | | |
 
-In one line: **12 families, 139 protocols (129 of them post-hardware), 252
+In one line: **12 families, 141 protocols (131 of them post-hardware), 256
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -105,6 +106,7 @@ receiver times every bit from that edge. No clock line.
 | PROFIBUS DP data link layer (FDL), 500 kbit/s 8E1 on RS-485 | `profibus_master`, `profibus_slave` | 2026-12-18 |
 | Microchip UPDI, programmer side (8E2 on one open-drain wire) | `updi_host` | 2026-12-19 |
 | Allen-Bradley DF1 full duplex (8N1, DLE framing, CRC-16) | `df1_node` | 2026-12-19 |
+| FlexRay frame coding at 2.5 Mbit/s (a byte start sequence before every byte) | `flexray_tx`, `flexray_rx` | 2026-12-23 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -195,6 +197,24 @@ receiver times every bit from that edge. No clock line.
   unchecked against the manual; the one-byte BCC check is not built,
   and one thread cannot watch the line while it sends (header of
   `df1_node.loom`).
+- `flexray_tx` and `flexray_rx` (FlexRay frame coding at 2.5 Mbit/s,
+  the logic side of a communication controller, 2026-12-23) are placed
+  here because every byte starts with an edge the receiver resynchronises
+  on: a byte start sequence, HIGH then LOW, before each byte, inside a
+  frame opened by a TSS and an FSS and closed by an FES. There is no bit
+  stuffing, unlike CAN (F11). The transmitter sends each byte as a
+  straight-line block of `WAITD 1; SHO` pairs, so TxD does not drift but
+  its edges sit 0 to 3 clocks off their ticks; the receiver finds each
+  BSS edge with a level wait and takes one sample a bit, timed in
+  4-clock slots, where the specification asks for eight samples and a
+  majority vote (a thread has only 4.5 slots a bit). The 11-bit header
+  CRC runs on the bit engine's CRC unit; the 24-bit frame CRC, wider than
+  the unit, comes from a nibble table and is checked after the frame,
+  which leaves a blind time. The host supplies the header CRC (spec
+  4.5.2). 2.5 Mbit/s only; no start-up, clock synchronisation or
+  schedule; the two programs do not load together; the electrical
+  specification was not read (headers of `flexray_tx.loom` and
+  `flexray_rx.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -878,6 +898,7 @@ timed inside it.
 | VGA 640x480 at 60 Hz | `vga_sync`, `vga_bars` | 2026-11-07 |
 | TI TLC5940 | `tlc5940_host` | 2026-11-07 |
 | Monochrome composite video (NTSC-M timing) | `composite_ntsc` | 2026-11-08 |
+| Line 21 closed captions on composite NTSC (the EIA/CEA-608 waveform) | `cc608_enc`, `cc608_dec` | 2026-12-23 |
 
 - **First post-hardware:** `hub75` (2026-11-07, 12:11). No design target.
 - **Idiom it needed first:** two threads splitting one interface. Thread 0
@@ -890,6 +911,22 @@ timed inside it.
   (`vga_sync`, `vga_bars`, citing `ws2812`). `tlc5940_host` is here for its
   4096-pulse grey-scale cycle and `BLANK` schedule; its data path is a
   clocked serial load (F2).
+- `cc608_enc` and `cc608_dec` (line 21 closed captions on composite
+  NTSC, 2026-12-23) are `composite_ntsc`'s raster with the line 21 data
+  signal added on line 21 of field 1: a clock run-in of seven cycles,
+  two 0 start bits and a 1, then two characters with odd parity, least
+  significant bit first, every edge a deadline-latched write on the
+  fractional tick, at 50 MHz, `composite_ntsc`'s clock. The decoder
+  separates sync by pulse width, tells field 1 from field 2 with a timed
+  edge wait and samples the cells from the H sync. Timings come from 47
+  CFR 73.699 Figure 17 (the CFR sections are reserved now and were read
+  in their last versions), the bit order from the Linux V4L2 documentation;
+  CEA-608 is sold and was not read. The data and run-in are at 100 IRE,
+  not 50 (the two-pin DAC has no 50 IRE level; a third resistor would be
+  needed, and the board is unchanged), and the run-in is square. The
+  encoder spills into thread 1's quarter; the decoder works on logic
+  levels only, and no real television or decoder was tried (headers of
+  `cc608_enc.loom` and `cc608_dec.loom`).
 
 ## F9. Parallel strobe and handshake
 
@@ -1387,3 +1424,12 @@ Ethernet blocks, like `eth_tx`, `eth_rx` and `eth_echo`, but it was not
 written with them: it was written after the submission, with no change
 to the RTL, for protocols Loom was not designed for, so it is in the
 count and they are not. 256 files, 252 of them in exactly one row.
+
+Added 2026-12-23 at 7f2751e and ec91572 (four programs, two new
+protocols, in the count): `cc608_enc` and `cc608_dec` (F8: line 21
+closed captions on composite NTSC) and `flexray_tx` and `flexray_rx`
+(F1: FlexRay frame coding at 2.5 Mbit/s). Written on 2026-12-23 on the
+RTL of the submission, 033939f (`src/` unchanged at 00b6929, which holds
+both), under the same rules as the 157, so they count: 241
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 74
+on 033939f's. 260 files, 256 of them in exactly one row.

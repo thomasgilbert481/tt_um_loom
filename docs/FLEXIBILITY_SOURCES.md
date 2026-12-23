@@ -334,9 +334,20 @@ from the agent's draft write-up; the final set of four passed at
 23:28, its RTL scenario 23:50; `gbprinter_host` first line about 23:32,
 clean 23:36, model 23:40, both RTL scenarios 00:06 on 2026-12-23.
 
+The line 21 caption and FlexRay rows (2026-12-23, inside the 241) were
+added by hand on 2026-12-23 the same way. Every time comes from the two
+agents' logs and draft write-ups: `cc608_enc` first line about 00:36
+(the log gives it with a "~"), clean 00:38, model 00:39, RTL 00:43;
+`cc608_dec` first line 00:45, clean 00:46, model 00:47, RTL 00:50 (the
+log gives no time for the decoder's RTL pass, so that one is from the
+agent's draft write-up); `flexray_tx` first line about 00:42, clean
+about 00:44 (both from the draft write-up, which gives them "to within
+a few minutes"), model 00:48, RTL 01:01; `flexray_rx` first line about
+00:49, clean about 00:52 (the same), model 00:56, RTL 01:01.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines and one FDX-B line) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines, one FDX-B line, one caption line and four FlexRay lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -1174,3 +1185,19 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `gbprinter_host` | 2026-12-22 | 23:36 | log | - host: first line about 23:32; clean --strict 23:36; model green 23:40. |
 | `gbprinter_host` | 2026-12-22 | 23:40 | log | - host: first line about 23:32; clean --strict 23:36; model green 23:40. |
 | `gbprinter_host` | 2026-12-23 | 00:06 | log | that no gap is short (longest under 1 ms). 00:06 RTL 2/2 green (dev and host). |
+| `cc608_enc` | 2026-12-23 | about 00:36 | log | - 00:36 sources read (below); model and encoder written; encoder first line ~00:36. |
+| `cc608_enc` | 2026-12-23 | 00:38 | log | - 00:38 cc608_enc assembled --strict clean: 152 words (0x000..0x097, spills 24 into thread 1's quarter), |
+| `cc608_enc` | 2026-12-23 | 00:39 | log | - 00:39 model tests green (5). 00:43 RTL green (line21_pair, null_pair: 2 PASS, 44 s Icarus each). |
+| `cc608_enc` | 2026-12-23 | 00:43 | log | - 00:39 model tests green (5). 00:43 RTL green (line21_pair, null_pair: 2 PASS, 44 s Icarus each). |
+| `cc608_dec` | 2026-12-23 | 00:45 | log | - 00:45 cc608_dec.loom first line; 00:46 assembled --strict clean: 54 words (thread 2, 0x100..), |
+| `cc608_dec` | 2026-12-23 | 00:46 | log | - 00:45 cc608_dec.loom first line; 00:46 assembled --strict clean: 54 words (thread 2, 0x100..), |
+| `cc608_dec` | 2026-12-23 | 00:47 | log | 16 deadline pairs, worst slack 17 clocks, 1 bounded; 00:47 model green (7 quick tests). |
+| `cc608_dec` | 2026-12-23 | 00:50 | draft write-up | **Wall clock** (2026-12-23, Eastern): first line written 00:45, assembled `--strict` clean 00:46, green on the model 00:47, green on the RTL 00:50. |
+| `flexray_tx` | 2026-12-23 | about 00:42 | draft write-up | flexray_tx first line about 00:42, assembled clean about 00:44, green on the model about 00:48; |
+| `flexray_tx` | 2026-12-23 | about 00:44 | draft write-up | flexray_tx first line about 00:42, assembled clean about 00:44, green on the model about 00:48; |
+| `flexray_tx` | 2026-12-23 | 00:48 | log | - 00:42 model done; 00:48 TX green (model); 00:56 RX green (model); 00:59 all 11 model |
+| `flexray_tx` | 2026-12-23 | 01:01 | log | tests; 01:01 RTL 3/3; 01:05 RTL rerun on final files 3/3. |
+| `flexray_rx` | 2026-12-23 | about 00:49 | draft write-up | flexray_rx first line about 00:49, assembled clean about 00:52, green on the model 00:56 and with its error scenarios about 00:59; |
+| `flexray_rx` | 2026-12-23 | about 00:52 | draft write-up | flexray_rx first line about 00:49, assembled clean about 00:52, green on the model 00:56 and with its error scenarios about 00:59; |
+| `flexray_rx` | 2026-12-23 | 00:56 | log | - 00:42 model done; 00:48 TX green (model); 00:56 RX green (model); 00:59 all 11 model |
+| `flexray_rx` | 2026-12-23 | 01:01 | log | tests; 01:01 RTL 3/3; 01:05 RTL rerun on final files 3/3. |
