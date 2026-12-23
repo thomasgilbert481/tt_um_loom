@@ -1,0 +1,237 @@
+; msf_gen.loom
+; MSF time code generator on OUT0: the logic-level signal an MSF 60 kHz
+; receiver module outputs (carrier off = high), one minute at a time from
+; the host through INQ[0].
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names MSF.
+; It uses hardware built for other jobs: the deadline-latched pin write
+; (`SETP pin, v, D`, SEMANTICS 6.10, D-016), built so that WS2812 pulses land
+; on the exact clock, here landing every edge on the exact tick of a 1 ms
+; grid; the shifter's carry out (SHLI, built for serial shifting) as the
+; bit source; and
+; the FIFOs (POP, WAITB INQ_NE). What the firmware does that no hardware
+; does: the second grid, the 500 ms minute marker, the two bits a second
+; (A in 100..200 ms, B in 200..300 ms, so four shapes: 100, 200 or 300 ms
+; off, or off 100, on 100, off 100), the DUT1 code on 01B..16B, the
+; 01111110 minute identifier on 52A..59A, the four odd parities 54B..57B,
+; 53B and 58B, the 61-second minute of a leap second, and the hand-over to
+; the next minute with no gap in the grid. Like dcf77_gen it does not keep
+; time (BCD carries, month lengths, the summer-time change): the host
+; sends every minute. An MSF simulator chip that keeps time is stronger
+; there. New against DCF77 (one bit a second, a missing pulse as the
+; marker, even parity) and WWVB: two bits a second, a marker that is a long
+; off rather than a missing one, odd parity over A bits laid out by field
+; group, and the identifier that names the next second 0.
+;
+; Pin: MSF = OUT0, push-pull, high while the carrier is off, low while it
+; is on. For an inverted module swap PULSE and IDLE below.
+;
+; Host format (FIFO space, thread 0): three words a minute, for the minute
+; that starts at the marker after they are taken. The code is UK clock
+; time of the minute following the one it is sent in [NPL]: the host sends
+; that time. A bits most significant first, as the seconds go:
+;   word 0  A of seconds 17..32 (17 at bit 15): year (8 bits), month (5),
+;           day of month, tens and 8 (3)
+;   word 1  A of seconds 33..48: day 4 2 1 (3), weekday (3, 0 = Sunday),
+;           hour (6), minute 40 20 10 8 (4)
+;   word 2  bits 15:13 A of seconds 49..51 (minute 4 2 1); bits 3:0 DUT1 in
+;           tenths of a second (0..8), bit 4 DUT1 negative, bit 5 53B (a
+;           summer-time change within 61 minutes), bit 6 58B (summer time),
+;           bit 7 a leap second: this minute has 61 seconds; bits 12:8
+;           ignored.
+; The program makes 52A..59A (01111110), 54B..57B (odd parity with
+; 17A..24A, 25A..35A, 36A..38A, 39A..51A) and the DUT1 pattern; 01A..16A,
+; 17B..52B and 59B are 0. A leap second is sent as an extra second 17 with
+; A = 0 and B = 0, every later second one place on ([NPL] p. 1 says the
+; starred positions move by one; where the extra second goes inside the
+; minute it does not say: this is the program's reading). Nothing goes to
+; OUTQ. The digits are sent as given (not checked to be BCD).
+;
+; The first minute's words are popped as they come; the line then stays on
+; for at least 1.5 s and the minute starts with its marker. Each next
+; minute's three words must be in INQ 300 ms into the minute's last second
+; (INQ is empty from that point of the previous minute on, so the host has
+; a whole minute). If one is missing then, the carrier stays on, as in a
+; transmitter outage, until the words come; the marker follows them 1.5 s
+; later.
+;
+; Wire format: NPL, "MSF 60 kHz Time and Date Code" (two pages, Crown
+; Copyright March 2019, from npl.co.uk/msf-signal, read 2026-12-23): the
+; figure and text of page 1 (widths, marker, identifier, reserved bits, the
+; leap-second note), page 2 (DUT1 code, BCD table, parity bits, summer
+; time). It has no numbered sections. Full citations:
+; tools/protomodels/msf.py.
+;
+; Tick (set by the host before RUN): one tick is 1 ms.
+;   45.45 MHz: TICK_INT 45450, TICK_FRAC 0 (exact). A minute is 60,000 ticks.
+;   Scaled time (the RTL tests): TICK_INT 2, one "millisecond" in 2 clocks;
+;   the program is the same, a minute 120,000 clocks.
+; The deadline schedule is proved for ticks of 2 clocks or more (.tick).
+;
+; Timing. Every edge is `SETP MSF, v, D` and the WAITD that lands it, on the
+; exact clock edge of its tick (SEMANTICS 6.10 rule 1): the second starts
+; exactly 1000 ticks apart, the slot edges exactly at 100, 200 and 300 ticks
+; (500 in the marker), no drift. [NPL] asks for better than 1 ms. Each
+; second writes the pin at 100 (to A), 200 (to B) and 300 ms (on); a write
+; of the level already there changes nothing.
+;
+; Registers: r0 the A bits being sent (word 0, then 1, then 2), r1 word 1,
+; r2 word 2 (its flags), r3 the B bits of seconds 53..58 (53B, then each
+; parity as its group ends, 58B at second 52, then at bits 15:10), r4 the
+; number of the next second, r5 the B bits of seconds 1..16 (DUT1), then
+; the parity count of the group being sent, r6 the next second's bits (bit
+; 0 A, bit 1 B; 4 the marker), r7 scratch.
+;
+; Size: 118 words, all in thread 0's quarter (0x000..0x075).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   MSF = OUT0
+        .tick   2                       ; the shortest tick the schedule is proved for
+        .equ    PULSE = 1               ; the pin while the carrier is off
+        .equ    IDLE  = 0
+        .equ    SLOT  = 100             ; the first off, A and B: 100 ms each
+        .equ    STEP  = 200             ; ticks per WAITD in the carrier part
+        .equ    HALF  = 250             ; two of them: the 500 ms marker
+        .equ    NEG   = 16              ; word 2 bit 4, DUT1 negative
+        .equ    WARN  = 32              ; word 2 bit 5, 53B
+        .equ    SUMMER = 64             ; word 2 bit 6, 58B
+        .equ    LEAP  = 128             ; word 2 bit 7
+        .equ    MARK  = 4               ; r6: the marker next
+
+start:  SETP    MSF, IDLE
+late0:  POP     r0
+late1:  POP     r1
+late2:  POP     r2
+        SETD    1                       ; re-anchor after the unbounded POPs
+        LDI     r7, 4
+lw:     WAITD   STEP                    ; 0.8 s of carrier here, 0.7 s more
+        DJNZ    r7, lw                  ; before the marker
+
+; A minute's words are in r0..r2. r3 starts with 53B; the parities join
+; it at the ends of their groups and 58B at second 52.
+newmin: MOV     r3, r2                  ; 53B: word 2 bit 5
+        SHRI    r3, 5
+        ANDI    r3, 1
+; The B bits of seconds 1..16 into r5, 01B at bit 15: the first n of
+; 01B..08B for DUT1 = +n tenths, of 09B..16B for -n.
+        MOV     r7, r2
+        ANDI    r7, 15
+        LDI     r5, 0
+        NOT     r5, r5
+        SHR     r5, r5, r7
+        NOT     r5, r5                  ; n ones from bit 15
+        MOV     r7, r2
+        ANDI    r7, NEG
+        BZ      n2
+        SHRI    r5, 8
+n2:     LDI     r4, 0
+        LDI     r6, MARK
+        JMP     wait
+
+; A second starts: TD is its start and its rise has landed on it.
+sec:    CMPI    r6, MARK
+        BZ      msec
+        SHRI    r6, 1                   ; A: the pin from 100 ms
+        BC      sa1
+        SETP    MSF, IDLE, D
+        JMP     sb
+sa1:    SETP    MSF, PULSE, D
+sb:     WAITD   SLOT
+        SHRI    r6, 1                   ; B: the pin from 200 ms
+        BC      sb1
+        SETP    MSF, IDLE, D
+        JMP     sc
+sb1:    SETP    MSF, PULSE, D
+sc:     WAITD   SLOT
+        SETP    MSF, IDLE, D            ; the carrier back at 300 ms
+        WAITD   SLOT
+        JMP     rest
+msec:   WAITD   HALF
+        SETP    MSF, IDLE, D            ; the minute marker: 500 ms off
+        WAITD   HALF
+
+; 300 ms into a second (500 in the marker), TD there: the next second's
+; bits into r6.
+rest:   INC     r4
+        LDI     r6, 0
+        CMPI    r4, 60
+        BZ      endmin
+        CMPI    r4, 17
+        BC      ra                      ; 17 and on
+        SHLI    r5, 1                   ; 1..16: A 0, B the DUT1 code
+        BNC     wait
+        ORI     r6, 2
+        JMP     wait
+ra:     BNZ     a1                      ; 17: a leap second's extra second?
+        LDI     r7, LEAP
+        TEST    r2, r7
+        BZ      a1
+        XOR     r2, r2, r7              ; once a minute
+        DEC     r4                      ; A 0, B 0; the starred seconds follow
+        JMP     wait
+a1:     CMPI    r4, 33
+        BNZ     a2
+        MOV     r0, r1
+a2:     CMPI    r4, 49
+        BNZ     a3
+        MOV     r0, r2
+a3:     CMPI    r4, 52
+        BC      tail
+        SHLI    r0, 1                   ; 17..51: the host's A bit
+        BNC     a4
+        ORI     r6, 1
+        XORI    r5, 1                   ; the group's ones, mod 2 (r5 is 0 after 16)
+a4:     CMPI    r4, 24                  ; the last A bit of a parity group:
+        BZ      pend                    ; year, month and day, weekday,
+        CMPI    r4, 35                  ; hour and minute
+        BZ      pend
+        CMPI    r4, 38
+        BZ      pend
+        CMPI    r4, 51
+        BNZ     wait
+pend:   XORI    r5, 1                   ; odd parity: 1 when the count is even
+        SHLI    r3, 1
+        OR      r3, r3, r5
+        LDI     r5, 0
+        JMP     wait
+tail:   BNZ     t1                      ; 52: A 0 (the identifier's first 0), B 0
+        SHLI    r3, 1                   ; 58B (word 2 bit 6) last: r3 holds
+        MOV     r7, r2                  ; 53B 54B 55B 56B 57B 58B,
+        SHRI    r7, 6                   ; then to bits 15:10
+        ANDI    r7, 1
+        OR      r3, r3, r7
+        SHLI    r3, 10
+        JMP     wait
+t1:     CMPI    r4, 59
+        BZ      wait                    ; 59: A 0 (its last 0), B 0
+        ORI     r6, 1                   ; 53..58: A 1, B from r3
+        SHLI    r3, 1
+        BNC     wait
+        ORI     r6, 2
+
+; The rest of the second on the carrier, then the next one's rise.
+wait:   CMPI    r4, 1                   ; after the marker 500 ms are left
+        BZ      w1
+        WAITD   STEP                    ; 500
+w1:     WAITD   STEP                    ; 700
+        WAITD   STEP                    ; 900
+        SETP    MSF, PULSE, D
+        WAITD   SLOT                    ; 1000: the rise
+        JMP     sec
+
+; 300 ms into the last second: the next minute's words, if all are there.
+endmin: WAITB   INQ_NE, T               ; a test, not a wait: TD is reached
+        BT      late0
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r0
+        WAITB   INQ_NE, T
+        BT      late1
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r1
+        WAITB   INQ_NE, T
+        BT      late2
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r2
+        JMP     newmin
