@@ -1,0 +1,480 @@
+; eth_ping.loom
+; A 10BASE-T station a PC can ping: it answers ARP requests for its IPv4
+; address (RFC 826) and ICMP echo requests to it (RFC 792), with no host in
+; the loop. Thread 0 receives and decides, thread 1 sends; they share one
+; frame buffer in data memory and hand it over with two shared flags, as
+; eth_echo.loom does.
+;
+; Written on 2026-12-22, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Hardware: the Ethernet
+; receiver (SEMANTICS 6.13) and serializer (6.12), built for 10BASE-T
+; framing (preamble, Manchester, CRC-32), which know nothing above the MAC
+; header; LD/ST (6.11, built for device emulation) for the buffer; SIG/WAITS
+; (built for thread hand-offs). What the firmware does that no hardware
+; does: the address filter, ARP and IPv4/ICMP parsing, the IPv4 header
+; checksum check, the ARP reply and the echo reply built in place, the
+; incremental ICMP checksum, the hand-off, the gap and the link pulses.
+;
+; New against eth_echo: a frame is kept only if its destination MAC is the
+; station's or broadcast (eth_echo echoes every good frame).
+;
+; Setup: the first five words of INQ[0] at start, in the buffer's byte
+; order (first wire octet in bits 7:0): the station's MAC as three words,
+; then its IPv4 address as two (192.168.7.2 is 0xA8C0, 0x0207).
+;
+; Answered (RFC numbers as read: RFC 826 packet format; IANA EtherTypes
+; 0x0806 ARP and 0x0800 IPv4; RFC 791 3.1; RFC 792 echo, type 8 to 0):
+;  ARP   hrd 1, pro 0x0800, hln 6, pln 4, op 1, tpa = our IP. The reply, in
+;        place: op 2, tha/tpa = the old sha/spa, sha/spa = ours, sent to
+;        the old sha (RFC 826 "Packet Reception"), from our MAC.
+;  ICMP  IPv4 version 4, IHL 5, not a fragment, protocol 1, destination our
+;        IP, 28 <= Total Length <= the frame, header checksum good (RFC 791
+;        1.4: else discarded), ICMP type 8 code 0. The reply: MACs and IP
+;        addresses swapped, type 0. Swapping the addresses permutes words of
+;        the header, so its checksum stays right; the ICMP checksum is
+;        updated by RFC 1624 Eqn. 3, HC' = ~(~HC + ~m + m') with m = 0x0800,
+;        m' = 0, in the buffer's byte order (RFC 1071 2(B)), which gives +0
+;        where adding 0x0800 to HC would give -0. TTL is sent back as it came.
+; Everything else is dropped: reported (below) and not answered.
+; Limits: the ICMP checksum of a request is not verified (the update keeps
+; a wrong one wrong, so the pinging host discards that reply); IPv4 options
+; (IHL > 5) and fragments are dropped; one buffer, so a frame that arrives
+; while a reply is on the wire is dropped whole, unreported (eth_echo's
+; rule); no ARP cache (RFC 826's merge step: the reply goes to the
+; requester's address taken from the request); frames above MAXB bytes.
+;
+; Report, per frame, in OUTQ[0] and at RES as eth_rx.loom (LEN, STATUS, the
+; same STATUS bits), plus STATUS bits 14:13: 1 an ARP reply sent, 2 an echo
+; reply sent, 0 not answered.
+;
+; Thread 1 is eth_echo's sender without the host send command (the buffer
+; is thread 0's) and without padding (a reply is as long as its request, at
+; least 60 bytes): INQ[1] takes 0x4000 | P, the link pulse period. As in
+; eth_echo, it looks for a reply to send once per 4 us unit of the pulse
+; schedule, so replies need link pulses on (P != 0, the default 16 ms).
+;
+; Board and clock: as eth_echo.loom: 40 MHz; RXD IN0, RXC IN1, the tapped
+; delay on IN2..IN4 (OCT = 1); TD+ OUT0, TD- OUT1.
+;
+; Memory (512 words, code and data in one, 6.11): thread 0's code 0x000 ..
+; 0x079 (122 words) and 0x0D9 .. 0x16C (148, past thread 1's), 270 in all;
+; thread 1's 0x080 .. 0x0D8 (89); data 0x07A .. 0x07F; the buffer 0x170 ..
+; 0x1FF, 144 words, so MAXB = 288 bytes with the FCS (a ping of up to 242
+; data bytes; Windows sends 32, Linux and macOS 56). eth_echo's 512-byte
+; buffer does not fit beside this code: 359 + 6 + 256 = 621 words. Threads
+; 2 and 3 cannot run beside it (their quarters hold this code and the
+; buffer).
+;
+; Timing (a slot every 4 clocks; listing counts): from the end word to the
+; report about 260 slots (26 us) for an echo reply, 185 for an ARP reply,
+; and at most about 200 for a frame dropped (an IPv4 header failing its
+; checksum, after the ten-word sum). A frame that follows a dropped one at
+; 802.3's minimum gap is kept whole (16 us of gap and preamble plus the
+; FIFO's three words, 6.13.6); one that follows an answered one is dropped
+; with the buffer busy, as above.
+
+        .imem   512
+        .equ    MAXW  = 144
+        .equ    BUF   = 0x200 - MAXW    ; the shared frame buffer, to the top
+        .equ    MAXB  = 2 * MAXW        ; bytes, the FCS included
+        .equ    MAC   = 0x07A           ; the station's MAC, three words
+        .equ    RES   = 0x07D           ; LEN, STATUS of the last frame
+        .equ    MBX   = 0x07F           ; L of the frame to send
+        .equ    READY = 0               ; SFLAGS[0]: thread 0 -> 1, a reply to send
+        .equ    SENT  = 1               ; SFLAGS[1]: thread 1 -> 0, the buffer is free
+        .equ    SPILL = 0x0D9           ; thread 0's code past thread 1's
+
+; ------------------------------------------------------------ thread 0
+        .thread 0
+        .equ    CTRL  = 0x03            ; ERX_CTRL: OCT, REN
+        .equ    STK   = 0x0700          ; ERX_STAT FALSC, ELOST, OVFL
+        .equ    FCSOK = 0x0010
+        .equ    TRUNC = 0x1000
+        .equ    ERR   = 0x8000
+        .equ    EMASK = 0x17F0
+
+; The station's addresses from INQ[0]: the MAC to MAC, the IP kept in r0, r3.
+start0: LDI     r7, MAC
+        POP     r6
+        ST      r6, r7, 0
+        POP     r6
+        ST      r6, r7, 1
+        POP     r6
+        ST      r6, r7, 2
+        POP     r0                      ; IP octets 0, 1
+        POP     r3                      ; IP octets 2, 3
+        .csr    ERX_STAT, STK
+        .csr    ERX_CTRL, CTRL
+
+; One frame: words to BUF, BUF + 1, ... until the end word (eth_rx.loom).
+frame:  MOV16   r1, BUF
+        MOV16   r2, BUF + MAXW
+next:   JP      ERX_RDY, 1, word        ; a data word at the head
+        JP      ERX_END, 1, rfin        ; the end word at the head
+        JMP     next
+word:   CSRR    r6, ERX_DATA            ; pops the word (6.13.4)
+        CMP     r1, r2                  ; C = (r1 >= BUF + MAXW): full, drop
+        BC      skip
+        ST      r6, r1, 0
+skip:   ADDI    r1, 1
+        JP      ERX_RDY, 1, word
+        JMP     next
+
+; The end word: LEN and STATUS as eth_rx.loom, kept at RES.
+rfin:   CSRR    r6, ERX_DATA            ; EW, popped
+        CSRR    r5, ERX_STAT
+        .csr    ERX_STAT, STK           ; clear OVFL, ELOST, FALSC (r7)
+        SHRI    r5, 8
+        ANDI    r5, 7
+        SHLI    r5, 9                   ; FALSC, ELOST, OVFL to bits 11:9
+        OR      r5, r5, r6              ; EW in bits 8:0
+        CMP     r2, r1                  ; C = (BUF + MAXW >= r1): it fitted
+        BC      fit
+        MOV16   r7, TRUNC
+        OR      r5, r5, r7
+fit:    LDI     r7, FCSOK
+        XOR     r4, r5, r7              ; FCSOK inverted: 1 = bad
+        MOV16   r7, EMASK
+        TEST    r4, r7                  ; Z = no error bit
+        BZ      good
+        MOV16   r7, ERR
+        OR      r5, r5, r7
+good:   MOV16   r7, BUF
+        SUB     r4, r1, r7              ; words delivered
+        ADD     r4, r4, r4
+        MOV     r7, r6
+        SHRI    r7, 4                   ; C = ONE
+        BNC     even
+        SUBI    r4, 1
+even:   LDI     r7, RES
+        ST      r4, r7, 0               ; LEN
+        ST      r5, r7, 1               ; STATUS
+
+; Kept: a good frame of 64 bytes or more (the rest past thread 1).
+        ADD     r5, r5, r5              ; C = ERR
+        BC      drop
+        SHRI    r4, 6                   ; Z = (LEN < 64)
+        BZ      drop
+        JMP     keep                    ; the address filter
+
+; Destination = the three words at r2, source = our MAC; r6 = the answer.
+macs:   LD      r5, r2, 0
+        ST      r5, r7, 0
+        LD      r5, r1, 0
+        ST      r5, r7, 3
+        LD      r5, r2, 1
+        ST      r5, r7, 1
+        LD      r5, r1, 1
+        ST      r5, r7, 4
+        LD      r5, r2, 2
+        ST      r5, r7, 2
+        LD      r5, r1, 2
+        ST      r5, r7, 5
+        JMP     answer
+
+; The report, with the answer in STATUS bits 14:13 (r6), then the hand-off.
+drop:   LDI     r6, 0                   ; not answered
+answer: LDI     r7, RES
+        LD      r4, r7, 0               ; LEN
+        LD      r5, r7, 1
+        OR      r5, r5, r6
+        ST      r5, r7, 1               ; STATUS
+        SETD    0                       ; TD = now: the WAITBs below are tests
+        WAITB   OUTQ_NF, T
+        BT      tail                    ; OUTQ full: the pair is dropped
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 0 pushes OUTQ[0]"
+        PUSH    r4
+        WAITB   OUTQ_NF, T
+        BT      tail
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 0 pushes OUTQ[0]"
+        PUSH    r5
+tail:   OR      r6, r6, r6              ; Z = not answered
+        BZ      frame
+        SUBI    r4, 4                   ; L: the frame without its FCS
+        ST      r4, r7, MBX - RES       ; r7 = RES (answer)
+        SIG     READY                   ; thread 1 sends it
+        LDI     r4, 0                   ; 1: a frame's words seen, its end not yet
+
+; While the reply is on the wire the buffer is thread 1's: frames that
+; arrive are drained and dropped whole, with no report, and one still
+; arriving when the buffer comes back is dropped to its end (eth_echo).
+hold:   WAITS   SENT, T                 ; TD (SETD 0 above) is past: a test
+        BNT     back
+        JP      ERX_RDY, 1, hword
+        JP      ERX_END, 1, hend
+        JMP     hold
+hword:  CSRR    r6, ERX_DATA            ; dropped
+        LDI     r4, 1
+        JMP     hold
+hend:   CSRR    r6, ERX_DATA            ; dropped
+        LDI     r4, 0
+        JMP     hold
+back:   OR      r4, r4, r4              ; Z = no frame half taken
+        BZ      hclr
+hskip:  JP      ERX_RDY, 1, hsw
+        JP      ERX_END, 1, hse
+        JMP     hskip
+hsw:    CSRR    r6, ERX_DATA            ; dropped
+        JMP     hskip
+hse:    CSRR    r6, ERX_DATA            ; its end word, dropped
+hclr:   .csr    ERX_STAT, STK           ; what the dropped frames left in OVFL, ELOST, FALSC
+        JMP     frame
+
+; ------------------------------------------------------------ thread 1
+; eth_echo.loom's thread 1 without the send command and the padding. Its
+; comments there and in eth_tx.loom hold the timing arguments.
+        .thread 1
+        .pins   TDP = OUT0, TDN = OUT1
+        .equ    HALFN = 1               ; N = 2 clocks a half bit at 40 MHz
+        .equ    IDL   = 6
+        .equ    CFG   = IDL * 64 + 0x30 + HALFN
+        .equ    TSTK  = 0x1C            ; ETX_STAT REF, UNDER, FDONE
+        .equ    UNIT  = 160             ; 4 us
+        .equ    LEAD  = 10
+        .equ    REM   = UNIT - 16       ; WAITD counts from TD: the tests cost nothing
+        .equ    GAP   = 237
+        .equ    P0    = 4000            ; 16 ms
+        .equ    PMIN  = 4
+
+start1: .csr    TICK_INT, 1
+        .csr    ETX_CFG, CFG
+        SETP    TDP, 0
+        SETP    TDN, 0
+        MOV16   r0, P0
+        SETD    2
+
+arm:    OR      r4, r0, r0              ; P, Z = (P == 0)
+        BZ      quiet
+        SUBI    r4, 1
+wait:   WAITD   UNIT
+wtest:  WAITB   INQ_NE, T               ; TD is reached: a test, one slot
+        BNT     cmd
+        WAITS   READY, T                ; a reply to send, a test (cleared if set)
+        BNT     reply
+        DJNZ    r4, wait
+        WAITD   REM
+        SETD    LEAD
+        SETP    TDP, 1, D               ; the NLP rise, staged on TD
+        NOP
+        SETP    TDP, 0                  ; the fall, 4 clocks later
+        JMP     arm
+
+quiet:  POP     r6                      ; no NLPs: INQ only
+        JMP     cmd1
+cmd:    .bounded "the WAITB INQ_NE, T at wtest completed with T = 0, so INQ held a word in that slot's X cycle; only thread 1 pops INQ[1] (SEMANTICS 6.7)"
+        POP     r6
+cmd1:   MOV16   r7, 0xC000
+        AND     r5, r6, r7
+        MOV16   r7, 0x4000
+        CMP     r5, r7                  ; Z = 0x4000 | P
+        BZ      period
+resume: SETD    2                       ; anything else is ignored
+        OR      r5, r0, r0
+        BZ      quiet
+        JMP     wait
+
+period: MOV16   r7, 0x3FFF
+        AND     r0, r6, r7
+        BZ      pset
+        CMPI    r0, PMIN
+        BC      pset
+        LDI     r0, PMIN
+pset:   SETD    2
+        JMP     arm
+
+; Send the L (>= 60) bytes from BUF (eth_tx.loom's feed).
+reply:  LDI     r7, MBX
+        LD      r5, r7, 0               ; L
+        MOV     r2, r5
+        ADDI    r2, 1
+        SHRI    r2, 1                   ; M
+        SUBI    r2, 1                   ; M - 1
+        MOV16   r1, BUF
+feed:   LD      r6, r1, 0
+        ADDI    r1, 1
+fw:     JP      ETX_RDY, 1, fgo
+        JP      ETX_BUSY, 1, fw
+        JMP     under
+fgo:    CSRW    ETX_DATA, r6
+        DJNZ    r2, feed
+        LD      r6, r1, 0
+lw:     JP      ETX_RDY, 1, lgo
+        JP      ETX_BUSY, 1, lw
+        JMP     under
+lgo:    SHRI    r5, 1                   ; C = L odd
+        BC      ogo
+        CSRW    ETX_LAST, r6
+        JMP     tfin
+ogo:    CSRW    ETX_LAST1, r6
+tfin:   WAITP   ETX_BUSY, 0             ; the release
+
+under:  SETD    0
+        CSRR    r6, ETX_STAT
+        LDI     r7, TSTK
+        AND     r6, r6, r7
+        CSRW    ETX_STAT, r7
+        LDIH    r6, 0x80
+        WAITB   OUTQ_NF, T
+        BT      gap
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 1 pushes OUTQ[1]"
+        PUSH    r6
+gap:    SIG     SENT                    ; hand the buffer back
+        WAITD   GAP
+        WAITD   GAP                     ; TD = release + 3 UNIT
+        OR      r4, r0, r0
+        BZ      quiet
+        SUBI    r4, PMIN - 1
+        JMP     wtest
+
+; ------------------------------------------------------------ thread 0, past thread 1
+; r7 = BUF, r1 = MAC, r0 r3 = our IP; buffer word k holds octets 2k, 2k + 1.
+        .thread 0
+        .org    SPILL
+
+; The address filter: our MAC or broadcast.
+keep:   MOV16   r7, BUF
+        LDI     r1, MAC
+        LD      r6, r7, 0
+        LD      r2, r1, 0
+        CMP     r6, r2
+        BNZ     bcast
+        LD      r6, r7, 1
+        LD      r2, r1, 1
+        CMP     r6, r2
+        BNZ     adrop
+        LD      r6, r7, 2
+        LD      r2, r1, 2
+        CMP     r6, r2
+        BNZ     adrop
+        JMP     etype
+bcast:  LD      r2, r7, 1               ; all ones: ff:ff:ff:ff:ff:ff
+        AND     r6, r6, r2
+        LD      r2, r7, 2
+        AND     r6, r6, r2
+        NOT     r6, r6                  ; Z = broadcast
+        BNZ     adrop
+etype:  LD      r6, r7, 6               ; EtherType, octets 12, 13
+        CMPI    r6, 0x08                ; 08 00: IPv4
+        BNZ     notip
+        JMP     ipv4
+notip:  MOV16   r2, 0x0608              ; 08 06: ARP
+        CMP     r6, r2
+        BNZ     adrop
+        JMP     arp
+
+; ARP (RFC 826): octets 14.. hrd, pro, hln pln, op, sha 22, spa 28, tha 32, tpa 38.
+arp:    LD      r6, r7, 7               ; hrd: 00 01
+        MOV16   r2, 0x0100
+        CMP     r6, r2
+        BNZ     adrop
+        LD      r6, r7, 10              ; op: 00 01, a request
+        CMP     r6, r2
+        BNZ     adrop
+        LD      r6, r7, 8               ; pro: 08 00
+        CMPI    r6, 0x08
+        BNZ     adrop
+        LD      r6, r7, 9               ; hln 6, pln 4
+        MOV16   r2, 0x0406
+        CMP     r6, r2
+        BNZ     adrop
+        LD      r6, r7, 19              ; tpa: ours?
+        CMP     r6, r0
+        BNZ     adrop
+        LD      r6, r7, 20
+        CMP     r6, r3
+        BNZ     adrop
+        LDI     r6, 0                   ; op: 00 02, a reply
+        LDIH    r6, 2
+        ST      r6, r7, 10
+        LD      r6, r7, 14              ; tpa = spa, spa = ours
+        ST      r6, r7, 19
+        LD      r6, r7, 15
+        ST      r6, r7, 20
+        ST      r0, r7, 14
+        ST      r3, r7, 15
+        LD      r6, r7, 11              ; tha = sha, sha = ours
+        ST      r6, r7, 16
+        LD      r6, r1, 0
+        ST      r6, r7, 11
+        LD      r6, r7, 12
+        ST      r6, r7, 17
+        LD      r6, r1, 1
+        ST      r6, r7, 12
+        LD      r6, r7, 13
+        ST      r6, r7, 18
+        LD      r6, r1, 2
+        ST      r6, r7, 13
+        MOV16   r2, BUF + 16            ; to the old sha, now tha
+        LDI     r6, 0
+        LDIH    r6, 0x20                ; answer 1: an ARP reply
+        JMP     macs
+adrop:  JMP     drop
+
+; IPv4 (RFC 791 3.1) with ICMP (RFC 792): octets 14 ver/IHL, 16 Total Length,
+; 20 flags/offset, 23 protocol, 26 source, 30 destination, 34 ICMP type, code,
+; 36 checksum.
+ipv4:   LD      r6, r7, 7               ; version 4, IHL 5
+        SHLI    r6, 8
+        MOV16   r2, 0x4500
+        CMP     r6, r2
+        BNZ     adrop
+        LD      r6, r7, 10              ; MF and the offset: 0
+        MOV16   r2, 0xFF3F
+        TEST    r6, r2
+        BNZ     adrop
+        LD      r6, r7, 11              ; protocol 1
+        SHRI    r6, 8
+        CMPI    r6, 1
+        BNZ     adrop
+        LD      r6, r7, 15              ; to our IP
+        CMP     r6, r0
+        BNZ     adrop
+        LD      r6, r7, 16
+        CMP     r6, r3
+        BNZ     adrop
+        LD      r6, r7, 17              ; type 8, code 0
+        CMPI    r6, 0x08
+        BNZ     adrop
+        LD      r6, r7, 8               ; Total Length, big-endian
+        SWAP    r6, r6
+        CMPI    r6, 28                  ; C = (TL >= 28)
+        BNC     adrop
+        ADDI    r6, 18                  ; 14 + TL + the FCS
+        LDI     r2, RES
+        LD      r2, r2, 0               ; LEN
+        CMP     r2, r6                  ; C = (LEN >= TL + 18): inside the frame
+        BNC     adrop
+; The header checksum (RFC 791, RFC 1071): the sum of the ten words is -0.
+        MOV16   r1, BUF + 7
+        LDI     r2, 10
+        LDI     r6, 0
+csum:   LD      r4, r1, 0
+        ADD     r6, r6, r4
+        BNC     csn
+        ADDI    r6, 1                   ; end-around carry (no second one)
+csn:    ADDI    r1, 1
+        DJNZ    r2, csum
+        NOT     r6, r6                  ; Z = all ones
+        BNZ     adrop
+; The reply: IP addresses swapped, type 0, the ICMP checksum by Eqn. 3.
+        LD      r6, r7, 13
+        ST      r6, r7, 15
+        LD      r6, r7, 14
+        ST      r6, r7, 16
+        ST      r0, r7, 13
+        ST      r3, r7, 14
+        LDI     r6, 0
+        ST      r6, r7, 17              ; type 0, code 0
+        LD      r6, r7, 18              ; HC, octets swapped (RFC 1071 2(B))
+        NOT     r6, r6
+        MOV16   r2, 0xFFF7              ; ~m, m = 0x0800 swapped
+        ADD     r6, r6, r2              ; + m' = 0
+        BNC     cnc
+        ADDI    r6, 1                   ; end-around carry (no second one)
+cnc:    NOT     r6, r6
+        ST      r6, r7, 18
+        LDI     r1, MAC
+        MOV16   r2, BUF + 3             ; to the sender's MAC
+        LDI     r6, 0
+        LDIH    r6, 0x40                ; answer 2: an echo reply
+        JMP     macs
