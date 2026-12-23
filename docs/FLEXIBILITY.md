@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 232 programs written after the hardware froze (231 for
+There are 237 programs written after the hardware froze (236 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 236 `.loom` files that are not design targets, which include
+the 241 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -77,9 +77,13 @@ self-learning remote, at baseband) and `adsb_rx` (a Mode S / ADS-B
 receiver, at baseband). Four more came last that night: `a717_tx` and
 `a717_rx` (the ARINC 717 flight data recorder link) and
 `c64tape_save` and `c64tape_load` (the Commodore 64 Datasette tape
-format).
+format). Five more were written the next night, 2026-12-22, on the
+same RTL: `eth_ping` (an IPv4 station that answers ARP and ping over
+10BASE-T), `fdxb_tag` and `fdxb_reader` (FDX-B animal identification)
+and `gbprinter_dev` and `gbprinter_host` (the Game Boy Printer and the
+console's side of its link).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 232.
+judge-style trial, which is not one of the 237.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -328,7 +332,12 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `a717_rx` | 2026-12-21 | 03:07 | 03:09 | 03:18 (model 03:12), the RTL on the same scaled half-bit | 11 min | 128 | ea06a85 |
 | `c64tape_save` | 2026-12-21 | about 03:10 | 03:19 | 03:25 (model 03:20), the RTL on a 1.5 MHz board | about 15 min | 133 | 549d288 |
 | `c64tape_load` | 2026-12-21 | about 03:16 | 03:19 | 03:25 (model 03:20), the RTL on the same board | about 9 min | 171 | 549d288 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 232, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `eth_ping` | 2026-12-22 | about 23:26 | about 23:30 | 23:33 (model 23:33) | about 7 min | 359 | 321cd42 |
+| `fdxb_tag` | 2026-12-22 | 23:28 | 23:30 | 23:34 (model 23:32), the RTL on a scaled field | 6 min | 87 | b5f7282 |
+| `fdxb_reader` | 2026-12-22 | 23:34 | 23:35 | 23:44 (model 23:37), the RTL on the same scaled field | 10 min | 126 | b5f7282 |
+| `gbprinter_dev` | 2026-12-22 | 23:25 | 23:27 | 23:50 (model about 23:28), the RTL at a scaled clock; again at 00:06 after the start-up fix | 25 min | 128 | 473194b |
+| `gbprinter_host` | 2026-12-22 | about 23:32 | 23:36 | 00:06 on 2026-12-23 (model 23:40), the RTL at the same scaled clock | about 34 min | 117 | 473194b |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 237, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -650,6 +659,24 @@ Programs written in later nights are added here as they are integrated.
   clocks); a third RTL scenario, the loader's fault, was added and
   passed at 03:31. Their first lines are logged only to the nearest few
   minutes ("about").
+- The next night (an Ethernet ping station, FDX-B and the Game Boy
+  Printer; three agents, 2026-12-22) took about 6 to
+  34 minutes a program. `eth_ping` was green on both backends at 23:33;
+  its first line and clean assembly are logged only to the nearest few
+  minutes ("about"). Its buffer had to shrink from the brief's 512 bytes
+  to 288, because code and data share the 512-word memory. `fdxb_tag`
+  and `fdxb_reader` were green on the RTL at 23:34 and 23:44 on a
+  scaled field (a real telegram is 1.39 million clocks; the real 134.2
+  kHz ran on the model); the reader's first model run failed and was
+  fixed with a half-bit phase shift before the header, and the final set
+  of four RTL scenarios passed at 00:03. `gbprinter_dev` passed its own
+  RTL scenario at 23:50, but the two-thread pair scenario hung: the
+  printer, starting first, saw the console's clock pin low from reset.
+  After the fix (wait once for the clock to be high) and a test change
+  (the scenarios that feed a packet while it is sent now check only that
+  no gap is short), the module was green on both backends at 00:06 on
+  2026-12-23, which is the console's time to green; the RTL runs a
+  scaled clock with one-tile packets.
 
 ## Three time measures
 
@@ -732,7 +759,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 232) and
+(ten of the 237) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -741,7 +768,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717 and C64 tape rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B and Game Boy Printer rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -772,8 +799,10 @@ commit 819dd09), the HP-IL row (2026-12-19, commits 4845cd9 and
 7362eb3), the LocalTalk, Maple bus and Z-Wave rows (2026-12-20/21,
 commits 1c4f278, 4f2a4de and 98396ba), the SD host and Disk II rows
 (2026-12-21, commits 2848adb and 3c9206a), the Nexa and ADS-B rows
-(2026-12-21, commits 60b7a0c and 5a73833) and the ARINC 717 and C64
-tape rows (2026-12-21, commits ea06a85 and 549d288) were written on that RTL: `src/` at those commits
+(2026-12-21, commits 60b7a0c and 5a73833), the ARINC 717 and C64
+tape rows (2026-12-21, commits ea06a85 and 549d288) and the `eth_ping`,
+FDX-B and Game Boy Printer rows (2026-12-22, commits 321cd42, b5f7282
+and 473194b) were written on that RTL: `src/` at those commits
 is the same as at 033939f.
 
 `eth_tx`, the program that sends Ethernet frames through the serializer,
@@ -781,4 +810,6 @@ has no row here: it was written together with the block it drives, so it
 is not evidence that Loom can be reprogrammed for a protocol it was not
 designed for. `docs/ETHERNET.md` says how it was built. For the same
 reason `eth_rx` and `eth_echo`, written for the Ethernet receiver they
-drive, have no row.
+drive, have no row. `eth_ping` drives both Ethernet blocks too, but it
+was written after them, on the submitted RTL with no change, for ARP
+and ICMP echo, which Loom was not designed for, so it has a row.

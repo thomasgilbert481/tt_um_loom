@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 46 groups (q1 to q46), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 49 groups (q1 to q49), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 on 2026-12-23, 1 of 1 passed; q48 and q49 [pending: gate-level q48/q49] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -873,7 +873,13 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   at a time: **3 of 3 passed, none failing.** Two more groups were
   added for the four programs written after those: q45 (the ARINC 717
   transmitter and receiver together) and q46 (the Commodore 64 tape
-  loader), run together: **2 of 2 passed, none failing.**
+  loader), run together: **2 of 2 passed, none failing.** Three more
+  groups were added for the five programs written on 2026-12-22: q47
+  (`eth_ping` answering an ARP request), q48 (the FDX-B tag against a
+  model reader) and q49 (the Game Boy Printer and console on two
+  threads), run with the same netlist, SDF and cell-model files. q47
+  ran on 2026-12-23 from 04:40 to 05:07 UTC: **1 of 1 passed.** q48 and
+  q49 are [pending: gate-level q48/q49].
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -923,14 +929,20 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q44 | ADS-B receiver (`test_adsb_rx_decodes_the_riddle_df17`) | 1.34 ms | 19 min |
 | q45 | ARINC 717 transmitter and receiver (`test_a717_together`, scaled half-bit) | 2.67 ms | 33 min |
 | q46 | Commodore 64 tape loader (`test_c64tape_load_fault`, 1.5 MHz board) | 1.68 ms | 20 min |
+| q47 | ARP and ping station (`test_ethping_arp_request_answered`) | 2.21 ms | 25 min |
+| q48 | FDX-B tag (`test_fdxb_tag_to_model_reader`, scaled field) | [pending: gate-level q48] | [pending: gate-level q48] |
+| q49 | Game Boy Printer and console (`test_gbprinter_host_and_printer_on_two_loom_threads`, scaled clock) | [pending: gate-level q49] | [pending: gate-level q49] |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
-  Nexa, ARINC 717 and C64 tape scenarios run their scaled bit times,
-  ticks or clocks, as on the RTL. With gate 7 that is 120 groups and 183 scenario runs on the
-  submitted netlist (182 distinct scenarios: q23 is a second run of one
-  of gate 7's), none failing. Of the 136 rows of the README's
-  post-hardware protocol table, every one has a scenario that passed on the netlist.
+  Nexa, ARINC 717, C64 tape, FDX-B and Game Boy Printer scenarios run
+  their scaled bit times, ticks, fields or clocks, as on the RTL. With
+  gate 7 and q47 that is 121 groups and 184 scenario runs on the
+  submitted netlist (183 distinct scenarios: q23 is a second run of one
+  of gate 7's), none failing. Of the 139 rows of the README's
+  post-hardware protocol table, every one but FDX-B and the Game Boy
+  Printer has a scenario that passed on the netlist; those two are
+  [pending: gate-level q48/q49].
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

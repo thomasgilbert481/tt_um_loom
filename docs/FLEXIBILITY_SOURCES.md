@@ -322,9 +322,21 @@ agents' logs: `a717_tx` first line 03:04, clean 03:06, model 03:11, RTL
 (the log's summary gives both with a "~"), both clean 03:19, model
 03:20, RTL 03:25 (2 of 2; the third RTL scenario passed at 03:31).
 
+The `eth_ping`, FDX-B and Game Boy Printer rows (2026-12-22, inside the
+237) were added by hand on 2026-12-23 the same way. Every time comes
+from the three agents' logs: `eth_ping` first line about 23:26, clean
+about 23:30 (the log gives both with a "~"), model and RTL 23:33;
+`fdxb_tag` first line 23:28, clean 23:30, model 23:32, RTL 23:34;
+`fdxb_reader` first line 23:34, clean 23:35, model 23:37, RTL 23:44
+(the log gives no time for the reader's first RTL pass, so that one is
+from the agent's draft write-up; the final set of four passed at
+00:03); `gbprinter_dev` first line 23:25, clean 23:27, model about
+23:28, its RTL scenario 23:50; `gbprinter_host` first line about 23:32,
+clean 23:36, model 23:40, both RTL scenarios 00:06 on 2026-12-23.
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line and four Maple bus lines) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines and one FDX-B line) from the agent's draft write-up; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -1142,3 +1154,23 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `c64tape_load` | 2026-12-21 | 03:19 | summary | Timestamps (ET): saver first line ~03:10, loader ~03:16, both assembled clean 03:19, model green on main scenarios 03:20, RTL 2/2 03:25, RTL 3/3 03:31. |
 | `c64tape_load` | 2026-12-21 | 03:20 | log | - 03:03 start. 03:05-03:12 sources. 03:20 model passes. 03:25 RTL 2/2. 03:31 RTL 3/3 with fault scenario. 03:33 done. |
 | `c64tape_load` | 2026-12-21 | 03:25 | log | - 03:03 start. 03:05-03:12 sources. 03:20 model passes. 03:25 RTL 2/2. 03:31 RTL 3/3 with fault scenario. 03:33 done. |
+| `eth_ping` | 2026-12-22 | about 23:26 | log | - B3 first line ~23:26, assembled --strict clean ~23:30: firmware/eth_ping.loom, 359 words |
+| `eth_ping` | 2026-12-22 | about 23:30 | log | - B3 first line ~23:26, assembled --strict clean ~23:30: firmware/eth_ping.loom, 359 words |
+| `eth_ping` | 2026-12-22 | 23:33 | log | - B4 test module written ~23:31, model green 23:33 (10 passed: 9 backend scenarios + layout). RTL run started ~23:32 (2 RTL scenarios), log rtl.log. |
+| `eth_ping` | 2026-12-22 | 23:33 | summary | Times: first line ~23:26, --strict clean ~23:30, model green 23:33, RTL green 23:33. |
+| `fdxb_tag` | 2026-12-22 | 23:28 | log | - 23:33 B2 model done (tools/protomodels/fdxb.py; KERMIT check 0x2189 ok). B3 tag: first line 23:28, assembled clean 23:30 (87 words, 0x100-0x156, buffer 0x170-0x17F), model green 23:32 |
+| `fdxb_tag` | 2026-12-22 | 23:30 | log | - 23:33 B2 model done (tools/protomodels/fdxb.py; KERMIT check 0x2189 ok). B3 tag: first line 23:28, assembled clean 23:30 (87 words, 0x100-0x156, buffer 0x170-0x17F), model green 23:32 |
+| `fdxb_tag` | 2026-12-22 | 23:32 | log | - 23:33 B2 model done (tools/protomodels/fdxb.py; KERMIT check 0x2189 ok). B3 tag: first line 23:28, assembled clean 23:30 (87 words, 0x100-0x156, buffer 0x170-0x17F), model green 23:32 |
+| `fdxb_tag` | 2026-12-22 | 23:34 | log | - 23:34 tag RTL PASS (test_fdxb_tag_to_model_reader, 37 s wall). |
+| `fdxb_reader` | 2026-12-22 | 23:34 | log | - B4 reader: first line 23:34, assembled clean 23:35 (122 words), first model run failed (the |
+| `fdxb_reader` | 2026-12-22 | 23:35 | log | - B4 reader: first line 23:34, assembled clean 23:35 (122 words), first model run failed (the |
+| `fdxb_reader` | 2026-12-22 | 23:37 | log | fixed with a half-bit phase shift before the header (126 words); model green 23:37. |
+| `fdxb_reader` | 2026-12-22 | 23:44 | draft write-up | `fdxb_reader` first line 23:34, assembled clean 23:35, green on the model 23:37 (after the half-bit phase fix) and on the RTL 23:44 |
+| `gbprinter_dev` | 2026-12-22 | 23:25 | log | - dev: first line 23:25; clean --strict 23:27; model green about 23:28. |
+| `gbprinter_dev` | 2026-12-22 | 23:27 | log | - dev: first line 23:25; clean --strict 23:27; model green about 23:28. |
+| `gbprinter_dev` | 2026-12-22 | about 23:28 | log | - dev: first line 23:25; clean --strict 23:27; model green about 23:28. |
+| `gbprinter_dev` | 2026-12-22 | 23:50 | log | - 23:50 first RTL run: dev scenario passed on the RTL; pair hung on both backends (a |
+| `gbprinter_host` | 2026-12-22 | about 23:32 | log | - host: first line about 23:32; clean --strict 23:36; model green 23:40. |
+| `gbprinter_host` | 2026-12-22 | 23:36 | log | - host: first line about 23:32; clean --strict 23:36; model green 23:40. |
+| `gbprinter_host` | 2026-12-22 | 23:40 | log | - host: first line about 23:32; clean --strict 23:36; model green 23:40. |
+| `gbprinter_host` | 2026-12-23 | 00:06 | log | that no gap is short (longest under 1 ms). 00:06 RTL 2/2 green (dev and host). |

@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 251 programs: the 247 counted on this page, and
+`firmware/` holds 256 programs: the 252 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -41,7 +41,8 @@ program that needed a new idiom and what the later members reused.
   LocalTalk, two Maple bus and two Z-Wave programs, the SD card host,
   two Apple II Disk II programs, two Nexa programs, the ADS-B
   receiver, two ARINC 717 programs and two Commodore 64 tape programs on
-  2026-12-21.
+  2026-12-21, and the ping station `eth_ping`, two FDX-B and two Game
+  Boy Printer programs on 2026-12-22.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -55,10 +56,10 @@ program that needed a new idiom and what the later members reused.
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 45 (4 / 41) | 23 (1 / 22) | `lin_master`, `lin_slave` | 2026-10-25 |
-| F2 | Synchronous serial with a separate clock line | 27 (4 / 23) | 16 (3 / 13) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F2 | Synchronous serial with a separate clock line | 29 (4 / 25) | 17 (3 / 14) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 42 (2 / 40) | 23 (2 / 21) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 45 (2 / 43) | 25 (2 / 23) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 39 (1 / 38) | 21 (1 / 20) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 5 (0 / 5) | 4 (0 / 4) | `hub75` | 2026-11-07 |
@@ -66,9 +67,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **247 (15 / 232)** | **136 (10 / 126)** | | |
+| | **Total** | **252 (15 / 237)** | **139 (10 / 129)** | | |
 
-In one line: **12 families, 136 protocols (126 of them post-hardware), 247
+In one line: **12 families, 139 protocols (129 of them post-hardware), 252
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -218,6 +219,7 @@ recovers timing.
 | PlayStation controller link (five lines, an /ACK handshake per byte) | `psx_pad`, `psx_host` | 2026-12-19 |
 | Sega Dreamcast Maple bus (two lines taking turns as clock and data) | `maple_host`, `maple_dev` | 2026-12-21 |
 | SD memory card, SD bus mode (card identification on CMD) | `sd_host` | 2026-12-21 |
+| Game Boy link port and the Game Boy Printer (packets on a clocked byte exchange) | `gbprinter_dev`, `gbprinter_host` | 2026-12-22 |
 
 - **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
 - **Idiom it needed first:** a data line that changes direction inside
@@ -276,6 +278,22 @@ recovers timing.
   model scenario runs at 391.8 kHz). The free specification's timing
   section is blank, so the response window comes from a Microchip data
   sheet (header of `sd_host.loom`).
+- `gbprinter_dev` and `gbprinter_host` (the Game Boy Printer and the
+  console's side of the link port, 2026-12-22) exchange one byte both
+  ways per eight clocks, MSB first, on the console's 8192 Hz clock: the
+  shape of SPI mode 3, sampled by the bit engine's shift register in
+  manual mode and sent with `OUT` and `REV`, as the synchronous serial
+  programs do. What makes it its own protocol is the packet on top: the
+  printer finds 88h 33h in the byte stream, takes the length from the
+  packet's header, checks a 16-bit sum and answers 81h and a status byte
+  in two fixed slots, and drops a packet when the clock stops for 100 ms
+  (timed waits). The printer never waits on its host, since the console
+  is the master: a word with no room is dropped and flagged. The
+  console stages every clock edge on its tick. Nintendo's manual was not
+  read: the clock edges come from an open emulator; the gap between
+  bytes, the per-byte time-out, the busy and print times and the
+  compression are unchecked; the RTL ran a scaled clock with one-tile
+  packets (headers of `gbprinter_dev.loom` and `gbprinter_host.loom`).
 
 ## F3. Open-drain two-wire clocked bus
 
@@ -431,6 +449,8 @@ on transitions.
 | HP-IL, the Hewlett-Packard Interface Loop (pulse pairs, at the line interface's logic side) | `hpil_device` | 2026-12-19 |
 | Apple II Disk II, DOS 3.3 track format (6-and-2 group code) | `disk2_write`, `disk2_read` | 2026-12-21 |
 | ARINC 717 flight data recorder link (Harvard bi-phase) | `a717_tx`, `a717_rx` | 2026-12-21 |
+| FDX-B animal identification (ISO 11784/11785, differential biphase, at baseband) | `fdxb_tag`, `fdxb_reader` | 2026-12-22 |
+| IPv4 ping over 10BASE-T (ARP and ICMP echo; Manchester and CRC-32 in the Ethernet blocks) | `eth_ping` | 2026-12-22 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -593,6 +613,32 @@ on transitions.
   read; no source read gives a tolerance, the levels or a loss-of-sync
   rule; and the RTL ran a scaled half-bit and subframes of 3 and 4 words
   (headers of `a717_tx.loom` and `a717_rx.loom`).
+- `fdxb_tag` and `fdxb_reader` (FDX-B, the 134.2 kHz animal
+  identification chip, 2026-12-22) are the EM4100 pair's structure with
+  another code: differential biphase, a level change at every bit
+  boundary and one more in the middle of a 0, which is the USB NRZI
+  encoder run on half-bits (a bit b is the half-symbol pair (0, b)). The
+  tag counts field edges with `WAITP` and `DJNZ` as `em4100_tag` does;
+  the bit engine's CRC, on a pin index that drives nothing, gives
+  CRC-16/KERMIT; the 128-bit telegram lives in data memory. The reader
+  makes the field and corrects a half-bit phase error before the header.
+  ISO 11784 and 11785 are sold and were not read: the sources are open
+  decoders (Proxmark3, Flipper Zero) and a patent; which field edge a
+  real tag counts and the line's polarity are unsourced; HDX is not
+  done; the RTL ran a scaled field (headers of `fdxb_tag.loom` and
+  `fdxb_reader.loom`).
+- `eth_ping` (an IPv4 station that answers ARP and ping over 10BASE-T,
+  2026-12-22) is placed here because its line code is Manchester, but
+  the Ethernet blocks do that code and the CRC-32; what the program adds
+  is everything above the MAC header. It answers ARP requests and ICMP
+  echo requests in place in its buffer: swapping the addresses leaves
+  the IPv4 header checksum right, and the ICMP checksum is updated by
+  RFC 1624 with one end-around carry. Frames are kept up to 288 bytes
+  with the FCS (code and buffer share 512 words); the ICMP request
+  checksum is not verified, there is no ARP cache, replies need link
+  pulses on, and no captured frame was replayed (header of
+  `eth_ping.loom`). Unlike `eth_tx`, `eth_rx` and `eth_echo`, it was
+  written after the Ethernet blocks, on the submitted RTL, so it counts.
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -1327,3 +1373,17 @@ RTL of the submission, 033939f (`src/` unchanged at 767c0f4, which
 holds both), under the same rules as the 157, so they count: 232
 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 65
 on 033939f's. 251 files, 247 of them in exactly one row.
+
+Added 2026-12-22 at 321cd42, b5f7282 and 473194b (five programs, three
+new protocols, in the count): `eth_ping` (F5: an IPv4 station that
+answers ARP and ping over 10BASE-T), `fdxb_tag` and `fdxb_reader` (F5:
+FDX-B animal identification) and `gbprinter_dev` and `gbprinter_host`
+(F2: the Game Boy Printer and the console's side of the link port).
+Written on 2026-12-22 on the RTL of the submission, 033939f (`src/`
+unchanged at 3d60ac6, which holds all three), under the same rules as
+the 157, so they count: 237 post-hardware programs, 157 on fdd16ef's
+RTL, ten on 19a5513's and 70 on 033939f's. `eth_ping` drives the
+Ethernet blocks, like `eth_tx`, `eth_rx` and `eth_echo`, but it was not
+written with them: it was written after the submission, with no change
+to the RTL, for protocols Loom was not designed for, so it is in the
+count and they are not. 256 files, 252 of them in exactly one row.

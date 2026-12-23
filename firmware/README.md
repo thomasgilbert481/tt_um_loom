@@ -188,6 +188,9 @@
 - [Mode S / ADS-B receiver at baseband: adsb_rx.loom](#mode-s--ads-b-receiver-at-baseband-adsb_rxloom)
 - [ARINC 717 flight data recorder link: a717_tx.loom and a717_rx.loom](#arinc-717-flight-data-recorder-link-a717_txloom-and-a717_rxloom)
 - [Commodore 64 Datasette tape: c64tape_save.loom and c64tape_load.loom](#commodore-64-datasette-tape-c64tape_saveloom-and-c64tape_loadloom)
+- [A station you can ping: eth_ping.loom](#a-station-you-can-ping-eth_pingloom)
+- [FDX-B animal identification: fdxb_tag.loom and fdxb_reader.loom](#fdx-b-animal-identification-fdxb_tagloom-and-fdxb_readerloom)
+- [Game Boy Printer: gbprinter_dev.loom and gbprinter_host.loom](#game-boy-printer-gbprinter_devloom-and-gbprinter_hostloom)
 
 </details>
 
@@ -482,9 +485,14 @@ own from the bit rate it measures on every sync byte.
 | `a717_rx.loom` | RX = IN0 (the logic-level code, either polarity) | 128: a whole quarter (120 of code, 8 of data: the state block and the sync table); thread 1 beside the transmitter | none: no `WAITD`; a measuring unit from the host (8 clocks in the RTL tests) | no deadline pairs; counted by hand, about 90 slots from an edge's stamp to the next `WAITP` after a lost sync | a 256-clock half-bit: lock, lost sync and relock, a line 2 % fast (RTL and model); 8192 words a second at 45.45 MHz (model); a lost sync at 8192 words a second not tested |
 | `c64tape_save.loom` | WRITE = OUT0 (idle low; every pulse starts with a rise) | 133: thread 0, 5 words past its quarter, so thread 1 must stay empty | 1 clock (TICK_INT 1); every half period must be 256 ticks or more | 67 clocks against `WAITD 255` (4 pairs; one `.bounded`); no late staged edge | a board clocked at 1.5 MHz (halves of 264, 384 and 504 clocks, leader shortened): a whole block, both copies, every edge to the clock (RTL and model); 45.45 MHz: the leader and the first countdown byte, halves of 8000, 11636 and 15273 clocks exactly (model); an underrun, the saver into the loader (model) |
 | `c64tape_load.loom` | READ = IN0 (the Datassette's read line; only falling edges count) | 171: thread 2, 43 words past its quarter, so thread 3 must stay empty | none: no `WAITD`; a tick of about 1 us from the host (TICK_INT 45, TICK_FRAC 116 at 45.45 MHz) for the windows and the timeout | no deadline pairs; one `.bounded` PUSH | the 1.5 MHz board: a parity error with the second copy taken, and a fault (RTL and model); a good block, a bad checksum, tape speed 0.95 and 1.05 of nominal with 15 us of jitter, the window edges at 0.90 and 1.14, the saver into the loader (model); never at 45.45 MHz |
+| `fdxb_tag.loom` | RF = IN1 (the field as a logic clock), MOD = OUT1 (the load modulator, 1 until the first half-bit) | 87 (thread 2's quarter, 0x100..0x156) and its 16-word telegram at 0x170..0x17F | none: the tag keeps no time; a half-bit is 16 rising edges of RF (a bit is RF/32) | no deadline pair (no SETD, no WAITD); the field period must be 24 clocks or more (5 slots from a field rise to the next WAITP RF, 0) | 134.2 kHz field (338.67 clocks at 45.45 MHz), two telegrams; a 32-clock field; periods 24, 25.5 and 28 |
+| `fdxb_reader.loom` | RF_CLK = OUT0 (the field clock), DEMOD = IN0 (the envelope) | 7 (thread 0) + 119 (thread 1, 0x080..0x0F6) and a 7-word buffer at 0x0F8..0x0FE | thread 0: P = half the field period (169.33: TICK_INT 169, TICK_FRAC 85 for 134.2 kHz at 45.45 MHz; at least 20); thread 1: a quarter bit, 16 P (2,709.3), at least 256 | 8 clocks (thread 0, the JMP path at P = 20); 249 clocks (thread 1 at Q = 256) | the model tag at 134.2 kHz and a 40-clock field, from bit 0 and from bit 119; with fdxb_tag.loom on one chip; CRC, control-bit and missing-boundary telegrams rejected |
+| `gbprinter_dev.loom` | SCK = IN2, SIN = IN3 (the console's serial out); SOUT = OUT2 (push-pull, to the console's serial in) | 128: thread 1, 0x080-0x0FF (with `gbprinter_host`: 245 words, each in its own quarter) | 45 + 115/256 clocks (set by the program: 1.000 us at 45.45 MHz); no deadline pair (every wait is on the console's clock, in 250 us pieces) | no pair; one `.bounded` (the `PUSH` behind a `WAITB OUTQ_NF, T` test) | 250 kHz scaled rate: INIT, a one-tile DATA packet and a STATUS with a bad checksum from a model console, stray bytes before the magic (RTL and model); with `gbprinter_host` on two threads (RTL and model); 8192 Hz, the real rate; the 100 ms packet time-out; a host that falls behind; a full 640-byte band through the pair (model) |
+| `gbprinter_host.loom` | SCK = OUT0, SOUT = OUT1 (push-pull); SIN = IN0 (the board pulls it up) | 117: thread 0, 0x000-0x074 | 45 + 115/256 clocks (set by the program: 1.000 us at 45.45 MHz); `.tick` 45 proved | 29 clocks (9 pairs); no `.bounded` (each `POP` and `PUSH` is followed by a `SETD`) | with `gbprinter_dev` on two threads at 250 kHz scaled rate (RTL and model); a model printer that reports busy and a bad checksum; no printer (FFFFh); 8192 Hz, the real rate, every edge measured (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
+| `eth_ping.loom` | as `eth_echo` (RXD IN0, RXC IN1, tapped delay IN2..IN4; TD+ OUT0, TD- OUT1) | 359: thread 0 270 (122 at 0x000, 148 at 0x0D9 past thread 1's), thread 1 89 at 0x080; data 0x07A-0x07F; buffer 0x170-0x1FF, so threads 2 and 3 must stay empty | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 4 `.bounded` in all) | 10 Mbit/s at 40 MHz; an ARP request and a ping answered byte for byte (RTL and model); other MAC, other IP, bad FCS, bad IPv4 header checksum, fragments, options, other protocols, frames above 288 bytes dropped; RFC 1624 end-around carry cases; minimum-gap back-to-back (model) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
@@ -17286,3 +17294,375 @@ words), 35 Python tests passed (`test_fw_c64tape`, `test_counts`,
 
 Not done: no real Commodore 64, Datasette or tape was used, and the
 loader was not run at the real rate.
+
+## A station you can ping: eth_ping.loom
+
+Written on 2026-12-22, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Loom's Ethernet receiver
+(SEMANTICS 6.13) and serializer (6.12) were built for 10BASE-T framing:
+the preamble, the Manchester bits and the CRC-32. They know nothing above
+the MAC header. `eth_ping.loom` makes the chip a station a PC can `ping`:
+it answers ARP requests for its IPv4 address (ARP, the Address
+Resolution Protocol, is how a PC finds the Ethernet address that goes
+with an IP address) and ICMP echo requests to it (the packets `ping`
+sends), with no host in the loop. Unlike `eth_tx`, `eth_rx` and
+`eth_echo`, it was not written with the blocks it drives: it was written
+on the submitted RTL with no change to it, so it counts as a
+post-hardware program.
+
+- **Hardware reused**: the Ethernet receiver and serializer (built for
+  10BASE-T framing only), the data memory (`LD`/`ST`, built for device
+  emulation) for the frame buffer, and `SIG`/`WAITS` (built for thread
+  hand-offs) to pass the buffer from the receiving thread to the sending
+  one, as `eth_echo` does.
+- **What the firmware does that no hardware does**: the address filter,
+  ARP (RFC 826), the IPv4 header checks and checksum (RFC 791), the echo
+  reply (RFC 792) and its checksum update (RFC 1624), each reply built in
+  place in the buffer, plus `eth_echo`'s hand-off, gap and link pulses.
+  New against `eth_echo`: a frame is kept only if its destination MAC is
+  the station's or broadcast (`eth_echo` sends back every good frame).
+- **ARP**: hardware type 1, protocol 0x0800, lengths 6 and 4, opcode 1
+  (request) and a target protocol address equal to the station's. The
+  reply is built in place: opcode 2, the old sender becomes the target,
+  the station's MAC and IP go in the sender fields, and the frame goes to
+  the requester's hardware address (RFC 826, "Packet Reception").
+- **ICMP echo**: IPv4 version 4 with IHL 5, not a fragment, protocol 1,
+  the station's IP as destination, 28 <= Total Length <= the frame, a
+  good header checksum, and ICMP type 8 code 0. The reply swaps the MAC
+  and IP addresses and sets type 0. Swapping the two addresses only
+  reorders 16-bit words of the header, so the IPv4 header checksum stays
+  right without being summed again (RFC 1071: the sum does not depend on
+  the order). The ICMP checksum is updated, not recomputed, by RFC 1624's
+  Eqn. 3, HC' = ~(~HC + ~m + m') with m = 0x0800 (the old type word) and
+  m' = 0, in the buffer's byte order (RFC 1071 2(B)), with one
+  end-around carry. A request checksum of 0xF7FF gives 0x0000, as a full
+  sum would; simply adding 0x0800 would give 0xFFFF, the -0 that RFC
+  1624 corrects.
+- **Pins**: as `eth_echo`: RXD = IN0, RXC = IN1, the tapped delay on IN2
+  to IN4; TD+ = OUT0, TD- = OUT1.
+- **Size**: 359 words. Thread 0 has 270 (122 at 0x000, 148 at 0x0D9, past
+  thread 1's), thread 1 has 89 at 0x080; data at 0x07A-0x07F; the buffer
+  at 0x170-0x1FF. Threads 2 and 3 must stay empty.
+- **Host words**: the station's MAC (three words) and IPv4 address (two
+  words) through INQ[0] at start, in the buffer's byte order (first wire
+  octet in bits 7:0; 192.168.7.2 is 0xA8C0, 0x0207). Every frame is
+  reported as `eth_rx` reports it (LEN, STATUS in OUTQ[0] and at RES);
+  STATUS bits 14:13 add the answer: 1 an ARP reply, 2 an echo reply, 0
+  none. INQ[1] takes 0x4000 | P, the link-pulse period, as in `eth_echo`.
+- **Timing**: slot counts from the listing, one slot every 4 clocks per
+  thread. From the end word to the report, an echo reply takes about 260
+  slots (26 us) and an ARP reply about 185. The longest drop, an IPv4
+  header that fails its checksum, takes about 200 slots. A ping that
+  follows such a frame at 802.3's minimum gap is kept whole (tested on
+  the model). `--strict`: 10 deadline pairs, worst slack 104 clocks
+  (thread 1, as in `eth_echo`), nothing unbounded; 4 `.bounded` in all.
+- **Weaker than a real station, or unchecked**:
+  - Data memory is the instruction memory (SEMANTICS 6.11). The code
+    takes 359 words, so the buffer has 144: frames are kept up to 288
+    bytes with the FCS (pings of up to 242 data bytes; Windows sends 32,
+    Linux and macOS 56). `eth_echo`'s 512-byte buffer does not fit beside
+    this code (359 + 6 + 256 = 621 words of 512); longer frames are
+    dropped.
+  - The ICMP checksum of a request is not verified. The update keeps a
+    wrong one wrong, so the pinging host discards that reply. The IPv4
+    header checksum is verified.
+  - There is no ARP cache: the reply goes to the address in the request.
+  - Replies need link pulses on (P != 0), as in `eth_echo`: the sending
+    thread looks for a reply to send only in its pulse wait.
+  - IPv4 options and fragments are dropped; TTL is sent back as it came.
+    One buffer, so a frame that arrives while a reply is built or sent is
+    dropped whole and not reported (`eth_echo`'s rule). Half duplex, as
+    all of Loom's 10BASE-T programs.
+  - No captured real-world frame is replayed: the test frames are built
+    by the reference model from the RFC layouts.
+- **Sources** (read 2026-12-22): RFC 826 (the packet format, the opcodes,
+  hardware type 1, the reception algorithm); the IANA "IEEE 802 Numbers"
+  registry (updated 2024-11-03: 0x0800 IPv4, 0x0806 ARP; RFC 826 itself
+  gives no number); RFC 791 sections 3.1 and 1.4; RFC 792 (echo and echo
+  reply, ICMP = protocol 1); RFC 1071 sections 1 and 2; RFC 1624
+  sections 2 to 4. `docs/ETHERNET.md` has a short section on it.
+
+### Tests: eth_ping
+
+| Program | Test module | Cases | What they check |
+|---|---|---|---|
+| `eth_ping` | `tools/tests/test_fw_ethping.py` | 9 on the model, 2 on the RTL (plus a layout check) | an ARP request answered; a 32-byte ping answered, byte for byte and FCS against the model. Model only: frames for another MAC and another IP ignored, a bad FCS dropped, the ICMP checksum update across the end-around carry (request checksums 0xF800, 0xF7FF, 0x0000), eight kinds of frame dropped, a dropped frame then a ping at the minimum gap, a ping during a reply dropped |
+
+Reference model: `tools/protomodels/ethping.py` (the replies, the RFC
+1071 full sum and the RFC 1624 update, with asserts). Sent frames are
+checked as `eth_tx`'s are: the 64-bit preamble, a 4-clock bit at 40 MHz,
+the end of transmission inside the reference receiver's window, and the
+FCS against `zlib.crc32`. On the RTL, 2 of 2 (4.4 ms simulated, 52 s),
+no divergence from the model. The director's check after the merge: the
+program assembles clean under `--strict` (359 words), 33 Python tests
+passed (`test_fw_ethping`, `test_counts`, `test_fw_build`), and the RTL
+2 of 2.
+
+- **Timestamps** (Eastern, 2026-12-22): first line about 23:26,
+  assembled `--strict` clean about 23:30 (the author logged both as
+  approximate), green on the model 23:33 and on the RTL 23:33.
+- **PHY-GL-SDF candidate**: `test_ethping_arp_request_answered` (a
+  64-byte request and its 64-byte reply, about 150 us of line; 2.21 ms
+  simulated). Gate-level run: group q47 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-23 with the same netlist,
+  SDF and cell-model files as q38 to q46 (`docs/VERIFICATION.md`).
+
+Not done: no PC pinged a real board, and no captured frame was replayed.
+
+## FDX-B animal identification: fdxb_tag.loom and fdxb_reader.loom
+
+Written on 2026-12-22, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names
+RFID. FDX-B (ISO 11784 for the code, ISO 11785 for the air interface) is
+the 134.2 kHz microchip in pets and livestock. While the reader's field
+is on, the tag sends a 128-bit telegram over and over by load
+modulation: the header 00000000001, then thirteen groups of eight bits
+(LSB first) each followed by a control 1, carrying the 64-bit animal
+code (38-bit national code, 10-bit country code, a data block flag, 14
+reserved bits, the animal flag), its CRC-16 and 24 extension bits. A bit
+is 32 field periods (about 4194 bit/s), in differential biphase: the
+level changes at every bit boundary and again in the middle of a 0.
+`fdxb_tag.loom` is the tag on thread 2, `fdxb_reader.loom` the reader on
+threads 0 and 1. Both work at baseband: the tag takes the field as a
+logic square wave and drives a logic modulator line; the reader makes the
+field clock and reads a logic envelope. No 134.2 kHz carrier is
+generated or detected beyond the field clock itself.
+
+- **Hardware reused**: the bit engine's NRZI encoder and decoder (built
+  for USB, where a 0 toggles the line): a differential biphase bit b is
+  the NRZI half-symbol pair (0, b), so the tag sends one `SHO` and the
+  reader takes one `SHI` per half-bit. The bit engine's CRC (built for
+  USB and CAN), run on pin index 15, which drives no pin, for
+  CRC-16/KERMIT (the serial MSB-first register gives it bit-reversed;
+  `REV` turns it round). The data memory (`LD`/`ST`, built for device
+  emulation) for the telegram, which does not fit the registers. The
+  deadline-latched pin write (built for exact edges) as the reader's
+  field clock, and the tick restart on a `TICK_INT` write, both as in
+  `em4100_reader`. `WAITP` and `DJNZ` as the tag's field-edge counter, as
+  in `em4100_tag`.
+- **What the firmware does that no hardware does**: the telegram (header,
+  control bits, CRC placement, extension), the expansion of each bit into
+  half-symbols, the division of the field by 16, the endless repetition;
+  on the reader the bit phase from the level lengths, the header search,
+  the control bits, the CRC residue, the fields and the report. The
+  structure is the EM4100 pair's. New here: the differential code
+  through NRZI instead of Manchester; a CRC; a 128-bit telegram kept in
+  data memory; a header that is unique only because the control bits
+  limit a run of 0s elsewhere to eight; and a reader that corrects a
+  half-bit phase error before the header.
+- **Pins**: tag RF = IN1, MOD = OUT1; reader RF_CLK = OUT0, DEMOD = IN0.
+  On one chip the bench wires OUT0 to IN1 and OUT1 to IN0.
+- **Size**: tag 87 words in thread 2's quarter, its 16-word telegram at
+  0x170-0x17F; reader 7 + 119 words in threads 0 and 1, its buffer at
+  0x0F8-0x0FE. The two load together; thread 3 stays free.
+- **Host words, tag** (INQ[2], read once after RUN): the 64 data bits in
+  four words and the 24 extension bits in two, each LSB first as sent.
+  The tag pops them as it builds the telegram.
+- **Host words, reader** (OUTQ[1], one report per telegram): status 0
+  and seven words (the country code, the national code, the flags word,
+  the extension), or a status alone: bit 0 the CRC residue was not 0,
+  bit 1 a control bit was 0 (bits 7:4 its group), bit 2 a bit boundary
+  with no level change.
+- **Timing**: the tag keeps no time of its own (no `SETD`, no `WAITD`).
+  Every MOD edge comes 12 to 15 clocks after the field rise that
+  completes its half-bit's count of 16; the field period must be 24
+  clocks or more. The reader's field clock: P = 169.33 clocks
+  (`TICK_INT` 169, `TICK_FRAC` 85) at 45.45 MHz, 134.20 kHz, every edge
+  on its tick, P at least 20. Its decoding thread runs a quarter bit, 16
+  P, proved for 256 clocks or more (`--strict`: 11 deadline pairs, worst
+  slack 8 clocks on thread 0 at P = 20 and 249 on thread 1, nothing
+  unbounded, no `.bounded`).
+- **Weaker than the sources, or unchecked**:
+  - ISO 11784 and ISO 11785 are sold by ISO and were not read. Every
+    figure comes from free secondary sources (open decoders and a
+    patent) that agree with each other.
+  - Which bit value carries the mid-bit change, the line's polarity,
+    comes from the Flipper encoder alone (Proxmark calls the code
+    "biphase, inverted").
+  - Which field edge a real tag counts, and its lag, are in no source
+    read; this tag counts rising edges and lags 12 to 15 clocks.
+  - No published example tag with its raw telegram was found; the CRC is
+    checked against the RevEng catalogue's check value (0x2189) and the
+    telegram's residue (0).
+  - Bits 49 to 62 are passed through as one 14-bit field; Flipper splits
+    them further.
+  - The tag needs a host to give it its code (a real chip is programmed
+    once). HDX, the other ISO 11785 mode, is not done.
+  - DEMOD is a clean logic level; the reader never re-times inside a
+    telegram, which is right only because it makes the field itself.
+- **Sources** (all read 2026-12-22): Proxmark3 (RfidResearchGroup)
+  `client/src/cmdlffdxb.c` (the format, "BIPHASE, inverted, rf/32", the
+  header, the field widths, the control bits, the CRC placement) and
+  `common/crc16.c` (FDX-B uses CRC-16/KERMIT); the RevEng CRC catalogue,
+  CRC-16/KERMIT (poly 0x1021, reflected, check 0x2189, residue 0);
+  Flipper Zero `lib/lfrfid/protocols/protocol_fdx_b.c` (the encoder: a 1
+  one long pulse, a 0 two short ones; the field offsets); US patent
+  7,432,825 B2 (134.2 kHz, differential biphase, 4194 bit/s, the pulse
+  widths, the header and the 128-bit structure). Each figure is cited by
+  item in the reference model.
+
+### Tests: FDX-B
+
+Reference model: `tools/protomodels/fdxb.py` (the telegram,
+CRC-16/KERMIT, the line code, a model reader that drives a field and
+reads MOD back on the field's own time base, a model tag clocked by the
+field; each item with its source). Tests: `tools/tests/test_fw_fdxb.py`,
+16 on the model. Scaled time, stated plainly: at 45.45 MHz the real field
+is 338.67 clocks a period and a telegram 1.39 M clocks, so the RTL runs a
+faster field: 32 clocks a period under the chip's tag and P = 20 from
+the chip's reader (a 40-clock field); a bit stays 32 field periods. On
+the RTL, 4 of 4 (16.0 ms simulated in all, 340 s):
+`test_fdxb_tag_to_model_reader` (a whole telegram, every MOD edge on the
+16-period half-bit grid), `test_fdxb_model_tag_to_reader` (the model tag
+from bit 119: the reader's report, and every RF_CLK edge on its tick),
+`test_fdxb_reader_rejects_a_crc_error` and
+`test_fdxb_reader_rejects_a_broken_control_bit`. On the model only, with
+the reason in each mark: the tag and the reader at the real 134.2 kHz,
+field periods of 24, 25.5 and 28 clocks, a missing boundary change, a
+tag starting at bit 0, three telegrams in a row, and both programs on
+one chip through two wires (that last also passed once on the RTL before
+it was marked model-only to keep the RTL set near its budget). The
+director's check after the merge: both programs assemble clean under
+`--strict` (87 and 126 words), 39 Python tests passed (`test_fw_fdxb`,
+`test_counts`, `test_fw_build`), and the RTL 4 of 4 on the scaled field.
+
+- **Timestamps** (Eastern, 2026-12-22): `fdxb_tag` first line 23:28,
+  assembled `--strict` clean 23:30, green on the model 23:32 and on the
+  RTL 23:34; `fdxb_reader` first line 23:34, assembled clean 23:35, green
+  on the model 23:37 (after the half-bit phase fix) and on the RTL 23:44
+  (the final set of four passed at 00:03 on 2026-12-23).
+- **PHY-GL-SDF candidate**: `test_fdxb_tag_to_model_reader` (the tag
+  alone against the model reader's 32-clock field: build, then one whole
+  telegram; about 160 k clocks, 3.55 ms simulated). Gate-level run: group
+  q48 in `scripts/gl/sdf_groups.txt`: [pending: gate-level q48/q49].
+
+Not done: no real FDX-B tag, reader or coil was used; HDX is not done;
+the ISO texts were not read.
+
+## Game Boy Printer: gbprinter_dev.loom and gbprinter_host.loom
+
+Written on 2026-12-22, after the hardware was complete (D-032), for a
+protocol Loom was not designed for (D-035): no design document names the
+Game Boy link port or its printer. The link port is a clocked serial
+byte exchange on three lines: SCK from the clock master (the console,
+for the printer; 8192 Hz, idle high), the master's serial out and its
+serial in, crossed in the cable. Each transfer swaps one byte both ways,
+most significant bit first. The printer speaks a packet protocol on it:
+88h 33h, a command (01h initialize, 02h print, 04h fill buffer, 0Fh read
+status), a compression flag, a 16-bit little-endian length, the data (a
+fill packet carries at most 640 bytes), a 16-bit checksum (the sum of
+everything after the magic), and two 00h bytes during which the printer
+answers its acknowledge, 81h, and a status byte. `gbprinter_dev.loom` is
+the printer on thread 1; `gbprinter_host.loom` is the console on thread
+0. They load together.
+
+Why it is its own protocol and not SPI: the byte exchange has SPI mode
+3's shape, but the link carries a packet protocol SPI does not have. The
+printer finds the magic in the byte stream, takes the length from the
+packet's own header, checks a 16-bit sum, answers in two fixed slots at
+the end with 00h everywhere else, and drops a packet when the clock
+stops for 100 ms. Nor is it the PlayStation port (`psx_pad.loom`): there
+is no select line and no acknowledge pulse.
+
+- **Hardware reused**: the bit engine's shift register in manual mode
+  (`SHI`, built for the synchronous serial programs) as the sampler on
+  both sides, MSB first, with its counter `CNT` as the bit count; `OUT`
+  with a one-pin group to shift a byte out (bit-reversed with `REV`, so
+  bit 7 goes first); the deadline-latched pin write (`SETP ... D`, built
+  for the serial transmitters' exact edges) for the console's SCK; the
+  timed waits (`WAITP ... T`, built for the receivers' time-outs) as the
+  printer's 100 ms packet time-out.
+- **What the firmware does that no hardware does**: the magic hunt, the
+  packet's fields and length, the checksum, the answer slots, the
+  time-out and every host word.
+- **Pins**: printer SCK = IN2, SIN = IN3 (the console's serial out), SOUT
+  = OUT2; console SCK = OUT0, SOUT = OUT1, SIN = IN0 (pulled up on the
+  board).
+- **Size**: printer 128 words, all of thread 1's quarter; console 117 in
+  thread 0's.
+- **Host words, printer**: INQ[1] sets the status bits 7:1 the printer
+  reports (busy, image full, paper jam and so on); the firmware owns
+  only bit 0, the checksum error of the packet being answered. OUTQ[1]
+  gives a header word with the command and compression flag, each data
+  byte, and an end word with the status sent and a flag if a word was
+  dropped. A word the host has no room for is dropped and flagged, never
+  waited for: the console is the master, and waiting would miss its
+  edges.
+- **Host words, console**: a packet command (command, compression flag,
+  length, then the data; the program computes the checksum, and can send
+  it one too high for tests), the clock half in ticks of 1 us (61 after
+  reset: 8197 Hz, 0.06 per cent above Pan Docs' 8192 Hz) and the gap
+  between bytes (229 after reset, the emulator's measurement). The reply
+  is one word a packet, the printer's two answer bytes; FFFFh means no
+  printer (the pull-up).
+- **Timing**: the console stages every SCK edge, and each lands on its
+  tick (`--strict`: 9 deadline pairs, worst slack 29 clocks, no
+  `.bounded`). The printer has no deadline pair: it follows the
+  console's clock in 250 us waits (one `.bounded`, a `PUSH` behind a
+  test for room). Its output changes 0.26 to 0.31 us after an SCK fall
+  (measured on the pins); it needs about 2 us after a byte's last rise
+  before the next byte's first fall (a Game Boy waits about 229 us).
+- **Start-up fix**: from reset until the console program starts, OUT0 is
+  low. On two threads the printer starts first and sees that low through
+  the wire; the first run of the pair scenario lost a bit that way. The
+  printer now waits once, at start, for SCK to be high before it looks
+  for a fall.
+- **Weaker than the sources, or unchecked**:
+  - Nintendo's Game Boy Programming Manual was not read. Pan Docs gives
+    no clock edges; they come from the open emulator (which cites the
+    manual's serial timing chart).
+  - Not checked against any document: the gap between bytes (only
+    measured; Pan Docs says only "a short delay"), the printer's
+    per-byte time-out inside a packet (Pan Docs: undocumented), its busy
+    and print times, and the compression (Pan Docs: possibly
+    run-length, not described). Compressed packets are passed on as they
+    come.
+  - The emulator's measured bit, 127.63 us, is 4.6 per cent slower than
+    Pan Docs' 8192 Hz; the programs and the checks use Pan Docs.
+  - It prints nothing; the status bits other than bit 0 are the host's,
+    not measured.
+- **Sources**: Pan Docs (gbdev.io), "Serial Data Transfer (Link Cable)"
+  (the bit order, the 8192 Hz clock, a disconnected master reads FFh)
+  and "Game Boy Printer" (the packet, the checksum, the commands, the
+  status bits, the detection sequence, the 100 ms packet time-out); the
+  open arduino-gameboy-printer-emulator, `gbp_serial_io.cpp` (the clock
+  edges and the checksum), `gameboy_printer_protocol.h`, and its
+  README's measured timing. Each figure is cited by file and line in the
+  reference model.
+
+### Tests: Game Boy Printer
+
+Reference model: `tools/protomodels/gbprinter.py` (packet build and
+parse, the checksum, the printer's answers, a model console, a model
+printer, and a checker that decodes SCK and both data lines into bytes
+and fails any data change while SCK is high). Tests:
+`tools/tests/test_fw_gbprinter.py`, 10 on the model. Scaled time, stated
+plainly: the real port takes 122 us a bit (a 650-byte data packet is
+about 0.8 s), so the RTL scenarios run 2 us halves (250 kHz) and 10 us
+between bytes, with one-tile (16-byte) data packets where a camera sends
+640. On the RTL, 2 of 2 (6.03 ms simulated, 100 s): the printer answers
+a model console (stray bytes, INIT, DATA, then a STATUS packet with its
+checksum one too high), and the two programs on two threads through the
+board wires. On the model only: the console against a model printer
+(busy, bad checksum) and with no printer (FFFFh); both programs at the
+real 8192 Hz, every edge measured; the 100 ms packet time-out; a host
+that falls behind; a full 640-byte band through the pair with Pan Docs'
+print sequence. The director's check after the merge: both programs
+assemble clean under `--strict` (128 and 117 words), 32 Python tests
+passed (`test_fw_gbprinter`, `test_counts`, `test_fw_build`), and the RTL
+2 of 2 at the scaled clock.
+
+- **Timestamps** (Eastern, 2026-12-22): `gbprinter_dev` first line
+  23:25, assembled `--strict` clean 23:27, green on the model about 23:28
+  and on the RTL 23:50; `gbprinter_host` first line about 23:32,
+  assembled clean 23:36, green on the model 23:40 and on both backends at
+  00:06 on 2026-12-23 (after the start-up fix; the author logged some
+  times to a few minutes).
+- **PHY-GL-SDF candidate**:
+  `test_gbprinter_host_and_printer_on_two_loom_threads` (both programs,
+  about 3.3 ms simulated). Gate-level run: group q49 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q48/q49].
+
+Not done: no real Game Boy, printer, camera or link cable was used;
+Nintendo's manual was not read; the RTL ran a scaled clock with
+one-tile packets.

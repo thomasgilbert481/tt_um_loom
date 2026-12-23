@@ -360,6 +360,53 @@ ERX-12 shows the RTL's clock equals a literal sample-by-sample reference.
 | `firmware/eth_rx.loom` | 59 words. Copies each frame's words into data memory, drops the FCS, records length and status. Spends 7 slots a word, 11 at worst, of the 16 a word takes to arrive (from its listing, not measured). Keeps frames up to 768 bytes with the FCS; a longer one is reported truncated |
 | `firmware/eth_echo.loom` | receive and send on one chip: one thread receives a frame, another sends it back with the two MAC addresses swapped. Frames of 64 to 512 bytes with the FCS (its buffer is half the memory, since the code of its two threads fills the other half). One buffer, no address filter |
 | `firmware/tenbaset_link.loom`, `firmware/tenbaset_link_rx.loom` | send and check the normal link pulses, and the fast link pulse bursts of auto-negotiation |
+| `firmware/eth_ping.loom` | a station a PC can ping (below). 359 words on two threads, written after the hardware with no change to it. Frames up to 288 bytes with the FCS |
+
+### A station you can ping: eth_ping.loom
+
+`eth_ping.loom` (2026-12-22) makes the chip a 10BASE-T station that a PC
+can `ping`. The chip answers by itself, with no host in the loop:
+
+- **ARP** (RFC 826). A PC that knows only an IP address broadcasts an ARP
+  request asking who has it. If the address is the chip's, the program
+  turns the request into a reply in place (opcode 2, the sender's fields
+  moved to the target's, the chip's MAC and IP in the sender's) and sends
+  it to the PC.
+- **ICMP echo** (RFC 792), the packet `ping` sends. The program checks
+  the IPv4 header (version 4, no options, not a fragment, protocol 1,
+  addressed to the chip, a good header checksum) and that the ICMP type
+  is 8 (echo request). It swaps the two MAC addresses and the two IP
+  addresses, sets the type to 0 (echo reply) and sends the frame back.
+
+How the checksums stay right without summing the packet again. The IPv4
+header checksum is a ones' complement sum of the header's 16-bit words,
+and a sum does not depend on the order of its terms (RFC 1071). Swapping
+the source and destination addresses only moves words around, so the
+header checksum is unchanged. The ICMP checksum covers the type word,
+which changes from 0x0800 to 0x0000. RFC 1624 gives the update for a
+changed word, HC' = ~(~HC + ~m + m'), with m the old word and m' the
+new; the program applies it with one end-around carry. That matters at
+the edge: a request checksum of 0xF7FF must become 0x0000, and simply
+adding 0x0800 would give 0xFFFF, the "minus zero" RFC 1624 was written
+to correct. The test module checks that case and its neighbours.
+
+Its limits. The program and its data share the 512-word memory, and the
+code takes 359 words, so the buffer keeps frames only up to 288 bytes
+with the FCS (pings of up to 242 data bytes; a default ping is 32 or 56).
+The ICMP checksum of a request is not verified (the IPv4 header checksum
+is). There is no ARP cache: each reply goes to the address in the
+request. Replies need the link pulses on, as in `eth_echo`. Options,
+fragments and every other kind of frame are dropped. No captured
+real-world frame was replayed: the test frames come from a reference
+model written from the RFCs.
+
+Its tests: `tools/tests/test_fw_ethping.py`, 10 on the model (nine
+scenarios and a layout check) and 2 of 2 on the RTL (an ARP request
+answered; a 32-byte ping answered byte for byte, FCS included). At gate
+level, group q47 (`test_ethping_arp_request_answered`, a 64-byte ARP
+request and its reply) passed on the submitted netlist with typical-corner
+cell delays on 2026-12-23 (2.21 ms simulated, 1,517 s). Details are in
+[firmware/README.md](../firmware/README.md#a-station-you-can-ping-eth_pingloom).
 
 ## Try the receiver
 
