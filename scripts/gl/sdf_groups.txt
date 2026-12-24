@@ -143,3 +143,4 @@ q64	test_fw	test_fw_qi	test_qi_tx_sends_a_control_error_packet$
 q65	test_fw	test_fw_wmbus	test_wmbus_rx_flags_a_bad_code_word$
 q66	test_fw	test_fw_t5577	test_t5577_write_and_read_back$
 q67	test_fw	test_fw_iebus	test_iebus_nak_no_slave$
+q68	test_fw	test_fw_same	test_same_enc_preamble_start$

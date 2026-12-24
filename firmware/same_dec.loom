@@ -1,0 +1,218 @@
+; same_dec.loom
+; A NOAA Weather Radio SAME / US Emergency Alert System decoder: reads the
+; 520 5/6 bit/s AFSK of 47 CFR 11.31 as a square wave on one pin, finds the
+; 0xAB preamble, reads each header burst, votes the three copies bit by bit
+; and reports the header to the host, and reports the end-of-message NNNN.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built to
+; hear tones: there is no filter, no discriminator and no UART for a bit
+; stream without start bits. The program uses:
+;   - the edge wait with a timeout (WAITE ANY with the T bit, SEMANTICS
+;     6.4, built for clocked and pulse-width inputs) and the tick counter
+;     NOW (built for the deadline schedule) to time every half-cycle;
+;   - the data memory (LD/ST, SEMANTICS 6.11, built for device emulation)
+;     to keep the first two copies of the header.
+; What the firmware does that no hardware does: the tone decision, bit
+; timing with no clock recovery beyond counting half-cycles, byte alignment
+; on the 0xAB preamble, the three-copy vote and the end-of-message rule.
+;
+; The signal (47 CFR 11.31(a)(1), (c); NWS Instruction 10-1712 A.1.1 to
+; A.1.2): a 1 is 2083.3 Hz, a 0 1562.5 Hz, a bit 1.92 ms, so a 1 is exactly
+; eight half-cycles of 1/8 bit and a 0 six of 1/6 bit, both starting the
+; bit at the same phase; bytes LSB first with no start or stop bits,
+; sixteen 0xAB first, the ASCII bytes' eighth bit always 0. The input is
+; that tone as a square wave (an external limiter or comparator on the
+; audio, as a SAME receiver chip has).
+;
+; How it decodes. One tick is 1/96 of a bit (20 us), so a mark half-cycle
+; is 12 ticks and a space half 16; a half shorter than 14 is mark. Each half
+; adds its share of a bit (3/24 or 4/24); when a whole bit has passed, the
+; half that completed it gives its value (with phase-continuous tones every
+; bit boundary is a zero crossing, so a bit's halves are all one tone). The
+; last eight bits are compared with 0xAB until they match; from there the
+; stream is byte-aligned (no rotation of 0xAB equals 0xAB) and further 0xAB
+; bytes are skipped. QUIET ticks (1/4 bit) with no edge end a burst; its
+; last bit's closing edge never comes, so seven bits of a byte complete it
+; with an eighth bit of 0 (A.1.2).
+;
+; The vote (NWSI 10-1712 Appendix B.3, a recommendation): "at least two of
+; the three header code transmissions are identical", else each bit from
+; two of the three. A bitwise two-of-three vote gives both at once: where
+; two copies agree in every bit it returns them. Copies 1 and 2 are stored;
+; copy 3 is voted byte by byte as it arrives, (a & b) | (c & (a | b)), so
+; the header's length is the third copy's (the program's choice; the
+; sources do not say). The end of message (B.4): the preamble and one "N"
+; are enough; it is reported once, and the next header starts at copy 1.
+; Copies are counted by burst, not by time: a lost burst shifts the count
+; until the next NNNN (the program's choice; a receiver with a clock would
+; also expire a lone copy).
+;
+; Rate: TICK_INT = clock / (96 x 520.83 Hz): at 45.45 MHz 909 clocks (20.000
+; us exactly). The window measured on the model: a source from 10 % fast to
+; 8 % slow decodes (the tests run +-5 %); the specification asks only +-1 us
+; in 1920 us. The longest path from one edge to the next WAITE, the last
+; bit of a third-copy byte, is 57 slots = 228 clocks; a mark half-cycle must
+; be longer, so a bit must be at least about 1900 clocks (at 45.45 MHz it
+; is 87 264). The tests run a bit of 2304 clocks (TICK_INT 24).
+;
+; Pins: RX = IN0 (any input or BIDIR pin with --pin RX=<pin>).
+;
+; Host interface (FIFO space, the decoder's thread):
+;   INQ, once at start: the second copy's address (0x140: room for 64 bytes,
+;   the first copy being at 0x100; 0x180 for 128 bytes when thread 3's
+;   quarter is free, that is without same_enc.loom). A copy longer than the
+;   room is cut at the room (the end word says how many were kept).
+;   OUTQ: each voted header byte (0x00..0x7F) as copy 3 arrives, then
+;   0x100 | n, n the header's length; 0x200 for an end of message. The host
+;   must keep OUTQ from filling (a byte every 15 ms at the real rate): a
+;   full OUTQ stalls the program and loses edges.
+;
+; Memory: 118 words, 0x000 to 0x075 of its quarter (116 code, two
+; configuration words), plus the copies at 0x100 to 0x17F (thread 2's
+; quarter). With same_enc.loom on thread 0 this program goes on thread 1
+; (0x080) and the two fit together.
+;
+; Deadlines: none. Every timed wait is a WAITE with the T bit against a
+; SETD QUIET; there is no WAITD, so the checker has no pair to prove and
+; the edge timing above is the argument.
+
+        .imem   512
+        .thread 0
+        .pins   RX = IN0
+
+        .equ    COPY1   = 0x100                 ; the first copy, a byte a word (thread 2's quarter)
+        .equ    HALFMAX = 14                    ; ticks: shorter is a mark half (12), else space (16)
+        .equ    QUIET   = 24                    ; ticks of silence that end a burst (1/4 bit)
+        .equ    PRE     = 0xAB                  ; the preamble byte
+        .equ    EOM_N   = 0x4E                  ; "N"
+        .tick   24                              ; the tests' tick; no WAITD pair to prove (header)
+
+; r0 NOW at the last edge   r1 r2 scratch   r3 the bit's 1/24 parts so far
+; r4 data bytes in this burst (bit 15: an NNNN burst, ignore the rest)
+; r5 the last eight bits, the newest in bit 7   r6 bits to the byte's end
+; (0: hunting for the preamble)   r7 copies stored (0 to 2; 3 after NNNN)
+
+start:  POP     r1                      ; the configuration: the second copy's address
+        MOV16   r2, cfg
+        ST      r1, r2, 0
+        MOV16   r3, COPY1
+        SUB     r1, r1, r3              ; the room for one copy
+        ST      r1, r2, 1
+        LDI     r7, 0
+idle:   WAITE   RX, RISE                ; a burst's first edge, after silence
+        CSRR    r0, NOW
+        SETD    QUIET
+        LDI     r3, 0
+        LDI     r4, 0
+        LDI     r5, 0
+        LDI     r6, 0
+edge:   WAITE   RX, ANY, T              ; the next edge, or QUIET ticks of silence
+        BT      quiet
+        CSRR    r1, NOW
+        SETD    QUIET
+        SUB     r2, r1, r0              ; the half-period in ticks
+        MOV     r0, r1
+        CMPI    r2, HALFMAX
+        BC      e_sp
+        ADDI    r3, 3                   ; a mark half is 3/24 of a bit
+        CMPI    r3, 24
+        BNC     edge
+        SUBI    r3, 24                  ; the bit is complete: a 1
+        SHRI    r5, 1
+        LDI     r2, 0x80
+        ADD     r5, r5, r2
+        JMP     bit
+e_sp:   ADDI    r3, 4                   ; a space half is 4/24
+        CMPI    r3, 24
+        BNC     edge
+        SUBI    r3, 24                  ; the bit is complete: a 0
+        SHRI    r5, 1
+bit:    CMPI    r6, 0
+        BNZ     b_cnt
+        LDI     r2, PRE                 ; hunting: the last eight bits 0xAB?
+        CMP     r5, r2
+        BNZ     edge
+        LDI     r6, 8                   ; byte-aligned from here
+        JMP     edge
+b_cnt:  DJNZ    r6, edge
+        LDI     r6, 8
+        CALL    byte
+        JMP     edge
+
+; QUIET ticks with no edge: the burst is over. Its last bit's last low half
+; has no closing edge; that bit is the eighth of an ASCII byte, always 0
+; (NWSI 10-1712 A.1.2), so seven bits of a byte complete it.
+quiet:  CMPI    r6, 1
+        BNZ     q_end
+        SHRI    r5, 1                   ; the eighth bit, 0
+        CALL    byte
+q_end:  CMPI    r4, 0
+        BZ      idle                    ; no data: noise, or a preamble alone
+        MOV     r1, r4
+        SHLI    r1, 1                   ; C = bit 15: an NNNN burst
+        BC      idle
+        ADDI    r7, 1                   ; one more copy
+        CMPI    r7, 3
+        BNZ     idle
+        LDI     r7, 0                   ; the third: the vote went out byte by byte
+        MOV     r1, r4
+        LDIH    r1, 1                   ; 0x100 | n: the header's end
+        PUSH    r1
+        JMP     idle
+
+; A whole byte in r5. Preamble bytes are skipped (ASCII is never 0xAB). The
+; first data byte decides the burst: "N" is an end of message (NWSI B.4:
+; the preamble and one N are enough), reported once until the next header;
+; anything else is a header copy. Copy 1 and copy 2 are stored; each byte of
+; copy 3 is voted with them as it arrives (NWSI B.3) and pushed.
+byte:   LDI     r2, PRE
+        CMP     r5, r2
+        BZ      b_ret
+        MOV     r1, r4
+        SHLI    r1, 1                   ; C = bit 15: the rest of an NNNN burst
+        BC      b_ret
+        CMPI    r4, 0
+        BNZ     b_data
+        LDI     r2, EOM_N
+        CMP     r5, r2
+        BNZ     b_hdr
+        CMPI    r7, 3                   ; NNNN: already reported?
+        BZ      b_eom
+        LDI     r7, 3
+        LDI     r2, 0
+        LDIH    r2, 2
+        PUSH    r2                      ; 0x200: end of message
+b_eom:  LDI     r4, 0
+        LDIH    r4, 0x80                ; ignore the rest of this burst
+        RET
+b_hdr:  CMPI    r7, 3                   ; a header after an NNNN: copy 1
+        BNZ     b_data
+        LDI     r7, 0
+b_data: MOV16   r1, cfg
+        LD      r2, r1, 1               ; the room for one copy
+        CMP     r4, r2
+        BC      b_ret                   ; full: the rest of the copy is dropped
+        LD      r1, r1, 0               ; the second copy's address
+        ADD     r1, r1, r4
+        CMPI    r7, 1
+        BZ      b_c2
+        BC      b_c3
+        MOV16   r1, COPY1               ; copy 1
+        ADD     r1, r1, r4
+b_c2:   ST      r5, r1, 0               ; copy 1 or copy 2
+        JMP     b_inc
+b_c3:   LD      r2, r1, 0               ; b, from copy 2
+        MOV16   r1, COPY1
+        ADD     r1, r1, r4
+        LD      r1, r1, 0               ; a, from copy 1; c = r5
+        AND     r6, r1, r2              ; r6 is free here: it is 8 again below
+        OR      r1, r1, r2
+        AND     r1, r1, r5
+        OR      r1, r1, r6              ; (a & b) | (c & (a | b)): two of three
+        PUSH    r1                      ; the voted byte
+        LDI     r6, 8
+b_inc:  ADDI    r4, 1
+b_ret:  RET
+
+cfg:    .word   0x140, 0x040            ; the second copy's address, the room (host-set)

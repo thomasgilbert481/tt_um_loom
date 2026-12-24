@@ -1,0 +1,211 @@
+; same_enc.loom
+; A NOAA Weather Radio SAME / US Emergency Alert System encoder: sends the
+; preamble and a header from the host three times with the one-second
+; pauses, or the end-of-message code NNNN three times, as the 520 5/6 bit/s
+; audio frequency-shift keying of 47 CFR 11.31, a square wave on one pin.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; audio tones: there is no oscillator and no modem. The program uses:
+;   - the per-thread tick divider (TICK_INT, built for UART baud rates): one
+;     tick is 1/24 of a bit, so both tones are whole numbers of ticks;
+;   - the deadline schedule (WAITD 3 or 4 per half-cycle, proved by the
+;     checker) and the deadline-latched pin write (SETP ... D, SEMANTICS
+;     6.10, built for clock-exact UART and WS2812 edges): every edge lands on
+;     the exact clock of its tick, whatever path the code took;
+;   - the data memory (LD/ST, SEMANTICS 6.11, built for device emulation)
+;     to hold the header, which goes out three times.
+; What the firmware does that no hardware does: the tone synthesis, the
+; framing (the 0xAB preamble, LSB-first bytes with no start or stop bits),
+; the three bursts with the pauses between them, and NNNN.
+;
+; The bits (47 CFR 11.31(a)(1); NWS Instruction 10-1712 A.1.1.2, A.1.2):
+; 520.83 bit/s, a bit 1920 us +- 1 us; a 1 (mark) is 2083.3 Hz, a 0 (space)
+; 1562.5 Hz; bytes least significant bit first (NWSI A.1.1.1; the CFR does
+; not say), no start, stop or parity bits, phase continuous at the bit
+; boundary. 1.92 ms is exactly four cycles of 2083 1/3 Hz and three of
+; 1562.5 Hz, so every bit starts at the same phase: here with a rising
+; edge, then high and low halves of 3 ticks (mark, 240 us) or 4 ticks
+; (space, 320 us). The format (CFR 11.31(c), NWSI A.1.1): sixteen bytes of
+; 0xAB, then the header "ZCZC-ORG-EEE-PSSCCC+TTTT-JJJHHMM-LLLLLLLL-", three
+; times, with a one-second pause (+-5 %) after each; NNNN the same way.
+; Silence (no carrier) is a steady low after a burst's last low half.
+;
+; Not done here: the attention signal (853 and 960 Hz together, CFR
+; 11.31(a)(2)) is two tones at once, which one square wave cannot carry;
+; NWR's 1050 Hz tone and the voice message are the host's or the audio
+; chain's. The host sends the attention signal and the message between a
+; header command and the NNNN command.
+;
+; Tick arithmetic. At 45.45 MHz the tick is 80 us = 3636 clocks exactly:
+; TICK_INT 3636, TICK_FRAC 0 gives a bit of 87 264 clocks = 1.920000 ms, and
+; the tones and the bit rate with no error at all; any clock with a whole
+; number of clocks in 80 us is as exact. A pause unit is 250 ticks = 20 ms,
+; so a one-second pause is 50 units.
+;
+; Pins: TX = OUT0 (any output or BIDIR pin with --pin TX=<pin>). The output
+; is a logic-level square wave; a low-pass filter makes the audio tone and
+; sets the level (the FM modulation depth of NWSI A.1 belongs to the
+; transmitter, not to Loom).
+;
+; Host command format (FIFO space, thread 0):
+;     word 0       bits 7:0   n, the header length in bytes (0 to 252)
+;                  bits 13:8  N, each pause in units of 20 ms (1 to 63; 50 = 1 s)
+;                  bit 14     ignored
+;                  bit 15     1: send NNNN, and no header words follow
+;     then, unless bit 15, (n + 1) / 2 words of header, two bytes a word,
+;     the first byte in bits 7:0.
+; The program waits one unit, sends the three bursts, each followed by a
+; pause of N units (the third one too: "at least one second" before the
+; attention signal), then pushes word 0 to OUTQ: the host may start the
+; attention signal and queue the next command. The program checks no
+; field; tools/protomodels/same.py builds and checks headers.
+;
+; Memory: 117 words, 0x000 to 0x074 of thread 0's quarter (.imem 512), of
+; which two are the "NNNN" constant; the header buffer spills into thread
+; 3's quarter, 0x180 to 0x1FD (126 words, the longest header, 31
+; locations, 252 bytes). With same_dec.loom on thread 1 (0x080, buffers in
+; thread 2's quarter) the two fit together; threads 2 and 3 run nothing.
+;
+; Rate: the schedule is proved for TICK_INT >= 27 (.tick below); the worst
+; pair is the first high half of a mark bit that also loads the next word
+; (from 0x02E, the burst's first edge, as the checker counts it), 19 slots
+; = 76 clocks of 81, slack 5, so every staged edge is exact from 27 on. The tests run the RTL at TICK_INT 27: a bit in 648 clocks, the same
+; waveform in ticks.
+
+        .imem   512
+        .thread 0
+        .pins   TX = OUT0
+
+        .equ    BUF    = 0x180                  ; the header, two bytes a word (thread 3's quarter)
+        .equ    UNIT   = 250                    ; ticks a pause unit: 20 ms at 80 us a tick
+        .equ    PRE_W  = 8                      ; preamble words: 16 bytes of 0xAB
+        .tick   27
+
+; r0 the command word   r1 header bits still to load   r2 half-cycle pairs
+; left in the bit (4 mark, 3 space; 0 = the burst is over) or pause units
+; r3 the bits of the current word, LSB next   r4 how many   r5 preamble
+; words still to send   r6 the next header word's address   r7 bursts left
+
+start:  SETP    TX, 0                   ; silence: the line rests low
+        OEP     TX, 1                   ; drive it (a no-op unless TX is a BIDIR pin)
+cmd:    POP     r0                      ; the command
+        MOV     r1, r0
+        SHLI    r1, 8
+        SHRI    r1, 8                   ; n, the header's length in bytes
+        ADDI    r1, 1
+        SHRI    r1, 1                   ; (n + 1) / 2 words
+        MOV16   r6, BUF
+        MOV     r2, r0
+        SHLI    r2, 1                   ; C = bit 15: NNNN, no header to load
+        BC      go
+        CMPI    r1, 0
+        BZ      go
+load:   POP     r3                      ; two header bytes, the first in bits 7:0
+        ST      r3, r6, 0
+        ADDI    r6, 1
+        DJNZ    r1, load
+go:     LDI     r7, 3                   ; three bursts
+        SETD    1
+        LDI     r2, 1                   ; the first burst starts one unit (20 ms) from here
+
+; A pause of r2 units; the burst after it is set up inside the last unit.
+pause:  DJNZ    r2, pwait
+        LDI     r5, PRE_W
+        LDI     r4, 0
+        MOV     r1, r0
+        SHLI    r1, 8
+        SHRI    r1, 5                   ; 8 n header bits
+        MOV16   r6, BUF
+        MOV     r2, r0
+        SHLI    r2, 1                   ; C = bit 15
+        BNC     first
+        LDI     r1, 32                  ; NNNN: four bytes from the constant below
+        MOV16   r6, nnnn
+first:  SUBI    r5, 1                   ; the first preamble word
+        MOV16   r3, 0xABAB
+        LDI     r4, 16
+        SUBI    r4, 1
+        SHRI    r3, 1                   ; C = the first bit (a 1)
+        LDI     r2, 4                   ; LDI keeps C
+        BC      f_go
+        LDI     r2, 3
+f_go:   SETP    TX, 1, D                ; the burst's first edge, at the end of the pause
+        WAITD   UNIT
+        JMP     dispatch
+pwait:  WAITD   UNIT
+        JMP     pause
+
+; One bit: r2 cycles of its tone, each a high and a low half-cycle (3 ticks
+; for mark, 4 for space). The pin write of each half-cycle's end is staged
+; with SETP ... D and lands on the WAITD's deadline. The next bit is fetched
+; in the last low half; its rising edge is the bit boundary.
+dispatch: CMPI  r4, 0
+        BNZ     d_tone
+        CMPI    r5, 0                   ; the word ran out: the next preamble word,
+        BZ      d_hdr
+        SUBI    r5, 1
+        MOV16   r3, 0xABAB              ; two bytes of 0xAB
+        LDI     r4, 16
+        JMP     d_tone
+d_hdr:  CMPI    r1, 0                   ; else the next header word (16 bits, or
+        BZ      d_tone                  ; what is left), else nothing: r4 stays 0
+        LD      r3, r6, 0
+        ADDI    r6, 1
+        LDI     r4, 16
+        SUB     r1, r1, r4              ; C = 1: 16 or more were left
+        BC      d_tone
+        ADD     r4, r1, r4              ; fewer: r4 = what was left
+        LDI     r1, 0
+d_tone: CMPI    r2, 4
+        BZ      mark
+space:  SETP    TX, 0, D                ; this high half ends in 4 ticks
+        WAITD   4
+        DJNZ    r2, s_lo
+        CMPI    r4, 0                   ; the last low half: the next bit, LSB first
+        BZ      s_end
+        SUBI    r4, 1
+        SHRI    r3, 1                   ; C = the bit
+        LDI     r2, 4                   ; mark: 4 cycles (LDI keeps C)
+        BC      s_nxt
+        LDI     r2, 3                   ; space: 3
+s_nxt:  SETP    TX, 1, D                ; the next bit's first edge
+        WAITD   4
+        JMP     dispatch
+s_end:  WAITD   4                       ; nothing staged: the line stays low
+        JMP     bend
+s_lo:   SETP    TX, 1, D
+        WAITD   4
+        JMP     space
+mark:   SETP    TX, 0, D                ; this high half ends in 3 ticks
+        WAITD   3
+        DJNZ    r2, m_lo
+        CMPI    r4, 0                   ; the last low half: the next bit, LSB first
+        BZ      m_end
+        SUBI    r4, 1
+        SHRI    r3, 1                   ; C = the bit
+        LDI     r2, 4                   ; mark: 4 cycles (LDI keeps C)
+        BC      m_nxt
+        LDI     r2, 3                   ; space: 3
+m_nxt:  SETP    TX, 1, D                ; the next bit's first edge
+        WAITD   3
+        JMP     dispatch
+m_end:  WAITD   3
+        JMP     bend
+m_lo:   SETP    TX, 1, D
+        WAITD   3
+        JMP     mark
+
+; The burst is over and the line is silent: pause, then the next burst, or
+; after the third one more pause and the command word back on OUTQ.
+bend:   MOV     r2, r0
+        SHLI    r2, 2
+        SHRI    r2, 10                  ; r2 = N, bits 13:8: the pause in units
+        SUBI    r7, 1
+        BNZ     pause
+tail:   WAITD   UNIT
+        DJNZ    r2, tail
+        PUSH    r0                      ; done: the host may queue the next command
+        JMP     cmd
+
+nnnn:   .word   0x4E4E, 0x4E4E          ; "NNNN"
