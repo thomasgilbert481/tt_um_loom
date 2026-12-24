@@ -1,0 +1,199 @@
+; wmbus_t_tx.loom
+; Wireless M-Bus (EN 13757-4) mode T1 transmitter at baseband: a frame
+; format A telegram from host words goes out on OUT0 as the chip stream a
+; meter's 868.95 MHz FSK radio takes on its data line, 100 kchip/s, with
+; the preamble, the sync word, every byte in 3-out-of-6 code and the
+; CRC-16 of every block computed by the program. The transmit side of
+; wmbus_t_rx.loom: wire OUT0 to IN1.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): wireless M-Bus is in no
+; design document (Loom ships the wired M-Bus of EN 13757-2, mbus_master
+; and mbus_meter: a UART on a current-loop bus, no chip code, one checksum
+; byte a frame). The hardware it uses, and what that hardware was built
+; for:
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10, D-016),
+;     built for clock-exact edges of any period (WS2812, the NEC carrier):
+;     every chip edge lands on its tick's exact clock;
+;   - the fractional tick (SEMANTICS 4), built for UART baud rates: one
+;     chip is one tick, 454 + 140/256 clocks at 45.45 MHz;
+;   - the bit engine's CRC unit (SEMANTICS 6.9, built for USB and CAN),
+;     given the CRC-16/EN-13757 polynomial 0x3D65, fed by SHO most
+;     significant bit first to pin index 31, which no write reaches (6.3),
+;     as crsf_tx.loom does: the CRC is of the bytes, the line carries their
+;     code words, so the engine never drives the pin;
+;   - data memory (LD, 6.11) for the 16-entry code table; INQ and OUTQ.
+; What the firmware does that no hardware does: the 3-out-of-6 code (each
+; nibble becomes 6 chips with three ones, the high nibble first), the
+; preamble, sync word and postamble, the block structure of frame format A
+; (a CRC after the 10 bytes L to A, then after every 16 bytes and after
+; the rest), and the complement of each CRC, sent high byte first.
+;
+; Out of scope: the radio (2-FSK, the 868.95 MHz carrier, deviation), the
+; mode T2 downlink (32.768 kchip/s Manchester, the receive window), frame
+; format B, the application layer and its encryption. OUT0 idles low
+; between frames (the radio off); a 1 chip is high. A dedicated mode T
+; transceiver (a CC1101 with its packet engine) does none of the coding
+; either: TI's AN067 leaves 3-out-of-6 and the CRC to the MCU.
+;
+; Sources (tools/protomodels/wmbus.py cites each): EN 13757-4 is a paid
+; standard and was not read. TI AN067 (SWRA234A), which quotes it: Table 6
+; (90 / 100 / 110 kchip/s, drift 1 %), Table 9 (preamble n*(01) with n at
+; least 19, sync word 00 0011 1101, postamble n*(01) with n 2 to 4),
+; Tables 10-12 (the blocks), 5.4 (the CRC); rtl_433 src/devices/m_bus.c
+; (the 3-out-of-6 table, the chip and byte order, the CRC byte order);
+; the RevEng catalogue (CRC-16/EN-13757, check 0xC2B7).
+;
+; Tick (set by the host before RUN): one chip. 100 kchip/s at 45.45 MHz
+; is TICK_INT 454, TICK_FRAC 140 (454.547 clocks, 4 ppm long; Table 6
+; allows 90 to 110 kchip/s). The deadline pairs are proved for ticks of
+; 160 clocks or more (.tick below): the 200-clock chips of the scaled
+; RTL test and any faster system clock work too.
+;
+; Host words (FIFO space, thread 0):
+;   INQ: a header word: bits 13:8 the preamble pairs (fewer than 19, 0
+;     included, give 19), bits 7:0 L, the L-field (9..255: C, M, A and the
+;     rest, the CRCs not counted); then the L bytes after the L-field, one
+;     a word (bits 7:0): C, M (2, low byte first), A (6), CI, data. The
+;     program sends L first and inserts the CRCs. The bytes must keep up:
+;     INQ holds 4, a byte goes out every 12 chips (120 us).
+;   OUTQ, one word a frame, after its last chip: L when it went out whole;
+;     0xC000 | the host bytes sent, when INQ was empty at a byte boundary
+;     (an underrun: the line goes low at the end of that chip, the frame is
+;     cut short); 0xA000 for L under 9, refused, nothing sent (send no bytes
+;     after it).
+;
+; Registers: r0 bytes left in the block (at its end the CRC's low byte),
+; r1 chips left, r2 preamble pairs then host bytes left, r3 a table
+; address, r4 L, r5 chips (left-aligned), r6 the byte, r7 the table base
+; and scratch.
+
+        .imem   512
+        .thread 0
+        .pins   W = OUT0
+        .tick   160                     ; the shortest tick (one chip) proved
+        .equ    NOPIN = 31              ; SHO's pin: no write reaches it (6.3)
+        .equ    CFG_CRC = 0x202         ; BE_CFG: DIR (MSB first), CRC_EN
+        .equ    MINPRE = 19             ; AN067 Table 9: n*(01), 19 <= n
+        .equ    SYNCW = 0x0F40          ; Table 9: 00 0011 1101, left-aligned
+        .equ    L_MIN = 9               ; block 1 alone: C, M, A
+        .equ    TBL = 0x070             ; the code table: the quarter's last 16 words
+
+start:  SETP    W, 0
+        .csr    CRC_POLY, 0x3D65        ; CRC-16/EN-13757 (AN067 5.4)
+        .csr    CRC_INIT, 0
+        .csr    BE_PINS, NOPIN          ; SHO feeds the CRC and no pin
+        .csr    BE_CFG, CFG_CRC
+idle:   POP     r4                      ; the header word: waits for the host
+        MOV     r2, r4
+        SHLI    r2, 2
+        SHRI    r2, 10                  ; r2: bits 13:8, the preamble pairs
+        CMPI    r2, MINPRE
+        BC      pok
+        LDI     r2, MINPRE
+pok:    SHLI    r4, 8
+        SHRI    r4, 8                   ; r4: L
+        CMPI    r4, L_MIN
+        BC      lok
+        MOV16   r7, 0xA000
+        PUSH    r7                      ; refused
+        JMP     idle
+lok:    MOV16   r7, TBL
+        SETD    2                       ; anchor: the first chip 3 ticks on
+pre:    SETP    W, 0, D                 ; the preamble: 01 01 ... (not coded)
+        WAITD   1
+        SETP    W, 1, D
+        WAITD   1
+        DJNZ    r2, pre
+        MOV16   r5, SYNCW               ; the sync word (not coded)
+        LDI     r1, 10
+        CALL    sendc
+        MOV     r2, r4                  ; host bytes left: L
+        LDI     r0, 10                  ; block 1: L, C, M, A
+        CRCI
+        MOV     r6, r4                  ; the L-field goes first
+        JMP     put
+next:   WAITB   INQ_NE, T               ; a test: TD (this chip) is reached
+        BT      under
+        .bounded "the WAITB above completed with T = 0, so INQ[0] held a word in that slot's X cycle; only this thread pops it (SEMANTICS 6.7)"
+        POP     r6
+        DEC     r2
+put:    CALL    sendb
+        DJNZ    r0, next                ; more of this block
+        STCRC   r6                      ; the block's CRC
+        NOT     r6, r6                  ; complemented (AN067 5.4)
+        SWAP    r0, r6
+        SHRI    r0, 8                   ; r0: its low byte, for later
+        SHRI    r6, 8                   ; the high byte first
+        CALL    sendb
+        MOV     r6, r0
+        CALL    sendb
+        TEST    r2, r2
+        BZ      post
+        CRCI                            ; the next block: 16 bytes or the rest
+        MOV     r0, r2
+        CMPI    r0, 17
+        BNC     next
+        LDI     r0, 16
+        JMP     next
+post:   MOV16   r5, 0x5000              ; the postamble: 01 01 (Table 9)
+        LDI     r1, 4
+        CALL    sendc
+        SETP    W, 0, D                ; low at the end of the last chip
+        WAITD   1
+        PUSH    r4                      ; sent whole
+        JMP     idle
+under:  SETP    W, 0, D                 ; INQ empty: cut short at this chip's end
+        WAITD   1
+        MOV     r7, r4
+        SUB     r7, r7, r2              ; host bytes sent (under 256)
+        LDIH    r7, 0xC0                ; 0xC000 | sent
+        PUSH    r7
+        JMP     idle
+
+; One byte in r6: 8 bits to the CRC, then its two code words, 12 chips.
+; Entered in the chip after a WAITD (or the sync word's last one): the
+; first chip is staged inside that chip.
+sendb:  MOV     r5, r6
+        SHLI    r5, 8
+        LDSR    r5                      ; the byte in SR 15:8: to the CRC,
+        SHO                             ; bit 7 first, and to no pin
+        SHO                             ; (unrolled: a CNT loop would be a
+        SHO                             ; loop with no anchor for the
+        SHO                             ; deadline checker)
+        SHO
+        SHO
+        SHO
+        SHO
+        MOV     r3, r6
+        SHRI    r3, 4                   ; the high nibble first
+        ADD     r3, r3, r7
+        LD      r5, r3, 0               ; its code word, left-aligned
+        LDI     r1, 6
+        CALL    sendc
+        MOV     r3, r6
+        SHLI    r3, 12
+        SHRI    r3, 12                  ; then the low nibble
+        ADD     r3, r3, r7
+        LD      r5, r3, 0
+        LDI     r1, 6
+        JMP     sendc                   ; its RET returns to sendb's caller
+
+; r1 chips from r5, most significant first, one a tick, each staged so it
+; lands on its tick's exact clock (SEMANTICS 6.10).
+sendc:  SHLI    r5, 1                   ; C = the chip
+        BC      c1
+        SETP    W, 0, D
+        JMP     cw
+c1:     SETP    W, 1, D
+cw:     WAITD   1
+        DJNZ    r1, sendc
+        RET
+
+; The 3-out-of-6 code words for nibbles 0..F (rtl_433 m_bus.c lines 37-52,
+; cB-Sigma wireless/link.go 187-188), each in bits 15:10.
+        .org    TBL
+        .word   0x16 << 10, 0x0D << 10, 0x0E << 10, 0x0B << 10
+        .word   0x1C << 10, 0x19 << 10, 0x1A << 10, 0x13 << 10
+        .word   0x2C << 10, 0x25 << 10, 0x26 << 10, 0x23 << 10
+        .word   0x34 << 10, 0x31 << 10, 0x32 << 10, 0x29 << 10
