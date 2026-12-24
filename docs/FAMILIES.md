@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 269 programs: the 265 counted on this page, and
+`firmware/` holds 275 programs: the 271 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -45,7 +45,8 @@ program that needed a new idiom and what the later members reused.
   Boy Printer programs on 2026-12-22, and two line 21 caption, two
   FlexRay, two NFC-V and two SRXL2 programs, the quad-SPI flash reader
   and the USB Power Delivery sink, the VITC encoder and two MSF programs
-  on 2026-12-23.
+  on 2026-12-23, and two TPI, two DYNAMIXEL and two PT2262/EV1527
+  programs on 2026-12-24.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -58,21 +59,21 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 49 (4 / 45) | 25 (1 / 24) | `lin_master`, `lin_slave` | 2026-10-25 |
-| F2 | Synchronous serial with a separate clock line | 30 (4 / 26) | 18 (3 / 15) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F1 | Async start-stop character serial | 51 (4 / 47) | 26 (1 / 25) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F2 | Synchronous serial with a separate clock line | 32 (4 / 28) | 19 (3 / 16) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 46 (2 / 44) | 26 (2 / 24) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 43 (1 / 42) | 23 (1 / 22) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F6 | Pulse width, pulse distance and pulse position | 45 (1 / 44) | 24 (1 / 23) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **265 (15 / 250)** | **147 (10 / 137)** | | |
+| | **Total** | **271 (15 / 256)** | **150 (10 / 140)** | | |
 
-In one line: **12 families, 147 protocols (137 of them post-hardware), 265
+In one line: **12 families, 150 protocols (140 of them post-hardware), 271
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -110,6 +111,7 @@ receiver times every bit from that edge. No clock line.
 | Allen-Bradley DF1 full duplex (8N1, DLE framing, CRC-16) | `df1_node` | 2026-12-19 |
 | FlexRay frame coding at 2.5 Mbit/s (a byte start sequence before every byte) | `flexray_tx`, `flexray_rx` | 2026-12-23 |
 | Spektrum SRXL2, half duplex (8N1 at 115200 baud on one wire, addressed packets under a CRC-16) | `srxl2_device`, `srxl2_master` | 2026-12-23 |
+| ROBOTIS DYNAMIXEL Protocol 2.0 (8N1 on one half-duplex wire, a four-byte header, byte stuffing, CRC-16/UMTS) | `dxl_servo`, `dxl_master` | 2026-12-24 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -239,6 +241,23 @@ receiver times every bit from that edge. No clock line.
   not used. The two do not fit one image together and each runs on
   thread 0 only (headers of `srxl2_device.loom` and
   `srxl2_master.loom`).
+- `dxl_servo` and `dxl_master` (ROBOTIS DYNAMIXEL Protocol 2.0, the
+  servo bus, 2026-12-24) are 8N1 characters on one half-duplex wire, as
+  `srxl2_device` and `srxl2_master` are, but packets are found by a
+  four-byte header, FF FF FD 00, which must be kept out of the payload
+  by byte stuffing (FF FF FD sent as FF FF FD FD), and the length counts
+  the stuffed bytes; no shipped UART program stuffs bytes. The CRC unit
+  is given polynomial 0x8005 and seeded with 0x0E28, the CRC of the
+  fixed header, and fed by `SHO` to pin index 31 as in `srxl2_device`.
+  The servo waits a programmable Return Delay Time in 2-us units before
+  it answers, by switching its tick to 2 us and back, and the delay is
+  measured on the pin in every answer. Its work before an answer takes
+  26 to 78 us, so a Return Delay Time under 40 can answer late. The
+  fastest proved rate is 378 kbit/s; 1 Mbit/s is out of reach (the
+  length check between two data bits takes 116 clocks). How servos
+  share a broadcast PING and whether a bad CRC is answered are the
+  program's choices, the e-Manual being silent. The two do not fit one
+  image together (headers of `dxl_servo.loom` and `dxl_master.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -265,6 +284,7 @@ recovers timing.
 | SD memory card, SD bus mode (card identification on CMD) | `sd_host` | 2026-12-21 |
 | Game Boy link port and the Game Boy Printer (packets on a clocked byte exchange) | `gbprinter_dev`, `gbprinter_host` | 2026-12-22 |
 | Quad-SPI NOR flash (JEDEC ID, quad enable, Fast Read Quad Output) | `qspi_flash` | 2026-12-23 |
+| AVR Tiny Programming Interface (TPI: UART-like frames on one data wire, clocked by the host) | `tpi_host`, `tpi_target` | 2026-12-24 |
 
 - **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
 - **Idiom it needed first:** a data line that changes direction inside
@@ -352,6 +372,23 @@ recovers timing.
   is proved only down to 16 clocks; SCK's high phase after each byte is
   stretched from 16 to 80 clocks while the byte is stored. Which flash
   the Pmod carries was not checked (header of `qspi_flash.loom`).
+- `tpi_host` and `tpi_target` (the AVR Tiny Programming Interface of the
+  ATtiny4/5/9/10, 2026-12-24) are a bus the host clocks, as SWD is, but
+  with frames like UART frames (a start bit, eight data bits, even
+  parity, two stop bits) on one bidirectional data wire, as UPDI's are.
+  New against the shipped programmers is the guard time: the host must
+  clock out 128 + 2 idle bits after reset (down to 2 with TPIPCR) before
+  each answer, watching for the target's start bit as it goes. The host
+  lands every TPICLK edge with the deadline-latched write, 891 kHz at
+  45.45 MHz against the data sheet's 2 MHz maximum, and turns TPIDATA
+  round with `OEP`; the target follows TPICLK's levels with `WAITP` on
+  an open-drain pin. Written from Microchip DS40002060A chapter 15 and
+  Table 17-9; the SKEY byte order and SSTPR's low byte come from avrdude
+  and are unchecked in the data sheet. The target follows TPICLK only to
+  about 260 kHz, its answer can come 220 ns after the falling edge
+  against the data sheet's 200 ns, it has no collision detection, and at
+  199 words it runs alone (headers of `tpi_host.loom` and
+  `tpi_target.loom`).
 
 ## F3. Open-drain two-wire clocked bus
 
@@ -747,6 +784,7 @@ places edges on exact ticks.
 | Commodore 64 Datasette tape (KERNAL format) | `c64tape_save`, `c64tape_load` | 2026-12-21 |
 | ISO/IEC 15693 (NFC-V) vicinity card and reader ("1 out of 4" pulse position), at baseband | `nfcv_card`, `nfcv_reader` | 2026-12-23 |
 | MSF time code (UK, NPL, 60 kHz), at baseband | `msf_gen`, `msf_rx` | 2026-12-23 |
+| PT2262 and EV1527 433 MHz remote codes (pulse width in cycles of the remote's own oscillator), at baseband | `pt2262_tx`, `pt2262_rx` | 2026-12-24 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -885,6 +923,23 @@ places edges on exact ticks.
   midpoints between the nominal edges, and it needs TICK_INT 2 or more;
   the host sends every minute. The RTL ran a scaled tick, real seconds
   only on the model (headers of `msf_gen.loom` and `msf_rx.loom`).
+- `pt2262_tx` and `pt2262_rx` (the PT2262 and EV1527 remote-control
+  codes of cheap 433 MHz key fobs, at baseband, 2026-12-24) are pulse
+  width coding like `nexa_tx`, `nexa_rx` and the Somfy and Oregon
+  programs, but timed in cycles of the remote's own resistor oscillator,
+  which the receiver does not know: it finds the sync by its 1:31 shape
+  alone and scales every window from the sync's period. A PT2262 pin is
+  tri-state, coded as a pulse pair, and a word is accepted after two
+  matching words, as the PT2272 does. Reading the data sheets showed
+  that inside a burst the two formats are one waveform (24 pulse cycles
+  and the same sync); only the sync's place differs, so an EV1527 code
+  with no long-short pair (about 3 % of codes) is reported as PT2262
+  pins, as rtl_433's generic decoder does. The tests replay one word from
+  each of two rtl_433_tests captures at its measured pulse widths; the
+  capture files are not in the repository, and the reference model holds
+  the two words as run lengths. The PT2272's windows are unpublished, so
+  the receiver's are the program's own, and the receiver spills into
+  thread 2's quarter (headers of `pt2262_tx.loom` and `pt2262_rx.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -1575,3 +1630,14 @@ baseband). Written on 2026-12-23 on the RTL of the submission, 033939f
 rules as the 157, so they count: 250 post-hardware programs, 157 on
 fdd16ef's RTL, ten on 19a5513's and 83 on 033939f's. 269 files, 265 of
 them in exactly one row.
+
+Added 2026-12-24 at aceaf23, 7bbfc8c and 6c00669 (six programs, three
+new protocols, in the count): `tpi_host` and `tpi_target` (F2: the AVR
+Tiny Programming Interface), `dxl_servo` and `dxl_master` (F1: ROBOTIS
+DYNAMIXEL Protocol 2.0) and `pt2262_tx` and `pt2262_rx` (F6: the PT2262
+and EV1527 remote codes at baseband). Written on 2026-12-23 and
+2026-12-24 on the RTL of the submission, 033939f (`src/` unchanged at
+d23b0ee, which holds all six), under the same rules as the 157, so they
+count: 256 post-hardware programs, 157 on fdd16ef's RTL, ten on
+19a5513's and 89 on 033939f's. 275 files, 271 of them in exactly one
+row.

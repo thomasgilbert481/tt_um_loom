@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 58 groups (q1 to q58), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 62 groups (q1 to q62), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 and q60 on 2026-12-24, 2 of 2 passed; q61 and q62 [pending: gate-level q61/q62] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -909,6 +909,16 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   (1ac02ba), q55 ran again on the new program and q58 (the GoodCRC reply,
   which runs the fixed send path) was added, both with the same netlist,
   SDF and cell-model files, from 12:02 to 12:32 UTC: **2 of 2 passed.**
+  Four more groups were added for the six programs written after them:
+  q59 (the TPI programmer entering TPI and reading TPIIR at both guard
+  times and the signature), q60 (the TPI target given a parity error, a
+  wrong key, a BREAK and a reset), q61 (the DYNAMIXEL servo's stuffed
+  WRITE and its READ back, at a scaled 128-clock bit) and q62 (the
+  PT2262 receiver decoding the captured EV1527 word, at a scaled
+  oscillator period), to run with the same netlist (SHA-256 9dcb8c94),
+  SDF and cell-model files as q38 to q58. q59 and q60 ran together on
+  2026-12-24 from 05:01 to 05:36 UTC: **2 of 2 passed, none failing.**
+  q61 and q62: [pending: gate-level q61/q62].
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -971,17 +981,22 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q57 | MSF generator (`test_msf_gen_minute`, scaled tick, `TICK_INT` 2) | 3.25 ms | 27 min |
 | q55, again | USB Power Delivery sink after the timing fix (`test_usbpd_crc_error`) | 3.05 ms | 27 min |
 | q58 | USB Power Delivery sink's GoodCRC reply (`test_usbpd_source_caps_goodcrc`, the real 300 kbit/s) | 3.33 ms | 29 min |
+| q59 | TPI programmer (`test_tpi_enables_reads_tpiir_with_both_guard_times_and_the_signature`, TPICLK 891 kHz at 45.45 MHz) | 1.69 ms | 23 min |
+| q60 | TPI target (`test_tpi_target_parity_error_wrong_key_break_and_reset`) | 3.15 ms | 33 min |
+| q61 | DYNAMIXEL servo (`test_dxl_stuffed_write_then_read`, scaled 128-clock bit) | [pending: gate-level q61] | [pending: gate-level q61] |
+| q62 | PT2262/EV1527 receiver (`test_pt2262_rx_decodes_the_captured_ev1527_word`, scaled oscillator period) | [pending: gate-level q62] | [pending: gate-level q62] |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
-  Nexa, ARINC 717, C64 tape, FDX-B and Game Boy Printer scenarios run
-  their scaled bit times, ticks, fields or clocks, as on the RTL. With
-  gate 7 and q47 to q58 that is 132 groups and 196 scenario runs on the
-  submitted netlist (194 distinct scenarios: q23 is a second run of one
-  of gate 7's, and q55 ran twice, before and after the USB PD timing
-  fix), none failing. Of the 147 rows of the README's
-  post-hardware protocol table, every one has a scenario that passed on
-  the netlist.
+  Nexa, ARINC 717, C64 tape, FDX-B, Game Boy Printer, DYNAMIXEL and
+  PT2262 scenarios run their scaled bit times, ticks, fields or clocks,
+  as on the RTL. With gate 7 and q47 to q60 that is 134 groups and 198
+  scenario runs on the submitted netlist (196 distinct scenarios: q23 is
+  a second run of one of gate 7's, and q55 ran twice, before and after
+  the USB PD timing fix), none failing. Of the 150 rows of the README's
+  post-hardware protocol table, every one but DYNAMIXEL and
+  PT2262/EV1527 has a scenario that passed on the netlist; those two are
+  [pending: gate-level q61/q62].
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

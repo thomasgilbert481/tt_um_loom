@@ -71,11 +71,12 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-269 programs come with the design (the `.loom` files in `firmware/` at
-3bf8b7b, with the HP-IL loop device and the LocalTalk, Maple bus,
+275 programs come with the design (the `.loom` files in `firmware/` at
+d23b0ee, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
-SRXL2, quad-SPI flash, USB Power Delivery, VITC and MSF programs
+SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL and
+PT2262/EV1527 programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -84,7 +85,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-250 more were written after the hardware was complete: 249 for
+256 more were written after the hardware was complete: 255 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -137,6 +138,10 @@ side of the PS/2 host above). By date and RTL:
   a USB Power Delivery sink on the CC wire, a VITC encoder that adds
   vertical interval time code to the composite NTSC picture, and an MSF
   time code generator and receiver at baseband.
+- 6 on 2026-12-23/24: an AVR Tiny Programming Interface (TPI)
+  programmer and an ATtiny10-style target, a ROBOTIS DYNAMIXEL
+  Protocol 2.0 servo and its controller, and a PT2262 and EV1527 433 MHz
+  remote-code sender and receiver at baseband.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -150,8 +155,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 250. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 250 (the repository's
+the 256. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 256 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -241,7 +246,16 @@ serializer and with the receiver and still pass. Among the 250 (the repository's
   failsafe's disabling of unsent channels, the return to the handshake
   after 50 ms without the master; errors noticed in the specification
   were not used; the two run one at a time, on thread 0 only; the RTL
-  runs the real rate).
+  runs the real rate), and ROBOTIS DYNAMIXEL Protocol 2.0, a servo with
+  a small control table and its controller on one half-duplex wire
+  (packets found by a four-byte header and kept free of it by byte
+  stuffing, CRC-16/UMTS on the CRC unit seeded with the header's CRC;
+  from the ROBOTIS e-Manual's Protocol 2.0 and CRC pages and the RevEng
+  catalogue; the servo's Return Delay Time is measured on the pin, and
+  under 40 the answer can be late; the fastest proved rate is 378
+  kbit/s, so 1 Mbit/s is out of reach; how servos share a broadcast PING
+  and whether a bad CRC is answered are the program's choices; the two
+  do not load together; the RTL runs a scaled bit).
 - Consumer and retro computers: HDMI-CEC, Apple Desktop Bus, the N64 and
   GameCube controller bus, a PS/2 device (the keyboard side, both
   directions), the Atari 8-bit SIO bus (a peripheral and the
@@ -391,7 +405,18 @@ serializer and with the receiver and still pass. Among the 250 (the repository's
   one slot, so one card in the field; the card stays silent on requests
   it does not support, the safer reading, unchecked; the pause length's
   tolerance is unsourced; the RTL runs a doubled carrier rate set by the
-  host, the model also the real rate; the two run one at a time).
+  host, the model also the real rate; the two run one at a time), and
+  the PT2262 and EV1527 codes of cheap 433 MHz remotes, a sender and a
+  receiver at the data pins of on-off keyed modules (pulse widths in
+  cycles of the remote's own oscillator, which the receiver takes from
+  the sync; from the PT2262 V3.8, PT2272 V3.6 and RT1527/EV1527 data
+  sheets and rtl_433; inside a burst the two formats are one waveform,
+  so an EV1527 code with no long-short pair is reported as PT2262 pins;
+  the tests replay one word each from two rtl_433_tests captures at
+  their measured pulse widths, and the capture files are not in the
+  repository; the PT2272's windows are unpublished, so the receiver's
+  are its own; the receiver spills into thread 2's quarter; the RTL runs
+  a scaled oscillator period, the model also the real one).
 - Storage: an SD memory card host in SD bus mode (commands and
   responses on CMD with their CRC7, the host side running card
   identification; no block read; the RTL runs a scaled 1.89 MHz clock,
@@ -423,7 +448,16 @@ serializer and with the receiver and still pass. Among the 250 (the repository's
   the target's guard time, parity and stop-bit checks and a read-back of
   every bit sent; tested against a model ATtiny3216 target only; the
   instruction encodings, the signature address and the 24.6 ms BREAK
-  come from open code and are unchecked against the data sheet).
+  come from open code and are unchecked against the data sheet), and an
+  AVR Tiny Programming Interface (TPI) programmer for the ATtiny4/5/9/10
+  with a target that plays an ATtiny10 (UART-like frames on a data wire
+  the host clocks, the guard time, the 64-bit key; from Microchip
+  DS40002060A chapter 15 and Table 17-9; the SKEY byte order and SSTPR's
+  low byte come from avrdude, unchecked in the data sheet; TPICLK 891
+  kHz against the 2 MHz maximum; the target follows TPICLK only to about
+  260 kHz and its answer can come 220 ns after the falling edge against
+  the data sheet's 200 ns; open drain with no collision detection; the
+  target runs alone).
 - Coin and note acceptors: ccTalk, host and device, on one
   open-collector line (from secondary sources: the specification itself
   was not read; the RTL runs a scaled bit time, the model 9600 baud).

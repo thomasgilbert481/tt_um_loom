@@ -199,6 +199,9 @@
 - [USB Power Delivery sink on CC: usbpd_sink.loom](#usb-power-delivery-sink-on-cc-usbpd_sinkloom)
 - [Vertical interval time code (VITC) on composite NTSC: vitc_enc.loom](#vertical-interval-time-code-vitc-on-composite-ntsc-vitc_encloom)
 - [MSF time code (UK, 60 kHz), at baseband: msf_gen.loom and msf_rx.loom](#msf-time-code-uk-60-khz-at-baseband-msf_genloom-and-msf_rxloom)
+- [AVR Tiny Programming Interface (TPI): tpi_host.loom and tpi_target.loom](#avr-tiny-programming-interface-tpi-tpi_hostloom-and-tpi_targetloom)
+- [ROBOTIS DYNAMIXEL Protocol 2.0: dxl_servo.loom and dxl_master.loom](#robotis-dynamixel-protocol-20-dxl_servoloom-and-dxl_masterloom)
+- [PT2262 and EV1527 remote-control codes at baseband: pt2262_tx.loom and pt2262_rx.loom](#pt2262-and-ev1527-remote-control-codes-at-baseband-pt2262_txloom-and-pt2262_rxloom)
 
 </details>
 
@@ -510,6 +513,12 @@ own from the bit rate it measures on every sync byte.
 | `vitc_enc.loom` | SYNC = OUT0, VIDEO = OUT1 (composite_ntsc's resistor DAC, unchanged) | 254: thread 0, 0x000-0x0FD, past 0x07F into thread 1's quarter, so thread 1 must not run; threads 2 and 3 free | 511/256 clock at 50 MHz (TICK_INT 1, TICK_FRAC 255); `.tick 2` declared to the checker, against the real 1.996 clocks | 8 clocks (71 pairs; no `.bounded`; no late staged edge) | 50 MHz, composite_ntsc's board clock, the real bit rate: line 14 of field 1 with the host's start time, the word, CRC, field flag, bit period, edges and window checked (RTL and model); two and a half frames through midnight, every field read, and both fields' bit cells against BR.780-2 (model) |
 | `msf_gen.loom` | MSF = OUT0 (the logic output of an MSF receiver module: high while the carrier is off) | 118: thread 0, 0x000-0x075 | 1 ms from the host (TICK_INT 45450 at 45.45 MHz); proved down to 2 clocks | 168 clocks (16 pairs; 3 `.bounded` POPs) | scaled: TICK_INT 2 (a minute in 120 k clocks), one minute with every edge exact against NPL's figure, read back and decoded (RTL and model); the leap second and the next minute, an outage and restart, real seconds on an 8 kHz board at TICK_INT 8, and into `msf_rx` on one chip across a 61-second minute (model) |
 | `msf_rx.loom` | RX = IN0 (high while the carrier is off, as `msf_gen` drives it) | 180: thread 2, 0x100-0x1B3, 52 words into thread 3's quarter; loads with `msf_gen` | 1 ms, as the generator's; TICK_INT must be 2 or more | no deadline pairs (no `WAITD`; no `.bounded`) | scaled: TICK_INT 2: a minute reported, then a missing second when the signal stops; an hour bit flipped, reported as a parity fault (RTL and model); glitches under the filter, a missing second, an identifier fault, a marker before second 60, real seconds, and from `msf_gen` through a stand-in module 3 ms late (model) |
+| `tpi_host.loom` | TPICLK = OUT0, RESET = OUT1, TPIDATA = BIDIR0 (push-pull, released by `OEP` while the target answers; board pull-up); the target programs only at 5 V, so a board needs level shifting | 127: thread 0, 0x000-0x07E | a third of a TPICLK cycle, set by the program (17 clocks: 891 kHz at 45.45 MHz, against the data sheet's 2 MHz maximum) or the host's RATE word; proved down to 17 clocks | 5 clocks at the 17-clock floor (23 pairs, no `.bounded`, every staged edge exact) | enable, TPIIR at the 128-bit and 2-bit guard times, the key, NVMEN polled, the signature; Flash read, chip erase and a word write; a parity error each way, a time-out and two BREAKs (RTL and model); every TPIPCR guard setting, no target, a frame error, TPICLK at half rate (model) |
+| `tpi_target.loom` | TPICLK = IN0, RESET = IN1, TPIDATA = BIDIR0 (open drain, `OD_MASK` bit 0 written whole; board pull-up) | 199: 0x000-0x0C6 (71 words into thread 1's quarter; thread 1 must not be started, so it runs alone) | none (it follows TPICLK's levels, and only up to about 260 kHz) | no pairs | at 227 kHz from the data sheet's host: TPIIR at the 128-bit and 2-bit guard times, TPIPCR, TPISR, the key, the signature; a parity error, two BREAKs, a wrong key, NVMEN cleared, RESET high (RTL and model); the fastest TPICLK, 258 kHz (model) |
+| `dxl_servo.loom` | LINE = BIDIR0 (the DYNAMIXEL TTL data wire; push-pull from the answer's first start edge to its last stop bit, released by `OEP` otherwise; the board's pull-up holds the idle high), LED = OUT0 (the table's LED item) | 456 in the image (a `JMP` at 0x000, data 0x001-0x030 under 0x100, code 0x055-0x1F1) plus a 36-word packet buffer at 0x031-0x054; spills through every quarter, so only thread 0 runs; does not load with `dxl_master` | half a bit from the host (394 + 146/256 at 57600 baud and 45.45 MHz), switched by the program to a 2-us tick (90 + 233/256) for the Return Delay Time; proved down to 60 clocks (378 kbit/s; 1 Mbit/s is out of reach) | 20 clocks at the 60-clock floor (9 pairs); 1 `.bounded` (the report `PUSH`, behind a timed `WAITB`) | 57600 baud (Return Delay Time 250) and 115200 at 45.45 MHz on the model: the e-Manual's PING, WRITE and READ examples, access and instruction errors, the Status Return Level, the 1.5 ms byte gap, WRITEs of the delay and the ID; at a scaled 128-clock bit, Return Delay Time 40 (RTL and model): a WRITE whose data is FF FF FD 00 (stuffed on the wire) and its READ back (a stuffed status), a bad CRC (error 0x03), another ID (silence), a broadcast WRITE of the LED (silent, the pin set), the broadcast PING |
+| `dxl_master.loom` | LINE = BIDIR0 (the DYNAMIXEL data wire; push-pull from a bit before a packet's first start edge to its last stop bit, released otherwise) | 288 in the image (a `JMP` at 0x000, settings and the packet header at 0x001-0x006, code 0x053-0x16B) plus the packet and status buffers at 0x007-0x052; spills into thread 2's quarter (threads 1 and 2 must not be started); does not load with `dxl_servo` | half a bit from the host, as `dxl_servo`; proved down to 60 clocks | 20 clocks at the 60-clock floor (8 pairs); no `.bounded` | against the model servo: at the scaled 128-clock bit (RTL and model) a PING (the e-Manual's example on the wire), a WRITE of FF FF FD 00 (stuffed by the program) and its READ back (unstuffed); at 57600 (model) the e-Manual's WRITE example byte for byte, the broadcast PING and a broadcast WRITE; at 115200 (model) a silent servo, a corrupt status and an absent ID |
+| `pt2262_tx.loom` | TX = OUT0 (to an OOK transmitter module's data input; 1 = carrier on) | 86: thread 0, 0x000-0x055 | alpha, the remote's oscillator period, from the host (TICK_INT 5606 at 45.45 MHz for the captured PT2262 remote's 123.3 us); proved down to 32 clocks | 28 clocks (24 pairs); no `.bounded`; no late staged edge | 45.45 MHz at alpha 123.33 us: two PT2262 words, every pulse 4, 12 or 124 alpha to the clock and inside rtl_433's windows (model); alpha 32 clocks: two PT2262 words to the clock (RTL and model), three PT2262 words into the receiver on thread 1 (RTL and model); three EV1527 words, the 0-words rule (a code frame of four) and a second command (model) |
+| `pt2262_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 161: 89 in thread 1's quarter (0x080-0x0D8), 64 spilled into thread 2's (0x100-0x13F), 8 data words at 0x0F8; thread 2 must not be started; loads with `pt2262_tx` | the time base of its stamps, from the host (TICK_INT 455, 10.01 us, at 45.45 MHz; 4 clocks in the RTL tests); alpha is measured, not set | no deadline pairs (every window is a `WAITP` timeout against a computed `TD`); no `.bounded` | tick 4 clocks: a word from an rtl_433_tests capture of a real EV1527 key fob at 120 times its speed, a corrupted word, three PT2262 words from the sender (RTL and model); tick 10.01 us: the captured PT2262 and EV1527 words at their own speed (model); alpha 24 and 80 clocks, an EV1527 code that is also a PT2262 word, a burst whose last word breaks off (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -18840,3 +18849,528 @@ Not done: no real MSF receiver module, antenna or clock was used; the RTL
 ran a scaled tick, and real seconds only on the model; the receiver's
 windows are the author's, not measured on a module; neither program keeps
 time; negative leap seconds are not built.
+
+## AVR Tiny Programming Interface (TPI): tpi_host.loom and tpi_target.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): nothing in Loom was built for
+TPI, the three-wire programming port of the ATtiny4/5/9/10 (RESET, TPICLK,
+TPIDATA). `tpi_host` is the programmer's physical layer; `tpi_target`
+plays an ATtiny10's side. They are not meant to share a chip: each is
+tested against a model of the other.
+
+- **The protocol**: TPI is a synchronous bus clocked by the host, as SWD
+  is, but its frames look like UART frames (a start bit, eight data bits
+  least significant first, even parity, two stop bits) on one
+  bidirectional data wire, as UPDI's do. Data changes at TPICLK's falling
+  edge and is sampled at its rising edge. The target answers only after a
+  guard time of idle bits that the host must clock out itself (128 + 2
+  bits after reset, down to 2 with TPIPCR), and access to the memory
+  (NVM) opens only after a 64-bit key sent with the SKEY instruction. A
+  frame error, a parity error or a BREAK (12 bits low) puts the target in
+  an error state that only a BREAK leaves.
+- **Hardware reused**: the bit engine's `SHO` and `SHI` (SEMANTICS 6.9,
+  built for the clocked serial protocols), with `CNT` as the bit counter,
+  and `PAR` (built for UART parity); in the host, the deadline-latched pin
+  write (`SETP ... D`, 6.10, built for clock-exact edges, WS2812), so every
+  TPICLK edge lands on its tick, and a `BIDIR` pin whose output enable it
+  turns (`OEP`, built for the SWD and JTAG turnarounds); in the target, an
+  open-drain `BIDIR` pin (`OD_MASK`, built for I2C), level waits on an
+  input (`WAITP`, built for the clocked slaves) and `LD` from instruction
+  memory (6.11) for the key, the signature and the guard table.
+- **What the firmware does that no hardware does**: the frames, the
+  BREAK, the turn of direction, the guard time, the parity and stop-bit
+  checks, the error state, the enable sequence, and in the target the
+  whole access layer (instruction decode, the control and status space,
+  the pointer register, the key check).
+- **New against `updi_host`, `swd_master`, `jtag_master` and
+  `swim_host`** (the shipped programmers): UART-like frames on a bus the
+  host clocks, and a guard time of idle bits the host must clock out
+  before each answer. The host sends the idle bit it owes after turning
+  TPIDATA over (15.3.10) and watches for the target's start bit while it
+  clocks the guard time.
+- **Division of work**: which bytes make an SLDCS, an SSTPR or the SKEY
+  message is the PC's business, as in avrdude, whose `cmd_tpi` sends and
+  receives frames for `avr.c`. `tpi_target` enters TPI on RESET low and 16
+  high cycles, takes frames at TPICLK's levels, answers SLDCS of TPIIR,
+  TPISR and TPIPCR and SLD/SLD+ of the signature row after the guard
+  time, takes SSTCS, SSTPR and the key, and keeps the error state.
+- **Pins**: `tpi_host`: TPICLK = OUT0, RESET = OUT1, TPIDATA = BIDIR0,
+  push-pull, released by `OEP` while the target answers, with a pull-up on
+  the board. `tpi_target`: TPICLK = IN0, RESET = IN1, TPIDATA = BIDIR0,
+  open drain (`OD_MASK` bit 0), with the board's pull-up.
+- **Size**: `tpi_host` 127 of thread 0's 128 words (0x000-0x07E); threads
+  1 to 3 free. `tpi_target` 199 words (0x000-0x0C6), 71 of them in thread
+  1's quarter, so thread 1 must not be started and it runs alone.
+- **Host words** (`INQ[0]` of `tpi_host`): `0x0000 | b` send b;
+  `0x0100 | b` send b, then read one answer; `0x2000 | v` RESET = v, then
+  128 ticks (tRST); `0x4000 | n` n idle cycles (16 after RESET low enable
+  TPI); `0x6000` SYNC (pushes `0x4000`); `0x8000` BREAK (12 cycles low, 2
+  high); `0xA000 | t` RATE (a tick of t clocks, t >= 17). `OUTQ[0]`: each
+  answer as `0x00bb`, or `0x8001` parity error, `0x8002` frame error (a
+  stop bit low), `0x8003` time-out (no start bit within 255 cycles, past
+  the longest guard time of 130). Entering programming mode is `0x2000,
+  0x4010`, then `0x00E0` and the eight key bytes, then `0x0180` (SLDCS
+  TPISR) until bit 1 is set.
+- **Timing, `tpi_host`**: one TPICLK cycle is three ticks, low two and
+  high one, every edge staged and exact: 51 clocks, 891 kHz at 45.45 MHz.
+  Table 17-9 allows 2 MHz at most and pulses of 200 ns or more; the
+  program's high is 374 ns and its low 748 ns. TPIDATA changes 6 to 9
+  clocks after the fall, so setup is 25 clocks or more (550 ns against
+  50) and hold 23 or more (506 ns against 100); the program samples 20 to
+  23 clocks after the fall, after the target's 200 ns. The guard time
+  measured on the wire is GT + 2 idle bits for all eight TPIPCR settings.
+  At a tick of 16 clocks a staged edge could land a clock late, so the
+  floor is 17. `--strict`: 23 deadline pairs, none unbounded or
+  infeasible, worst slack 5 clocks at the 17-clock tick, no `.bounded`.
+- **Timing, `tpi_target`**: it takes every bit at TPICLK's levels
+  (`WAITP` low, `WAITP` high, then the sample, 4 to 7 clocks after the
+  rise), so the decode of a byte may run into the next bit's low phase.
+  The longest decode, after the second stop bit of an SLD, is 40 slots, so
+  the program needs TPICLK high plus low of about 168 clocks: on the model
+  it keeps up at 84 + 84 clocks and loses a guard bit at 82 + 82. `--strict`:
+  no diagnostic, no deadline pair (it follows TPICLK, as `spi_slave`
+  does), no `.bounded`.
+- **Weaker than the real parts, or unchecked**:
+  - `tpi_target` follows TPICLK only to about 260 kHz, an eighth of the
+    2 MHz an ATtiny follows, because between two frames sent back to back
+    it has one bit time to decode a byte. The data sheet sets no lowest
+    TPICLK, so a programmer may always go slower, but a programmer that
+    runs near 2 MHz will lose this target.
+  - `tpi_target`'s answer bits change 7 to 10 clocks after TPICLK's
+    falling edge (8 in every test, 176 ns). At the worst, 10 clocks, that
+    is 220 ns, one clock later than the data sheet's tCLOV of 200 ns, so
+    the target breaks Table 17-9 there. A programmer that samples late in
+    the low phase, as `tpi_host` and avrdude's bit-bang do, does not see
+    it; one that samples right at 200 ns could read a wrong bit.
+  - `tpi_target` makes every 1 with the pull-up (open drain), where the
+    ATtiny drives the first 1 of a run (15.3.9), so it has no collision
+    detection. `tpi_host` has no collision check of its own either (the
+    real target has one).
+  - `tpi_target` has no Flash, only the signature row (anything else reads
+    0xFF and SST is dropped), and at 199 words it runs alone.
+  - `tpi_host` has a fixed time-out and one answer per host word (TPI has
+    no burst read, so this costs nothing on the wire). RESET is a logic
+    pin: the 12 V entry of a part whose RSTDISBL fuse is set needs a
+    driver. The NVM programs only at 5 V, so the board needs level
+    shifters.
+  - Two points the data sheet does not settle come from avrdude and are
+    unchecked against a Microchip document: the SKEY bytes go least
+    significant first (`src/tpi.h` lines 69-70), and SSTPR with a = 0
+    writes the pointer's low byte (`src/avr.c` lines 171-179).
+  - Model choices, not data-sheet facts: when NVMEN rises after the key
+    and how long NVMBSY lasts (the tests poll for both, as the data sheet
+    says).
+- **Sources**: Microchip, "ATtiny4/5/9/10 Data Sheet Complete",
+  DS40002060A (2018), chapter 15 "Programming interface" (15.3.1
+  enabling, 15.3.3 to 15.3.5 the frame, parity and BREAK, 15.3.6 the clock
+  edges, 15.3.7 the exceptions, 15.3.8 and 15.3.9 the driver and collision
+  detection, 15.3.10 the guard time, 15.4 the access layer, 15.5 and
+  Tables 15-1 to 15-9 the instructions, 15.6 and Table 15-10 the key, 15.7
+  and Tables 15-11 to 15-13 TPISR, TPIPCR, TPIIR) and chapter 16 "Memory
+  Programming" (Tables 16-3, 16-7, 16-8: the code section at 0x4000, the
+  signature 0x1E 0x90 0x03 at 0x3FC0; 16.4.3 to 16.4.5 and Table 16-10:
+  NVMCSR at I/O 0x32, NVMCMD at 0x33, CHIP_ERASE 0x10, SECTION_ERASE 0x14,
+  WORD_WRITE 0x1D), Table 17-4 (tRST, 400 ns at 5 V) and Table 17-9
+  (TPICLK 2 MHz at most, pulses 200 ns, setup 50 ns, hold 100 ns, output
+  valid 200 ns after the falling edge); avrdude `src/tpi.h` and
+  `src/avr.c` for the two points above. The reference model,
+  `tools/protomodels/tpi.py`, cites each figure.
+
+### Tests: TPI
+
+Reference model: `tools/protomodels/tpi.py`: `TpiTarget` (an ATtiny10's
+TPI: the enable sequence, frames sampled at TPICLK's rises, parity, frame
+and BREAK exceptions and the error state, the driver and collision rule,
+the guard time, the control and status space, the pointer register,
+SIN/SOUT, NVMCMD, NVMBSY, chip erase, word write, the signature; it
+changes TPIDATA the worst-case 200 ns after each fall and records every
+violation of Table 17-9's setup, hold, pulse and period by the host) and
+`TpiHost` (a programmer written from the data sheet, the partner of
+`tpi_target`). Tests: `tools/tests/test_fw_tpi.py`, 13 on the model (6 run
+on the RTL too, 4 `model_only`, 3 with no backend: the assembly checks,
+Table 17-9 arithmetic, and the two reference models talking to each
+other). Every scenario runs at the signed-off 45.45 MHz and at a real
+TPICLK rate. Expected values come from the data sheet and the headers,
+never from a run: every host frame is held to 15.3.3 and 15.3.4, every
+guard time to GT + 2 idle bits exactly, every TPICLK low to 34 clocks and
+high to 17. On the RTL, 5 of 5 (11.55 ms simulated, 155 s of Icarus, no
+divergence from the model): `tpi_host` enable, both guard times, key and
+signature (1.69 ms); the parity errors, time-out and BREAKs (1.29 ms); the
+Flash read, chip erase and word write (2.07 ms); `tpi_target` answering
+the data sheet's host (3.36 ms); its parity error, BREAKs, wrong key,
+NVMEN cleared and RESET high (3.15 ms). On the model only: every TPIPCR
+guard setting, no target and a frame error, `tpi_host` at half rate,
+`tpi_target` at its fastest TPICLK. The director's check after the merge:
+both programs assemble clean under `--strict` (127 and 199 words), 36
+Python tests passed, and the RTL 5 of 5.
+
+- **Timestamps** (Eastern, 2026-12-23, from the agent's log): `tpi_host`
+  first line 23:38, assembled clean 23:41, green on the model 23:42, on
+  the RTL 23:44; `tpi_target` first line 23:45, assembled clean 23:48,
+  green on the model 23:50, on the RTL 23:53.
+- **PHY-GL-SDF candidates**: for `tpi_host`,
+  `test_tpi_enables_reads_tpiir_with_both_guard_times_and_the_signature`
+  (the enable sequence, two guard times measured on the pins, the key, the
+  NVMEN poll and three signature reads, every TPICLK edge staged), group
+  q59 in `scripts/gl/sdf_groups.txt`; for `tpi_target`,
+  `test_tpi_target_parity_error_wrong_key_break_and_reset` (the slow
+  TPICLK the program needs makes every bit 200 clocks), group q60. Both
+  passed on the submitted netlist on 2026-12-24 with gate 7's cell-model
+  files: q59 1.69 ms simulated, q60 3.15 ms
+  (`docs/VERIFICATION.md`).
+
+Not done: no real ATtiny, programmer or level shifter was used; the two
+avrdude points are unchecked against Microchip; `tpi_target` follows only
+about 260 kHz, can answer 20 ns past tCLOV, has no collision detection
+and no Flash; `tpi_host` has no collision check and no 12 V RESET.
+
+## ROBOTIS DYNAMIXEL Protocol 2.0: dxl_servo.loom and dxl_master.loom
+
+Written on 2026-12-23 and 2026-12-24, after the hardware was complete
+(D-032), as a protocol Loom was not designed for (D-035): no design
+document names DYNAMIXEL. DYNAMIXEL Protocol 2.0 is ROBOTIS's packet
+protocol for its smart servos: one half-duplex TTL wire carries UART 8N1
+(57600 baud by default) in both directions. The controller sends an
+instruction packet (FF FF FD 00, ID, a 16-bit length, the instruction,
+the parameters and a CRC-16), and the servo with that ID answers with a
+status packet (instruction 0x55, an error byte, parameters) after its
+Return Delay Time. The broadcast ID 0xFE reaches every servo, and only a
+PING to it is answered. Any FF FF FD inside a packet is sent as FF FF FD
+FD (byte stuffing), and the length and the CRC count the stuffed bytes.
+`dxl_servo` is a servo on the bus with a small control table;
+`dxl_master` is the main controller.
+
+- **Hardware reused**: the bit engine's manual mode (`SHI`, SEMANTICS
+  6.9, built for the synchronous serial programs) to take the data bits;
+  its CRC unit (built for USB's CRC5/CRC16 and CAN's CRC15) given
+  DYNAMIXEL's polynomial 0x8005, which is USB's CRC16 polynomial, but
+  seeded with 0x0E28 instead of 0xFFFF: 0x0E28 is the CRC of the fixed
+  header FF FF FD 00, so the header is never fed. The CRC is fed as in
+  `srxl2_device`, by eight `SHO` to pin index 31, which no write reaches:
+  the UART sends least significant bit first and this CRC is defined most
+  significant bit first (the e-Manual's table code is not reflected), so
+  it cannot run on the bits as they cross the pin, as `modbus_server`'s
+  reflected CRC does. `OUT` through a one-pin `OUTGRP` drives the answer;
+  `OEP` turns the wire round. The tick divider's restart on a
+  `TICK_INT`/`TICK_FRAC` write (SEMANTICS 4) is used three ways: to lock
+  the bit grid to every start edge, to switch the thread to an exact 2-us
+  tick at the end of a packet (the Return Delay Time's unit), and to
+  switch back to the bit tick at the moment the answer starts. `LD`/`ST`
+  (6.11) hold the packet, the status and the table.
+- **What the firmware does that no hardware does**: the 8N1 framing, the
+  header search, the length rule, removing the byte stuffing from what it
+  receives and adding it to what it sends (and the length that counts
+  it), the CRC feed and check, the control table with its ranges,
+  read-only items and EEPROM lock, the Status Return Level, the Return
+  Delay Time and the turnaround. No hardware knows DYNAMIXEL or a UART.
+- **New against Modbus RTU, ccTalk, SRXL2 and MDB**: frames are found by
+  a four-byte header pattern, not by silence (Modbus), a sync byte (SRXL2)
+  or a mode bit (MDB), so the pattern must be kept out of the payload,
+  and DYNAMIXEL does it by byte stuffing, which none of the shipped UART
+  protocols has. The length counts the stuffed bytes, so the receiver can
+  count to the end without unstuffing, and the sender must stuff before
+  it knows the length. The CRC is 16-bit and not reflected (Modbus's is
+  reflected, SRXL2's is 0x1021). The servo waits a programmable Return
+  Delay Time in 2-us units before it answers, which no shipped program
+  does: Modbus answers after 3.5 characters of silence, SRXL2 after a
+  fixed 1.5 bits.
+- **Pins**: LINE = BIDIR0 in both, the data line at TTL level (on a real
+  servo bus through a level shifter if the bus is 5 V), released while
+  idle and driven push-pull while the program sends; LED = OUT0 in
+  `dxl_servo`.
+- **Size**: `dxl_servo` 456 words in the image: a `JMP` at the reset
+  vector, the data at 0x001-0x030 (the table, its ranges, the settings,
+  the status header), so that every `MOV16` of a data address is one
+  word, and the code at 0x055-0x1F1; the packet buffer 0x031-0x054 is not
+  in the image. Only thread 0 runs. `dxl_master` 288 words in the image (a
+  `JMP`, two settings, the packet header, code 0x053-0x16B) plus its
+  packet and status buffers; threads 1 and 2 must not be started. The two
+  programs do not fit one image together, so each is tested against a
+  model of the other, never against the other program.
+- **Rate**: two ticks a bit. The host sets the tick to half a bit (57600
+  baud at 45.45 MHz: 394 + 146/256; 115200: 197 + 73/256). The deadline
+  pairs are proved for ticks of 60 clocks or more, so the fastest rate is
+  378 kbit/s: 9600, 57600 and 115200 baud are offered.
+- **Host words, servo**: none needed. Settings in data memory, loaded with
+  the image: the 2-us tick (90, 233 at 45.45 MHz) and the byte-to-byte
+  limit in half-bit ticks (174 at 57600). The host reads and writes the
+  table through instruction-memory space with the thread halted. Report
+  (OUTQ[0]), one word for every packet with a good length: the
+  instruction in bits 7:0, the status's error number in 10:8 (sent or held
+  back), 0x0800 broadcast, 0x1000 CRC error, 0x2000 a status sent, 0x8000
+  another servo's ID.
+- **Host words, master** (INQ[0]): `INST << 8 | ID`, then N (0 to 28),
+  then N parameter bytes, one a word. Result (OUTQ[0]): `N << 8 | ERR`
+  for a good status, then its ID and its N parameters (stuffing removed;
+  for a broadcast PING, the first servo to answer); 0xFD00 sent, no status
+  expected (a broadcast that is not a PING); 0xFE00 a bad status (CRC, ID,
+  instruction, length or framing); 0xFF00 no status before the time-out
+  (a setting in half-bit ticks) or a gap over 1.5 ms.
+- **The table**: the XM430-W210's items 0-13 (model number 1030, model
+  information, firmware version 38, ID 1, baud rate, Return Delay Time
+  250, drive mode, operating mode, secondary ID, protocol type), 64
+  torque enable, 65 LED, 68 Status Return Level, 69 registered
+  instruction, 70 hardware error status and 116-119 goal position. A READ
+  or WRITE outside those ranges, a READ of length 0, a WRITE to a
+  read-only item, or a WRITE below 64 while torque enable is 1 gets an
+  access error (0x07); a wrong parameter count or another instruction
+  gets an instruction error (0x02).
+- **The answer, measured**: from the end of the instruction's last stop
+  bit to the status's first start edge, Return Delay Time (RDT) x 2 us
+  plus 39.6 to 44.1 clocks (0.87 to 0.97 us), on the model at 57600,
+  115200 and the scaled bit; the test's window, RDT x 2 us + 0 to 48
+  clocks, is derived from SEMANTICS. The answer's edges are -2.1 to +1.9
+  clocks off the bit grid of its first start edge (window 4 clocks), with
+  no contention. `--strict`: 9 deadline pairs, worst slack 20 clocks at the
+  60-clock floor (the length check, 29 slots between two data bits'
+  deadlines), 1 `.bounded` (the report `PUSH`, behind a timed `WAITB`).
+  `dxl_master`'s packets: edges on the grid of their first start edge
+  within the same 4-clock window; `--strict`: 8 pairs, worst slack 20
+  clocks at the 60-clock floor (the length check), no `.bounded`.
+- **Weaker than a real servo, or unchecked**:
+  - The work between the end of a packet and its status (the CRC and
+    unstuffing pass, the table, building, stuffing and CRCing the status)
+    takes 26 us (a CRC error) to 78 us (a READ of 14 bytes) at 45.45 MHz.
+    A Return Delay Time under 40 (80 us) can make the answer late by the
+    difference; 40 is met by everything but a 14-byte READ, the initial
+    250 by everything. The line is not watched during that work, so a
+    packet that follows a broadcast WRITE within about 80 us would be
+    missed.
+  - 1 Mbit/s (Baud Rate 3) is out of reach, a finding of this program,
+    not a choice: a start edge is found to within a slot and the tick
+    restarts 8 to 11 clocks after it, a quarter of a 45-clock bit, and the
+    length check between two data bits takes 116 clocks, more than two
+    such bits. The fastest proved rate is 378 kbit/s.
+  - The e-Manual does not say how several servos share the answer to a
+    broadcast PING; this one answers after its Return Delay Time, as to a
+    direct PING. Nor does it say whether a packet with a bad CRC is
+    answered; this one answers its own ID with error 0x03 and no
+    parameters and does not execute it. Both are the program's choices.
+  - A WRITE of the Return Delay Time or the ID is answered with the new
+    value, and a READ of length 0 is an access error: both unchecked
+    against a ROBOTIS servo. Only the nominal baud rates were tested, not
+    a rate a few percent off.
+  - Not built: Reg Write, Action, Factory Reset, Reboot, Clear, Control
+    Table Backup, Sync and Bulk Read and Write (an instruction error), the
+    alert bit, the data range and limit checks of each item (any byte is
+    taken), and the baud rate item (kept; the host sets the tick).
+  - The master takes one status per instruction (for a broadcast PING, the
+    first), never retries, and has no Sync or Bulk Read.
+- **Sources**: the ROBOTIS e-Manual's "DYNAMIXEL Protocol 2.0" page (the
+  packets, the stuffing rule, the instructions and their example packets),
+  its "CRC Calculation" page (polynomial 0x8005, the table code) and its
+  XM430-W210 control table page; the RevEng CRC catalogue's CRC-16/UMTS
+  (check value 0xFEE8 for "123456789"). The model rebuilds the e-Manual's
+  seven example packets byte for byte.
+
+### Tests: DYNAMIXEL
+
+Reference model: `tools/protomodels/dynamixel.py` (CRC-16/UMTS, byte
+stuffing, packets, the control table and the servo's answer, a wire
+decoder, a controller and a servo, citing the e-Manual pages and the
+RevEng catalogue). Tests: `tools/tests/test_fw_dxl.py`, 14 on the model
+(one pure model check, 9 servo scenarios and 4 master scenarios), at 57600
+and 115200 baud and the scaled bit, all at 45.45 MHz. On the RTL, at a
+scaled bit of 128 clocks (355 kbit/s; the RTL cannot afford 57600's 7,900
+clocks a byte) with a Return Delay Time of 40, 3 of 3:
+`test_dxl_bad_crc_other_id_broadcast` (4.56 ms simulated),
+`test_dxl_master_ping_write_read` (4.21 ms) and
+`test_dxl_stuffed_write_then_read` (4.23 ms). The director's check after
+the merge: both programs assemble clean under `--strict` (456 and 288
+words), 37 Python tests passed, and the RTL 3 of 3.
+
+- **Timestamps** (Eastern, from the agent's log): `dxl_servo` first line
+  23:36 on 2026-12-23, assembled clean 23:48, green on the model 23:57,
+  on the RTL 00:00 on 2026-12-24; `dxl_master` first line 23:58,
+  assembled clean 00:05, green on the model 00:08, on the RTL 00:10.
+- **PHY-GL-SDF candidate**: `test_dxl_stuffed_write_then_read` (4.23 ms
+  simulated, of which 2.7 ms is the host loading the 456-word image; no
+  scenario of this program can be under about 3.6 ms for that reason). It
+  exercises the receive grid and its restarts, the unstuffing, the CRC
+  unit, the switch to the 2-us tick and back, the Return Delay Time, the
+  turnaround and a stuffed status. Gate-level run: group q61 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q61/q62].
+
+Not done: no real ROBOTIS servo or controller was used; 1 Mbit/s is out
+of reach; under a Return Delay Time of 40 the answer can be late; the
+broadcast PING timing and the bad-CRC answer are the program's choices;
+the two programs do not load together.
+
+## PT2262 and EV1527 remote-control codes at baseband: pt2262_tx.loom and pt2262_rx.loom
+
+Written on 2026-12-23, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): nothing in Loom was built for
+these remotes. The Princeton PT2262 encoder (decoded by its partner, the
+PT2272) and the EV1527 (Silvan; the RT1527 and FP1527 are the same chip)
+are inside most cheap 433 MHz key fobs, door contacts and PIR sensors.
+Both key an on-off (OOK) carrier with pulse widths counted in cycles of
+their own resistor oscillator. With alpha that period (for the EV1527,
+its "lck", 8 oscillator clocks), a pulse cycle is 16 alpha: short (4
+alpha high, 12 low) or long (12 high, 4 low). For the EV1527 the data
+sheet gives 4 lck = 32 oscillator clocks. A PT2262 word is twelve
+bits from twelve tri-state pins, each two cycles ("0" short short for a
+pin tied low, "1" long long for a pin tied high, "f" short long for a pin
+left floating), then a sync of 4 alpha high and 124 low; the chip sends
+code frames of four words for as long as the key is held. An EV1527 word
+is the same sync (its "preamble") first, then a 20-bit code burnt in at
+the factory and 4 key bits, one cycle each. Loom works at baseband: the
+data pin of an OOK transmitter module, and the data output of a receiver
+module.
+
+- **A finding: one waveform for two formats.** Reading the data sheets
+  showed that inside a burst the two formats are the same waveform (24
+  pulse cycles and the same sync); a PT2262 word is the subset in which
+  no pair is long-short. Only the sync's place (after a PT2262 word,
+  before an EV1527 word) differs, and it shows only at the ends of a
+  burst. So the receiver reports a word as PT2262 whenever it can be one,
+  and an EV1527 code with no long-short pair (about 3 % of codes) comes
+  out as PT2262 pins; rtl_433's generic decoder does the same.
+- **New against the shipped 433 MHz programs** (Nexa, Somfy, Oregon,
+  X10): the tri-state pins coded as pulse pairs; a receiver that knows no
+  bit rate and takes it from the sync (the sync's 1:31 shape is found by
+  ratio alone, and its period, 128 alpha, scales every window);
+  pulse-width slicing on the falling edge; a word accepted only after two
+  matching words, as the PT2272 does; and two code formats on one
+  receiver.
+- **Hardware reused**: the per-thread tick (built for UART baud rates)
+  set to alpha, the proved deadline schedule and the deadline-latched pin
+  write (`SETP ... D`, D-016, built so that WS2812 pulses land on the
+  exact clock) for every edge the sender makes; in the receiver the `NOW`
+  counter read as a time stamp (`CSRR NOW`), level waits with a time-out
+  (`WAITP ... T`, built for the time-outs of PS/2 and I2C) against
+  deadlines it computes from the measured sync and writes with `CSRW TD`,
+  data memory (`LD`/`ST`, built for EEPROM emulation) for the previous
+  word, and the FIFOs. The bit engine's coders are not used: a pulse
+  cycle is a 4:12 or 12:4 pulse width, not two equal halves, and the
+  receiver does not know the rate in advance.
+- **What the firmware does that no hardware does**: the tri-state pins
+  turned into pulse pairs, the sync after a PT2262 word or before an
+  EV1527 word, the word count and a burst that ends low (sender); the hunt
+  for the sync by its shape, the oscillator period from it, the
+  pulse-width slicing with every window scaled from the sync, the
+  two-word match, the PT2262 pair check and the tri-state decode
+  (receiver).
+- **Pins**: TX = OUT0 (`pt2262_tx`, thread 0, idle low); RX = IN1
+  (`pt2262_rx`, thread 1, idle low).
+- **Size**: they load together. `pt2262_tx` 86 words in thread 0's
+  quarter (0x000-0x055). `pt2262_rx` 161 words: 89 in thread 1's quarter
+  (0x080-0x0D8), 64 spilled into thread 2's (0x100-0x13F) and 8 data words
+  at 0x0F8, so thread 2 must not be started; thread 3's quarter is free.
+- **Host words** (`pt2262_tx`, three a command): control (bit 15 the
+  format, 1 PT2262, 0 EV1527; bits 7:0 the number of words, 0 taken as a
+  code frame of four), then two 12-bit words: for the PT2262 the pins tied
+  high and the pins left floating (A0 in bit 11), for the EV1527 C0..C11
+  and C12..C19, D0..D3 (the first sent in bit 11). `pt2262_rx` reports
+  three words once per accepted code: the format in bit 15 and the same
+  two 12-bit words (the pins high and floating, or the code), then the
+  sync period it measured in ticks (128 alpha). A burst of one code is
+  reported once; a bad pulse or the end of a burst forgets it.
+- **Timing, sender**: one tick is alpha; short and long highs 4 and 12
+  ticks, the sync 4 and 124, a word 512 ticks. At the captured PT2262
+  remote's alpha (123.3 us), `TICK_INT` 5606 gives 123.33 us: highs of
+  493.3 and 1480.0 us and a sync low of 15293 us, every edge exact to the
+  clock, all inside rtl_433's generic-remote windows (464 and 1404 us,
+  +-200). `--strict`: 24 deadline pairs, worst slack 28 clocks at the
+  32-clock tick, so every edge is exact to the clock for any alpha of 32
+  clocks or more.
+- **Timing, receiver**: no document gives the PT2272's windows; these are
+  the reference model's own. A sync is a pulse of H and a low L with 8 H
+  <= L < 64 H; its period S = H + L sets U = S / 32 (4 alpha). A data
+  cycle's next rise must come 3U to 5U after its rise (12 to 20 alpha),
+  its high and its low last at least U/2 (2 alpha), and a high of 2U (8
+  alpha) or more is long. After the 24th cycle the next sync completes the
+  word, or no rise by 5U (the end of a burst). The program's work after an
+  edge is about 20 slots, so alpha must be at least 24 clocks (0.53 us at
+  45.45 MHz); with the 10.01 us tick, alpha from about 20 us to 640 us
+  decodes (the PT2272 itself copes with a 2.5x range).
+- **Checked against two real remotes**: the tests replay one word from
+  each of two rtl_433_tests captures at its measured pulse widths, a
+  PT2262 remote (`tests/PT2262/01/gfile001`, rtl_433's tri-state
+  "Z1ZZZZZZZZZZ") and an EV1527 key fob
+  (`tests/EV1527-Universal-Remote/g018`, rtl_433's GS 558 code "8d3cf6").
+  The capture files are not in this repository: each was demodulated
+  outside it, and `tools/protomodels/pt2262.py` holds one word of each as
+  a list of high and low run lengths in us (`CAPTURES`), with the
+  rtl_433_tests commit (2631210) it came from. Both decode to rtl_433's
+  fields. Their alphas measure 123.3 us and about 86 us.
+- **Weaker than the chips, or unchecked**:
+  - The PT2262's alpha for a given resistor (the data sheet gives a chart
+    only) and the EV1527 sheet's "Ick=256clk" are unchecked; the LCSC
+    EV1527 sheet's sync drawing labels the low 12 LCK, against 124 lck in
+    the RT1527 sheet and 31 units in Silvan's: taken as a drawing error.
+  - The receiver's windows are this program's own: the PT2272 data sheet
+    publishes none, only the 2.5 to 8 times oscillator ratio and the
+    two-word rule.
+  - The receiver drops a word at its first bad pulse and forgets the
+    previous word, so a bad word between two good ones delays acceptance
+    by a word; the PT2272 data sheet says only that a valid word is a
+    complete one.
+  - The first PT2262 word of a burst has no sync before it and is never
+    decoded (a PT2272 hunting for the sync loses it the same way), so a
+    PT2262 burst needs three words to be accepted, an EV1527 burst two.
+    Both captures end inside a word (the key let go); that word is
+    dropped.
+  - The two formats cannot be told apart on the wire inside a burst
+    (above).
+  - The receiver blocks on a full OUTQ (four words; a report is three),
+    so the host must read a report within a sync low (124 alpha, 15 ms at
+    the captured alpha).
+  - The receiver needs 161 words and spills into thread 2's quarter.
+  - The RTL ran a scaled alpha (32 clocks, 175 times faster than the
+    captured PT2262; the EV1527 capture 120 times faster); the real alphas
+    ran on the model only.
+  - The 433 MHz carrier, the modulation and the antenna are the modules';
+    Loom sees only baseband.
+- **Sources**: Princeton Technology PT2262 V3.8 (September 2008, pp. 4-6:
+  bit and sync waveforms, code word, code frame, oscillator ratio) and
+  PT2272 V3.6 (July 2005, pp. 6-8: the bit drawings, the sync, two
+  consecutive valid words); Rato RT1527 (2000-06-20, p. 2: preamble 4:124
+  lck, data 12:4 and 4:12, 1 lck = 8 oscillator clocks); Silvan EV1527
+  (p. 2: 1:31, 3:1, 1:3); rtl_433 `src/devices/generic_remote.c` (L29-57,
+  L84-89) and `smoke_gs558.c` (L92-103), at commit 48bcaf7; rtl_433_tests
+  `tests/PT2262/01/gfile001` and `tests/EV1527-Universal-Remote/g018`.
+  Each figure is cited by page or line in the reference model.
+
+### Tests: PT2262 / EV1527
+
+Reference model: `tools/protomodels/pt2262.py` (the pulse cycles of a
+PT2262 word from its pins and of an EV1527 word from its code; the
+waveform; a decoder with the PT2272's two-word rule and the windows above;
+one word of each capture as high and low runs; rtl_433's generic-remote
+and GS 558 readings; the unchecked figures marked). Tests:
+`tools/tests/test_fw_pt2262.py`, 13 on the model, 4 of them also on the
+RTL. A word at the captured alpha is 512 alpha, 2.9 million clocks, so
+the RTL runs alpha 32 clocks (TX `TICK_INT` 32) with the receiver's tick
+at 4 clocks, 175 times faster than the captured PT2262 remote, with every
+time in the bench models scaled to match; the programs' logic is the same
+at any alpha. On the RTL, 4 of 4 (9.0 ms simulated, 217 s of Icarus): two
+PT2262 words from the sender, every pulse to the clock; the captured
+EV1527 word, three times, at 120 times its speed; an EV1527 burst with a
+1-alpha glitch in its middle word (not accepted), then a clean burst
+(reported once); the sender into the receiver over a board wire (three
+PT2262 words, one report). On the model only, each with its reason: three
+EV1527 words from the sender; the 0-words rule and a second command; two
+words at the captured alpha (123.33 us), every pulse 4, 12 or 124 alpha
+to the clock and inside rtl_433's windows; both captures at their own
+speed with the receiver's tick at 10.01 us; alpha 24 and 80 clocks; an
+EV1527 code that is a valid PT2262 word; a burst whose last word breaks
+off. The director's check after the merge: both programs assemble clean
+under `--strict` (86 and 161 words), 36 Python tests passed, and the RTL
+4 of 4.
+
+- **Timestamps** (Eastern, 2026-12-23, from the agent's log): `pt2262_tx`
+  first line about 23:37, assembled clean 23:38, green on the model 23:41,
+  on the RTL 23:56; `pt2262_rx` first line about 23:43, assembled clean
+  about 23:49, green on the model 23:52 (all but the real-rate scenario,
+  which was green at 00:16 on 2026-12-24), on the RTL 23:56.
+- **PHY-GL-SDF candidate**: `test_pt2262_rx_decodes_the_captured_ev1527_word`
+  (the captured EV1527 word three times at lck 32.6 clocks; 2.22 ms
+  simulated on the RTL with the image load). Gate-level run: group q62 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q61/q62].
+
+Not done: no real remote, PT2272, transmitter or receiver module was
+used; the capture files are not in the repository; the receiver's windows
+are the program's own, since the PT2272's are unpublished; an EV1527 code
+with no long-short pair is reported as PT2262 pins; the receiver spills
+into thread 2's quarter; the RTL ran a scaled alpha.

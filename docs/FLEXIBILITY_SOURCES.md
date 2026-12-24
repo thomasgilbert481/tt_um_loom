@@ -375,9 +375,27 @@ line 03:02, clean 03:05, model 03:07 (the log line of the generator's
 model run), RTL 03:10. `msf_rx`: first line 03:08, clean 03:11, model
 03:13, RTL 03:14 (the run of all three RTL scenarios).
 
+The TPI, DYNAMIXEL and PT2262/EV1527 rows (2026-12-23 and 2026-12-24,
+inside the 256) were added by hand on 2026-12-24 the same way, all from
+the agents' logs. `tpi_host`: first line 23:38, clean 23:41, model
+23:42, RTL 23:44. `tpi_target`: first line 23:45, clean 23:48, model
+23:50, RTL 23:53. The TPI agent's summary says that the first log
+times in its file were guessed and later corrected from the clock.
+`dxl_servo`: first line 23:36, clean 23:48,
+model 23:57 (all ten scenarios; 23:52 for the first five), RTL 00:00 on
+2026-12-24, all from the timestamps line of its log. `dxl_master`: first
+line 23:58, clean 00:05, model 00:08, RTL 00:10, all from one log line;
+the RTL time is past the line's 200th character, so that row quotes the
+part of the line that holds it, marked "segment". `pt2262_tx`: first
+line about 23:37 (the log marks it "~"), clean 23:38, model 23:41 (the
+transmitter's model tests), RTL 23:56. `pt2262_rx`: first line about
+23:43 and clean about 23:49 (both "~" in the log), model 23:52 (every
+receiver scenario but the real-rate one, which passed at 00:16 on
+2026-12-24), RTL 23:56 (the run of all four RTL scenarios).
+
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
-file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines, one FDX-B line, one caption line, four FlexRay lines and eight NFC-V lines) from the agent's draft write-up, or (one quad-SPI flash line) from the summary at the end of the same file; each program's lines come from the log of the agent that wrote it.
+file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation controller and pulse dialing) from the timestamps list in the same file, or (ccTalk) from the step list above its log, or (M-Bus, AS-Interface, two Somfy RTS lines, one UPDI line, two Oregon Scientific lines, one LocalTalk line, four Maple bus lines, one FDX-B line, one caption line, four FlexRay lines and eight NFC-V lines) from the agent's draft write-up, or (one quad-SPI flash line) from the summary at the end of the same file, or (one DYNAMIXEL line, marked "segment") from past the 200th character of a log line; each program's lines come from the log of the agent that wrote it.
 
 | Program | Date | Time | Source | Line |
 |---|---|---|---|---|
@@ -1267,3 +1285,27 @@ file, or (MIDI, the PS/2 device, S.Port, ccTalk, OpenTherm, the PlayStation cont
 | `msf_rx` | 2026-12-23 | 03:11 | log | - msf_rx.loom: first line 03:08; assembled clean --strict 03:11 (180 words, 0x100..0x1B3, |
 | `msf_rx` | 2026-12-23 | 03:13 | log | error pass 03:13 (a test bug, the source scheduled at cycle 0, fixed). RTL run of the |
 | `msf_rx` | 2026-12-23 | 03:14 | log | - 03:14 RTL all three PASS (rtl_all1.log). Model-only rx scenarios added and passing. |
+| `tpi_host` | 2026-12-23 | 23:38 | log | - 23:38 tpi_host first line; 23:41 --strict clean (127 words; tick 17: at 16 a staged edge can land 1 clock late); |
+| `tpi_host` | 2026-12-23 | 23:41 | log | - 23:38 tpi_host first line; 23:41 --strict clean (127 words; tick 17: at 16 a staged edge can land 1 clock late); |
+| `tpi_host` | 2026-12-23 | 23:42 | log | 23:42 green on the model; 23:44 green on the RTL (3/3). |
+| `tpi_host` | 2026-12-23 | 23:44 | log | 23:42 green on the model; 23:44 green on the RTL (3/3). |
+| `tpi_target` | 2026-12-23 | 23:45 | log | - 23:45 tpi_target first line; 23:48 --strict clean; 23:50 green on the model; 23:53 green on the RTL (5/5 module). |
+| `tpi_target` | 2026-12-23 | 23:48 | log | - 23:45 tpi_target first line; 23:48 --strict clean; 23:50 green on the model; 23:53 green on the RTL (5/5 module). |
+| `tpi_target` | 2026-12-23 | 23:50 | log | - 23:45 tpi_target first line; 23:48 --strict clean; 23:50 green on the model; 23:53 green on the RTL (5/5 module). |
+| `tpi_target` | 2026-12-23 | 23:53 | log | - 23:45 tpi_target first line; 23:48 --strict clean; 23:50 green on the model; 23:53 green on the RTL (5/5 module). |
+| `dxl_servo` | 2026-12-23 | 23:36 | log | Timestamps dxl_servo: first line 23:36 ET 12-23, assembled clean 23:48, green on model 23:52 (first 5 bodies) / 23:57 (all 10), green on RTL 00:00 12-24. |
+| `dxl_servo` | 2026-12-23 | 23:48 | log | Timestamps dxl_servo: first line 23:36 ET 12-23, assembled clean 23:48, green on model 23:52 (first 5 bodies) / 23:57 (all 10), green on RTL 00:00 12-24. |
+| `dxl_servo` | 2026-12-23 | 23:57 | log | Timestamps dxl_servo: first line 23:36 ET 12-23, assembled clean 23:48, green on model 23:52 (first 5 bodies) / 23:57 (all 10), green on RTL 00:00 12-24. |
+| `dxl_servo` | 2026-12-24 | 00:00 | log | Timestamps dxl_servo: first line 23:36 ET 12-23, assembled clean 23:48, green on model 23:52 (first 5 bodies) / 23:57 (all 10), green on RTL 00:00 12-24. |
+| `dxl_master` | 2026-12-23 | 23:58 | log | - 00:11 ET: dxl_master.loom: first line 23:58 ET 12-23, assembled clean 00:05 (288 words, 8 pairs, worst slack 20 at the 60-clock floor, no .bounded), green on the model 00:08 (4 bodies: PING/stuffed |
+| `dxl_master` | 2026-12-24 | 00:05 | log | - 00:11 ET: dxl_master.loom: first line 23:58 ET 12-23, assembled clean 00:05 (288 words, 8 pairs, worst slack 20 at the 60-clock floor, no .bounded), green on the model 00:08 (4 bodies: PING/stuffed |
+| `dxl_master` | 2026-12-24 | 00:08 | log | - 00:11 ET: dxl_master.loom: first line 23:58 ET 12-23, assembled clean 00:05 (288 words, 8 pairs, worst slack 20 at the 60-clock floor, no .bounded), green on the model 00:08 (4 bodies: PING/stuffed |
+| `dxl_master` | 2026-12-24 | 00:10 | log, segment | ... mute and corrupt servo), RTL test_dxl_master_ping_write_read PASS 00:10 (4.21 ms sim). |
+| `pt2262_tx` | 2026-12-23 | about 23:37 | log | readings). B3: pt2262_tx.loom first line ~23:37, assembled clean --strict 23:38 (86 words, 24 |
+| `pt2262_tx` | 2026-12-23 | 23:38 | log | readings). B3: pt2262_tx.loom first line ~23:37, assembled clean --strict 23:38 (86 words, 24 |
+| `pt2262_tx` | 2026-12-23 | 23:41 | log | 23:41. Next: pt2262_rx.loom (B4). |
+| `pt2262_tx` | 2026-12-23 | 23:56 | log | - 23:56 RTL: test_fw_pt2262 4/4 PASS (rx captured EV1527 2.22 ms sim 29 s; corrupted word 2.99 ms |
+| `pt2262_rx` | 2026-12-23 | about 23:43 | log | - 23:53 B4: pt2262_rx.loom first line ~23:43, assembled clean --strict ~23:49 (161 words: 89 in |
+| `pt2262_rx` | 2026-12-23 | about 23:49 | log | - 23:53 B4: pt2262_rx.loom first line ~23:43, assembled clean --strict ~23:49 (161 words: 89 in |
+| `pt2262_rx` | 2026-12-23 | 23:52 | log | deadline pairs). Model: all RX scenarios green 23:52 except the real-rate one (still running). |
+| `pt2262_rx` | 2026-12-23 | 23:56 | log | - 23:56 RTL: test_fw_pt2262 4/4 PASS (rx captured EV1527 2.22 ms sim 29 s; corrupted word 2.99 ms |
