@@ -71,12 +71,12 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-275 programs come with the design (the `.loom` files in `firmware/` at
-d23b0ee, with the HP-IL loop device and the LocalTalk, Maple bus,
+280 programs come with the design (the `.loom` files in `firmware/` at
+4781b06, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
-SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL and
-PT2262/EV1527 programs
+SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
+PT2262/EV1527, CAN FD, Qi and Wireless M-Bus programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -85,7 +85,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-256 more were written after the hardware was complete: 255 for
+261 more were written after the hardware was complete: 260 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -142,6 +142,10 @@ side of the PS/2 host above). By date and RTL:
   programmer and an ATtiny10-style target, a ROBOTIS DYNAMIXEL
   Protocol 2.0 servo and its controller, and a PT2262 and EV1527 433 MHz
   remote-code sender and receiver at baseband.
+- 5 on 2026-12-24: a CAN FD transmitter with bit-rate switching, the
+  power receiver's and the power transmitter's ends of the Qi
+  wireless-power packet link at baseband, and a Wireless M-Bus mode T1
+  transmitter and receiver at baseband.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -155,8 +159,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 256. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 256 (the repository's
+the 261. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 261 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -180,7 +184,14 @@ serializer and with the receiver and still pass. Among the 256 (the repository's
   specification's eight-sample majority, because a thread has 4.5 slots
   a bit; the frame CRC is checked after the frame, leaving a blind time;
   TxD edges jitter 0 to 3 clocks against an electrical specification not
-  read; the two do not load together).
+  read; the two do not load together), and a CAN FD transmitter with
+  bit-rate switching (the frame of Bosch's CAN FD specification 1.0,
+  non-ISO CAN FD; ISO 11898-1:2015 was not read and ISO frames are not
+  sent; CRC-17 and CRC-21 over the stuff bits in software, the CRC unit
+  being 16 bits wide; 500 kbit/s with 2 Mbit/s, the fastest data rate
+  2.27 Mbit/s; no receiver, because a software CRC on every bit tops
+  out near 870 kbit/s; no arbitration, bit monitoring, error frames or
+  extended identifiers; it runs alone).
 - Building, industrial and motion: DALI, KNX TP1, DMX512, Modbus RTU,
   IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a
   STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), the
@@ -336,7 +347,15 @@ serializer and with the receiver and still pass. Among the 256 (the repository's
   reply deadline), which found two timing faults in the first version,
   both fixed; no Hard
   Reset detection and no collision avoidance; the host owns MessageIDs
-  and retries; it takes the whole chip; the RTL runs the real rate).
+  and retries; it takes the whole chip; the RTL runs the real rate), and the
+  packets of Qi wireless charging at baseband, the power receiver's
+  modulator control and the power transmitter's decoder (differential
+  bi-phase at 2 kbit/s with UART-like bytes, odd parity, a preamble and
+  an XOR checksum; from WPC's Qi Communications Physical Layer v1.3 and
+  Parts 1 and 2 v1.2.3; Qi v2.0 was not read; where the modulator goes
+  off after an odd-length packet and where the 6 ms of silence between
+  packets is measured from are the program's readings; no coil or load
+  switch; the RTL runs scaled ticks, the model the real rate).
 - Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone
   receive, S/PDIF transmit and receive at 32 kHz, MIDI 1.0, Morse code, MFM floppy write and
   read (IBM double density), an EPC Gen2 UHF RFID tag and reader at
@@ -416,7 +435,17 @@ serializer and with the receiver and still pass. Among the 256 (the repository's
   their measured pulse widths, and the capture files are not in the
   repository; the PT2272's windows are unpublished, so the receiver's
   are its own; the receiver spills into thread 2's quarter; the RTL runs
-  a scaled oscillator period, the model also the real one).
+  a scaled oscillator period, the model also the real one), and Wireless
+  M-Bus mode T1, the 868 MHz meter-reading link, a transmitter and a
+  receiver at the data line of the FSK radio (3-out-of-6 chips at 100
+  kchip/s behind a preamble and a sync word, frame format A with a
+  CRC-16 per block on the CRC unit, the receiver decoding through a
+  table in thread 2's quarter; EN 13757-4 is sold and was not read, so
+  the figures come from TI's AN067, rtl_433 and the RevEng catalogue;
+  the receiver decodes 91 to 106 kchip/s, short of the 88 to 112 that
+  AN067 Table 7 asks of a receiver; the tests replay two rtl_433_tests
+  frames from their decoded content, and the capture files are not in
+  the repository; mode T1 only, no radio).
 - Storage: an SD memory card host in SD bus mode (commands and
   responses on CMD with their CRC7, the host side running card
   identification; no block read; the RTL runs a scaled 1.89 MHz clock,

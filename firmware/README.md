@@ -202,6 +202,9 @@
 - [AVR Tiny Programming Interface (TPI): tpi_host.loom and tpi_target.loom](#avr-tiny-programming-interface-tpi-tpi_hostloom-and-tpi_targetloom)
 - [ROBOTIS DYNAMIXEL Protocol 2.0: dxl_servo.loom and dxl_master.loom](#robotis-dynamixel-protocol-20-dxl_servoloom-and-dxl_masterloom)
 - [PT2262 and EV1527 remote-control codes at baseband: pt2262_tx.loom and pt2262_rx.loom](#pt2262-and-ev1527-remote-control-codes-at-baseband-pt2262_txloom-and-pt2262_rxloom)
+- [CAN FD transmitter with bit-rate switching: canfd_tx.loom](#can-fd-transmitter-with-bit-rate-switching-canfd_txloom)
+- [Qi wireless-power packets at baseband: qi_rx_tx.loom and qi_decode.loom](#qi-wireless-power-packets-at-baseband-qi_rx_txloom-and-qi_decodeloom)
+- [Wireless M-Bus mode T1 at baseband: wmbus_t_tx.loom and wmbus_t_rx.loom](#wireless-m-bus-mode-t1-at-baseband-wmbus_t_txloom-and-wmbus_t_rxloom)
 
 </details>
 
@@ -519,6 +522,11 @@ own from the bit rate it measures on every sync byte.
 | `dxl_master.loom` | LINE = BIDIR0 (the DYNAMIXEL data wire; push-pull from a bit before a packet's first start edge to its last stop bit, released otherwise) | 288 in the image (a `JMP` at 0x000, settings and the packet header at 0x001-0x006, code 0x053-0x16B) plus the packet and status buffers at 0x007-0x052; spills into thread 2's quarter (threads 1 and 2 must not be started); does not load with `dxl_servo` | half a bit from the host, as `dxl_servo`; proved down to 60 clocks | 20 clocks at the 60-clock floor (8 pairs); no `.bounded` | against the model servo: at the scaled 128-clock bit (RTL and model) a PING (the e-Manual's example on the wire), a WRITE of FF FF FD 00 (stuffed by the program) and its READ back (unstuffed); at 57600 (model) the e-Manual's WRITE example byte for byte, the broadcast PING and a broadcast WRITE; at 115200 (model) a silent servo, a corrupt status and an absent ID |
 | `pt2262_tx.loom` | TX = OUT0 (to an OOK transmitter module's data input; 1 = carrier on) | 86: thread 0, 0x000-0x055 | alpha, the remote's oscillator period, from the host (TICK_INT 5606 at 45.45 MHz for the captured PT2262 remote's 123.3 us); proved down to 32 clocks | 28 clocks (24 pairs); no `.bounded`; no late staged edge | 45.45 MHz at alpha 123.33 us: two PT2262 words, every pulse 4, 12 or 124 alpha to the clock and inside rtl_433's windows (model); alpha 32 clocks: two PT2262 words to the clock (RTL and model), three PT2262 words into the receiver on thread 1 (RTL and model); three EV1527 words, the 0-words rule (a code frame of four) and a second command (model) |
 | `pt2262_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 161: 89 in thread 1's quarter (0x080-0x0D8), 64 spilled into thread 2's (0x100-0x13F), 8 data words at 0x0F8; thread 2 must not be started; loads with `pt2262_tx` | the time base of its stamps, from the host (TICK_INT 455, 10.01 us, at 45.45 MHz; 4 clocks in the RTL tests); alpha is measured, not set | no deadline pairs (every window is a `WAITP` timeout against a computed `TD`); no `.bounded` | tick 4 clocks: a word from an rtl_433_tests capture of a real EV1527 key fob at 120 times its speed, a corrupted word, three PT2262 words from the sender (RTL and model); tick 10.01 us: the captured PT2262 and EV1527 words at their own speed (model); alpha 24 and 80 clocks, an EV1527 code that is also a PT2262 word, a burst whose last word breaks off (model) |
+| `canfd_tx.loom` | TX = OUT0 (to a CAN transceiver's TXD, 1 = recessive), RX = IN0 (its RXD, for the ACK slot) | 316: thread 0 alone (code to 0x13B, the frame buffer 0x1C0-0x1EF, variables 0x1F0-0x1FB), so no other program runs with it | a quarter of the data bit, from the host (5.68 clocks for 2 Mbit/s at 45.45 MHz: TICK_INT 5, TICK_FRAC 174); the data bit is 4 ticks, the nominal bit 4R ticks; proved down to 5 clocks | 0 clocks at the 5-clock tick (17 pairs) | 500 kbit/s with 2 Mbit/s (R = 4), every bit time checked in ns; at a 6-clock tick (473 kbit/s with 1.894 Mbit/s) 4 bytes acknowledged, 12 bytes (DLC 9) not acknowledged, a CRC error on a corrupted wire (RTL and model); 64 bytes with CRC-21 and three other bit timings (model); fastest data rate 2.27 Mbit/s |
+| `qi_rx_tx.loom` | TX = OUT0 (the load modulator's logic-level control, 1 = modulator on) | 149: 120 in thread 0's quarter, the 29-word packet buffer at 0x1E3-0x1FF (the top of thread 3's); loads with `qi_decode` | half a bit, from the host (TICK_INT 11363, TICK_FRAC 163 for 2 kbit/s at 45.45 MHz); proved down to 72 clocks | 8 clocks at the 72-clock tick (27 pairs); every edge staged on its tick | 2 kbit/s on the model: two Control Error packets, every edge within 1 clock of the 250 us grid, the silence between packets 6.25 ms; at 72 clocks a half-bit (RTL and model): a Control Error packet to the clock, three Received Power packets with a gap; even-length and 20-byte packets, a host-given checksum (model) |
+| `qi_decode.loom` | RX = IN0 (a demodulated copy of the modulation, either polarity) | 157: all 128 words of thread 1's quarter and the 29-word buffer at 0x163-0x17F (the top of thread 2's); loads with `qi_rx_tx` | a quarter of a bit, from the host (TICK_INT 5681, TICK_FRAC 210 at 45.45 MHz), restarted on every edge; needs about 80 clocks or more | no deadline pairs (no `WAITD`) | at 96 clocks a quarter-bit (RTL and model): the two programs together over a board wire, a parity error, a checksum error and a good packet, an Identification packet 4 % slow and 4 % fast; a framing error, a 3-bit preamble ignored, the largest packet (29 bytes) and both programs at the real 2 kbit/s (model) |
+| `wmbus_t_tx.loom` | W = OUT0 (the data input of an FSK radio; idles low, a 1 chip high) | 127: thread 0, 0x000-0x07F (111 of code, the 16-word code table at 0x070) | one chip, from the host (TICK_INT 454, TICK_FRAC 140 at 45.45 MHz for 100 kchip/s); proved down to 160 clocks | 8 clocks (7 pairs; one `.bounded` POP; no late staged edge) | 100 kchip/s: a block-1-only Kamstrup frame from rtl_433_tests with every edge within a clock of the chip grid (RTL and model); the 59-byte Techem mode T frame from rtl_433_tests with a 200-clock chip (RTL) and at the real rate (model); a 40-pair preamble then a second frame, a refused L-field, an underrun, and both ends on one wire (model) |
+| `wmbus_t_rx.loom` | RX = IN1 (the data output of an FSK receiver) | 155: thread 1, 0x080-0x0FA (123 of code), and its 32-word decode table at 0x100-0x11F, the start of thread 2's quarter (thread 2 must not be started); loads with `wmbus_t_tx` | an eighth of a chip, from the host (TICK_INT 56, TICK_FRAC 210 at 45.45 MHz); proved down to 56 clocks | 16 clocks (3 pairs; one `.bounded` PUSH) | 100 kchip/s: the Kamstrup frame, a code word that is not in the table, a bad block CRC (RTL and model); the Techem frame (four blocks) at 92, 99, 100, 101 and 106 kchip/s; a refused L-field then a good frame; an overflow (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -19376,3 +19384,434 @@ used; the capture files are not in the repository; the receiver's windows
 are the program's own, since the PT2272's are unpublished; an EV1527 code
 with no long-short pair is reported as PT2262 pins; the receiver spills
 into thread 2's quarter; the RTL ran a scaled alpha.
+
+## CAN FD transmitter with bit-rate switching: canfd_tx.loom
+
+Written on 2026-12-24, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Loom's design targets include
+classic CAN 2.0A (`can_loopback`); CAN FD is in no design document. CAN FD
+(CAN with Flexible Data-Rate) keeps classic CAN's arbitration phase at the
+nominal bit rate, then, if the BRS bit (bit-rate switch) is recessive,
+sends the data phase at a faster data bit rate, with up to 64 data bytes
+and a 17- or 21-bit CRC. `canfd_tx` sends one base-format data frame with
+BRS per host command and reads the ACK slot back. There is no receiver;
+why is below.
+
+- **Which CAN FD**: the frame of Bosch's "CAN with Flexible Data-Rate
+  Specification" version 1.0 (2012), what controllers call non-ISO CAN FD:
+  the CRC register starts at 0, the CRC covers SOF to the end of the data
+  field with the stuff bits in it, and the CRC sequence carries fixed
+  stuff bits (one before the first CRC bit, one after every fourth). ISO
+  11898-1:2015 (ISO CAN FD) adds a stuff-bit count and a non-zero CRC
+  start; it is not free and was not read, so the program does not send ISO
+  frames, and a controller in ISO mode will reject them.
+- **Hardware reused**: the bit engine of slice A (SEMANTICS 6.9, 6.9.1),
+  built for USB and classic CAN: its CAN stuffer (`STUFF` = 2) for SOF to
+  r0 (one 16-bit shift-register word), then as a plain MSB-first shifter;
+  the data memory (`LD`/`ST`, 6.11, built for tables) for the stuffed data
+  phase; the deadline register `TD` for every bit.
+- **What the firmware does that no hardware does**: CRC-17 and CRC-21 (the
+  engine's CRC register is 16 bits and leaves stuff bits out; CAN FD needs
+  17 or 21 bits with them in), the data-phase stuffing, the fixed stuff
+  bits, the DLC codes 9 to 15 (12 to 64 bytes), and the switch of the bit
+  rate inside the frame at the sample point of BRS and of the CRC
+  delimiter (Bosch section 8), so those two bits have the intermediate
+  lengths NSP + 4 - DSP and DSP + 4R - NSP ticks.
+- **New against `can_loopback`**: two bit rates in one frame, a CRC wider
+  than the CRC unit that must include the stuff bits, and fixed stuff bits.
+- **Pins**: TX = OUT0 (to a transceiver's TXD, 1 = recessive), RX = IN0
+  (its RXD, read only in the ACK slot).
+- **Size**: 316 words, thread 0 only: the code runs to 0x13B, the frame
+  buffer is 0x1C0-0x1EF and the variables 0x1F0-0x1FB, so no other
+  program runs with it.
+- **Host words** (`INQ[0]`): once, `{NSP[15:8], R[7:2], DSP[1:0]}`. The
+  host sets the tick to a quarter of the data bit; the data bit is 4
+  ticks with its sample point DSP ticks in (1 to 3), the nominal bit R
+  data bits (4R ticks, R = 2 to 63) with its sample point NSP ticks in
+  (DSP < NSP < 4R). Then per frame `{ID[10:0], ESI, DLC[3:0]}` and
+  ceil(len/2) data words, first byte in 15:8. `OUTQ[0]`, one word a
+  frame: bit 0 no ACK, bits 15:4 the bits sent from ESI to the CRC
+  delimiter, stuff bits included.
+- **How**: the frame is built first, in software, as the data words
+  arrive (every bit through the stuffer and a two-register CRC, the bits
+  from ESI on packed into the buffer); a 64-byte frame starts about 2.1
+  ms later than a 4-byte one, host pushes included. Then 11 nominal bits
+  of idle bus, SOF to r0 with the engine stuffing at 4R ticks a bit, BRS,
+  the buffer at 4 ticks a bit up to the CRC delimiter, and the ACK slot
+  sampled NSP ticks into its nominal bit. Every bit leaves by `SHO` one
+  slot after its tick's `WAITD`, so all edges share one lag; the end of
+  BRS is an absolute `TD` written by `CSRW TD`.
+- **Timing** against Bosch section 8, from the SOF edge: at a 6-clock
+  tick every edge is exactly where Bosch puts it (0 clocks); at the real
+  500 kbit/s with 2 Mbit/s (a 5.68-clock tick) every edge is within -0.7
+  to +3.25 clocks (72 ns) of it: the slot grid plus where a
+  fractional tick lands on a clock. Nominal bit 1999.2 ns, data bit 499.8
+  ns, BRS 1749 ns (1750 in the specification), CRC delimiter 750 ns.
+  `--strict`: 17 deadline pairs, worst slack 0 clocks at the 5-clock tick.
+- **Fastest data rate**: 2.27 Mbit/s at 45.45 MHz (a 20-clock data bit).
+  The deadline pairs are proved at a 5-clock tick; the word reload needs
+  four or five slots between deadlines, which a 4-clock tick does not
+  leave.
+- **No receiver, a finding** (`canfd_rx` was not written): a receiver
+  must decide its ACK within the CRC delimiter (6 ticks, 34 clocks, at
+  the real pair), so its CRC must be complete when the last CRC bit
+  arrives. The CRC covers the stuff bits, which the CRC unit skips, and is
+  17 or 21 bits, wider than its 16-bit register, so it must run in
+  software on every received bit. A bit-serial two-register step with
+  `WAITD`, `SHI` and the raw bit is about 13 slots, a 52-clock data bit:
+  at most about 870 kbit/s at 45.45 MHz, far from 2 Mbit/s. A nibble
+  table spread over an unrolled 4-bit loop might reach about 1 Mbit/s;
+  that was not tried. A receiver that stores the raw bits and checks the
+  CRC after the frame cannot ACK correctly.
+- **Weaker than a CAN FD controller, or unchecked**:
+  - Not done: arbitration and bit monitoring (no read-back, so the bus
+    must be free; no transmitter delay compensation), error and overload
+    frames, retransmission, extended identifiers, frames without BRS (R =
+    1 is not supported), ISO CAN FD.
+  - That 500 kbit/s with 2 Mbit/s is a common pair is not from a
+    document read; the program takes any R from 2 to 63.
+  - That most current controllers have a non-ISO mode is from memory,
+    unchecked.
+  - No published CAN FD frame with its CRC was found; the CRCs are checked
+    against the RevEng catalogue's check values (CRC-17/CAN-FD 0x04F03,
+    CRC-21/CAN-FD 0x0ED841).
+  - One case is open: a fixed stuff bit replacing a dynamic one after the
+    last data bit.
+- **Sources**: Bosch, "CAN with Flexible Data-Rate Specification",
+  version 1.0 (2012), read from an archived copy; the RevEng CRC
+  catalogue for the two CRCs. Bosch writes the polynomials with their top
+  term (0x3685B, 0x302899); the program uses 0x1685B and 0x102899. The
+  reference model, `tools/protomodels/canfd.py`, builds and decodes frames.
+
+### Tests: CAN FD
+
+Reference model: `tools/protomodels/canfd.py` (the frame built from its
+fields, the stuffing, CRC-17 and CRC-21 with the stuff bits in, the fixed
+stuff bits, and a receiver half that decodes a captured wire; its CRCs
+match the RevEng check values). Tests: `tools/tests/test_fw_canfd.py`, 7
+bodies. On the RTL, 4 of 4: 4 bytes acknowledged and 12 bytes (DLC 9)
+not acknowledged at a 6-clock tick, the real 500 kbit/s and 2 Mbit/s
+pair with every bit time checked in ns, and a CRC error (one data bit
+flipped on the captured wire, so the decode is not vacuous). Every edge
+is checked against Bosch's bit timing and the frame decoded by the
+model's receiver half. On the model only: 64 bytes with CRC-21, ESI
+recessive and many stuff bits (about 195 k clocks with the host's 32 data
+words), and three other bit timings (R = 2 with DLC 0, R = 2 with the
+nominal sample point at 50 %, R = 10 with DLC 10). The director's check
+after the merge: the program assembles clean under `--strict` (316
+words), 33 Python tests passed, and the RTL 4 of 4.
+
+- **Time to green** (from the agent's log): 6 minutes from the first line
+  to green on both the model and the RTL. The real-pair scenario was moved
+  onto the RTL afterwards and passed there too.
+- **PHY-GL-SDF candidate**: `test_canfd_tx_four_bytes_acked` (2.09 ms
+  simulated on the RTL, most of it the host loading the image; the frame
+  itself is 3,960 clocks). Gate-level run: group q63 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q63/q64/q65].
+
+Not done: no real CAN FD transceiver or controller was used; no
+receiver; no arbitration, bit monitoring, error frames or extended
+identifiers; ISO 11898-1:2015 was not read and ISO frames are not sent.
+
+## Qi wireless-power packets at baseband: qi_rx_tx.loom and qi_decode.loom
+
+Written on 2026-12-24, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): nothing in Loom was built for
+Qi or for its differential bi-phase code. A Qi power receiver (a phone on
+a charging pad) talks to the power transmitter (the pad) by switching a
+load on and off; the transmitter sees its coil current or voltage step
+between two states and demodulates it. Both programs work at baseband, on
+the logic-level modulator control signal (1 = modulator on): `qi_rx_tx`,
+the power receiver's side, drives it on a pin, and `qi_decode`, the power
+transmitter's side, reads a demodulated copy. The analogue part (the load
+switch, the coil, the modulation depth) is outside the chip. The two load
+together.
+
+- **The protocol**: a bit is 500 us (fCLK 2 kHz +- 4 %). A ONE has an edge
+  at the start of the bit and one in its middle, a ZERO only the one at
+  its start (differential bi-phase). A byte is 11 bits: start 0, 8 data
+  bits least significant first, odd parity, stop 1. A packet is 11 to 25
+  preamble ONEs, a header byte that sets the message length (1 to 27
+  bytes), the message and an XOR checksum. A real receiver repeats its
+  Control Error packets (every 250 ms) and Received Power packets.
+- **New against the shipped bi-phase programs** (`ltc_gen`,
+  `manchester_loopback`): those send fixed frames of 80 bits or 16-bit
+  words. Qi puts UART-like 11-bit bytes inside the bi-phase code, starts
+  every packet with a preamble of chosen length, takes the message length
+  from the header and ends with a checksum.
+- **Hardware reused**: in the transmitter, the deadline-latched pin write
+  (`SETP ... D`, SEMANTICS 6.10, built for WS2812) puts every edge on the
+  exact clock of its half-bit tick; the data memory (`LD`/`ST`, 6.11,
+  built for 24C02 device emulation) holds the framed packet so it can be
+  sent and repeated without waiting for the host; the fractional tick
+  (SEMANTICS 4, built for UART baud rates) makes the 250 us half-bit. In
+  the decoder, the tick restart on a `TICK_INT` write (built for UART
+  start-bit synchronisation) re-times the bit clock on every edge;
+  `WAITE ..., T` (6.4) measures each interval against a window; the data
+  memory holds the packet until it is reported. The bit engine is not
+  used: its Manchester coder fixes levels, and this code fixes edges.
+- **What the firmware does that no hardware does**: the differential
+  bi-phase code both ways, the 11-bit byte with odd parity (`PAR`), the
+  preamble and start-bit search, the header's message length, the
+  checksum, and the repetition with a gap.
+- **Pins**: `qi_rx_tx`: TX = OUT0, push-pull, 0 (off) between packets.
+  `qi_decode`: RX = IN0, either polarity (the code is in where the edges
+  are, not in the levels).
+- **Size**: `qi_rx_tx` 149 words, 120 in thread 0's quarter and a 29-word
+  packet buffer at 0x1E3-0x1FF (the top of thread 3's); `qi_decode` 157
+  words, all 128 of thread 1's quarter and a 29-word buffer at 0x163-0x17F
+  (the top of thread 2's). Together they leave threads 2 and 3 99 words
+  each.
+- **Host words, `qi_rx_tx`** (`INQ[0]`), per packet: a command (bits 4:0
+  the preamble length, 11 to 25; bit 5 RAW, the host gives the checksum
+  byte; bits 11:8 the repetitions, 0 taken as 1), the gap G in half-bits
+  from a packet's last bit to the next repetition's first edge (24 or more
+  for the specification's 6 ms of silence; a Control Error packet every
+  250 ms is G = 1000 - 2 x its bits), the header, the message bytes and,
+  with RAW, the checksum. All words of a command are popped and framed
+  before its first edge, so the line never waits for the host.
+- **Host words, `qi_decode`** (`OUTQ[1]`), per packet: a status word
+  (bits 7:0 the bytes received whole; bit 8 parity error, bit 9 framing
+  error, bit 10 checksum inconsistent, bit 11 truncated; no flag means
+  received correctly) and then those bytes. A packet needs at least 4
+  preamble bits before the start bit. Each edge is accepted anywhere
+  within a quarter of a bit of its place, more than the +- 4 % of fCLK.
+- **Timing against the specification**: at the real rate (model) every
+  edge of two Control Error packets lands within 1 clock (22 ns) of its
+  place on the 250 us half-bit grid; the measured bit clock is 2.000 kHz,
+  every interval is 250 or 500 us (at least 150 us is required), and the
+  silence between packets is 6.25 ms (at least 6 ms). At the integer RTL
+  tick every edge is exactly on its tick. The decoder accepts the line 4 %
+  slow and 4 % fast on both backends. `--strict`: `qi_rx_tx` 27 deadline
+  pairs, worst slack 8 clocks at the 72-clock tick; `qi_decode` has no
+  `WAITD` and so no pairs.
+- **Weaker than the real parts, or unchecked**:
+  - Two readings the documents leave open. After a packet with an odd
+    number of bytes, switching the modulator off adds one edge that is
+    not part of the packet (2.4.5); where it switches off is not fixed, and
+    here it is at the end of the final stop bit. And where the 6 ms of
+    silence is measured from: here from the packet's reference end, the
+    middle of the final stop bit.
+  - Qi v2.0 (IEC 63563) was not read; these programs follow v1.3 and
+    v1.2.3.
+  - The decoder's reports are pushed after the packet and the pushes
+    block, so a host that leaves `OUTQ` full can make it miss the next
+    packet (it has the 6 ms of silence at the real rate).
+  - The decoder's framing check of a start bit needs a half-bit of about
+    152 clocks or more (the byte-end work is 37 slots); at the real rate
+    a half-bit is 11,364 clocks.
+  - The RTL ran scaled ticks: the transmitter at 72 clocks a half-bit (158
+    times the real rate; 192 beside the decoder) and the decoder at 96
+    clocks a quarter-bit (59 times); the real rate ran on the model only.
+- **Sources**, free copies read on 2026-12-24: WPC "Qi Specification,
+  Communications Physical Layer" v1.3 (2021), sections 2.1 to 2.4.5 and
+  Tables 4 and 5; WPC "The Qi Wireless Power Transfer System, Parts 1 and
+  2: Interface Definitions" v1.2.3, Tables 17, 23, 26, 30 and 31. Every
+  constant in `tools/protomodels/qi.py` is cited there.
+
+### Tests: Qi
+
+Reference model: `tools/protomodels/qi.py` (packets coded and decoded,
+every constant cited to the two WPC documents). Tests:
+`tools/tests/test_fw_qi.py`, 15 on the model, 6 of them also on the RTL.
+On the RTL, 6 of 6 (12.06 ms simulated, no divergence from the model): a
+Control Error packet to the clock
+(`test_qi_tx_sends_a_control_error_packet`); three Received Power packets
+with 25 preamble bits and a gap; the two programs together over a board
+wire (two Control Error packets and a Configuration packet); a parity
+error, a checksum error and a good packet after them; an Identification
+packet played 4 % slow and 4 % fast. On the model only, each with its
+reason: even-length and 20-byte packets, a host-given checksum, a framing
+error (a start bit with a middle edge), a 3-bit preamble ignored and the
+largest packet (29 bytes), and both programs at the real 2 kbit/s. The
+director's check after the merge: both programs assemble clean under
+`--strict` (149 and 157 words), 38 Python tests passed, and the RTL 6 of
+6.
+
+- **Time to green** (from the agent's log): `qi_rx_tx` 8 minutes from
+  the first line to green on both the model and the RTL; `qi_decode` 9
+  minutes. A count of the decoder's byte-end path then raised the RTL
+  decoder tick to 96 clocks a quarter-bit, and both passed again.
+- **PHY-GL-SDF candidate**: `test_qi_tx_sends_a_control_error_packet`
+  (1.01 ms simulated on the RTL). Gate-level run: group q64 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q63/q64/q65].
+
+Not done: no coil, load modulator, demodulator or real Qi device was
+used; Qi v2.0 was not read; the modulator-off point after an odd-length
+packet and the reference point of the silence are this program's
+readings; the RTL ran scaled ticks, the real rate only on the model.
+
+## Wireless M-Bus mode T1 at baseband: wmbus_t_tx.loom and wmbus_t_rx.loom
+
+Written on 2026-12-24, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Wireless M-Bus (EN 13757-4)
+carries meter readings over 868 MHz radio. Loom already ships the wired
+M-Bus of EN 13757-2 (`mbus_master`, `mbus_meter`): a UART over a
+current-loop bus, frames with one checksum byte. Mode T1 of the wireless
+standard (frequent transmit, meter to other) shares nothing with it below
+the link layer's fields: every byte becomes two 3-out-of-6 code words
+(each nibble is 6 chips with exactly three ones, the high nibble first),
+at 100 kchip/s, behind a preamble of alternating chips and a 10-chip sync
+word, and frame format A puts a CRC-16 after the 10 bytes L to A and
+after every 16 bytes after that. The programs work on the data line of
+the FSK radio, at baseband: the chip stream as a logic level, a 1 chip
+high. The radio (2-FSK at 868.95 MHz) is off chip. The two load together.
+
+- **Hardware reused**: the transmitter writes every chip with a staged
+  `SETP ... D` (SEMANTICS 6.10, built for WS2812 and the NEC carrier), so
+  every edge lands on its tick's exact clock on a fractional tick (built
+  for UART baud rates). Both programs compute the CRC-16 on the CRC unit
+  (6.9, built for USB and CAN), given the polynomial 0x3D65 and fed by
+  `SHO` to pin index 31, which no write reaches: the CRC is of the bytes
+  and the pin carries their code words, so the engine never drives the
+  pin while it computes. The receiver recovers the chip clock with the
+  timed edge wait and the tick restart (built for UART start bits),
+  gathers each code word in the bit engine's shift register with `SHI` and
+  `CNT` (built for the synchronous serial programs), on top of its decode
+  table's base so that the register shifted right once is the table
+  address, and checks each block by the CRC's residue (after a block and
+  its two CRC bytes the register holds 0xA366). Both use data memory
+  (`LD`) for their tables.
+- **What the firmware does that no hardware does**: the 3-out-of-6 code
+  both ways, the preamble, sync word and postamble, the blocks of frame
+  format A, the complement of each CRC, the chip clock recovery, the sync
+  search and the report. A mode T transceiver chip does no more: TI's
+  AN067 leaves 3-out-of-6 and the CRC to the microcontroller beside a
+  CC1101.
+- **New against the shipped programs**: a 6-chip group code with a fixed
+  weight of three ones, decoded through a table, and a CRC checked per
+  block of a frame whose length comes from its first byte, against the
+  wired M-Bus's one checksum byte a frame.
+- **Pins**: `wmbus_t_tx`: W = OUT0, idles low (the radio off).
+  `wmbus_t_rx`: RX = IN1. Wire OUT0 to IN1 to run them together.
+- **Size**: `wmbus_t_tx` 127 words in thread 0's quarter (0x000-0x07F:
+  111 of code and the 16-word code table at 0x070). `wmbus_t_rx` 155
+  words: 123 of code at 0x080-0x0FA and the 32-word decode table at
+  0x100-0x11F, the start of thread 2's quarter, so thread 2 must not be
+  started with this image (the code did not fit beside the table in one
+  quarter).
+- **Host words, `wmbus_t_tx`** (`INQ[0]`): a header word (bits 13:8 the
+  preamble pairs, 19 the minimum and the default; bits 7:0 L, the
+  L-field, 9 to 255), then the L bytes after the L-field, one a word: C, M
+  (low byte first), A (6 bytes), CI and the data. The program sends L
+  first and inserts the CRCs. `OUTQ[0]`, one word a frame: L when it went
+  out whole; 0xC000 | the host bytes sent on an underrun (`INQ` empty at a
+  byte boundary: the line goes low at the end of that chip); 0xA000 for an
+  L-field under 9, refused.
+- **Host words, `wmbus_t_rx`** (`OUTQ[1]`): a word per content byte as it
+  is decoded (bits 15:8 clear; the CRC bytes are not reported), then a
+  report: bit 15 = 1; bits 11:4 the L-field; bit 0 a block's CRC failed;
+  bit 1 a code word not in the table (decoded as nibble 0, as rtl_433
+  does, so a CRC fails too); bit 2 overflow (`OUTQ` was full, bytes were
+  dropped); bit 3 refused (an L-field under 9: the report alone, at once,
+  and the hunt starts again).
+- **How the receiver reads**: the tick is an eighth of a chip. An edge
+  restarts the tick grid and puts the sample 3 ticks later; with no edge
+  the sample free-runs a chip after the last. While hunting, the
+  register's last 16 chips are compared with 0x543D (rtl_433's pattern:
+  the preamble's last three pairs and the sync word). After the sync
+  word, `CNT` counts the 6 chips of each code word. An edge that comes
+  while a code word is decoded is missed, and the next one resynchronises.
+- **Timing, transmitter**: 100 kchip/s is 454.545 clocks at 45.45 MHz;
+  the tick 454 + 140/256 is 4 ppm long. Measured on the model, every edge
+  of both test frames lies -0.63 to +0.36 clocks off the ideal grid (the
+  same on the RTL to within the tests' one-clock check), and the mean
+  rate is 99,999.3 chips/s for the Kamstrup frame and 99,999.7 for the
+  Techem one, inside AN067 Table 6's 90 to 110 kchip/s and its 1 % drift.
+  `--strict`: 7 deadline pairs, worst slack 8 clocks at the 160-clock
+  tick, one `.bounded` POP behind a `WAITB INQ_NE, T`.
+- **Timing, receiver, a finding: it falls short of the receive window.**
+  AN067 Table 7 asks a receiver to take 88 to 112 kchip/s. This one
+  decodes every byte of the Techem frame only from 91 to 106 kchip/s
+  (measured on the model; wrong at 90 and 107), so it does not meet Table
+  7. It covers a crystal-timed meter (AN067 6.1 sizes the crystal at 25
+  ppm), but not the whole of Table 6's transmitter window either: it
+  restarts its phase on edges but does not track the rate, and an edge at
+  the end of a code word comes while the decode runs and is missed. A
+  receiver with a rate estimate from the preamble would do better; that
+  was not tried. `--strict`: 3 deadline pairs, worst slack 16 clocks at
+  the 56-clock tick, one `.bounded` PUSH behind a `WAITB OUTQ_NF, T`.
+- **Weaker than a real link, or unchecked**:
+  - Baseband only: no FSK, no radio control, no transmit enable (the line
+    idles low), no RSSI. Which FSK tone a 1 chip is was not checked (AN067
+    does not say); a module that maps it the other way needs the line
+    inverted.
+  - Mode T1 only (meter to other, frame format A). Mode T2's downlink,
+    modes S, C and R, and frame format B are not done.
+  - No link layer beyond the frame: no C-field handling, no address
+    filter (every frame is reported), no application layer, no AES
+    decryption (the Techem payload is reported as sent).
+  - The transmitter always sends the shortest postamble (2 pairs, AN067
+    Table 9); the receiver checks neither it nor the preamble's length.
+    Whether the 2019 edition changed the postamble, and the preamble
+    lengths real meters send, are unchecked.
+  - The receiver's rate window, 91 to 106 kchip/s, falls short of Table
+    7's 88 to 112 (above).
+  - No over-the-air capture is replayed as recorded: the two rtl_433_tests
+    frames are replayed from their decoded content (rtl_433's data field,
+    with its CRCs stripped and checked by rtl_433), with the CRCs the
+    model puts back and ideal chip timing. The capture files are not used,
+    copied or in this repository. The Kamstrup frame was received in mode
+    C; its link-layer frame is the same format A and is sent here in mode
+    T coding.
+  - The receiver uses the start of thread 2's quarter for its decode table.
+- **Sources**: EN 13757-4 is a paid standard and was not read; no clause
+  of it is cited, and every figure reached the model through these free
+  documents, each named in `tools/protomodels/wmbus.py`: TI's application
+  note AN067 (SWRA234A), which quotes the standard's physical and link
+  layer (Table 6 the transmitter's 90, 100 or 110 kchip/s with 1 % drift;
+  Table 7 the receiver's 88 to 112; Table 8 the 3-out-of-6 code; Table 9
+  the preamble n*(01) with n at least 19, the sync word 00 0011 1101 and
+  the postamble n*(01) with n from 2 to 4; Tables 10 to 12 the blocks; 5.4
+  the polynomial, initial value 0, the result complemented); rtl_433's
+  `src/devices/m_bus.c` (the 3-out-of-6 table, the chip and byte order,
+  the CRC sent high byte first, block 1's CRC over L to A, the mode T
+  search pattern 0x543D); the cB-Sigma `mbus` library
+  (`wireless/link.go`, the same table); and the RevEng catalogue
+  (CRC-16/EN-13757: check 0xC2B7, residue 0xA366, and seven codewords the
+  model reproduces). AN067 predates the 2013 and 2019 editions of the
+  standard.
+
+### Tests: Wireless M-Bus
+
+Reference model: `tools/protomodels/wmbus.py`, checked against the
+RevEng check value, residue and seven codewords, and against the two
+rtl_433_tests frames (each goes through the model's framing, coding and
+receiver unchanged). Tests: `tools/tests/test_fw_wmbus.py`, 20 tests (17
+scenarios and three checks of the model and the assembly), all on the
+45.45 MHz clock. On the RTL, 5 of 5 (15.41 ms simulated with the image
+loads, no divergence from the model): the transmitter sending the
+Kamstrup frame at 100 kchip/s and the Techem frame with a 200-clock chip
+(the transmitter is proved from 160), and the receiver taking the
+Kamstrup frame, flagging a code word that is not in the table and
+flagging a bad block CRC, at 100 kchip/s. Every edge the transmitter
+makes is checked against its place n chips after the first, within one
+clock, and the mean rate against Table 6; the line is read back at the
+nominal chip time and must be the model's chip stream exactly, from the
+preamble's first 1 to the postamble's last. On the model only: the
+Techem frame at the real rate through both programs, a 40-pair preamble
+then a second frame, a refused L-field (both programs), an underrun, an
+overflow, the receiver at 92, 99, 101 and 106 kchip/s, and both ends on
+one wire. The director's check after the merge: both programs assemble
+clean under `--strict` (127 and 155 words), 43 Python tests passed, and
+the RTL 5 of 5.
+
+- **Time to green** (from the agent's log): `wmbus_t_tx` 6 minutes from
+  the first line to green on both the model and the RTL; `wmbus_t_rx` 14
+  minutes, after its first shape (chips shifted by hand, decode and CRC in
+  one sample) did not fit in 128 words or in its deadlines and was rebuilt
+  around `SHI` and a table in thread 2's quarter. A rate probe on the
+  model then moved the sample point from 4 to 3 ticks after an edge (91 to
+  106 kchip/s instead of 90 to 103), and it passed again on both.
+- **PHY-GL-SDF candidate**: `test_wmbus_rx_flags_a_bad_code_word` (the
+  Kamstrup frame at the real rate with a balanced 6-chip word that is not
+  a code word; it runs the receiver's clock recovery, `SHI`, `LD`, the CRC
+  unit and the flag path; 2.96 ms simulated on the RTL with the image
+  load). Gate-level run: group q65 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q63/q64/q65].
+
+Not done: no radio, meter or over-the-air capture was used; EN 13757-4
+was not read; the receiver decodes 91 to 106 kchip/s, short of the 88 to
+112 a receiver should take; mode T1 frame format A only, with no link or
+application layer; the decode table takes the start of thread 2's
+quarter.

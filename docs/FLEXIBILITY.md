@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 256 programs written after the hardware froze (255 for
+There are 261 programs written after the hardware froze (260 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 260 `.loom` files that are not design targets, which include
+the 265 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -97,9 +97,13 @@ baseband). Six more were written after those, on the same RTL, on
 2026-12-23 and 2026-12-24: `tpi_host` and `tpi_target` (the AVR Tiny
 Programming Interface), `dxl_servo` and `dxl_master` (ROBOTIS DYNAMIXEL
 Protocol 2.0) and `pt2262_tx` and `pt2262_rx` (the PT2262 and EV1527
-433 MHz remote codes at baseband).
+433 MHz remote codes at baseband). Five more were written after those,
+on the same RTL, on 2026-12-24: `canfd_tx` (a CAN FD transmitter with
+bit-rate switching), `qi_rx_tx` and `qi_decode` (the packets of Qi
+wireless charging at baseband) and `wmbus_t_tx` and `wmbus_t_rx`
+(Wireless M-Bus mode T1 at baseband).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 256.
+judge-style trial, which is not one of the 261.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -372,7 +376,12 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `dxl_master` | 2026-12-23 | 23:58 | 00:05 on 2026-12-24 | 00:10 (model 00:08), the RTL at a scaled 128-clock bit | 12 min | 288, and its packet and status buffers | 7bbfc8c |
 | `pt2262_tx` | 2026-12-23 | about 23:37 | 23:38 | 23:56 (model 23:41), the RTL at a scaled alpha of 32 clocks | 19 min | 86 | 6c00669 |
 | `pt2262_rx` | 2026-12-23 | about 23:43 | about 23:49 | 23:56 (model 23:52, the real-rate scenario 00:16 on 2026-12-24), the RTL at a scaled tick | 13 min | 161 | 6c00669 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 256, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `canfd_tx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at a 6-clock tick and at the real 500 kbit/s with 2 Mbit/s | 6 min | 316 | 9482a72 |
+| `qi_rx_tx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at 72 clocks a half-bit, the real 2 kbit/s on the model | 8 min | 149 | 7253cfc |
+| `qi_decode` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at 96 clocks a quarter-bit, the real 2 kbit/s on the model | 9 min | 157 | 7253cfc |
+| `wmbus_t_tx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the real 100 kchip/s on the RTL | 6 min | 127 | 1718132 |
+| `wmbus_t_rx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the real 100 kchip/s on the RTL | 14 min | 155 | 1718132 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 261, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -786,6 +795,25 @@ Programs written in later nights are added here as they are integrated.
   sheet that the EV1527's unit, 4 lck, is 32 oscillator clocks, and
   found that inside a burst the PT2262 and EV1527 formats are one
   waveform.
+- Then CAN FD, Qi and Wireless M-Bus (three agents, started together on
+  2026-12-24) took 6 minutes for `canfd_tx`, 8 and 9 minutes for
+  `qi_rx_tx` and `qi_decode`, and 6 and 14 minutes for `wmbus_t_tx` and
+  `wmbus_t_rx` from the first line to green on both backends. Only these
+  durations are quoted for them: the agents' wall clocks that night were
+  unreliable, so their clock times are left out of the table. Each agent
+  spent its first minutes on the sources (Bosch's CAN FD specification
+  1.0 and the RevEng catalogue; WPC's Qi Communications Physical Layer
+  v1.3 and Parts 1 and 2 v1.2.3; TI's AN067, rtl_433 and RevEng for
+  Wireless M-Bus) and on a model. On the way, the CAN FD agent found
+  that a receiver cannot be written: a 17- or 21-bit CRC over the stuff
+  bits, in software on every bit, tops out near 870 kbit/s, and the ACK
+  is due inside the CRC delimiter; the Qi agent's first test caught a
+  byte count off by one, and a count of the decoder's byte-end path (37
+  slots) raised its RTL tick; the Wireless M-Bus agent's first receiver
+  did not fit in 128 words or in its deadlines and was rebuilt around
+  `SHI` and a table in thread 2's quarter, and a rate probe found that it
+  decodes only 91 to 106 kchip/s, short of the 88 to 112 a receiver
+  should take.
 
 ## Three time measures
 
@@ -868,7 +896,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 256) and
+(ten of the 261) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -877,7 +905,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL and PT2262/EV1527 rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi and Wireless M-Bus rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -915,9 +943,10 @@ and 473194b), the line 21 caption and FlexRay rows (2026-12-23,
 commits 7f2751e and ec91572), the NFC-V and SRXL2 rows (2026-12-23,
 commits aeba092 and 8b596ff), the quad-SPI flash and USB Power
 Delivery rows (2026-12-23, commits a1bd7dd and 7c08c82), the VITC
-and MSF rows (2026-12-23, commits d0495e8 and 1046f2c) and the TPI,
+and MSF rows (2026-12-23, commits d0495e8 and 1046f2c), the TPI,
 DYNAMIXEL and PT2262/EV1527 rows (2026-12-23 and 2026-12-24, commits
-aceaf23, 7bbfc8c and 6c00669) were written on
+aceaf23, 7bbfc8c and 6c00669) and the CAN FD, Qi and Wireless M-Bus
+rows (2026-12-24, commits 9482a72, 7253cfc and 1718132) were written on
 that RTL: `src/` at those commits
 is the same as at 033939f.
 

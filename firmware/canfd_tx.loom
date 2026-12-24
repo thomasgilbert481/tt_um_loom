@@ -26,7 +26,7 @@
 ;
 ; Pins: TX = OUT0 (to a transceiver's TXD, 1 = recessive), RX = IN0 (its
 ; RXD, the bus). Thread 0 only; the program and its buffer use most of the
-; 512-word memory (words 0x1C0..0x1F7), so no other program runs with it.
+; 512-word memory (words 0x1C0..0x1FB), so no other program runs with it.
 ;
 ; Host words, INQ[0]:
 ;   once, first: the bit timing {NSP[15:8], R[7:2], DSP[1:0]}. The host sets

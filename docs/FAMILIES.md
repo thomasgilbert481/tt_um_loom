@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 275 programs: the 271 counted on this page, and
+`firmware/` holds 280 programs: the 276 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -46,6 +46,7 @@ program that needed a new idiom and what the later members reused.
   FlexRay, two NFC-V and two SRXL2 programs, the quad-SPI flash reader
   and the USB Power Delivery sink, the VITC encoder and two MSF programs
   on 2026-12-23, and two TPI, two DYNAMIXEL and two PT2262/EV1527
+  programs, the CAN FD transmitter, two Qi and two Wireless M-Bus
   programs on 2026-12-24.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
@@ -63,17 +64,17 @@ program that needed a new idiom and what the later members reused.
 | F2 | Synchronous serial with a separate clock line | 32 (4 / 28) | 19 (3 / 16) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 46 (2 / 44) | 26 (2 / 24) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 50 (2 / 48) | 28 (2 / 26) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 45 (1 / 44) | 24 (1 / 23) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
-| F11 | Shared bus with arbitration, collision or token | 14 (1 / 13) | 11 (1 / 10) | `knx_device` | 2026-11-05 |
+| F11 | Shared bus with arbitration, collision or token | 15 (1 / 14) | 12 (1 / 11) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **271 (15 / 256)** | **150 (10 / 140)** | | |
+| | **Total** | **276 (15 / 261)** | **153 (10 / 143)** | | |
 
-In one line: **12 families, 150 protocols (140 of them post-hardware), 271
+In one line: **12 families, 153 protocols (143 of them post-hardware), 276
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -547,6 +548,8 @@ on transitions.
 | FDX-B animal identification (ISO 11784/11785, differential biphase, at baseband) | `fdxb_tag`, `fdxb_reader` | 2026-12-22 |
 | IPv4 ping over 10BASE-T (ARP and ICMP echo; Manchester and CRC-32 in the Ethernet blocks) | `eth_ping` | 2026-12-22 |
 | USB Power Delivery sink on CC (BMC at 300 kbit/s, 4b5b, CRC-32, GoodCRC) | `usbpd_sink` | 2026-12-23 |
+| Qi wireless-power packets (differential bi-phase at 2 kbit/s), at baseband | `qi_rx_tx`, `qi_decode` | 2026-12-24 |
+| Wireless M-Bus mode T1 (3-out-of-6 chips at 100 kchip/s), at baseband | `wmbus_t_tx`, `wmbus_t_rx` | 2026-12-24 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -752,6 +755,44 @@ on transitions.
   and raising TXEN too early; both were fixed and are tested. No
   Hard Reset detection, no collision avoidance; the host owns MessageIDs
   and retries; it takes the whole chip (header of `usbpd_sink.loom`).
+- `qi_rx_tx` and `qi_decode` (the packets of Qi wireless charging, at
+  baseband, 2026-12-24) send and read differential bi-phase at 2 kbit/s,
+  the code of `ltc_gen` and `fdxb_tag`, on the logic-level control of the
+  power receiver's load modulator. New against them: UART-like 11-bit
+  bytes (start, 8 data least significant first, odd parity from `PAR`,
+  stop) inside the bi-phase code, a preamble of 11 to 25 ONEs whose
+  length the host picks, a message length taken from the header byte, an
+  XOR checksum, and packets repeated with a gap. The transmitter stages
+  every edge on a fractional 250 us half-bit tick and keeps the framed
+  packet in data memory so it can repeat it without the host; the
+  decoder restarts its tick on every edge and accepts each edge within a
+  quarter-bit of its place, more than the +- 4 % the specification
+  allows. Written from WPC's Qi Communications Physical Layer v1.3 and
+  Parts 1 and 2 Interface Definitions v1.2.3; Qi v2.0 was not read. Two
+  readings are the program's own: where the modulator goes off after a
+  packet with an odd number of bytes, and the point the 6 ms of silence
+  between packets is measured from. The RTL ran scaled ticks, the real
+  rate only on the model (headers of `qi_rx_tx.loom` and
+  `qi_decode.loom`).
+- `wmbus_t_tx` and `wmbus_t_rx` (Wireless M-Bus mode T1, EN 13757-4, at
+  baseband, 2026-12-24) are a group code, like the Disk II programs:
+  every nibble becomes a 6-chip word with exactly three ones, which
+  bounds the runs on the line, at 100 kchip/s behind a preamble of
+  alternating chips and a 10-chip sync word. Frame format A puts a
+  CRC-16 after the first 10 bytes and after every 16 after them; both
+  programs compute it on the CRC unit (built for USB and CAN), fed by
+  `SHO` to pin index 31 so the engine never drives the pin, and the
+  receiver checks each block by the CRC's residue. The receiver restarts
+  its chip clock on edges, gathers each code word in the shift register
+  with `SHI` on top of its decode table's base, and keeps that table in
+  thread 2's quarter. The wired M-Bus pair in F1 shares nothing with it
+  below the link layer's fields. EN 13757-4 is sold and was not read: the
+  figures come from TI's AN067, rtl_433 and the RevEng catalogue. The
+  receiver decodes 91 to 106 kchip/s, short of the 88 to 112 that AN067
+  Table 7 asks of a receiver, because it restarts its phase but does not
+  track the rate. The tests replay two rtl_433_tests frames from their
+  decoded content; the capture files are not in the repository (headers
+  of `wmbus_t_tx.loom` and `wmbus_t_rx.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -1165,6 +1206,7 @@ waits for a token.
 | PJON over SoftwareBitBang (PJDL mode 1), one wire with a pull-down | `pjon_node` | 2026-12-18 |
 | SAE J1850 PWM (41.6 kbit/s, a differential pair) | `j1850_pwm` | 2026-12-18 |
 | Apple LocalTalk (LLAP, FM-0 at 230.4 kbit/s, CSMA/CA) | `ltalk_node`, `ltalk_send` | 2026-12-21 |
+| CAN FD with bit-rate switching (Bosch CAN FD 1.0 frame), transmitter only | `canfd_tx` | 2026-12-24 |
 
 - **First post-hardware:** `knx_device` (2026-11-05).
 - **Idiom it needed first:** arbitration with no bit engine. KNX's 0 is a
@@ -1249,6 +1291,22 @@ waits for a token.
   (Manchester on a subcarrier, like `gen2_tag`) and the reader's pauses
   are modified Miller; the pair is here because the anticollision was
   the new work (headers of `nfca_card.loom` and `nfca_reader.loom`).
+- `canfd_tx` (CAN FD with bit-rate switching, 2026-12-24) is here because
+  CAN is: `can_loopback`, the design target, is in this family. It does
+  no arbitration, though, and no bit monitoring, so it needs a free bus.
+  It builds the whole frame in software before the first bit (the
+  dynamic stuffing, a CRC-17 or CRC-21 over the stuff bits, which the
+  16-bit CRC unit cannot do, the CRC field's fixed stuff bits, the DLC
+  codes 9 to 15), then sends the arbitration field through the CAN
+  stuffer of the bit engine and the rest from data memory, switching to
+  the data bit rate at BRS's sample point and back at the CRC
+  delimiter's with an absolute `TD`. 500 kbit/s with 2 Mbit/s is tested;
+  the fastest data rate is 2.27 Mbit/s. Written from Bosch's CAN FD
+  specification 1.0 (non-ISO CAN FD); ISO 11898-1:2015 was not read and
+  ISO frames are not sent. There is no receiver, a finding: it must ACK
+  inside the CRC delimiter, and a 17- or 21-bit CRC in software on every
+  received bit tops out near 870 kbit/s. Error frames and extended
+  identifiers are not done; it runs alone (header of `canfd_tx.loom`).
 
 ## F12. Two-thread bridges and live reprogramming
 
@@ -1641,3 +1699,13 @@ d23b0ee, which holds all six), under the same rules as the 157, so they
 count: 256 post-hardware programs, 157 on fdd16ef's RTL, ten on
 19a5513's and 89 on 033939f's. 275 files, 271 of them in exactly one
 row.
+
+Added 2026-12-24 at 9482a72, 7253cfc and 1718132 (five programs, three
+new protocols, in the count): `canfd_tx` (F11: a CAN FD transmitter with
+bit-rate switching), `qi_rx_tx` and `qi_decode` (F5: the packets of Qi
+wireless charging at baseband) and `wmbus_t_tx` and `wmbus_t_rx` (F5:
+Wireless M-Bus mode T1 at baseband). Written on 2026-12-24 on the RTL of
+the submission, 033939f (`src/` unchanged at 4781b06, which holds all
+five), under the same rules as the 157, so they count: 261 post-hardware
+programs, 157 on fdd16ef's RTL, ten on 19a5513's and 94 on 033939f's.
+280 files, 276 of them in exactly one row.
