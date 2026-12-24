@@ -36,6 +36,10 @@ transaction cut off in the middle of a byte.
 shows they pass on the RTL too (``docs/PLAN.md`` M4); ``all`` runs both.
 ``LOOM_FW_ONLY`` (a comma-separated list of module names, such as
 ``test_fw_spi_slave``) keeps only those modules, for checking one program.
+``LOOM_FW_SHARD=K/N`` keeps every Nth selected scenario starting at index
+K, so N jobs with K = 0 .. N-1 run every scenario exactly once; the CI
+test workflow uses it because the whole set no longer fits in one six-hour
+GitHub Actions job.
 """
 
 import logging
@@ -282,15 +286,27 @@ if _ONLY:
     if _unknown:
         raise RuntimeError("LOOM_FW_ONLY names no such module: %s" % sorted(_unknown))
     MODULES = tuple(m for m in MODULES if m.__name__.rsplit(".", 1)[-1] in _ONLY)
+_SHARD = os.environ.get("LOOM_FW_SHARD", "")
+if _SHARD:
+    try:
+        _k, _n = (int(x) for x in _SHARD.split("/"))
+    except ValueError:
+        raise RuntimeError("LOOM_FW_SHARD=%r: expected K/N" % _SHARD) from None
+    if not 0 <= _k < _n:
+        raise RuntimeError("LOOM_FW_SHARD=%r: need 0 <= K < N" % _SHARD)
 if _SET not in ("default", "model_only", "all"):
     raise RuntimeError("LOOM_FW_SET=%r: expected default, model_only or all" % _SET)
 
+_index = -1
 for _module in MODULES:
     for _scenario in scenarios(_module):
         if _scenario.model_only and _SET == "default":
             SKIPPED.append((_scenario.name, _scenario.model_only))
             continue
         if not _scenario.model_only and _SET == "model_only":
+            continue
+        _index += 1
+        if _SHARD and _index % _n != _k:
             continue
         if _scenario.name in globals():
             raise RuntimeError("two firmware scenarios are called %r" % _scenario.name)

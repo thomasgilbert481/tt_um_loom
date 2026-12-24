@@ -56,6 +56,15 @@ To run the RTL simulation:
 make -B
 ```
 
+The whole RTL set no longer fits in one six-hour GitHub Actions job, so the
+`test` workflow runs it as seven parallel jobs: the hardware modules in one,
+and the firmware scenarios of `test_fw.py` in six, chosen with
+`LOOM_FW_SHARD=K/N` (every Nth scenario from index K). One shard locally:
+
+```sh
+LOOM_FW_SHARD=0/6 make -B COCOTB_TEST_MODULES=test_fw
+```
+
 The waveform dump is opt-in because dumping the instruction memory dominates
 the run time:
 

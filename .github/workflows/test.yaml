@@ -2,7 +2,18 @@ name: test
 on: [push, workflow_dispatch]
 jobs:
   test:
+    # The full RTL suite took 4 h 48 min in one job at a103fdc and then ran
+    # into GitHub's six-hour job limit, so it runs as seven parallel jobs:
+    # the hardware test modules, and the firmware scenarios of test_fw split
+    # six ways by LOOM_FW_SHARD (test/test_fw.py). Together they run every
+    # test the single job ran.
+    name: test (${{ matrix.shard }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [hw, fw0, fw1, fw2, fw3, fw4, fw5]
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
@@ -24,10 +35,16 @@ jobs:
         run: pip install -r test/requirements.txt
 
       - name: Run tests
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           cd test
           make clean
-          make
+          if [ "$SHARD" = hw ]; then
+            make COCOTB_TEST_MODULES=test_host,test_alu,test_ctrl,test_pins,test_timing,test_uart,test_fifo,test_irq,test_be,test_setpd,test_mem,test_etx,test_erx,test_cosim,test_flops
+          else
+            LOOM_FW_SHARD="${SHARD#fw}/6" make COCOTB_TEST_MODULES=test_fw
+          fi
           # make will return success even if the test fails, so check for failure in the results.xml
           ! grep failure results.xml
 
@@ -41,7 +58,7 @@ jobs:
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results
+          name: test-results-${{ matrix.shard }}
           path: |
             test/tb.fst
             test/results.xml
