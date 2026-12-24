@@ -1,0 +1,232 @@
+; qi_decode.loom
+; The power transmitter's side of the Qi wireless-power link at baseband:
+; reads a power receiver's packets from a demodulated copy of its load
+; modulation on one pin and reports each packet to the host, with its
+; parity, framing and checksum checked.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Qi or for its differential bi-phase code. The program uses hardware built
+; for other jobs: the tick restart on a TICK_INT write (SEMANTICS 4), built
+; so that a UART receiver hard-synchronises to its start bit, here re-times
+; the bit clock on every edge of the line; the timed edge wait (`WAITE pin,
+; ANY, T`, SEMANTICS 6.4) measures each interval against a window; and the
+; data memory (`LD`/`ST`, SEMANTICS 6.11, D-027), built for device
+; emulation (a 24C02), holds the packet until it is reported. What the
+; firmware does that no hardware does: it recovers the bi-phase clock,
+; finds the preamble and the start bit, reads the 11-bit bytes (odd parity
+; checked with `PAR`, start and stop bits checked), takes the message
+; length from the header, and checks the XOR checksum.
+;
+; Sources: WPC "Qi Specification, Communications Physical Layer" v1.3
+; (2021), sections 2.2 to 2.4.5, cited item by item in
+; tools/protomodels/qi.py. A packet is received correctly when at least 4
+; preamble bits are followed by a start bit, no byte has a parity error,
+; the start and stop bits of every byte are right, the checksum byte's stop
+; bit arrives and the checksum is consistent (2.4, 2.4.4).
+;
+; Pin: RX = IN0, the demodulated signal (either polarity: the code carries
+; its information in where the edges are, not in the levels).
+;
+; Rate: the host writes TICK_INT and TICK_FRAC of thread 1 before RUN; one
+; tick is a QUARTER of a bit (half the transmitter's tick). At 45.45 MHz:
+; TICK_INT 5681, TICK_FRAC 210 (125.000 us). The RTL tests run 96 clocks a
+; quarter-bit; below about 80 the work at a byte's end can hide a wrong
+; edge in the middle of the next start bit (see Timing).
+;
+; Reading. Every edge restarts the tick grid (a TICK_INT write clears ACC),
+; so each window is measured from the edge just seen and the clock follows
+; the sender. From an edge at a bit's start, an edge within 3 quarters is
+; the middle of a ONE (expected at 2); none means a ZERO, and the next
+; bit's edge is awaited until 5 quarters (expected at 4). After a ONE's
+; middle edge the next bit's edge is awaited until 3 quarters (expected at
+; 2). So every edge is accepted anywhere within a quarter-bit (25 %) of its
+; place, more than the +- 4 % of fCLK (2.2). The preamble: after two bits
+; of silence the first edge starts a run of half-bit intervals; the first
+; interval of a whole bit is the start bit of the header, and it counts
+; only after 8 half-bit intervals (4 preamble bits).
+;
+; The end. The final stop bit's middle edge is the packet's end (2.4.5).
+; A further edge half a bit later, after an odd number of bytes, is the
+; modulator switching off and is ignored. A packet is reported when its
+; last byte is in, or at the first error: then the program waits for two
+; bits of silence before it looks for the next preamble.
+;
+; Host words (OUTQ[1]), per packet: a status word, then the bytes received
+; whole (bits 7:0), header first. Status: bits 7:0 the number of bytes
+; (header, message, checksum when all came); bit 8 a parity error (in the
+; byte after the last one reported); bit 9 a framing error (a start bit
+; with a middle edge, or a stop bit that was a ZERO); bit 10 the checksum
+; is inconsistent; bit 11 truncated (silence or a long interval before the
+; last byte). No flag set: received correctly. The pushes block while OUTQ
+; is full: a host that leaves more than 4 words in it can make the program
+; miss the next packet (the specification's 6 ms of silence between
+; packets is the time it has).
+;
+; Timing. Every WAITE must be issued before the edge it is to see, or the
+; edge is lost (PREV_PINS follows the pin in every slot, SEMANTICS 6.4).
+; The longest path from the WAITE that sees an edge to the next WAITE is
+; at a byte's end: the stop bit's boundary edge, the restart, `proc` with
+; the header's length and the start bit's WAITE, 37 slots (148 clocks);
+; a wrong edge in the start bit would come half a bit after the boundary.
+; So the half-bit must be longer than about 152 clocks (a quarter of 80 or
+; more) for that framing check; the other paths are 5 to 12 slots. At the
+; real rate a half-bit is 11,364 clocks. The deadline checker has no pair
+; to prove here: the program has no WAITD.
+
+; Registers: r0 the byte being read (bits enter at bit 9), r1 its bits
+; left, r2 the buffer pointer, r3 the checksum so far, r4 the bytes the
+; header announces (0 before the header), r5 the error flags, r6 scratch
+; (the preamble count), r7 the quarter-bit TICK_INT for the restarts.
+;
+; Size: 157 words, 128 of code (all of thread 1's quarter) and the 29-word
+; buffer at the top of thread 2's (0x163..0x17F); fits beside
+; qi_rx_tx.loom (thread 0, its buffer at the top of thread 3's quarter).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   RX = IN0
+        .equ    DBUF = 0x163            ; the buffer, top of thread 2's quarter
+        .equ    PERR = 1                ; status bit 8 (flags are shifted up 8)
+        .equ    FERR = 2                ; bit 9
+        .equ    CERR = 4                ; bit 10
+        .equ    TRUNC = 8               ; bit 11
+
+start:  CSRR    r7, TICK_INT            ; the quarter-bit, kept for the restarts
+hunt:   SETD    8                       ; two bits ...
+        WAITE   RX, ANY, T              ; ... with no edge
+        BNT     hunt
+        WAITE   RX, ANY                 ; the first edge: a preamble bit starts
+        LDI     r6, 0                   ; half-bit intervals seen
+pre:    CSRW    TICK_INT, r7            ; restart the grid on the edge
+        SETD    3
+        WAITE   RX, ANY, T              ; within 3 quarters: a half-bit
+        BT      plong
+        INC     r6
+        BRA     pre
+plong:  SETD    2                       ; until 5 quarters
+        WAITE   RX, ANY, T
+        BT      hunt                    ; silence: no packet
+        CSRW    TICK_INT, r7            ; a whole bit: the start bit, ended
+        SETD    3
+        CMPI    r6, 8                   ; C = at least 4 preamble bits
+        BNC     hunt
+        MOV16   r2, DBUF
+        LDI     r3, 0                   ; checksum
+        LDI     r4, 0                   ; bytes announced: not yet known
+        LDI     r5, 0                   ; flags
+nbyte:  LDI     r0, 0
+        LDI     r1, 10                  ; 8 data bits, parity, stop
+
+bitw:   WAITE   RX, ANY, T              ; an edge in the middle?
+        BT      zero
+        CSRW    TICK_INT, r7            ; a ONE: restart at the middle edge
+        SETD    3
+        SHRI    r0, 1
+        LDI     r6, 2
+        SHLI    r6, 8
+        OR      r0, r0, r6              ; the ONE in at bit 9
+        DEC     r1
+        BZ      stopw                   ; the stop bit
+        WAITE   RX, ANY, T              ; the next bit's edge, due at 2
+        BT      trunc                   ; silence or a long interval
+        CSRW    TICK_INT, r7
+        SETD    3
+        BRA     bitw
+zero:   SETD    2                       ; a ZERO: the next edge due at 4
+        SHRI    r0, 1
+        DEC     r1                      ; Z: this was the stop bit
+        WAITE   RX, ANY, T
+        BT      trunc                   ; a ZERO is never a packet's last bit
+        CSRW    TICK_INT, r7
+        SETD    3
+        BNZ     bitw
+ferr:   ORI     r5, FERR                ; a stop bit that was a ZERO
+        BRA     report
+
+stopw:  WAITE   RX, ANY, T              ; the next byte's start bit, or the end
+        BT      last
+        CSRW    TICK_INT, r7
+        SETD    3
+        CALL    proc                    ; Z: the packet is complete
+        BZ      report                  ; the edge was the modulator going off
+        WAITE   RX, ANY, T              ; a start bit has no middle edge
+        BNT     ferr
+        SETD    2
+        WAITE   RX, ANY, T
+        BT      trunc
+        CSRW    TICK_INT, r7
+        SETD    3
+        BRA     nbyte
+last:   CALL    proc                    ; silence after a stop bit
+        BZ      report                  ; the packet is complete
+        BRA     trunc
+
+; proc: check and keep the byte in r0; Z when the packet is complete.
+proc:   MOV     r6, r0
+        SHLI    r6, 7                   ; data and parity to bits 15:7
+        PAR     r6, r6                  ; C = odd number of ONEs: right
+        BNC     perr
+        SHLI    r0, 8                   ; the data byte
+        SHRI    r0, 8
+        XOR     r3, r3, r0
+        ST      r0, r2, 0
+        INC     r2
+        TEST    r4, r4
+        BNZ     pcnt
+        MOV     r4, r0                  ; the header: bytes in all, Table 5
+        LDI     r6, 0xE0
+        CMP     r4, r6
+        BC      d20
+        LDI     r6, 0x80
+        CMP     r4, r6
+        BC      d8
+        LDI     r6, 0x20
+        CMP     r4, r6
+        BC      d2
+        LDI     r4, 3                   ; 1 message byte + header + checksum
+        BRA     pcnt
+d2:     SUB     r4, r4, r6              ; 2 + (h - 32) / 16, + 2
+        SHRI    r4, 4
+        ADDI    r4, 4
+        BRA     pcnt
+d8:     SUB     r4, r4, r6              ; 8 + (h - 128) / 8, + 2
+        SHRI    r4, 3
+        ADDI    r4, 10
+        BRA     pcnt
+d20:    SUB     r4, r4, r6              ; 20 + (h - 224) / 4, + 2
+        SHRI    r4, 2
+        ADDI    r4, 22
+pcnt:   MOV16   r6, DBUF
+        SUB     r6, r2, r6              ; bytes so far
+        CMP     r6, r4
+        RET
+
+perr:   ORI     r5, PERR                ; the byte is not kept (proc's
+        BRA     report                  ; return address is dropped)
+trunc:  ORI     r5, TRUNC
+; report: the status word, then the bytes, then back to the hunt.
+report: TEST    r5, r5
+        BNZ     rst
+        TEST    r3, r3                  ; complete: the XOR of all bytes is 0
+        BZ      rst
+        ORI     r5, CERR
+rst:    MOV16   r6, DBUF
+        SUB     r1, r2, r6              ; bytes kept
+        SHLI    r5, 8
+        OR      r0, r5, r1
+        PUSH    r0
+        TEST    r1, r1
+        BZ      hunt
+rby:    LD      r0, r6, 0
+        PUSH    r0
+        INC     r6
+        DJNZ    r1, rby
+        JMP     hunt
+
+; The buffer: header, up to 27 message bytes, checksum (29 words), at the
+; top of thread 2's quarter (0x163..0x17F).
+        .org    DBUF
+dbuf:   .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0

@@ -1,0 +1,224 @@
+; qi_rx_tx.loom
+; The power receiver's side of the Qi wireless-power link at baseband: host
+; words in, Qi packets out on one pin as the logic-level control of a load
+; modulator (1 = modulator on), at the 2 kbit/s of the specification.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; Qi or for its differential bi-phase code. The program uses hardware built
+; for other jobs: the deadline-latched pin write (`SETP pin, v, D`,
+; SEMANTICS 6.10, D-016), built so that WS2812 pulses land on the exact
+; clock, puts every edge on the exact clock edge of its half-bit tick; the
+; data memory (`LD`/`ST`, SEMANTICS 6.11, D-027), built for device
+; emulation (a 24C02), holds the packet's bytes, framed, while it is sent
+; and repeated; and the fractional tick (SEMANTICS 4) makes the 250 us
+; half-bit from the board clock. What the firmware does that no hardware
+; does: the differential bi-phase code, the 11-bit byte (start bit, LSB
+; first, odd parity from `PAR`, stop bit), the preamble, the message length
+; that follows from the header, the checksum, and the repetition with a
+; gap that a real receiver uses for its Control Error and Received Power
+; packets. The bit engine does not help: its Manchester encoder fixes the
+; level in each half of a bit, and this code fixes only where the edges are
+; (as in ltc_gen.loom, which sends the same code family for timecode).
+;
+; What is new against ltc_gen.loom and manchester_loopback.loom: those send
+; fixed 80-bit frames and 16-bit words. Qi wraps UART-like 11-bit bytes in
+; the bi-phase code, starts every packet with a preamble of ONE bits whose
+; length the host chooses (11 to 25), takes the message length from the
+; header byte, and ends with an XOR checksum.
+;
+; Sources: WPC "Qi Specification, Communications Physical Layer" v1.3
+; (2021), sections 2.1 to 2.4.5, and WPC "Qi Wireless Power Transfer System,
+; Parts 1 and 2: Interface Definitions" v1.2.3, Tables 17, 23, 26 and 30,
+; cited item by item in tools/protomodels/qi.py.
+;   fCLK = 2 kHz +- 4 % (2.2): a bit is 500 us, a tick here is a half-bit.
+;   A ONE has a transition at the start of the bit and one in its middle, a
+;   ZERO only the one at its start (2.2).
+;   A byte: start 0, 8 data bits LSB first, odd parity, stop 1 (2.3).
+;   A packet: 11 to 25 preamble ONEs, header, message, checksum (2.4); the
+;   message length from the header (Table 5); checksum = XOR of the header
+;   and the message bytes (2.4.3).
+;   After a packet with an odd number of bytes, switching the modulator off
+;   adds one edge that is not part of the packet (2.4.5). Where it switches
+;   off is not fixed by the document: here at the end of the final stop bit,
+;   half a bit after the packet's reference end.
+;
+; Pin: TX = OUT0, push-pull, the modulator control; 0 (off) from the start
+; and between packets.
+;
+; Rate: the host writes TICK_INT and TICK_FRAC of thread 0 before RUN; one
+; tick is half a bit. At 45.45 MHz (22 ns): TICK_INT 11363, TICK_FRAC 163,
+; 250.000 us (2.000 kbit/s). Any tick of 72 clocks or more is proved; the
+; RTL tests run 72 clocks a half-bit, and 192 beside the decoder.
+;
+; Host words (INQ[0]), per command, all popped before the packet starts, so
+; the line never waits for the host:
+;   1. command: bits 4:0 the preamble length P (the host gives 11..25; 0 is
+;      taken as 11), bit 5 RAW (the host gives the checksum byte, to make a
+;      bad packet on purpose), bits 11:8 the repetitions R (0 is taken as 1).
+;   2. gap G: half-bit ticks from the end of a packet's last bit to the
+;      first edge of the next repetition's preamble (2 or more; less is 2).
+;      The specification asks for at least 6 ms between packets (tsilent,
+;      Table 17): G >= 24 at 2 kbit/s. A Control Error packet every 250 ms
+;      (tinterval, Table 23) is G = 1000 - 2 x (bits in the packet).
+;   3. the header byte (bits 7:0).
+;   4. the message bytes, one per word (bits 7:0), as many as the header
+;      says (Table 5: 1 to 27).
+;   5. with RAW only: the checksum byte to send.
+; Nothing is pushed to OUTQ.
+;
+; Coding. Each byte is framed once, before the packet, as the 11-bit word
+; stop:parity:data:start (bit 0 sent first) and stored in the buffer. Each
+; edge is `SETP TX, v, D` staged by `edge` and landed by the next WAITD 1,
+; on the exact clock edge of its tick (SEMANTICS 6.10 rule 1): one at the
+; start of every bit and one in its middle for a ONE.
+;
+; Registers: r0 the frame word being sent, r1 its bits left (or the
+; preamble count, or the gap), r2 the buffer pointer, r3 bytes left (the
+; checksum while framing), r4 the gap, r5 the command, r6 the line level,
+; r7 scratch.
+;
+; Size: 149 words, 120 of code and variables in thread 0's quarter and the
+; 29-word packet buffer at the top of thread 3's (0x1E3..0x1FF). With
+; qi_decode.loom on thread 1 (its buffer at the top of thread 2's quarter)
+; the two run together; threads 2 and 3 keep 99 words each.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0
+        .tick   72                      ; the shortest half-bit the schedule is proved for
+        .equ    RAW = 32                ; command bit 5
+        .equ    BUF = 0x1E3             ; the buffer, top of thread 3's quarter
+
+        JMP     start
+var:    .word   0, 0                    ; bytes in the packet, repetitions left
+
+start:  SETP    TX, 0                   ; modulator off
+        LDI     r6, 0                   ; and the level says so
+
+; ---------------------------------------------- a command: frame the bytes
+next:   POP     r5                      ; 1. command
+        POP     r4                      ; 2. gap
+        POP     r0                      ; 3. header
+        SHLI    r0, 8                   ; bits 7:0 only
+        SHRI    r0, 8
+        MOV     r1, r0                  ; the message size, Table 5
+        LDI     r7, 0xE0
+        CMP     r1, r7                  ; C = (header >= 0xE0)
+        BC      s20
+        LDI     r7, 0x80
+        CMP     r1, r7
+        BC      s8
+        LDI     r7, 0x20
+        CMP     r1, r7
+        BC      s2
+        LDI     r1, 1                   ; 0x00..0x1F: 1
+        BRA     sz
+s2:     SUB     r1, r1, r7              ; 0x20..0x7F: 2 + (h - 32) / 16
+        SHRI    r1, 4
+        ADDI    r1, 2
+        BRA     sz
+s8:     SUB     r1, r1, r7              ; 0x80..0xDF: 8 + (h - 128) / 8
+        SHRI    r1, 3
+        ADDI    r1, 8
+        BRA     sz
+s20:    SUB     r1, r1, r7              ; 0xE0..0xFF: 20 + (h - 224) / 4
+        SHRI    r1, 2
+        ADDI    r1, 20
+sz:     ADDI    r1, 2                   ; bytes in all: header, message, checksum
+        MOV16   r2, BUF
+        LDI     r3, 0                   ; the checksum so far
+
+frm:    XOR     r3, r3, r0              ; 2.4.3: XOR of header and message
+        PAR     r7, r0                  ; C = odd number of ONEs
+        BNC     fev
+        LDI     r7, 4                   ; odd: parity 0, stop 1
+        BRA     fpk
+fev:    LDI     r7, 6                   ; even: parity 1, stop 1
+fpk:    SHLI    r7, 8                   ; stop at bit 10, parity at bit 9
+        SHLI    r0, 1                   ; data at bits 8:1, start 0 at bit 0
+        OR      r0, r0, r7
+        ST      r0, r2, 0
+        INC     r2
+        DEC     r1
+        BZ      built                   ; the checksum was the last
+        CMPI    r1, 1
+        BZ      fck                     ; one left: the checksum
+        POP     r0                      ; 4. a message byte
+        BRA     fms
+fck:    MOV     r0, r3                  ; the computed checksum ...
+        MOV     r7, r5
+        ANDI    r7, RAW
+        BZ      frm
+        POP     r0                      ; ... or 5. the host's
+fms:    SHLI    r0, 8                   ; bits 7:0 only
+        SHRI    r0, 8
+        BRA     frm
+
+built:  MOV16   r7, BUF                 ; bytes in the packet
+        SUB     r2, r2, r7
+        LDI     r7, var
+        ST      r2, r7, 0
+        MOV     r1, r5                  ; repetitions
+        SHRI    r1, 8
+        ANDI    r1, 15
+        BNZ     rok
+        LDI     r1, 1
+rok:    ST      r1, r7, 1
+        SUBI    r4, 1                   ; WAITD 1 steps in the gap: G - 1
+        BZ      g1
+        BC      pkt                     ; G >= 2
+g1:     LDI     r4, 1                   ; G < 2 is taken as 2
+pkt:    SETD    1                       ; re-anchor after the POPs
+
+; ---------------------------------------------------------- send a packet
+again:  MOV     r1, r5                  ; the preamble: P ONEs
+        ANDI    r1, 31
+        BNZ     pre
+        LDI     r1, 11
+pre:    CALL    edge
+        WAITD   1                       ; the edge at the start of the bit
+        CALL    edge
+        WAITD   1                       ; and the one in its middle: a ONE
+        DJNZ    r1, pre
+        LDI     r7, var
+        LD      r3, r7, 0               ; bytes
+        MOV16   r2, BUF
+byte:   LD      r0, r2, 0               ; the framed byte, start bit first
+        INC     r2
+        LDI     r1, 11
+bit:    CALL    edge
+        WAITD   1                       ; the edge at the start of the bit
+        SHRI    r0, 1                   ; C: a ONE
+        BNC     bz
+        CALL    edge
+bz:     WAITD   1                       ; the middle: an edge for a ONE
+        DJNZ    r1, bit
+        DJNZ    r3, byte
+        SETP    TX, 0, D                ; the modulator off at the end of
+        LDI     r6, 0                   ; the final stop bit (an edge only
+        WAITD   1                       ; after an odd number of bytes)
+        LDI     r7, var
+        LD      r1, r7, 1               ; repetitions left
+        DEC     r1
+        BZ      next
+        ST      r1, r7, 1
+        MOV     r1, r4                  ; the gap: G - 1 ticks here, the
+gap:    WAITD   1                       ; last one before the preamble's
+        DJNZ    r1, gap                 ; first edge
+        JMP     again
+
+; edge: stage the next edge (the level r6 toggles) for the next WAITD.
+edge:   XORI    r6, 1
+        BZ      elo
+        SETP    TX, 1, D
+        RET
+elo:    SETP    TX, 0, D
+        RET
+
+; The buffer: the framed bytes, header, up to 27 message bytes, checksum
+; (29 words), at the top of thread 3's quarter (0x1E3..0x1FF).
+        .org    BUF
+buf:    .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0
