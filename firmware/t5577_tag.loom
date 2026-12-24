@@ -1,0 +1,271 @@
+; t5577_tag.loom
+; A T5577 (ATA5577C) tag at logic level: thread 3 powers up with the
+; field, decodes the reader's field gaps (the fixed bit length downlink),
+; runs the command (standard write with lock bits, direct access, page
+; read, reset) and programs the block; thread 2 sends Manchester at the
+; data rate of the configuration block, a leading 0 and then blocks 1 to
+; MAXBLK over and over (Regular-Read) or one block (Block-Read).
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses:
+;   - the Manchester encoder of the bit engine (6.9.1, ENC = 2), built for
+;     10 Mbit/s IEEE 802.3 Manchester (the target D-029 cut), as the tag's
+;     modulator: the T5577's Manchester is the same code (a 0 is a falling
+;     edge in mid-bit), two SHO per bit;
+;   - the data memory (6.11), built for device emulation, as the tag's
+;     EEPROM: eight blocks of page 0, their lock bits and a rate table;
+;   - the timed waits (6.4) to measure the field: every gap and every
+;     field-on time is a WAITE with a deadline, read in ticks of one field
+;     clock;
+;   - the shared flags (6.5) for go and stop between the two threads.
+; What the firmware does that no hardware does: the power-up wait, the gap
+; decoder and its windows, the 64 TC end of a command, the command bit
+; counts, the lock bits, the 5.6 ms of programming, the read modes, the
+; leading 0, the rate from the configuration. Weaker than the chip: it
+; counts its own tick, not the field's clock (the bench's field is a level,
+; so there is no clock to count, and the tag is held to the field's nominal
+; 125 kHz); page 1, the password (PWD, AOR), the sequence terminator, the
+; extended mode and every code but Manchester are not built (a page 1
+; command reads as an error, the modulation field is ignored); a gap during
+; programming is not watched; and the uplink stops up to half a bit after
+; a gap starts (the real tag stops at once). It measures a gap separation
+; as the field-on time between two gaps, one of the two readings the data
+; sheet leaves open (t5577_writer.loom meets both).
+;
+; Source: Microchip, ATA5577C data sheet DS70005357B (2020): 4.5 and
+; 4.12.1 (init 192 TC + POR, ~3 ms; a start gap is accepted after 3 ms; a
+; gap during init restarts it); Table 4-5 (start gap 8..50 TC, write gap
+; 8..20 TC, a 0 16..32 TC, a 1 48..64 TC, more than 64 TC with no gap ends
+; the command); Table 5-1 (38-bit write, 6-bit direct access, 2-bit reset
+; and page read); 5.1 (an error sends the tag to Regular-Read from block
+; 1); 5.2 (a locked block is not programmed, the tag sends it); 4.13 (5.6 ms
+; typical programming, then Block-Read of the block); 4.11.1 (a read mode
+; starts with a 0; MAXBLK 0 sends block 0); Fig. 4-2 (rate bits 12..14,
+; MAXBLK bits 25..27); Table 4-1 (Manchester 0 = falling edge).
+;
+; Pins: FIELD = IN1, the reader's field as a level; MOD = OUT1, the
+; modulator, 1 = damping on. With t5577_writer.loom on the same chip the
+; bench wires the writer's OUT0 to IN1 and OUT1 to the writer's IN0.
+;
+; Rate: the host writes TICK_INT (and TICK_FRAC) of threads 2 and 3 before
+; RUN: one field clock TC (363.6 clocks at 45.45 MHz: 363 and 154).
+; Proved for TC >= 32 (.tick 32).
+;
+; Memory, in thread 2's quarter (the host may load other contents with the
+; image): BLK 0x164..0x173, block n's bits 1..16 at BLK + 2n and bits
+; 17..32 at BLK + 2n + 1, block 0 the configuration (delivered 0x00088040:
+; RF/32, Manchester, MAXBLK 2, Table 8-3); LOCKS 0x174, bit n block n's
+; lock bit; MBOX 0x175..0x177 (thread 3 to thread 2: first word, one past
+; the last word, TC per half-bit); HALFT 0x178..0x17F, TC per half-bit for
+; rate codes 0..7 (RF/8 .. RF/128).
+; Flags: 4 go (thread 3 to 2, MBOX set), 5 stop.
+;
+; Registers, thread 2: r0 r1 the word range, r2 scratch, r4 TC per
+; half-bit, r5 16, r6 the tick count, r7 the next word. Thread 3: r0..r2 the
+; bits received (48, the last in r2 bit 0), r3 their count, r4 r5 times,
+; r6 r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   FIELD = IN1, MOD = OUT1
+        .equ    BLK = 0x164             ; the blocks
+        .equ    LOCKS = 0x174           ; their lock bits
+        .equ    MBOX = 0x175            ; first word, end, TC per half-bit
+        .equ    HALFT = 0x178           ; TC per half-bit by rate code
+        .equ    CFG = (2 << 3) | (1 << 1)       ; ENC Manchester, DIR MSB first
+        .equ    SGAPMAX = 50            ; Table 4-5, in TC
+        .equ    WGAPMAX = 20
+        .equ    D0MIN = 16
+        .equ    D0MAX = 32
+        .equ    D1MIN = 48
+        .equ    EXIT = 64               ; no gap for more than 64 TC: the end
+        .equ    PROG = 700              ; 5.6 ms of programming (4.13)
+
+; --------------------------------------------------------------- uplink
+        .thread 2
+        .tick   32                      ; the shortest field clock proved
+        .csr    BE_PINS, pin(MOD)       ; out = MOD
+        SETP    MOD, 0
+idle:   WAITS   4                       ; thread 3: send (MBOX is set)
+        CLR     5                       ; a stop that came while idle
+        .csr    BE_CFG, CFG, r6         ; also clears HALF (6.9.1)
+        MOV16   r7, MBOX
+        LD      r0, r7, 0               ; the first word
+        LD      r1, r7, 1               ; one past the last
+        LD      r4, r7, 2               ; TC per half-bit (>= 4)
+        LDI     r5, 16
+        MOV     r7, r0
+        LDI     r2, 0                   ; the leading 0 (4.11.1)
+        LDSR    r2
+        LDI     r2, 1
+        CSRW    CNT, r2
+        SETD    1
+bit:    SHO                             ; first half; Z = the word's last bit
+        MOV     r6, r4
+        BNZ     w1
+        WAITD   1                       ; then load the next word
+        LD      r2, r7, 0
+        LDSR    r2
+        CSRW    CNT, r5
+        INC     r7
+        CMP     r7, r1
+        BNZ     nx
+        MOV     r7, r0                  ; back to the first
+nx:     WAITD   2
+        SUBI    r6, 3                   ; at least one tick is left
+w1:     WAITD   1
+        DJNZ    r6, w1
+        WAITS   5, T                    ; stop?
+        BNT     stop
+        SHO                             ; second half
+        MOV     r6, r4
+w2:     WAITD   1
+        DJNZ    r6, w2
+        WAITS   5, T
+        BNT     stop
+        BRA     bit
+stop:   SETP    MOD, 0                  ; damping off
+        JMP     idle
+
+        .org    BLK
+        .word   0x0008, 0x8040          ; block 0: RF/32, Manchester, MAXBLK 2
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0                       ; LOCKS
+        .word   0, 0, 0                 ; MBOX
+        .org    HALFT
+        .word   4, 8, 16, 20, 25, 32, 50, 64
+
+; --------------------------------------------------------------- downlink
+        .thread 3
+        .tick   32                      ; the shortest field clock proved
+pwr:    SIG     5                       ; no modulation without the field
+        WAITP   FIELD, 1                ; the field: power-up
+init:   SETD    250                     ; 375 TC (3 ms) with no gap (4.5)
+        WAITE   FIELD, FALL, T
+        BNT     pwr                     ; a gap restarts the init
+        SETD    125
+        WAITE   FIELD, FALL, T
+        BNT     pwr
+regular: MOV16  r7, BLK                 ; Regular-Read: blocks 1..MAXBLK
+        LD      r0, r7, 1               ; configuration bits 17..32
+        SHRI    r0, 5
+        ANDI    r0, 7                   ; MAXBLK, bits 25..27
+        LDI     r1, 1
+        BNZ     go
+        LDI     r1, 0                   ; MAXBLK 0: block 0
+go:     MOV16   r7, BLK                 ; send blocks r1..r0
+        LD      r2, r7, 0               ; configuration bits 1..16
+        SHRI    r2, 2
+        ANDI    r2, 7                   ; the rate code, bits 12..14
+        MOV16   r6, HALFT
+        ADD     r6, r6, r2
+        LD      r2, r6, 0               ; TC per half-bit
+        MOV16   r6, MBOX
+        ST      r2, r6, 2
+        ADD     r1, r1, r1
+        ADD     r1, r1, r7
+        ST      r1, r6, 0               ; the first word
+        INC     r0
+        ADD     r0, r0, r0
+        ADD     r0, r0, r7
+        ST      r0, r6, 1               ; one past the last
+        SIG     4
+listen: WAITE   FIELD, FALL             ; a gap
+        SIG     5                       ; stop the uplink
+        SETD    SGAPMAX + 1
+        WAITE   FIELD, RISE, T
+        BT      pwr                     ; longer than a start gap: power lost
+        LDI     r0, 0
+        LDI     r1, 0
+        LDI     r2, 0
+        LDI     r3, 0
+bitlp:  CSRR    r4, NOW                 ; the field is back
+        SETD    EXIT + 1
+        WAITE   FIELD, FALL, T
+        BNT     meas
+        JMP     cmd                     ; more than 64 TC: the command ended
+meas:   CSRR    r5, NOW
+        SUB     r5, r5, r4              ; the field-on time, TC
+        LDI     r6, 0
+        CMPI    r5, D0MIN
+        BNC     bad
+        CMPI    r5, D0MAX + 1
+        BNC     put                     ; a 0
+        CMPI    r5, D1MIN
+        BNC     bad
+        LDI     r6, 1                   ; a 1 (at most 64: the timeout)
+put:    SHLI    r0, 1                   ; r0:r1:r2 <<= 1, the bit in
+        MOV     r7, r1
+        SHRI    r7, 15
+        OR      r0, r0, r7
+        SHLI    r1, 1
+        MOV     r7, r2
+        SHRI    r7, 15
+        OR      r1, r1, r7
+        SHLI    r2, 1
+        OR      r2, r2, r6
+        INC     r3
+        SETD    WGAPMAX + 1
+        WAITE   FIELD, RISE, T
+        BNT     bitlp
+bad:    WAITP   FIELD, 1                ; 5.1: wait out the command, then
+        SETD    EXIT + 1                ; Regular-Read
+        WAITE   FIELD, FALL, T
+        BNT     bad
+        JMP     regular
+
+cmd:    CMPI    r3, 38                  ; Table 5-1, PWD = 0
+        BNZ     cmd6
+        JMP     write
+cmd6:   CMPI    r3, 6
+        BZ      direct
+        CMPI    r3, 2
+        BNZ     regular                 ; a wrong count (5.1)
+        CMPI    r2, 0                   ; '00': reset, a new init
+        BZ      init
+        JMP     regular                 ; '1p': page read (page 1 not built)
+direct: MOV     r6, r2                  ; '1', '0' (page 0), '0', address
+        ANDI    r6, 0x38
+        CMPI    r6, 0x20
+        BNZ     regular
+        ANDI    r2, 7
+        MOV     r1, r2
+        MOV     r0, r2
+        JMP     go                      ; Block-Read
+        .org    0x12E                   ; the write spills into thread 2's quarter
+write:  MOV     r6, r0                  ; '1', '0': page 0
+        SHRI    r6, 4
+        CMPI    r6, 2
+        BNZ     regular
+        MOV     r5, r2
+        ANDI    r5, 7                   ; the address
+        MOV16   r7, LOCKS
+        LD      r4, r7, 0
+        LDI     r6, 1
+        SHL     r6, r6, r5              ; its lock bit
+        TEST    r4, r6
+        BNZ     locked                  ; 5.2: not programmed
+        MOV     r7, r0                  ; the new lock bit, bit 3 of r0
+        ANDI    r7, 8
+        BZ      unl
+        OR      r4, r4, r6
+unl:    SHRI    r2, 3                   ; data bits 17..32
+        MOV     r7, r1
+        SHLI    r7, 13
+        OR      r2, r2, r7
+        SHRI    r1, 3                   ; data bits 1..16
+        MOV     r7, r0
+        SHLI    r7, 13
+        OR      r1, r1, r7
+        SETD    250                     ; programming, 700 TC
+        WAITD   250
+        WAITD   PROG - 500
+        MOV16   r7, LOCKS
+        ST      r4, r7, 0
+        MOV16   r7, BLK
+        ADD     r7, r7, r5
+        ADD     r7, r7, r5
+        ST      r1, r7, 0
+        ST      r2, r7, 1
+locked: MOV     r1, r5
+        MOV     r0, r5
+        JMP     go                      ; Block-Read of the block

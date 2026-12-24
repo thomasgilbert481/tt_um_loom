@@ -1,0 +1,237 @@
+; t5577_writer.loom
+; A T5577 (ATA5577C) writer at logic level: thread 0 keeps the 125 kHz
+; field on and writes a block by field gaps (the fixed bit length
+; downlink), thread 1 reads the tag's answer, the block it has just
+; programmed, in Manchester, checks it against what was written and
+; reports to the host.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses:
+;   - the deadline-latched pin write (SEMANTICS 6.10, D-016), built so that
+;     UART and the bit-banged protocols put an edge on the exact tick, here
+;     for every field gap: each gap starts and ends on thread 0's tick of
+;     one field clock (TC), so its length and the field-on time between
+;     gaps are whole field clocks to the chip clock;
+;   - the Manchester decoder of the bit engine (6.9.1, ENC = 2), built for
+;     10 Mbit/s IEEE 802.3 Manchester (the target D-029 cut): the T5577's
+;     Manchester is the same code (a 0 is a falling edge in mid-bit), two
+;     SHI per bit, T set by a bit with no mid-bit transition;
+;   - the tick restart on a TICK_INT write (SEMANTICS 4), built for the UART,
+;     CAN and Manchester receivers' hard synchronisation, to put the bit
+;     grid on the start of the tag's first bit;
+;   - the data memory (6.11), built for device emulation, as a mailbox: the
+;     words written pass from thread 0 to thread 1 through two data words.
+; What the firmware does that no hardware does: the command (opcode, page,
+; password, lock bit, 32 data bits, block address) as pulse-interval
+; coding, the start gap, the 3 ms power-up wait, the wait for the end of
+; programming, the leading 0 bit, the compare and the report. Weaker than
+; a dedicated reader (an EM4095 or a Proxmark): FIELD is the field as a
+; level and MOD the tag's modulator as a level, so the antenna, the field's
+; decay in a gap and the envelope detector are not modelled; the writer
+; never adapts its gap widths to a tag; and it reads the answer in
+; Manchester only (the tag's bi-phase, FSK and PSK are not decoded).
+;
+; Source: Microchip, ATA5577C data sheet DS70005357B (2020): 4.12 and
+; Table 4-5 (fixed bit length protocol, normal downlink, TC = 8 us): start
+; gap 8..50 TC (typ 15), write gap 8..20 TC (typ 10), gap separation 16..32
+; TC for a 0 (typ 24) and 48..64 TC for a 1 (typ 56), and more than 64 TC
+; with no gap ends the command; 4.12.2 and Fig. 4-15: opcode '1p', [32-bit
+; password], lock bit, 32 data bits (bit 1 first), 3 address bits; 4.12.1:
+; a start gap is accepted 3 ms after power-up; 4.13: programming takes
+; 5.6 ms (typical), then the tag sends the block just programmed
+; (Block-Read); 4.11.1: the first bit of a read mode is a 0; Table 4-1:
+; Manchester 0 = falling edge, 1 = rising edge.
+;
+; Gap widths. The data sheet does not draw where "gap separation" is
+; measured. It cannot run from the start of the previous gap (a start gap
+; may be 50 TC), so it is either the field-on time between two gaps or
+; that time plus the gap that ends it. This writer meets both readings
+; with 3 TC to spare at each end: every gap is 10 TC (the typical write
+; gap), a 0 is 19 TC of field (19 and 29 inside 16..32) and a 1 is 51 TC
+; (51 and 61 inside 48..64). The start gap is 15 TC, the typical value.
+;
+; Pins: FIELD = OUT0, the field, 1 on, 0 in a gap, low at reset; MOD = IN0,
+; the tag's modulator, 1 = damping on (Table 4-1, NRZ). With
+; t5577_tag.loom on the same chip the bench wires OUT0 to the tag's IN1
+; and the tag's OUT1 to IN0.
+;
+; Rate: the host writes TICK_INT (and TICK_FRAC) of both threads before RUN.
+;   thread 0: P = one field clock TC. 125 kHz at 45.45 MHz is 363.6 clocks:
+;             TICK_INT = 363, TICK_FRAC = 154 (363.60 clocks, 0.003 % off).
+;             Proved for P >= 16 (.tick 16).
+;   thread 1: Q = a quarter of the tag's bit, RF/n * TC / 4 (RF/32 at 45.45
+;             MHz: 8 TC = 2,909 clocks, TICK_INT 2908, TICK_FRAC 205).
+;             Proved for Q >= 16 (.tick 16).
+;
+; Host words. INQ[1], once before RUN: the answer timeout in Q ticks,
+; counted from the end of the command's last gap (the end of the command,
+; 64 TC, and 5.6 ms of programming come first; the tests give twice that).
+; INQ[0], one command each (thread 0 pops all of a command before the
+; first gap; with a password the fifth word goes in when there is room):
+;     w0  bits 2:0 the block, bit 3 the page p, bit 4 the lock bit,
+;         bit 5 PWD (send w3 and w4 as the password), bit 6 direct access
+;         (send opcode, [password], 0, address: no lock bit, no data);
+;     w1  data bits 1..16 (bit 1 = bit 15 of the word), sent first;
+;     w2  data bits 17..32; for a direct access the words to expect;
+;     w3, w4  the password, bits 1..16 and 17..32, only with bit 5.
+; OUTQ[1], three words per command:
+;     status  0 the answer is w1:w2;
+;             bit 0 the first bit was not 0; bit 1 a bit with no mid-bit
+;             transition; bit 2 no answer before the timeout (the two
+;             words are 0); bit 3 the answer is not w1:w2;
+;     the 32 bits received, bits 1..16, then bits 17..32.
+; A refused command (a wrong password, a locked block, a bad gap) is seen
+; here as a mismatch: the tag then sends block 1, or the locked block, in
+; its place (data sheet 5.1, 5.2).
+;
+; Registers, thread 0: r0 w0, r1 w1, r2 w2, r3 r4 the password, r5 the
+; bits being sent (left-aligned), r6 their count, r7 scratch. Thread 1: r0
+; r1 the words written, r2 r3 the words read, r4 the timeout, r5 the
+; status, r6 scratch, r7 Q. Memory (.imem 512): thread 0 from 0x000 with
+; its two mailbox words at 0x07E, thread 1 from 0x080.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   FIELD = OUT0, MOD = IN0
+        .equ    SGAP = 15               ; start gap, TC (Table 4-5 typ)
+        .equ    WGAP = 10               ; write gap, TC (Table 4-5 typ)
+        .equ    ON0 = 19                ; field-on time of a 0, TC
+        .equ    ON1 = 51                ; field-on time of a 1, TC
+        .equ    MAIL = 0x07E            ; the words written, for thread 1
+        .equ    CFG = (2 << 3) | (1 << 1)       ; ENC Manchester, DIR MSB first
+
+; ------------------------------------------------------------ downlink
+        .thread 0
+        .tick   16                      ; the shortest field clock proved
+        SETP    FIELD, 1                ; the field on: the tag powers up
+        SETD    200
+        WAITD   200                     ; 400 TC = 3.2 ms (a start gap needs 3)
+cmd:    POP     r0                      ; w0
+        POP     r1                      ; w1
+        POP     r2                      ; w2
+        MOV     r7, r0
+        ANDI    r7, 0x20                ; PWD?
+        BZ      mail
+        POP     r3                      ; the password
+        POP     r4
+mail:   MOV16   r7, MAIL
+        ST      r1, r7, 0
+        ST      r2, r7, 1
+        SETD    1
+        SETP    FIELD, 0, D             ; the start gap, on the next tick
+        WAITD   0
+        SETP    FIELD, 1, D
+        WAITD   SGAP
+        MOV     r5, r0                  ; the opcode '1p'
+        ANDI    r5, 8                   ; p
+        ORI     r5, 0x10                ; the 1
+        SHLI    r5, 11                  ; '1' in bit 15, p in bit 14
+        LDI     r6, 2
+        CALL    send
+        MOV     r7, r0
+        ANDI    r7, 0x20
+        BZ      nopw
+        MOV     r5, r3
+        LDI     r6, 16
+        CALL    send
+        MOV     r5, r4
+        LDI     r6, 16
+        CALL    send
+nopw:   MOV     r7, r0
+        SHRI    r7, 7                   ; C = bit 6: direct access?
+        BC      dir
+        MOV     r5, r0                  ; the lock bit
+        ANDI    r5, 0x10
+        SHLI    r5, 11
+        LDI     r6, 1
+        CALL    send
+        MOV     r5, r1
+        LDI     r6, 16
+        CALL    send
+        MOV     r5, r2
+        LDI     r6, 16
+        CALL    send
+        MOV     r5, r0                  ; the address
+        SHLI    r5, 13
+        LDI     r6, 3
+        CALL    send
+        BRA     done
+dir:    MOV     r5, r0                  ; 0 then the address
+        ANDI    r5, 7
+        SHLI    r5, 12
+        LDI     r6, 4
+        CALL    send
+done:   SIG     0                       ; the field stays on: thread 1 reads
+        WAITS   1                       ; its report is out
+        JMP     cmd
+
+; one bit per pass, MSB of r5 first: field on for ON0 or ON1 TC from the
+; end of the last gap, then a WGAP gap; the field is on at entry and exit
+send:   SHLI    r5, 1                   ; C = the bit
+        SETP    FIELD, 0, D             ; the gap starts at the next deadline
+        BC      one
+        WAITD   ON0
+        BRA     gap
+one:    WAITD   ON1
+gap:    SETP    FIELD, 1, D
+        WAITD   WGAP
+        DJNZ    r6, send
+        RET
+
+        .org    MAIL
+        .word   0, 0                    ; the mailbox
+
+; -------------------------------------------------------------- answer
+        .thread 1
+        .tick   16                      ; the shortest quarter-bit proved
+        .csr    BE_PINS, pin(MOD) << 5  ; in = MOD
+        CSRR    r7, TICK_INT            ; Q, kept for the restart
+        POP     r4                      ; the answer timeout, Q ticks
+wait:   WAITS   0                       ; thread 0 has sent a command
+        .csr    BE_CFG, CFG, r6         ; also clears HALF (6.9.1)
+        LDI     r2, 0                   ; nothing read yet
+        LDI     r3, 0
+        LDI     r5, 4                   ; status: no answer
+        CSRW    FLAGS, r2               ; T = 0
+        CSRR    r6, NOW
+        ADD     r6, r6, r4
+        CSRW    TD, r6
+        WAITE   MOD, RISE, T            ; the start of the leading 0 bit
+        BT      report
+        CSRW    TICK_INT, r7            ; the bit grid starts on it
+        SETD    0
+        WAITD   1                       ; the middle of its first half
+        SHI
+        WAITD   2                       ; the middle of its second half
+        SHI
+        STSR    r5
+        ANDI    r5, 1                   ; status bit 0: it was a 1
+        LDI     r6, 16
+        CSRW    CNT, r6
+hi:     WAITD   2
+        SHI
+        WAITD   2
+        SHI
+        BNZ     hi                      ; Z = (CNT == 0): bits 1..16 in
+        STSR    r2
+        CSRW    CNT, r6
+lo:     WAITD   2
+        SHI
+        WAITD   2
+        SHI
+        BNZ     lo                      ; bits 17..32
+        STSR    r3
+        BNT     cmp
+        ORI     r5, 2                   ; a bit with no mid-bit transition
+cmp:    MOV16   r6, MAIL
+        LD      r0, r6, 0               ; what thread 0 wrote
+        LD      r1, r6, 1
+        CMP     r2, r0
+        BNZ     diff
+        CMP     r3, r1
+        BZ      report
+diff:   ORI     r5, 8
+report: PUSH    r5
+        PUSH    r2
+        PUSH    r3
+        SIG     1                       ; thread 0 may send again
+        JMP     wait
