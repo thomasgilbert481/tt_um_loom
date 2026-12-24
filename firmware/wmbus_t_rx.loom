@@ -1,0 +1,234 @@
+; wmbus_t_rx.loom
+; Wireless M-Bus (EN 13757-4) mode T1 receiver at baseband: IN1 is the
+; data output of an 868.95 MHz FSK receiver, the 100 kchip/s chip stream
+; of a meter. The program finds the end of the preamble and the sync word,
+; decodes the 3-out-of-6 code words (flagging any word not in the table),
+; checks the CRC-16 of every block of frame format A and reports the bytes
+; to the host. The receive side of wmbus_t_tx.loom: wire OUT0 to IN1.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): wireless M-Bus is in no
+; design document (Loom ships only the wired M-Bus of EN 13757-2). The
+; hardware it uses, and what that hardware was built for:
+;   - WAITE ... T, an edge or a deadline (SEMANTICS 6.4), and the tick
+;     restart on a TICK_INT write (SEMANTICS 4), built for UART start bits:
+;     every edge restarts the chip clock on the transmitter's phase;
+;   - the bit engine's shift register with CNT (SHI, SEMANTICS 6.9,
+;     built for the synchronous serial programs): the chips of a code word
+;     gather in SR on top of the decode table's base, so SR >> 1 is the
+;     table address;
+;   - its CRC unit (built for USB and CAN),
+;     given the CRC-16/EN-13757 polynomial 0x3D65 and fed by SHO most
+;     significant bit first to pin index 31, which no write reaches (6.3):
+;     the CRC is of the decoded bytes, not of the chips on the pin. Each
+;     block is checked by its residue: after the block and its two CRC
+;     bytes the register holds 0xA366 (the RevEng catalogue's residue);
+;   - data memory (LD, 6.11) for a 64-entry decode table; OUTQ.
+; What the firmware does that no hardware does: the chip clock recovery,
+; the sync search (the last 16 chips must be 0x543D, rtl_433's pattern: the
+; end of the preamble 01 01 01 and the sync word 00 0011 1101), the
+; 3-out-of-6 decode and its check, the block structure (10 bytes L to A,
+; then blocks of 16 and the rest, each with its CRC) and the report.
+;
+; Out of scope: the radio, mode T2's downlink, frame format B, the
+; application layer and its encryption. Frames longer than the receiver
+; can follow are not cut: the L-field decides the length (9..255).
+;
+; Sources (tools/protomodels/wmbus.py cites each): EN 13757-4 is a paid
+; standard and was not read. TI AN067 (SWRA234A): Table 7 (receive 88 to
+; 112 kchip/s), Table 9 (preamble, sync word, postamble), Tables 10-12 (the
+; blocks), 5.4 (the CRC); rtl_433 src/devices/m_bus.c (the table, the
+; chip and byte order, the 0x543D search pattern); RevEng (check, residue).
+;
+; Chip clock (tick = 1/8 chip): an edge restarts the tick grid and puts the
+; sample 3 ticks later, 0.42 chip with the 5 slots of detection and restart
+; (a little before the middle: the edges that end a code word come during
+; the work and are missed, so a fast transmitter's phase error is the one
+; to leave room for). SHI takes the sample into the bit engine's shift register,
+; CNT counting the 6 chips of a code word (with CRC_EN off: the CRC is fed
+; only the decoded bytes, by SHO with CRC_EN on). A sample's work runs to
+; 2 ticks after it (inside a code word), 4 (the chip after a byte: the
+; byte to the host, the block's CRC check) or 5 (the last chip of a code
+; word: its decode, and after the low nibble the byte to the CRC); from
+; there to the next sample WAITE ANY, T watches IN1, and with no edge the
+; sample free-runs a chip after the last. An edge that comes during a
+; sample's work is missed and a later one resynchronises: after the last
+; chip of a code word the next edge always comes during the work, so the
+; clock is set by the edges inside the words. No run in a frame is longer
+; than 4 chips (a code word starts and ends with at most two equal chips;
+; the sync word has 4 zeros and 4 ones). Measured on the model with the
+; 760-chip Techem frame: every byte right from 91 to 106 kchip/s, wrong at
+; 90 and 107 (the tests run 92, 99, 101 and 106). AN067 Table 6 lets a
+; meter send at 90 to 110 kchip/s with 1 % drift and Table 7 asks a
+; receiver for 88 to 112: this clock recovery covers a crystal-timed
+; meter (AN067 6.1 sizes its crystal at 25 ppm) but not those whole
+; windows, a finding: a dedicated receiver tracks the rate, this one only
+; restarts its phase.
+;
+; Tick (set by the host before RUN): TICK_INT 56, TICK_FRAC 210 at 45.45
+; MHz (56.820 clocks, 1/8 of a 100 kchip/s chip, 37 ppm long).
+;
+; Host words (FIFO space, thread 1): OUTQ, for each frame, a word per
+; content byte as it is decoded (bits 7:0: L, C, M, A, CI, data; bits 15:8
+; zero; the CRC bytes are not reported), then a report: bit 15 = 1; bits
+; 11:4 the L-field; bit 0 a block's CRC failed; bit 1 a code word was not
+; in the table (decoded as nibble 0, as rtl_433 does, so a CRC fails too);
+; bit 2 overflow (OUTQ was full and bytes were dropped; the CRC still
+; covers them); bit 3 refused: an L-field under 9 (the report alone, at
+; once, and the hunt starts again). Bits 3:0 clear: a good frame.
+; The report waits for room; the receiver does not hunt again until it is
+; in.
+;
+; Memory: 123 words of code in thread 1's quarter and the 32-word decode
+; table at 0x100, the start of thread 2's quarter, which the pair leaves
+; unused (thread 2 must not be started with this image).
+;
+; Registers: r0 a decoded byte waiting for the next chip (0x100 | the
+; byte; 0 none); r1 code words left in the byte (0 while hunting); r2
+; bytes left in the block with its CRC (0 before the L-field); r3 scratch;
+; r4 content bytes after this block; r5 the byte being decoded; r6 the
+; sync pattern while hunting, then the report; r7 scratch.
+
+        .imem   512
+        .thread 1
+        .pins   RX = IN1
+        .tick   56                      ; the shortest tick (1/8 chip) proved
+        .equ    NOPIN = 31              ; SHO's pin: no write reaches it (6.3)
+        .equ    PINS = pin(RX) << 5 | NOPIN ; SHI reads RX, SHO no pin
+        .equ    RAW = 0x002             ; BE_CFG: MSB first, CRC off (chips)
+        .equ    CRC = 0x202             ; MSB first, CRC_EN (bytes)
+        .equ    SEARCH = 0x543D         ; ...01 01 01 0000111101 (rtl_433 l.1228)
+        .equ    RESIDUE = 0xA366        ; RevEng: a good block leaves this
+        .equ    TBL = 0x100             ; the decode table, in thread 2's quarter
+        .equ    K = TBL >> 5            ; SR's start: 6 chips shifted in on top
+                                        ; give SR >> 1 = TBL + (word >> 1)
+        .equ    L_MIN = 9
+
+start:  .csr    CRC_POLY, 0x3D65        ; CRC-16/EN-13757 (AN067 5.4)
+        .csr    BE_PINS, PINS           ; CRC_INIT stays 0, its reset value (6.9)
+        .csr    BE_CFG, RAW
+rearm:  MOV16   r6, SEARCH
+        LDI     r1, 0                   ; hunting
+        LDI     r0, 0                   ; no byte pending
+        CSRW    CNT, r1                 ; CNT 0: every hunting sample compares
+        WAITE   RX, ANY                 ; the first edge
+edge:   CSRR    r7, TICK_INT            ; restart the tick grid on the edge
+        CSRW    TICK_INT, r7
+        SETD    3                       ; and sample 0.42 chip later
+wait:   WAITE   RX, ANY, T              ; an edge, or the sample time
+        SETD    0                       ; TD = NOW: one slot after, same tick
+        BNT     edge
+        SHI                             ; the chip into SR (6.9)
+        BNZ     lite                    ; CNT > 0: inside a code word
+        TEST    r1, r1
+        BZ      hunt
+        STSR    r3                      ; a code word: SR = K << 6 | word
+        SHRI    r3, 1                   ; TBL + word >> 1; C = its last chip
+        LD      r7, r3, 0
+        BNC     ev
+        SHLI    r7, 8                   ; an odd word: the low byte
+ev:     SHRI    r7, 8
+        CMPI    r7, 16
+        BNC     wok
+        CALL    badw                    ; not a code word
+wok:    SHLI    r5, 4
+        OR      r5, r5, r7              ; the nibble in
+        DJNZ    r1, rel                 ; the high one: on to the low one
+        LDI     r1, 2                   ; a byte: to the CRC
+        .csr    BE_CFG, CRC
+        MOV     r3, r5
+        SHLI    r3, 8
+        LDSR    r3                      ; the byte in SR 15:8: to the CRC,
+        SHO                             ; bit 7 first, and to no pin
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        .csr    BE_CFG, RAW
+        MOV     r0, r5
+        LDIH    r0, 1                   ; pending: 0x100 | the byte
+rel:    LDI     r7, K                   ; the next word on top of the base
+        LDSR    r7
+        LDI     r7, 6
+        CSRW    CNT, r7
+        WAITD   5                       ; a word sample's work: 5/8 chip
+        SETD    3
+        JMP     wait
+lite:   TEST    r0, r0                  ; a byte to hand on?
+        BNZ     bytein
+nxt2:   WAITD   2                       ; a light sample's work: 2/8 chip
+        SETD    6
+        JMP     wait
+hunt:   STSR    r3                      ; the last 16 chips
+        CMP     r3, r6
+        BNZ     nxt2
+        LDI     r1, 2                   ; the sync word: the L-field next
+        LDI     r2, 0
+        MOV16   r6, 0x8000              ; the report: flags and L go in
+        CRCI
+        JMP     rel
+
+; The first chip after a byte: the byte goes to the host, or it is one of
+; the block's two CRC bytes; after those the block's CRC is checked.
+bytein: LDIH    r0, 0                   ; r0: the byte
+        TEST    r2, r2
+        BZ      first
+        CMPI    r2, 3
+        BNC     bcnt                    ; one of the block's CRC bytes
+push:   WAITB   OUTQ_NF, T              ; a test: TD is reached
+        BT      ovf
+        .bounded "the WAITB above completed with T = 0, so OUTQ had room in that slot's X cycle; only this thread pushes OUTQ[1] (SEMANTICS 6.7)"
+        PUSH    r0
+bcnt:   LDI     r0, 0                   ; no byte pending
+        DJNZ    r2, nxt3
+        STCRC   r3                      ; the block and its CRC are in
+        MOV16   r7, RESIDUE
+        CMP     r3, r7
+        BZ      cok
+        ORI     r6, 1                   ; a bad CRC
+cok:    CRCI
+        TEST    r4, r4
+        BZ      done
+        MOV     r2, r4                  ; the next block: 16 bytes or the rest
+        CMPI    r2, 17
+        BC      big
+        LDI     r4, 0
+        ADDI    r2, 2                   ; and its CRC
+        JMP     nxt3
+big:    LDI     r2, 18
+        SUBI    r4, 16
+nxt3:   WAITD   4                       ; a byte's work: 4/8 chip
+        SETD    4
+        JMP     wait
+first:  MOV     r3, r0                  ; the L-field, for the report
+        SHLI    r3, 4
+        OR      r6, r6, r3              ; in bits 11:4
+        CMPI    r0, L_MIN
+        BNC     badl                    ; under 9: not even block 1
+        MOV     r4, r0
+        SUBI    r4, L_MIN               ; content bytes after block 1
+        LDI     r2, 12                  ; L and 11 more: C, M, A, the CRC
+        JMP     push
+ovf:    ORI     r6, 4                   ; OUTQ full: the byte is dropped
+        JMP     bcnt
+badl:   ORI     r6, 8                   ; refused
+done:   PUSH    r6                      ; the report; waits for room,
+        JMP     rearm                   ; outside any deadline
+
+; A code word not in the table: flag it, take nibble 0 (r7 = 0).
+badw:   ORI     r6, 2
+        LDI     r7, 0
+        RET
+
+; The decode table, 32 words in thread 2's quarter (unused by the pair):
+; word i holds the nibbles of code words 2i (bits 15:8) and 2i + 1 (bits
+; 7:0); 0x80 marks a 6-chip word that is not a code word. From the
+; 3-out-of-6 table of rtl_433 m_bus.c lines 37-52.
+        .org    TBL
+        .word   0x8080, 0x8080, 0x8080, 0x8080, 0x8080, 0x8003, 0x8001, 0x0280
+        .word   0x8080, 0x8007, 0x8080, 0x0080, 0x8005, 0x0680, 0x0480, 0x8080
+        .word   0x8080, 0x800B, 0x8009, 0x0A80, 0x800F, 0x8080, 0x0880, 0x8080
+        .word   0x800D, 0x0E80, 0x0C80, 0x8080, 0x8080, 0x8080, 0x8080, 0x8080
