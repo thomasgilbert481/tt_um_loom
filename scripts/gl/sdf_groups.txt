@@ -139,3 +139,4 @@ q60	test_fw	test_fw_tpi	test_tpi_target_parity_error_wrong_key_break_and_reset$
 q61	test_fw	test_fw_dxl	test_dxl_stuffed_write_then_read$
 q62	test_fw	test_fw_pt2262	test_pt2262_rx_decodes_the_captured_ev1527_word$
 q63	test_fw	test_fw_canfd	test_canfd_tx_four_bytes_acked$
+q64	test_fw	test_fw_qi	test_qi_tx_sends_a_control_error_packet$
