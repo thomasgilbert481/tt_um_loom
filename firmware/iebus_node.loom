@@ -1,0 +1,533 @@
+; iebus_node.loom
+; An IEBus unit (NEC's Inter Equipment Bus; Toyota's AVC-LAN, which runs
+; NEC mode 1) at logic level, on a transceiver's driver input and its
+; receive output: it sends the frames the host gives it (start bit,
+; broadcast bit, master address, slave address, control bits, length and
+; data, each field with its even parity, the acknowledge bits after the
+; slave address, control, length and every data byte), with IEBus's
+; bitwise arbitration on the broadcast bit and master address (a loser
+; lets go at once and receives the rest of the winner's frame, as NEC's
+; controllers do); it receives every frame on the bus and acknowledges,
+; by holding the bus for a 0's length, each field of a normal frame sent
+; to its address that it accepts; and it stops its own frame at a NAK.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): IEBus is in no design
+; document. Hardware used: the timed waits and NOW at a fractional tick
+; (0.5 us, or 0.25 us for the scaled tests), the per-thread output group
+; (OUTGRP and OUT, built for parallel buses), here one pin wide, so one
+; copy of the code drives a different pin in each thread; the FIFOs; and
+; LD and ST (built for device emulation, the 24C02) for the frame's
+; fields. No hardware knows IEBus: the bit coded by how long the bus is
+; driven in a fixed 39 us bit, the sampling of every bit 26 us after the
+; bus's own rise, the bit grid that follows the earliest unit's rise, the
+; arbitration, the parity, the acknowledge bits and the frame layout are
+; firmware.
+;
+; Weaker than a dedicated IEBus controller (NEC uPD6708, the SH7264's
+; IEBus block) in five ways: a frame that lost arbitration is dropped and
+; reported, not retried (NEC's controllers retry it, the SH7264 up to 7
+; times): the host sends it again; a NAKed data byte ends the frame (NEC's
+; master sends the byte again); as a slave it serves write controls only
+; (bit 3 set: 8 to F) and NAKs the read controls (0 to 7), whose data the
+; slave would send; it takes up to 32 data bytes (mode 1's limit) and
+; does not handle a length of 0 (256 bytes); and it reads each bit from
+; one sample at 26 us, not from timed edges, so a glitch away from the
+; sample is not seen. Edges are ordinary OUT writes 1 to 2 slots after
+; their tick. An acknowledging slave starts to drive up to 20 us into the
+; acknowledge bit, after its work on the parity bit (the master drives
+; the bit's first 20 us anyway, so the bus does not show it).
+;
+; Pins: TX = OUT0 in thread 0, OUT1 in thread 2 (a transceiver's driver
+; input: 1 drives the bus to its logic-0 state, 0 leaves it idle). RX =
+; IN0, the transceiver's receive output: 1 while the bus is driven. The
+; bus is a wired AND in logic terms (Renesas): the driven level, a logic
+; 0, wins. A second unit on the same chip is thread 2, whose reset vector
+; jumps to this code: each unit has its own TX pin and the board joins
+; them into one bus, as two transceivers on one bus would (two threads
+; never share an output). Both read the bus on IN0. Threads 1 and 3 must
+; not run.
+;
+; Sources, read on 2026-12-24. The frame: Renesas SH7262/SH7264 Group
+; hardware manual (R01UH0134EJ0400), section 21 "IEBus Controller": the
+; fields and their widths, most significant bit first, even parity ("when
+; the number of bits having the value 1 is odd, the parity bit is 1"),
+; acknowledge 0 = ACK and 1 = NAK, broadcast bit 0 = broadcast and 1 =
+; normal, no acknowledge in a broadcast frame, the wired AND and the
+; arbitration (the smallest master address wins), table 21.2 (at most 32
+; bytes in mode 1), table 21.4 (the control bits; bit 3 = 1 the master
+; writes), and the mode 1 frame time, about 2090 + 410 N us. NEC uPD6708
+; data sheet: logic 0 is the driven bus level, logic 1 the idle level.
+; The bit timing is in none of these: it comes from measurements of
+; AVC-LAN, which runs NEC mode 1 at 6 MHz (flux242.blogspot.com, "AVCLan
+; (IEBus) sniffer and device emulator project", 2007: start bit about
+; 170 us then 20 us; a 1 driven 20 us then 20 us, a 0 driven 33 us then
+; 7 us) and github.com/halleysfifthinc/Toyota-AVC-LAN, src/avclan/timing.h
+; (start 169.0 + 20.6 us; a 1 19.7 + 18.1 us; a 0 32.85 + 6.2 us; read as
+; a 1 if driven under 26.0 us; a bit at most 39.1 us). SECONDARY, not
+; NEC's: every figure in the table below; UNCHECKED: the 100 us of idle
+; bus this unit waits for before its start bit and the 60 us after a
+; rise that end a frame.
+;   symbol         transmit (nominal)        receive (this program)
+;   start bit      driven 170 us of 190 us   driven at 100 and 160 us,
+;                                            idle at 180, first bit by 220
+;   1              driven 20 us of 39 us     idle at 26 us after the rise
+;   0              driven 33 us of 39 us     driven at 26 us
+;   end of frame   -                         no rise 60 us after a rise
+;   a 1 is the short drive, so a 0 dominates; fields go most significant
+;   bit first; the lower master address wins.
+;
+; Timing, in ticks of 0.5 us (TICK_INT 22, TICK_FRAC 186 at 45.45 MHz,
+; set by the host; the deadlines are proved at a 0.25 us tick, .tick 11,
+; the scaled rate the RTL tests run at). Every bit is timed from the bus's
+; rise: a receiver re-anchors TD at each rise (SETD 0 right after the
+; WAITP that saw it, so up to a tick early); a transmitter rises on its
+; own grid (TD, 39 us after its last bit's rise), or at once if the bus
+; rises first. In the first 20 us of each bit the unit works on the last
+; bit's sample; it releases a 1 at 20 us, samples at 26 us, releases
+; everything at 33 us. A transmitter whose 1 reads 0 in the broadcast bit
+; or master address has lost: it lets go at once and receives the rest.
+;
+; Host words (INQ). Once, before anything else:
+;   word 1   11:0 this unit's address (master and slave)
+; Then any number of frames to send:
+;   word A   15:12 control bits (8 to F: a write), 11:0 slave address
+;   word B   15: 1 = broadcast (slave FFF: all units, else a group); 5:0 n,
+;            the data bytes, 1 to 32
+;   n words  one byte each, in 7:0, first byte first
+; Reports (OUTQ), one for every frame on the bus (our own included):
+;   word 1   status: 15 F_RX (1 another unit's frame, 0 our own), 13 F_LOST
+;            (our frame lost arbitration to this one and was dropped), 10
+;            F_ACKED (we acknowledged), 9 F_SHORT (ended before its
+;            length), 8 F_PARE (a parity error), 7 F_ERR (our own bit read
+;            back wrong outside the arbitration: we stopped), 6 F_NAK (a NAK
+;            ended our frame)
+;   word 2   m, the fields that follow (2 to 36)
+;   m words  the fields as the bus carried them: 12 the broadcast bit and
+;            11:0 the master address; the slave address; the control bits;
+;            the length; the data bytes
+;
+; Memory: 355 words: 0x000 to 0x0F1 and 0x101 to 0x170 for the code, all
+; in thread 0's section, and at 0x100 thread 2's reset vector, JMP start;
+; node data at 0x180 (thread 0) and 0x1C0 (thread 2), 37 words each: the
+; address word (bit 15: a frame waiting), then a slot for every field,
+; which holds the field to send and then the field as the bus carried it.
+;
+; Registers: r0 the field being read, r1 its bits to go (and B, the node
+; data, after a field is in), r2 scratch, r3 the field's slot, r4 the
+; bits to send (this bit in 15), r5 1 while we send (our rises), r6 the
+; frame's state and status, r7 the last sample.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .tick   11                      ; proved at 0.25 us (the RTL's scaled tick)
+        .pins   RX = IN0                ; the bus, for every node: 1 = driven
+        .equ    T1 = 40                 ; ticks of 0.5 us: a 1 driven 20 us
+        .equ    TS = 52                 ; the sample, 26 us
+        .equ    T0 = 66                 ; a 0 driven 33 us
+        .equ    TB = 78                 ; the bit, 39 us
+        .equ    RXTO = 120              ; no rise 60 us after a rise: frame over
+        .equ    TSA = 170               ; half the start bit's drive (170 us)
+        .equ    IFS = 200               ; 100 us of idle bus before our start bit
+        .equ    PH_PAR = 1              ; r6: the sample is a parity bit
+        .equ    PH_ACK = 2              ; r6: the sample is an acknowledge bit
+        .equ    F_ME = 4                ; r6: a normal frame to us so far
+        .equ    F_EOF = 8               ; r6: no rise: process the last sample
+        .equ    F_ARB = 16              ; r6: in the broadcast bit + master address
+        .equ    F_BAD = 32              ; r6: we NAK (parity, control, length)
+        .equ    F_NAK = 0x40            ; report: a NAK ended our frame
+        .equ    F_ERR = 0x80            ; report: our bit read back wrong
+        .equ    F_PARE = 0x100          ; report: a parity error
+        .equ    F_SHORT = 0x200         ; report: ended before its length
+        .equ    F_ACKED = 0x400         ; report: we acknowledged
+        .equ    F_LAST = 0x4000         ; r6: our frame's last field
+        .equ    F_RX = 0x8000           ; report: not our own frame
+        .equ    DATA = 0x180            ; node data: B = DATA + 32 * TID
+        .equ    RXF = 1                 ; the fields' slots from B + 1
+        .equ    F_LOST = 0x2000         ; report: our frame lost arbitration
+        .equ    MAXN = 32               ; data bytes a frame (mode 1)
+
+start:  CSRR    r7, TID
+        SHRI    r7, 1                   ; 0 (thread 0) or 1 (thread 2)
+        ADDI    r7, (1 << 5) | 16       ; one pin: OUT0 (thread 0), OUT1 (2)
+        CSRW    OUTGRP, r7
+        LDI     r5, 0
+        OUT     r5                      ; not driving
+        CSRR    r2, TID                 ; r2 = B = DATA + 32 * TID
+        ADDI    r2, DATA >> 5
+        SHLI    r2, 5                   ; (TID + 12) * 32
+        LDI     r0, 0
+        LDI     r1, 32
+clr:    ST      r0, r2, 0               ; every slot defined (B + 1 to B + 32,
+        ST      r0, r2, 4               ; B + 5 to B + 36)
+        ADDI    r2, 1
+        DJNZ    r1, clr
+        SUBI    r2, 32
+        POP     r0                      ; 11:0 our address
+        ST      r0, r2, 0
+
+; Idle: watch the bus for a start bit, the INQ for a frame to send.
+idle:   SETD    8
+        WAITP   RX, 1, T                ; 4 us of watch
+        BNT     rxs                     ; the bus went active
+        CSRR    r2, TID                 ; r2 = B
+        ADDI    r2, DATA >> 5
+        SHLI    r2, 5                   ; (TID + 12) * 32
+        LD      r7, r2, 0               ; bit 15: a frame waiting
+        ADD     r7, r7, r7
+        BC      txgo
+        SETD    0
+        WAITB   INQ_NE, T               ; a test: TD is reached
+        BT      idle
+
+; A frame from the host into the field slots (B + 1 on), each field
+; left-aligned so that its first bit is bit 15.
+        .bounded "guarded by the WAITB above; only this thread pops INQ[t]"
+        POP     r0                      ; 15:12 control, 11:0 slave address
+        POP     r1                      ; 15: broadcast, 5:0 n, 1 to 32
+        MOV     r3, r2
+        ADDI    r3, RXF                 ; the transmit words, in the slots
+        LD      r7, r2, 0               ; our address
+        MOV     r4, r1
+        SHRI    r4, 15
+        XORI    r4, 1                   ; the broadcast bit: 0 = broadcast
+        SHLI    r4, 12
+        OR      r4, r4, r7
+        SHLI    r4, 3                   ; 13 bits from 15
+        ST      r4, r3, 0
+        MOV     r4, r0
+        SHLI    r4, 4                   ; the slave address
+        ST      r4, r3, 1
+        SHRI    r0, 12
+        SHLI    r0, 12                  ; the control bits
+        ST      r0, r3, 2
+        ANDI    r1, 63
+        MOV     r4, r1
+        SHLI    r4, 8                   ; the length
+        ST      r4, r3, 3
+        ADDI    r3, 4                   ; the data bytes' words
+        ADD     r1, r1, r3              ; past the last
+unpack: CMP     r3, r1
+        BZ      packed
+        POP     r0                      ; a byte in 7:0
+        SHLI    r0, 8
+        ST      r0, r3, 0
+        ADDI    r3, 1
+        JMP     unpack
+packed: LD      r0, r2, 0
+        MOV16   r7, 0x8000
+        OR      r0, r0, r7
+        ST      r0, r2, 0               ; a frame waiting
+
+; Our frame: 100 us of idle bus, then the start bit (driven 170 us, idle
+; 20 us) and the bits on our own 39 us grid.
+txgo:   SETD    IFS
+        WAITP   RX, 1, T
+        BNT     rxs                     ; another unit began: receive it first
+        SETD    0
+        LDI     r5, 1
+        OUT     r5                      ; the start bit
+        CSRR    r3, TID                 ; r3 = B + RXF, the first field's slot
+        ADDI    r3, DATA >> 5
+        SHLI    r3, 5                   ; (TID + 12) * 32
+        ADDI    r3, RXF
+        LD      r4, r3, 0               ; broadcast bit and master address
+        LDI     r6, 0                   ; our own frame
+        LDI     r1, 0                   ; the next sample is no bit
+        LDI     r0, 0
+        WAITD   TSA
+        WAITD   TSA                     ; 170 us
+        LDI     r2, 0
+        OUT     r2
+        CSRR    r2, TD
+        ADDI    r2, 40
+        CSRW    TD, r2                  ; TD = 190 us: the broadcast bit
+        JMP     bitl
+
+; Receive: the bus rose at idle; a start bit if still driven at 100 and
+; 160 us and released by 180 us.
+rxs:    SETD    0                       ; the rise, within a tick
+        LDI     r5, 0
+        WAITD   200                     ; 100 us
+        JP      RX, 0, rquiet
+        WAITD   120                     ; 160 us
+        JP      RX, 0, rquiet
+        WAITD   40                      ; 180 us
+        JP      RX, 1, rquiet
+        CSRR    r3, TID                 ; r3 = B + RXF
+        ADDI    r3, DATA >> 5
+        SHLI    r3, 5                   ; (TID + 12) * 32
+        ADDI    r3, RXF
+        MOV16   r6, F_RX
+        LDI     r1, 0
+        LDI     r0, 0
+        CSRR    r2, TD
+        ADDI    r2, 40
+        ADDI    r2, 40
+        CSRW    TD, r2                  ; the first bit rises by 220 us
+        JMP     bitl
+
+; Not a start bit (noise, or a frame we joined late): wait for 60 us of
+; idle bus and go back to idle, reporting nothing.
+rquiet: WAITP   RX, 0
+        SETD    RXTO
+        WAITP   RX, 1, T
+        BNT     rquiet
+        JMP     idle
+
+; The bit loop. TD = our bit's start (r5 = 1: we transmit) or the latest
+; rise a receiver waits for (r5 = 0). r7 = the last bit's sample.
+bitl:   WAITP   RX, 1, T
+        BNT     bup                     ; the bus rose
+        CMPI    r5, 0
+        BZ      beof                    ; a receiver: no rise, the frame is over
+        OUT     r5                      ; our rise, on TD
+        JMP     proc
+bup:    SETD    0                       ; the bus rose first: follow it
+        OUT     r5
+        JMP     proc
+beof:   ORI     r6, F_EOF
+        JMP     proc
+
+; After the work on the last sample (proc, below, at most 20 us): release
+; a 1 at 20 us, sample at 26 us, release everything at 33 us, then TD =
+; the next bit (39 us) or the timeout (60 us).
+pdone:  MOV     r2, r6
+        ANDI    r2, F_EOF
+        BZ      p20
+        JMP     eof
+p20:    WAITD   T1                      ; 20 us
+        ADD     r2, r4, r4              ; C = this bit's value
+        BNC     r20
+        LDI     r2, 0
+        OUT     r2                      ; a 1's release
+r20:    WAITD   TS - T1                 ; 26 us
+        LDI     r7, 1
+        JP      RX, 0, rs1              ; idle: a 1
+        LDI     r7, 0                   ; driven: a 0
+rs1:    WAITD   T0 - TS                 ; 33 us
+        LDI     r2, 0
+        OUT     r2                      ; a 0's release (or an ACK's)
+        CMPI    r5, 0
+        BZ      tdr
+        MOV     r2, r6
+        ANDI    r2, PH_ACK
+        BZ      tdn                     ; not an acknowledge bit
+        CMPI    r7, 0
+        BZ      tda                     ; ACK
+        MOV     r2, r6
+        ANDI    r2, F_ME
+        BZ      tda                     ; a broadcast: no ACK comes
+        LDI     r2, F_NAK               ; NAK: our frame stops here
+        OR      r6, r6, r2
+        JMP     tdl
+tda:    MOV     r2, r6
+        SHLI    r2, 2                   ; C = F_LAST
+        BC      tdl
+tdn:    CSRR    r2, TD
+        ADDI    r2, TB - T0
+        CSRW    TD, r2                  ; our next bit at 39 us
+        JMP     bitl
+tdl:    LDI     r5, 0                   ; our last bit is sent
+tdr:    CSRR    r2, TD
+        ADDI    r2, RXTO - T0
+        CSRW    TD, r2                  ; the next rise by 60 us
+        JMP     bitl
+
+; The work on the last sample (r7), in the first 20 us of the bit that
+; follows it: a data bit (with the arbitration), a parity bit (store the
+; field, decide this acknowledge bit), an acknowledge bit (set up the
+; next field).
+proc:   MOV     r2, r6
+        ANDI    r2, PH_PAR | PH_ACK
+        BZ      pdat
+        JMP     pfe
+pdat:   CMPI    r1, 0
+        BZ      pfirst                  ; the sample was the start bit's
+        ADD     r0, r0, r0
+        OR      r0, r0, r7              ; the bit into the field
+        CMPI    r5, 0
+        BZ      pd1
+        ADD     r4, r4, r4              ; C = the bit we sent
+        BNC     pd2                     ; our 0 always reads 0
+        CMPI    r7, 1
+        BZ      pd2                     ; our 1 read 1
+        LDI     r5, 0
+        OUT     r5                      ; our 1 read 0: let go of the bus
+        MOV     r2, r6
+        ANDI    r2, F_ARB
+        BZ      perr
+        MOV16   r2, F_RX                ; arbitration lost: receive the rest
+        OR      r6, r6, r2
+        CSRR    r2, TID                 ; r2 = B
+        ADDI    r2, DATA >> 5
+        SHLI    r2, 5                   ; (TID + 12) * 32
+        LD      r7, r2, 0
+        SHLI    r7, 1
+        SHRI    r7, 1                   ; our frame is dropped: the host
+        ST      r7, r2, 0               ; sends it again if it wants
+        MOV16   r2, F_LOST
+        OR      r6, r6, r2
+        JMP     pd2
+perr:   LDI     r2, F_ERR               ; a bit error: we stop sending
+        OR      r6, r6, r2
+        JMP     pd2
+pd1:    ADD     r4, r4, r4
+pd2:    DJNZ    r1, pdj
+        ORI     r6, PH_PAR              ; the field is in: its parity next
+        MOV     r2, r0
+        SHLI    r2, 4                   ; (drops the broadcast bit, bit 12)
+        PAR     r2, r2                  ; C = even parity of the field
+        LDI     r4, 0
+        BNC     pdj
+        MOV16   r4, 0x8000
+pdj:    JMP     pdone
+
+pfirst: LDI     r1, 13                  ; broadcast bit and master address
+        ORI     r6, F_ARB
+        LDI     r0, 0
+        JMP     pdone
+
+; A parity bit: check it, store the field, decide the acknowledge bit
+; that is running now (the master sends a 1, an addressed slave holds 0).
+pfe:    ANDI    r2, PH_PAR
+        BZ      pack
+        XORI    r6, PH_PAR
+        MOV     r2, r0
+        SHLI    r2, 4
+        PAR     r2, r2                  ; C = the parity the field needs
+        LDI     r2, 0
+        BNC     pp0
+        LDI     r2, 1
+pp0:    CMP     r2, r7
+        BZ      ppok
+        ORI     r6, F_BAD               ; a parity error: we NAK
+        MOV16   r2, F_PARE
+        OR      r6, r6, r2
+ppok:   ST      r0, r3, 0               ; the field, in its slot
+        CSRR    r1, TID                 ; r1 = B
+        ADDI    r1, DATA >> 5
+        SHLI    r1, 5                   ; (TID + 12) * 32
+        SUB     r2, r3, r1              ; r2 = the field's number + 1
+        ADDI    r3, 1
+        CMPI    r2, RXF
+        BNZ     ppf2
+        XORI    r6, F_ARB               ; the master address: no ACK
+        JMP     nf
+        .org    start + 0x101           ; over thread 2's reset vector
+ppf2:   ORI     r6, PH_ACK
+        CMPI    r2, RXF + 1
+        BNZ     ppf3
+        LD      r7, r1, RXF             ; the slave address: F_ME if a
+        SHRI    r7, 12                  ; normal frame and (a slave) ours
+        BZ      ppa
+        CMPI    r5, 0
+        BNZ     ppme                    ; the master: a normal frame
+        LD      r7, r1, 0
+        SHLI    r7, 4
+        SHRI    r7, 4                   ; our address
+        CMP     r7, r0
+        BNZ     ppa
+ppme:   ORI     r6, F_ME
+        JMP     ppa
+ppf3:   CMPI    r2, RXF + 2
+        BNZ     ppf4
+        MOV     r7, r0                  ; the control bits: a write, or NAK
+        ANDI    r7, 8
+        BNZ     ppa
+        ORI     r6, F_BAD
+        JMP     ppa
+ppf4:   CMPI    r2, RXF + 3
+        BNZ     ppf5
+        CMPI    r0, 0                   ; the length: 1 to 32, or NAK
+        BZ      ppbad
+        CMPI    r0, MAXN + 1
+        BNC     ppa
+ppbad:  ORI     r6, F_BAD
+        JMP     ppa
+ppf5:   LD      r7, r1, RXF + 3         ; a data byte: the last?
+        ADDI    r7, RXF + 3
+        CMP     r2, r7
+        BNZ     ppa
+        MOV16   r7, F_LAST
+        OR      r6, r6, r7
+ppa:    CMPI    r5, 0
+        BZ      ppsl
+        MOV16   r4, 0x8000              ; the master: a 1
+        JMP     pdone
+ppsl:   LDI     r4, 0                   ; a slave: no release at 20 us
+        MOV     r2, r6
+        ANDI    r2, F_ME | F_BAD
+        CMPI    r2, F_ME
+        BZ      ppack
+        JMP     pdone                   ; not ours, or bad: NAK (idle)
+ppack:  LDI     r2, 1
+        OUT     r2                      ; ACK: drive to 33 us
+        MOV16   r2, F_ACKED
+        OR      r6, r6, r2
+        JMP     pdone
+
+; An acknowledge bit (the master's NAK check ran at its 33 us): set up the
+; next field. r1 = B, r3 = the next field's slot.
+pack:   XORI    r6, PH_ACK
+nf:     SUB     r2, r3, r1              ; the new field's number + 1
+        LDI     r0, 0
+        LD      r4, r3, 0               ; its transmit word (the master's)
+        CMPI    r2, RXF + 1
+        BNZ     nf3
+        LDI     r1, 12                  ; the slave address
+        JMP     pdone
+nf3:    CMPI    r2, RXF + 2
+        BNZ     nf4
+        LDI     r1, 4                   ; the control bits
+        JMP     pdone
+nf4:    CMPI    r2, RXF + 3
+        BZ      nf8                     ; the length
+        CMPI    r2, RXF + 4 + MAXN
+        BC      nfx                     ; past 32 bytes: stop storing
+        LD      r7, r1, RXF + 3
+        ADDI    r7, RXF + 3
+        CMP     r7, r2
+        BC      nf8                     ; a data byte within the length
+nfx:    LDI     r1, 63                  ; past the frame: store nothing
+        JMP     pdone
+nf8:    LDI     r1, 8
+        JMP     pdone
+
+; The frame is over (no rise for 60 us). Report it: the status, the
+; number of fields m, then the m fields as the bus carried them.
+eof:    CSRR    r2, TID                 ; r2 = B
+        ADDI    r2, DATA >> 5
+        SHLI    r2, 5                   ; (TID + 12) * 32
+        SUB     r7, r3, r2
+        SUBI    r7, RXF                 ; m, the fields stored
+        CMPI    r7, 4
+        BNC     eshort
+        LD      r0, r2, RXF + 3
+        ADDI    r0, 4
+        CMP     r7, r0
+        BZ      ecomp                   ; every byte of its length
+eshort: MOV16   r0, F_SHORT
+        OR      r6, r6, r0
+ecomp:  ADD     r0, r6, r6
+        BC      erx                     ; not ours
+        LD      r0, r2, 0               ; our frame went (or was refused):
+        SHLI    r0, 1
+        SHRI    r0, 1
+        ST      r0, r2, 0               ; nothing waiting now
+erx:    MOV16   r0, 0xA7C0              ; the report's bits
+        AND     r6, r6, r0
+        PUSH    r6
+        PUSH    r7
+        ADDI    r2, RXF
+        ADD     r7, r7, r2
+erp:    CMP     r2, r7
+        BZ      erd
+        LD      r0, r2, 0
+        PUSH    r0
+        ADDI    r2, 1
+        JMP     erp
+erd:    JMP     idle
+
+        .thread 2                       ; a second node: the same code
+        JMP     start

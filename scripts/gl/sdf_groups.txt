@@ -141,3 +141,4 @@ q62	test_fw	test_fw_pt2262	test_pt2262_rx_decodes_the_captured_ev1527_word$
 q63	test_fw	test_fw_canfd	test_canfd_tx_four_bytes_acked$
 q64	test_fw	test_fw_qi	test_qi_tx_sends_a_control_error_packet$
 q65	test_fw	test_fw_wmbus	test_wmbus_rx_flags_a_bad_code_word$
+q67	test_fw	test_fw_iebus	test_iebus_nak_no_slave$
