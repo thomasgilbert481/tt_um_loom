@@ -40,5 +40,34 @@ jobs:
           python -m tools.loomisa check
           python -m tools.loomisa gen --check
 
+  # The tools suite took 2 h 06 min to 3 h 14 min in one job on 2026-12-23
+  # and grows with every program, so it runs as four parallel jobs: the
+  # test files under tools/, sorted, every fourth file from index K.
+  # Together they run every file the single step ran.
+  tools-tests:
+    name: tools tests (${{ matrix.shard }} of 4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        run: pip install -r test/requirements.txt
+
       - name: Python tests
-        run: python -m pytest -q tools
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          files=$(find tools -name 'test_*.py' -not -path '*/__pycache__/*' | sort | awk -v k="$SHARD" '(NR - 1) % 4 == k')
+          echo "$(echo "$files" | wc -l) test files in shard $SHARD"
+          python -m pytest -q $files
