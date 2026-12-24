@@ -1,0 +1,396 @@
+; canfd_tx.loom
+; A CAN FD transmitter: one base-format data frame with bit-rate switching
+; (BRS) per host command, 0 to 64 data bytes, CRC-17 or CRC-21, the ACK slot
+; read back. Written on 2026-12-24, after the hardware was complete (D-032),
+; as a protocol Loom was not designed for (D-035).
+;
+; The frame is the one of Bosch "CAN with Flexible Data-Rate Specification"
+; version 1.0 (2012), which controllers call non-ISO CAN FD: the CRC register
+; starts at 0, the CRC covers SOF to the end of the data field with the stuff
+; bits included, and the CRC sequence carries fixed stuff bits (one before
+; the first CRC bit, one after every fourth). ISO 11898-1:2015 adds a stuff
+; count and a non-zero CRC start; that standard is not free and was not
+; read, so this program does not send ISO frames.
+;
+; Hardware used, and what it was built for: the bit engine of slice A
+; (SEMANTICS 6.9, 6.9.1), built for USB and classic CAN, here as a plain
+; MSB-first shifter, and its CAN stuffer (STUFF = 2) for the arbitration
+; phase only; the data memory (6.11, LD/ST, built for tables) holds the
+; stuffed data phase; the deadline register TD paces every bit. What the
+; firmware does that no hardware does: CRC-17 and CRC-21 (the engine's CRC
+; register is 16 bits and leaves stuff bits out, CAN FD needs 17 or 21 bits
+; with stuff bits in), the dynamic stuffing of the data phase, the fixed
+; stuff bits of the CRC field, the DLC codes 9 to 15, and the switch of the
+; bit rate inside the frame at the sample points of BRS and of the CRC
+; delimiter (Bosch section 8: "switched immediately after the SAMPLE POINT").
+;
+; Pins: TX = OUT0 (to a transceiver's TXD, 1 = recessive), RX = IN0 (its
+; RXD, the bus). Thread 0 only; the program and its buffer use most of the
+; 512-word memory (words 0x1C0..0x1F7), so no other program runs with it.
+;
+; Host words, INQ[0]:
+;   once, first: the bit timing {NSP[15:8], R[7:2], DSP[1:0]}. The host sets
+;     thread 0's tick to a quarter of the data bit (TICK_INT/TICK_FRAC); the
+;     data bit is 4 ticks with its sample point DSP ticks in (1..3), the
+;     nominal bit R data bits (4R ticks, R = 2..63) with its sample point NSP
+;     ticks in (DSP < NSP < 4R). BRS lasts NSP + 4 - DSP ticks and the CRC
+;     delimiter DSP + 4R - NSP (their sum is one nominal plus one data bit).
+;     500 kbit/s with 2 Mbit/s at 45.45 MHz: TICK_INT 5, TICK_FRAC 174
+;     (5.68 clocks), R = 4, NSP 13 (81 %), DSP 3 (75 %).
+;   then per frame: {ID[10:0], ESI, DLC[3:0]}, then ceil(len / 2) data words,
+;     first byte in 15:8, len = 0..8, 12, 16, 20, 24, 32, 48, 64 by DLC.
+; Result, OUTQ[0], one word per frame: bit 0 no ACK (the ACK slot was
+;   recessive at its sample point), bits 15:4 the number of bits sent from
+;   ESI to the CRC delimiter, stuff bits included.
+;
+; How a frame goes out. First the program builds the frame in software (the
+; host data words are taken as it goes): every bit from SOF to the last data
+; bit through the stuffer and the CRC, then the fixed-stuffed CRC sequence
+; and the delimiter, the bits from ESI on packed into the buffer (about 25
+; slots a bit, 1.6 ms for 64 bytes at 45.45 MHz). Then it waits for 11
+; nominal bits of recessive bus and sends: SOF to r0 (16 bits) from one SR
+; word with the engine stuffing, each bit 4R ticks; BRS; then the buffer
+; words at 4 ticks a bit, NRZ with the stuffing already in them, up to and
+; including the CRC delimiter. Every bit leaves by SHO one slot after the
+; WAITD of its first tick, so all edges have the same lag (0 to 3 clocks
+; late on the 4-clock slot grid, exact when 4 ticks are a multiple of 4
+; clocks). The two bits of intermediate length end at an absolute TD written
+; with CSRW TD. The ACK slot is sampled NSP ticks into its nominal bit.
+;
+; Fastest data rate: every deadline pair is proved at a 5-clock tick (the
+; .csr below), so the data bit can be 20 clocks: 2.27 Mbit/s at 45.45 MHz.
+; The limit is the word reload, spread over the last three bits of each
+; buffer word with four or five slots between deadlines; a 4-clock tick
+; (16-clock bit, 3 slots of the 4 a bit) leaves no room for it.
+;
+; Not done: arbitration (no read-back of the bits, the bus must be free),
+; error and overload frames, retransmission, extended identifiers, frames
+; without BRS (BRS is always sent recessive; with R = 2 the rates differ by
+; 2, and R = 1 is not supported), bit monitoring with transmitter delay
+; compensation, remote frames (CAN FD has none).
+
+        .imem   512
+        .pins   TX = OUT0, RX = IN0
+        .equ    CFGA = (1 << 1) | (2 << 5)      ; MSB first, STUFF = CAN
+        .equ    CFGB = (1 << 1)                 ; MSB first, no stuffing
+        .equ    BUF = 0x1C0                     ; data-phase words, 48 at most
+        .equ    VARS = 0x1F0                    ; variables, below
+        .equ    V_IDLE = 0                      ; 11 R
+        .equ    V_RM1 = 1                       ; R - 1
+        .equ    V_4R = 2                        ; 4 R
+        .equ    V_W1 = 3                        ; NSP + 4 - DSP, BRS in ticks
+        .equ    V_ACK = 4                       ; DSP + 4 R
+        .equ    V_HDR = 5                       ; the frame's header word
+        .equ    V_LEN = 6                       ; data bytes still to take
+        .equ    V_ESI = 7                       ; ticks from SOF to ESI
+        .equ    V_FULL = 8                      ; full buffer words before the last
+        .equ    V_LAST = 9                      ; bits in the last word, 1..16
+        .equ    V_WORD = 10                     ; the data word being taken
+        .equ    V_STAT = 11                     ; the result word, ACK bit 0
+
+        .thread 0
+        .tick   5                       ; the proofs: a 5-clock tick, 20-clock data bit
+        SETP    TX, 1                   ; recessive
+        .csr    BE_PINS, 16             ; out = OUT0
+        POP     r0                      ; {NSP, R, DSP}
+        MOV16   r7, VARS
+        MOV     r1, r0
+        SHRI    r1, 2
+        ANDI    r1, 63                  ; R
+        MOV     r2, r1
+        SHLI    r2, 2                   ; 4 R
+        ST      r2, r7, V_4R
+        MOV     r3, r0
+        ANDI    r3, 3                   ; DSP
+        MOV     r4, r2
+        ADD     r4, r4, r3
+        ST      r4, r7, V_ACK           ; DSP + 4 R: delimiter start to ACK sample
+        MOV     r4, r0
+        SHRI    r4, 8                   ; NSP
+        ADDI    r4, 4
+        SUB     r4, r4, r3
+        ST      r4, r7, V_W1            ; NSP + 4 - DSP
+        MOV     r4, r1
+        SUBI    r4, 1
+        ST      r4, r7, V_RM1
+        MOV     r4, r1
+        SHLI    r4, 3
+        ADD     r4, r4, r1
+        ADD     r4, r4, r1
+        ADD     r4, r4, r1
+        ST      r4, r7, V_IDLE          ; 11 R
+
+; ------------------------------------------------- build the frame (untimed)
+next:   POP     r0                      ; {ID, ESI, DLC}
+        MOV16   r7, VARS
+        ST      r0, r7, V_HDR
+        MOV     r6, r0
+        ANDI    r6, 15                  ; DLC
+        LDI     r3, 0                   ; stuffing run 0, CRC_17
+        CMPI    r6, 9
+        BNC     lok                     ; DLC 0..8: that many bytes
+        CMPI    r6, 13
+        BC      l13
+        SUBI    r6, 6
+        SHLI    r6, 2                   ; 9..12: 12, 16, 20, 24
+        BRA     lok
+l13:    SUBI    r6, 11
+        SHLI    r6, 4                   ; 13..15: 32, 48, 64
+lok:    ST      r6, r7, V_LEN
+        CMPI    r6, 17
+        BNC     c17
+        MOV16   r3, 0x100               ; more than 16 bytes: CRC_21
+c17:    LDI     r1, 0                   ; CRC, left-aligned in r1:r2, starts at 0
+        LDI     r2, 0
+        LDI     r4, 0
+        MOV16   r5, BUF << 4
+        SHRI    r0, 5
+        SHLI    r0, 4
+        ORI     r0, 8                   ; {SOF, ID}, end mark
+        CALL    gen
+        MOV16   r0, 0x2C00              ; {r1, IDE, EDL, r0, BRS}, end mark
+        CALL    gen
+        MOV16   r7, VARS                ; r5 counts SOF..BRS, stuff bits too
+        LD      r6, r7, V_W1
+        LD      r0, r7, V_4R
+        MOV16   r7, BUF << 4
+        SUB     r7, r5, r7
+        SUBI    r7, 1                   ; nominal bits before BRS
+esil:   ADD     r6, r6, r0
+        DJNZ    r7, esil
+        MOV16   r7, VARS
+        ST      r6, r7, V_ESI           ; ticks from SOF to ESI
+        LDI     r4, 0                   ; the buffer starts at ESI
+        MOV16   r5, BUF << 4
+        LD      r0, r7, V_HDR
+        ANDI    r0, 31                  ; {ESI, DLC}
+        ADD     r0, r0, r0
+        ORI     r0, 1
+        SHLI    r0, 10
+        CALL    gen
+dat:    MOV16   r7, VARS
+        LD      r6, r7, V_LEN
+        CMPI    r6, 0
+        BZ      crcf
+        POP     r0                      ; two data bytes
+        SUBI    r6, 1
+        ST      r6, r7, V_LEN
+        ST      r0, r7, V_WORD
+        SHRI    r0, 8
+        ADD     r0, r0, r0
+        ORI     r0, 1
+        SHLI    r0, 7                   ; first byte, end mark
+        CALL    gen
+        MOV16   r7, VARS
+        LD      r6, r7, V_LEN
+        CMPI    r6, 0
+        BZ      crcf
+        SUBI    r6, 1
+        ST      r6, r7, V_LEN
+        LD      r0, r7, V_WORD
+        SHLI    r0, 8
+        SHRI    r0, 7
+        ORI     r0, 1
+        SHLI    r0, 7                   ; second byte, end mark
+        CALL    gen
+        BRA     dat
+
+crcf:   LDI     r0, 17                  ; the CRC sequence, a fixed stuff bit
+        MOV     r7, r3                  ; before every fourth bit from the first
+        SHRI    r7, 8
+        BZ      cw
+        LDI     r0, 21
+cw:     LDI     r3, 0
+cl:     MOV     r7, r3
+        ANDI    r7, 3
+        BNZ     cb
+        MOV     r6, r4
+        ANDI    r6, 1
+        XORI    r6, 1                   ; the inverse of the bit before it
+        CALL    out
+cb:     LDI     r6, 0
+        ADD     r1, r1, r1              ; C = the CRC's next bit
+        BNC     cz
+        LDI     r6, 1
+cz:     ADD     r2, r2, r2
+        BNC     cy
+        ORI     r1, 1
+cy:     CALL    out
+        ADDI    r3, 1
+        DJNZ    r0, cl
+        LDI     r6, 1
+        CALL    out                     ; the CRC delimiter
+        MOV16   r7, VARS
+        MOV16   r1, BUF << 4
+        SUB     r1, r5, r1              ; bits from ESI to the delimiter
+        SHLI    r1, 4
+        ST      r1, r7, V_STAT
+        MOV     r6, r5
+        ANDI    r6, 15                  ; bits in the open word
+        MOV     r1, r5
+        SHRI    r1, 4                   ; its address
+        MOV16   r0, BUF
+        SUB     r0, r1, r0              ; words filled
+        CMPI    r6, 0
+        BNZ     part
+        LDI     r6, 16                  ; no open word: the last filled one is last
+        SUBI    r0, 1
+        BRA     fdone
+part:   LDI     r2, 16
+        SUB     r2, r2, r6
+        SHL     r4, r4, r2              ; left-align the open word
+        ST      r4, r1, 0
+fdone:  ST      r0, r7, V_FULL
+        ST      r6, r7, V_LAST
+
+; ------------------------------------------------------------------- send
+idle:   MOV16   r7, VARS                ; 11 nominal bits ...
+        LD      r7, r7, V_IDLE
+il:     SETD    4
+        WAITP   RX, 0, T                ; ... with no dominant bit on the bus
+        BNT     idle
+        DJNZ    r7, il
+        MOV16   r7, VARS
+        LD      r6, r7, V_ESI
+        LD      r5, r7, V_RM1
+        LD      r4, r7, V_LAST
+        LD      r3, r7, V_FULL
+        LD      r0, r7, V_HDR
+        SHRI    r0, 5
+        SHLI    r0, 4
+        ORI     r0, 2                   ; {SOF, ID, r1, IDE, EDL = 1, r0}
+        LDSR    r0
+        LDI     r0, 16
+        CSRW    CNT, r0
+        LDI     r0, CFGA
+        CSRW    BE_CFG, r0              ; also clears the stuffing state
+        MOV16   r2, BUF
+        LD      r0, r2, 0               ; the first data-phase word
+        ADDI    r2, 1
+        MOV16   r1, 0x8000              ; BRS
+        SETD    1                       ; SOF a whole tick from here (T-1)
+        WAITD   4
+        SHO                             ; SOF
+        CSRR    r7, TD
+        ADD     r6, r6, r7              ; the tick at which ESI starts
+abit:   MOV     r7, r5
+aw:     WAITD   4                       ; R - 1 data bits ...
+        DJNZ    r7, aw
+        WAITD   4                       ; ... and one more: a nominal bit
+        SHO
+        BNZ     abit                    ; ID to r0, and their stuff bits
+        LDSR    r1
+        MOV     r7, r5
+bw:     WAITD   4
+        DJNZ    r7, bw
+        LDI     r7, 14
+        CSRW    CNT, r7                 ; 13 after BRS: the first word's loop
+        WAITD   4
+        SHO                             ; BRS, recessive
+        LDI     r1, CFGB
+        CSRW    BE_CFG, r1              ; no stuffing: the buffer is stuffed
+        LDSR    r0
+        WAITD   4                       ; inside BRS (it lasts 5 ticks or more)
+        CSRW    TD, r6
+        WAITD   0                       ; BRS ends: its sample point + DSP's rest
+        SHO                             ; ESI, the first data-phase bit
+dl:     WAITD   4                       ; data bit: 4 ticks
+        SHO
+        BNZ     dl                      ; bits 1..13 of a word
+        WAITD   4
+        SHO                             ; bit 14
+        LD      r1, r2, 0               ; the next word
+        WAITD   4
+        SHO                             ; bit 15
+        ADDI    r2, 1
+        LDI     r7, 14
+        CSRW    CNT, r7
+        WAITD   4
+        SHO                             ; bit 16
+        LDSR    r1
+        DJNZ    r3, dl
+        CSRW    CNT, r4                 ; the last word: up to the delimiter
+lw:     WAITD   4
+        SHO
+        BNZ     lw
+        CSRR    r7, TD                  ; the delimiter's first tick
+        MOV16   r1, VARS
+        LD      r6, r1, V_ACK
+        ADD     r7, r7, r6
+        CSRW    TD, r7
+        WAITD   0                       ; the ACK slot's sample point
+        LD      r0, r1, V_STAT
+        JP      RX, 0, acked
+        ORI     r0, 1                   ; recessive: no ACK
+acked:  PUSH    r0
+        JMP     next
+
+; Build helpers. r0 holds a field MSB first with a 1 after its last bit (the
+; end mark); r1:r2 the CRC left-aligned (CRC_17 in r1 and r2[15], CRC_21 in
+; r1 and r2[15:11]); r3 the stuffing run {CRC_21 flag at 8, last bit at 4,
+; run length at 2:0}; r4 the open buffer word; r5 {address, bits in r4};
+; r6 the bit; r7 scratch.
+gen:    MOV     r6, r3                  ; five equal bits before this one:
+        ANDI    r6, 7
+        CMPI    r6, 5
+        BNZ     gd
+        MOV     r6, r3                  ; a stuff bit first, the inverse of
+        SHRI    r6, 4                   ; the run's value (it is in the CRC)
+        ANDI    r6, 1
+        XORI    r6, 1
+        CALL    put
+gd:     LDI     r6, 0
+        SHLI    r0, 1                   ; C = the field's next bit
+        BNC     g0
+        LDI     r6, 1
+g0:     CALL    put
+        MOV     r7, r0
+        SHLI    r7, 1                   ; only the end mark left?
+        BNZ     gen
+        RET
+
+put:    MOV     r7, r1                  ; Bosch 3.2.1, one bit
+        SHRI    r7, 15
+        XOR     r7, r7, r6              ; CRCNXT
+        ADD     r1, r1, r1
+        ADD     r2, r2, r2
+        BNC     p1
+        ORI     r1, 1
+p1:     CMPI    r7, 0
+        BZ      prun
+        MOV     r7, r3
+        SHRI    r7, 8
+        BNZ     p21
+        MOV16   r7, 0xB42D              ; CRC_17 0x1685B << 15
+        XOR     r1, r1, r7
+        MOV16   r7, 0x8000
+        XOR     r2, r2, r7
+        BRA     prun
+p21:    MOV16   r7, 0x8144              ; CRC_21 0x102899 << 11
+        XOR     r1, r1, r7
+        MOV16   r7, 0xC800
+        XOR     r2, r2, r7
+prun:   MOV     r7, r3                  ; the stuffing run
+        SHRI    r7, 4
+        ANDI    r7, 1
+        CMP     r7, r6
+        BNZ     pnew
+        ADDI    r3, 1                   ; one more equal bit
+        BRA     out
+pnew:   SHRI    r3, 8                   ; keep the CRC_21 flag
+        SHLI    r3, 8
+        MOV     r7, r6
+        SHLI    r7, 4
+        OR      r3, r3, r7
+        ORI     r3, 1                   ; a run of one
+out:    ADD     r4, r4, r4              ; into the buffer
+        OR      r4, r4, r6
+        MOV     r7, r5
+        ANDI    r7, 15
+        CMPI    r7, 15
+        BNZ     o1
+        MOV     r7, r5                  ; the word is full: store it
+        SHRI    r7, 4
+        ST      r4, r7, 0
+o1:     ADDI    r5, 1
+        RET
