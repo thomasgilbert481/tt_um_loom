@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 280 programs: the 276 counted on this page, and
+`firmware/` holds 285 programs: the 281 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -46,7 +46,8 @@ program that needed a new idiom and what the later members reused.
   FlexRay, two NFC-V and two SRXL2 programs, the quad-SPI flash reader
   and the USB Power Delivery sink, the VITC encoder and two MSF programs
   on 2026-12-23, and two TPI, two DYNAMIXEL and two PT2262/EV1527
-  programs, the CAN FD transmitter, two Qi and two Wireless M-Bus
+  programs, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577,
+  the IEBus node and two SAME
   programs on 2026-12-24.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
@@ -64,17 +65,17 @@ program that needed a new idiom and what the later members reused.
 | F2 | Synchronous serial with a separate clock line | 32 (4 / 28) | 19 (3 / 16) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 50 (2 / 48) | 28 (2 / 26) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 52 (2 / 50) | 29 (2 / 27) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 45 (1 / 44) | 24 (1 / 23) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 24 (0 / 24) | 15 (0 / 15) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F7 | Tone, FSK and PSK synthesis and detection | 26 (0 / 26) | 16 (0 / 16) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
-| F11 | Shared bus with arbitration, collision or token | 15 (1 / 14) | 12 (1 / 11) | `knx_device` | 2026-11-05 |
+| F11 | Shared bus with arbitration, collision or token | 16 (1 / 15) | 13 (1 / 12) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **276 (15 / 261)** | **153 (10 / 143)** | | |
+| | **Total** | **281 (15 / 266)** | **156 (10 / 146)** | | |
 
-In one line: **12 families, 153 protocols (143 of them post-hardware), 276
+In one line: **12 families, 156 protocols (146 of them post-hardware), 281
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -550,6 +551,7 @@ on transitions.
 | USB Power Delivery sink on CC (BMC at 300 kbit/s, 4b5b, CRC-32, GoodCRC) | `usbpd_sink` | 2026-12-23 |
 | Qi wireless-power packets (differential bi-phase at 2 kbit/s), at baseband | `qi_rx_tx`, `qi_decode` | 2026-12-24 |
 | Wireless M-Bus mode T1 (3-out-of-6 chips at 100 kchip/s), at baseband | `wmbus_t_tx`, `wmbus_t_rx` | 2026-12-24 |
+| T5577 (ATA5577C) rewritable 125 kHz RFID tag (downlink by field gaps, Manchester answer), at baseband | `t5577_writer`, `t5577_tag` | 2026-12-24 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -793,6 +795,26 @@ on transitions.
   track the rate. The tests replay two rtl_433_tests frames from their
   decoded content; the capture files are not in the repository (headers
   of `wmbus_t_tx.loom` and `wmbus_t_rx.loom`).
+- `t5577_writer` and `t5577_tag` (the T5577 rewritable 125 kHz RFID tag,
+  at baseband, 2026-12-24) sit beside `em4100_reader` and `em4100_tag`:
+  the same field and modulator as logic levels, and an answer in
+  Manchester, which the writer reads with the bit engine's Manchester
+  decoder (built for 10BASE-T) and the tag sends through its encoder.
+  New against them: a reader-to-tag downlink by field gaps, each bit a
+  short or long field-on time between two gaps, made with
+  deadline-latched pin writes so every gap is a whole number of field
+  clocks; the commands (standard and protected write, direct access);
+  the lock bits; the programming time; and a tag that measures gaps with
+  timed waits and keeps its blocks in data memory. That downlink is
+  pulse-interval coding and would also fit F6; the pair is here because
+  the tag's answer is Manchester, like the EM4100's. Written from
+  Microchip's ATA5577C data sheet DS70005357B, which does not say where
+  a gap separation is measured, so the writer meets both readings with
+  3 field clocks to spare. The writer reads Manchester answers only; the
+  Loom tag has no page 1, password, AOR or code but Manchester, and
+  counts its own 125 kHz. The RTL ran a scaled field clock, the real
+  125 kHz only on the model (headers of `t5577_writer.loom` and
+  `t5577_tag.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -1005,6 +1027,7 @@ Loom has no oscillator, no DAC and no PWM unit.
 | HART master data link layer on Bell 202 FSK | `hart_master` | 2026-12-18 |
 | Bell 103 FSK modem, originate band (300 baud, 1270/1070 Hz) | `bell103_orig`, `bell103_answer_rx` | 2026-12-19 |
 | Z-Wave (ITU-T G.9959) R2 and R1, at baseband | `zwave_tx`, `zwave_rx` | 2026-12-21 |
+| NOAA Weather Radio SAME / EAS alert headers (AFSK at 520 5/6 bit/s) | `same_enc`, `same_dec` | 2026-12-24 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -1079,6 +1102,23 @@ Loom has no oscillator, no DAC and no PWM unit.
   line code would also fit F5. The length field and the XOR checksum are
   firmware. No R3, no MAC, and no over-the-air capture was available
   (headers of `zwave_tx.loom` and `zwave_rx.loom`).
+- `same_enc` and `same_dec` (NOAA Weather Radio SAME / EAS alert
+  headers, 2026-12-24) are AFSK like `bell202_mod`, but at 520 5/6
+  bit/s, where a bit is exactly four cycles of the 2083 1/3 Hz mark tone
+  and three of the 1562.5 Hz space tone. So the encoder needs no phase
+  accumulator: it stages every edge on a 1/24-bit tick (3 ticks a mark
+  half-cycle, 4 a space half). No start or stop bits: sixteen bytes of
+  0xAB give the bit and byte alignment, the bytes go LSB first, the
+  header goes three times with one-second pauses from data memory, and
+  NNNN ends the message. The decoder times each half-cycle against
+  `NOW`, hunts the preamble and votes the three copies bit by bit, the
+  NWS instruction's recommendation. Written from 47 CFR 11.31 and NWS
+  Instruction 10-1712; the bit order is stated only in the latter. The
+  two-tone attention signal is not sent, because one square wave cannot
+  carry two tones. The decoder holds four location codes a copy with the
+  encoder loaded, thirteen alone. The RTL ran shortened headers on a
+  scaled bit, the real rate only on the model (headers of
+  `same_enc.loom` and `same_dec.loom`).
 
 ## F8. Video and display scan timing
 
@@ -1207,6 +1247,7 @@ waits for a token.
 | SAE J1850 PWM (41.6 kbit/s, a differential pair) | `j1850_pwm` | 2026-12-18 |
 | Apple LocalTalk (LLAP, FM-0 at 230.4 kbit/s, CSMA/CA) | `ltalk_node`, `ltalk_send` | 2026-12-21 |
 | CAN FD with bit-rate switching (Bosch CAN FD 1.0 frame), transmitter only | `canfd_tx` | 2026-12-24 |
+| NEC IEBus as Toyota's AVC-LAN runs it (mode 1, a 39 us bit) | `iebus_node` | 2026-12-24 |
 
 - **First post-hardware:** `knx_device` (2026-11-05).
 - **Idiom it needed first:** arbitration with no bit engine. KNX's 0 is a
@@ -1307,6 +1348,23 @@ waits for a token.
   inside the CRC delimiter, and a 17- or 21-bit CRC in software on every
   received bit tops out near 870 kbit/s. Error frames and extended
   identifiers are not done; it runs alone (header of `canfd_tx.loom`).
+- `iebus_node` (NEC IEBus as Toyota's AVC-LAN runs it, 2026-12-24) is
+  closest to `j1850_pwm`: a fixed bit whose value is how long the bus is
+  driven, so a 0 dominates, and arbitration by reading the bus. New
+  against it: a frame of fields (broadcast bit, master and slave
+  addresses, control, length, data), each with even parity and an
+  acknowledge bit the receiver drives; and a loser of the arbitration
+  that becomes a receiver of the winner's frame in the same bit loop and
+  acknowledges it if addressed. One copy of the code runs two units on
+  threads 0 and 2 through a one-pin output group. The sources give NEC
+  mode 1 for AVC-LAN. The frame is from the Renesas SH7262/SH7264
+  hardware manual, section 21, and NEC's uPD6708 and uPD72042B data
+  sheets; no NEC or Renesas document read gives the bit timing, which
+  comes from published measurements of Toyota buses and is unchecked.
+  Weaker than a NEC controller in five ways: no retry after a lost
+  arbitration, no resend of a NAKed byte, slave writes only, at most 32
+  data bytes, one sample a bit. The RTL ran a scaled bit, the real 39 us
+  only on the model (header of `iebus_node.loom`).
 
 ## F12. Two-thread bridges and live reprogramming
 
@@ -1709,3 +1767,13 @@ the submission, 033939f (`src/` unchanged at 4781b06, which holds all
 five), under the same rules as the 157, so they count: 261 post-hardware
 programs, 157 on fdd16ef's RTL, ten on 19a5513's and 94 on 033939f's.
 280 files, 276 of them in exactly one row.
+
+Added 2026-12-24 at c3e24a7, 4d27bad and 2c91a2d (five programs, three
+new protocols, in the count): `t5577_writer` and `t5577_tag` (F5: the
+T5577 rewritable 125 kHz RFID tag at baseband), `iebus_node` (F11: NEC
+IEBus as Toyota's AVC-LAN runs it) and `same_enc` and `same_dec` (F7:
+the NOAA Weather Radio SAME / EAS alert headers). Written on 2026-12-24
+on the RTL of the submission, 033939f (`src/` unchanged at a1005e8,
+which holds all five), under the same rules as the 157, so they count:
+266 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and
+99 on 033939f's. 285 files, 281 of them in exactly one row.

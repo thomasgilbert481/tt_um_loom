@@ -71,12 +71,12 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-280 programs come with the design (the `.loom` files in `firmware/` at
-4781b06, with the HP-IL loop device and the LocalTalk, Maple bus,
+285 programs come with the design (the `.loom` files in `firmware/` at
+a1005e8, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
-PT2262/EV1527, CAN FD, Qi and Wireless M-Bus programs
+PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus and SAME programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -85,7 +85,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-261 more were written after the hardware was complete: 260 for
+266 more were written after the hardware was complete: 265 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -142,10 +142,12 @@ side of the PS/2 host above). By date and RTL:
   programmer and an ATtiny10-style target, a ROBOTIS DYNAMIXEL
   Protocol 2.0 servo and its controller, and a PT2262 and EV1527 433 MHz
   remote-code sender and receiver at baseband.
-- 5 on 2026-12-24: a CAN FD transmitter with bit-rate switching, the
+- 10 on 2026-12-24: a CAN FD transmitter with bit-rate switching, the
   power receiver's and the power transmitter's ends of the Qi
-  wireless-power packet link at baseband, and a Wireless M-Bus mode T1
-  transmitter and receiver at baseband.
+  wireless-power packet link at baseband, a Wireless M-Bus mode T1
+  transmitter and receiver at baseband, a T5577 125 kHz RFID tag and the
+  reader that writes it, an NEC IEBus (Toyota AVC-LAN) unit, and a NOAA
+  Weather Radio SAME / EAS alert-header encoder and decoder.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -159,8 +161,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 261. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 261 (the repository's
+the 266. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 266 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -191,7 +193,18 @@ serializer and with the receiver and still pass. Among the 261 (the repository's
   being 16 bits wide; 500 kbit/s with 2 Mbit/s, the fastest data rate
   2.27 Mbit/s; no receiver, because a software CRC on every bit tops
   out near 870 kbit/s; no arbitration, bit monitoring, error frames or
-  extended identifiers; it runs alone).
+  extended identifiers; it runs alone), and an NEC IEBus unit as
+  Toyota's AVC-LAN car-audio bus runs it (the sources give NEC mode 1:
+  a 39 us bit whose value is how long the bus is driven, arbitration on
+  the broadcast bit and master address, fields with even parity and
+  acknowledge bits; the frame from the Renesas SH7262/SH7264 hardware
+  manual section 21 and NEC's uPD6708 and uPD72042B data sheets; no NEC
+  or Renesas document read gives the bit timing, which comes from
+  published measurements of Toyota buses and is unchecked; weaker than a
+  NEC controller in five ways: no retry after a lost arbitration, no
+  resend of a NAKed byte, slave writes only, at most 32 data bytes, one
+  sample a bit; one copy of the code runs two units on threads 0 and 2;
+  the RTL runs a scaled bit, the model the real one).
 - Building, industrial and motion: DALI, KNX TP1, DMX512, Modbus RTU,
   IO-Link COM2, SDI-12, MDIO, BiSS-C and SSI, quadrature encoders, a
   STEP/DIR stepper driver input, a Bell 202 FSK modem (HART), the
@@ -365,7 +378,14 @@ serializer and with the receiver and still pass. Among the 261 (the repository's
   USB NRZI encoder and a CRC-16; the ISO texts are sold and were not
   read, the sources are open decoders and a patent; which field edge a
   real tag counts and the line's polarity are unsourced; HDX not done;
-  the RTL runs a scaled field, the model also the real 134.2 kHz).
+  the RTL runs a scaled field, the model also the real 134.2 kHz), and
+  the T5577 rewritable 125 kHz RFID tag and a reader that writes and
+  reads it back, at baseband (the downlink by field gaps, the answer in
+  Manchester; from Microchip's ATA5577C data sheet DS70005357B, which
+  does not say where a gap separation is measured, so the writer meets
+  both readings; the writer reads Manchester answers only; the Loom tag
+  has no page 1, password, AOR or code but Manchester; the RTL runs a
+  scaled field clock, the model also the real 125 kHz).
 - Radio at baseband: the IEEE 802.15.4 BPSK PHY in the 868 MHz band
   (direct-sequence spreading, despreading by correlation; the chips go
   to an external modulator), RDS/RBDS (block sync by syndrome, burst
@@ -445,7 +465,16 @@ serializer and with the receiver and still pass. Among the 261 (the repository's
   the receiver decodes 91 to 106 kchip/s, short of the 88 to 112 that
   AN067 Table 7 asks of a receiver; the tests replay two rtl_433_tests
   frames from their decoded content, and the capture files are not in
-  the repository; mode T1 only, no radio).
+  the repository; mode T1 only, no radio), and the NOAA Weather Radio
+  SAME / EAS alert headers, an encoder and a decoder of the AFSK bursts
+  at 520 5/6 bit/s (a bit is exactly 4 cycles of one tone and 3 of the
+  other, so every edge lands on a tick; from 47 CFR 11.31 and NWS
+  Instruction 10-1712, the bit order stated only in the latter; the
+  decoder votes the three copies bit by bit, the NWS instruction's
+  recommendation; the two-tone attention signal is not sent, because one
+  square wave cannot carry two tones; the decoder holds four location
+  codes a copy with the encoder loaded, thirteen alone; the RTL runs
+  shortened headers on a scaled bit, the model the real rate).
 - Storage: an SD memory card host in SD bus mode (commands and
   responses on CMD with their CRC7, the host side running card
   identification; no block read; the RTL runs a scaled 1.89 MHz clock,

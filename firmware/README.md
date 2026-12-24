@@ -205,6 +205,9 @@
 - [CAN FD transmitter with bit-rate switching: canfd_tx.loom](#can-fd-transmitter-with-bit-rate-switching-canfd_txloom)
 - [Qi wireless-power packets at baseband: qi_rx_tx.loom and qi_decode.loom](#qi-wireless-power-packets-at-baseband-qi_rx_txloom-and-qi_decodeloom)
 - [Wireless M-Bus mode T1 at baseband: wmbus_t_tx.loom and wmbus_t_rx.loom](#wireless-m-bus-mode-t1-at-baseband-wmbus_t_txloom-and-wmbus_t_rxloom)
+- [T5577 (ATA5577C) rewritable RFID tag: t5577_writer.loom and t5577_tag.loom](#t5577-ata5577c-rewritable-rfid-tag-t5577_writerloom-and-t5577_tagloom)
+- [NEC IEBus (Toyota AVC-LAN): iebus_node.loom](#nec-iebus-toyota-avc-lan-iebus_nodeloom)
+- [NOAA Weather Radio SAME / EAS alert headers: same_enc.loom and same_dec.loom](#noaa-weather-radio-same--eas-alert-headers-same_encloom-and-same_decloom)
 
 </details>
 
@@ -527,6 +530,11 @@ own from the bit rate it measures on every sync byte.
 | `qi_decode.loom` | RX = IN0 (a demodulated copy of the modulation, either polarity) | 157: all 128 words of thread 1's quarter and the 29-word buffer at 0x163-0x17F (the top of thread 2's); loads with `qi_rx_tx` | a quarter of a bit, from the host (TICK_INT 5681, TICK_FRAC 210 at 45.45 MHz), restarted on every edge; needs about 80 clocks or more | no deadline pairs (no `WAITD`) | at 96 clocks a quarter-bit (RTL and model): the two programs together over a board wire, a parity error, a checksum error and a good packet, an Identification packet 4 % slow and 4 % fast; a framing error, a 3-bit preamble ignored, the largest packet (29 bytes) and both programs at the real 2 kbit/s (model) |
 | `wmbus_t_tx.loom` | W = OUT0 (the data input of an FSK radio; idles low, a 1 chip high) | 127: thread 0, 0x000-0x07F (111 of code, the 16-word code table at 0x070) | one chip, from the host (TICK_INT 454, TICK_FRAC 140 at 45.45 MHz for 100 kchip/s); proved down to 160 clocks | 8 clocks (7 pairs; one `.bounded` POP; no late staged edge) | 100 kchip/s: a block-1-only Kamstrup frame from rtl_433_tests with every edge within a clock of the chip grid (RTL and model); the 59-byte Techem mode T frame from rtl_433_tests with a 200-clock chip (RTL) and at the real rate (model); a 40-pair preamble then a second frame, a refused L-field, an underrun, and both ends on one wire (model) |
 | `wmbus_t_rx.loom` | RX = IN1 (the data output of an FSK receiver) | 155: thread 1, 0x080-0x0FA (123 of code), and its 32-word decode table at 0x100-0x11F, the start of thread 2's quarter (thread 2 must not be started); loads with `wmbus_t_tx` | an eighth of a chip, from the host (TICK_INT 56, TICK_FRAC 210 at 45.45 MHz); proved down to 56 clocks | 16 clocks (3 pairs; one `.bounded` PUSH) | 100 kchip/s: the Kamstrup frame, a code word that is not in the table, a bad block CRC (RTL and model); the Techem frame (four blocks) at 92, 99, 100, 101 and 106 kchip/s; a refused L-field then a good frame; an overflow (model) |
+| `t5577_writer.loom` | FIELD = OUT0 (the reader's field as a level, 1 on), MOD = IN0 (the tag's modulator, 1 = damping on) | 128: thread 0 71 + 2 mailbox words at 0x07E (0x000-0x07F), thread 1 55 (0x080-0x0B6) | thread 0 one field clock TC (TICK_INT 363, TICK_FRAC 154 at 45.45 MHz: 363.60 clocks); thread 1 a quarter of the tag's bit; both proved down to 16 clocks | thread 0 148 clocks, thread 1 8 clocks (16 pairs); no `.bounded`; no late staged edge | TC 16 clocks: a standard write read back, every gap and separation held to Table 4-5 (RTL and model); a protected write with the right and the wrong password, a locked block, a direct access of block 0, a write of block 0, no tag, a bi-phase tag (model); TC 363.6 clocks (125 kHz): a write at RF/64 with every gap in microseconds (model) |
+| `t5577_tag.loom` | FIELD = IN1, MOD = OUT1 | 211: thread 2 46 (0x100-0x12D) and 28 data words (0x164-0x17F); thread 3 97 in its quarter (0x180-0x1E0) and 40 spilled into thread 2's (0x12E-0x155); loads with `t5577_writer` | one field clock TC for both threads (as the writer's thread 0); proved down to 32 clocks | thread 2 0 clocks, thread 3 6396 clocks (11 pairs); no `.bounded`; no late staged edge | TC 32 clocks: Regular-Read of blocks 1 and 2 to a model reader (RTL and model); the writer and the tag on one chip, a write and a direct access (RTL and model); a write and its answer, a lock bit and a refused write, a direct access of block 0, the gap windows 1 TC inside and 2 TC outside each edge, a 70-bit command refused (model); TC 363.6 clocks: the pair on one chip, a locked write and a refused rewrite (model) |
+| `iebus_node.loom` | TX = OUT0 in thread 0, OUT1 in thread 2 (a transceiver's driver input, 1 drives the bus to its logic-0 state), RX = IN0 (its receive output, 1 while the bus is driven; shared by both units) | 355: code 0x000-0x0F1 and 0x101-0x170 (thread 0's section, over thread 1's quarter into thread 2's), thread 2's reset vector at 0x100 (one copy of the code serves threads 0 and 2), node data at 0x180 and 0x1C0 (37 words each); threads 1 and 3 must not be started | 0.5 us, from the host (22 + 186/256 at 45.45 MHz); proved down to 11 clocks (the 0.25 us tick of the scaled tests) | 88 clocks (11 pairs); 1 `.bounded` (the `POP` after `WAITB INQ_NE`) | 45.45 MHz on a scaled bit (0.25 us tick, a 19.5 us bit): a write acknowledged by a model slave, a write NAKed for want of a slave, a write to the chip acknowledged, a data byte with a bad parity NAKed, two Loom units on threads 0 and 2 arbitrating, the loser acknowledging the winner's frame to it (RTL and model); the real 39 us bit with every pulse and bit time against the windows, a broadcast, frames the chip must refuse (another address, a read control), arbitration lost to a model unit (model) |
+| `same_enc.loom` | TX = OUT0 (logic-level square wave; an external low-pass filter makes the tone; silence is a steady low) | 117: thread 0, 0x000-0x074 (115 of code, the "NNNN" constant at 0x073-0x074), and the header buffer at 0x180-0x1FD (thread 3's quarter, up to 252 bytes, two a word); loads with `same_dec` | 1/24 of a bit, from the host (TICK_INT 3636 at 45.45 MHz: 80.000 us exactly); proved down to 27 clocks | 5 clocks (25 pairs; no `.bounded`; no late staged edge) | the preamble and a header three times with the pauses, and NNNN three times: a shortened header "ZCZC-" with every edge on its exact clock (RTL and model); the first two preamble bytes (RTL and model); NNNN; a whole real header and NNNN at the real rate (1.92 ms bits, one-second pauses) on a 337.5 kHz board; the first preamble byte at 45.45 MHz with TICK_INT 3636 (model) |
+| `same_dec.loom` | RX = IN0 (a limiter's output: the tone's zero crossings) | 118: thread 1 when loaded with `same_enc` (116 of code, two configuration words), and the two stored copies at 0x100-0x17F (thread 2's quarter) | 1/96 of a bit, from the host (TICK_INT 909 at 45.45 MHz: 20.000 us), as the unit of its time stamps | no deadline pairs (edge-driven; longest edge-to-edge path 57 slots, 228 clocks) | three copies with no two identical, voted bit by bit back to the header (RTL and model); two identical copies outvoting a bad one, then NNNN reported once (model); a source 5 % fast and 5 % slow (model); and from `same_enc` on the same chip (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -19818,3 +19826,440 @@ was not read; the receiver decodes 91 to 106 kchip/s, short of the 88 to
 112 a receiver should take; mode T1 frame format A only, with no link or
 application layer; the decode table takes the start of thread 2's
 quarter.
+
+## T5577 (ATA5577C) rewritable RFID tag: t5577_writer.loom and t5577_tag.loom
+
+Written on 2026-12-24, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): nothing in Loom was built for
+RFID. The T5577 (Atmel, now Microchip, sold as the ATA5577C) is the
+rewritable 125 kHz tag used to clone EM4100 and HID cards. A reader writes
+it by switching its field off for short gaps and coding each bit in the
+time between two gaps; the tag programs a 32-bit block of its EEPROM and
+answers by load modulation in the code and data rate set by its
+configuration block (block 0). Loom works at the same baseband as
+`em4100_reader` and `em4100_tag`: the field as a logic level (on or off)
+and the tag's modulator as a logic level (1 = damping on).
+`t5577_writer` is the reader that writes and reads back; `t5577_tag` is
+the tag. The two load together.
+
+- **New against the EM4100 pair** (`em4100_reader`, `em4100_tag`, which
+  are read-only, Manchester at RF/64 or RF/32): the reader-to-tag downlink
+  by field gaps (a start gap, then pulse-interval coding: a short field-on
+  time for a 0, a long one for a 1, the end of a command by 64 field clocks
+  with no gap); the commands (opcode '1p' with the page bit, the lock bit,
+  32 data bits, the 3-bit block address, the 32-bit password of a
+  protected write, the 6-bit direct access, the 2-bit reset and page read);
+  the configuration block that sets the tag's data rate (RF/8 to RF/128),
+  code (Manchester, bi-phase, FSK, PSK) and MAXBLK; password mode; the
+  lock bits; the 5.6 ms of programming; and the answer in Block-Read,
+  which starts with a 0 bit.
+- **Hardware reused** (writer): the deadline-latched pin write (`SETP
+  ... D`, D-016, built so that UART and WS2812 edges land on the exact
+  clock) for every gap edge, so each gap and field-on time is a whole
+  number of field clocks to the chip clock; the Manchester decoder of the
+  bit engine (built for 10 Mbit/s IEEE 802.3, the target D-029 cut: the
+  T5577's Manchester is the same code) for the answer; the tick restart
+  (built for the UART, CAN and Manchester receivers) to put the bit grid
+  on the tag's first bit; the data memory (built for EEPROM emulation) as
+  a two-word mailbox between the two threads. (Tag): the bit engine's
+  Manchester encoder as the modulator, the data memory as the tag's
+  EEPROM (eight blocks, their lock bits, a rate table), timed waits
+  against deadlines to measure every gap and field-on time, the shared
+  flags for go and stop.
+- **What the firmware does that no hardware does**: the commands as
+  pulse-interval coding, the start gap, the 3 ms power-up wait, the wait
+  for programming, the leading 0, the compare and the report (writer); the
+  init, the gap decoder and its windows, the bit counts of Table 5-1, the
+  lock bits, the programming time, the read modes, the rate from the
+  configuration (tag).
+- **A finding: the data sheet does not say where a gap separation is
+  measured.** Table 4-5 gives a 0 as 16 to 32 field clocks of "gap
+  separation" and a 1 as 48 to 64, but Fig. 4-17 does not draw the
+  reference points. A separation cannot run from the start of the
+  previous gap (a start gap may be 50 field clocks), so it is either the
+  field-on time between two gaps or that time plus the gap that ends it.
+  The writer meets both readings with 3 field clocks to spare at each
+  end: every write gap is 10 field clocks (the typical value), a 0 is 19
+  field clocks of field (19 and 29 in 16 to 32), a 1 is 51 (51 and 61 in
+  48 to 64); the start gap is the typical 15. The reference model's tag
+  accepts a bit only when both readings fall in the window. The Loom tag
+  measures the field-on time only. A trace from a real T5577 or a real
+  reader would settle it; none was taken.
+- **Pins**: writer FIELD = OUT0 (on from reset, after the first
+  instruction), MOD = IN0; tag FIELD = IN1, MOD = OUT1. With both on one
+  chip the bench wires OUT0 to IN1 and OUT1 to IN0.
+- **Size**: they load together (339 words of 512). `t5577_writer` 128
+  words: thread 0 71 and a two-word mailbox at 0x07E, thread 1 55.
+  `t5577_tag` 211 words: thread 2 46 and 28 data words (0x164-0x17F, the
+  blocks, the lock bits, the mailbox from thread 3 and the rate table);
+  thread 3 137, of which 40 (its write command) are spilled into thread
+  2's quarter at 0x12E-0x155.
+- **Host words** (writer): once before RUN, `INQ[1]` the answer timeout in
+  quarter-bit ticks; then per command on `INQ[0]`: control (bits 2:0 the
+  block, bit 3 the page, bit 4 the lock bit, bit 5 send a password, bit 6
+  direct access), the 32 data bits as two words (bit 1 first), and with
+  bit 5 the 32-bit password as two words. `OUTQ[1]` gives three words per
+  command: status (0 the answer is the data written; bit 0 the first bit
+  was not 0, bit 1 a bit with no mid-bit transition, bit 2 no answer, bit
+  3 a different block came back) and the 32 bits received. A refused
+  command (a wrong password, a locked block) shows as status 8: the tag
+  then sends block 1 or the locked block. (Tag): no host words; the host
+  loads the blocks and lock bits with the image.
+- **Timing** (data sheet Table 4-5, normal downlink, TC = 8 us): every
+  gap and separation is measured on the FIELD pad in the tests and held
+  to the writer's widths to one chip clock and to Table 4-5's windows
+  under both readings. At the real field (125 kHz at 45.45 MHz, TC =
+  363.60 clocks): start gap 120.0 us (window 64 to 400), write gaps
+  80.0 us (64 to 160), a 0 152 us of field (separation 152 or 232 us,
+  window 128 to 256), a 1 408 us (408 or 488 us, window 384 to 512). The
+  tag's windows were measured on the model: field-on times 17 and 31 (a
+  0), 49 and 63 (a 1) are taken, 14 and 45 are refused. `--strict`:
+  writer at a 16-clock tick, thread 0 8 pairs with worst slack 148
+  clocks, thread 1 8 pairs with 8; tag at a 32-clock tick, thread 2 9
+  pairs with 0, thread 3 2 pairs with 6,396.
+- **Weaker than dedicated hardware, or unchecked**:
+  - The field and the modulator are levels, so the antenna, the field's
+    decay in a gap and the envelope detector are not modelled.
+  - The writer never adapts its widths to a tag and reads Manchester
+    answers only: a bi-phase tag is reported as an error, and FSK and PSK
+    answers are not read.
+  - The Loom tag counts its own tick at the nominal 125 kHz, not the
+    field's clock; it does not build page 1, the password, AOR, the
+    sequence terminator, extended mode or any code but Manchester; it
+    does not watch for gaps while it programs, and stops modulating up
+    to half a bit after a gap starts.
+  - Unchecked: whether the answer after a write to block 0 comes in the
+    old or the new configuration (the model switches at once; the tests
+    that write block 0 keep the rate and the code, so they do not depend
+    on it); whether a tag modulates during programming or during the
+    downlink (the model and the Loom tag do not); the sequence
+    terminator's waveform was not read, and the writer assumes it is off
+    (ST = 0). That real readers split the separation another way
+    (Proxmark3's T55xx settings) was not read and is unchecked.
+- **RTL rate**: the RTL scenarios run the field clock at 16 chip clocks
+  (writer under the model tag) and 32 (the tag, and the pair on one chip),
+  not 363.6; every time in the protocol is counted in field clocks, so the
+  model's windows scale with it. Every scenario at the real 125 kHz runs
+  on the model only.
+- **Source**: Microchip, "ATA5577C Read/Write LF RFID IDIC 100 to 150 kHz",
+  DS70005357B (2020): 3.12 (memory, lock bits), Fig. 4-2 (configuration
+  map), 4.5 and 4.12.1 (init, start gap after 3 ms), 4.8 (password),
+  4.11.1 and 4.11.2 (read modes, the leading 0), 4.12, Table 4-4 and Table
+  4-5 (downlink), 4.12.2 and Fig. 4-15 (commands), 4.13 (programming),
+  5.1, 5.2 and Table 5-1 (errors, bit counts), Table 4-1 (Manchester,
+  bi-phase), Table 8-3 (configuration on delivery, 0x00088040). The
+  reference model is `tools/protomodels/t5577.py`.
+
+### Tests: T5577
+
+Reference model: `tools/protomodels/t5577.py` (a tag that takes a bit
+only when both readings of a separation fall in Table 4-5's window, a
+reader, the Manchester and bi-phase answers, and the gap widths measured
+on a pin log). Tests: `tools/tests/test_fw_t5577.py`, 18 bodies, 20
+scenarios. On the RTL, 3 of 3: the writer's standard write read back
+from the model tag at a 16-clock field clock, every gap and separation
+held to the writer's widths and to Table 4-5 under both readings
+(2,076,045 ns simulated); the tag answering Regular-Read of blocks 1 and
+2 to a model reader at 32 clocks (2,902,925 ns); and the writer and the
+tag on one chip at 32 clocks, a write and a direct access (5,584,525 ns).
+On the model only: the protected write with the right and the wrong
+password, a locked block, the direct access and the write of block 0, no
+tag, a bi-phase tag, the tag's gap windows 1 field clock inside and 2
+outside each edge, a 70-bit command refused, and every scenario at the
+real 125 kHz. The director's check after the merge: both programs
+assemble clean under `--strict` (128 and 211 words), 43 Python tests
+passed, and the RTL 3 of 3.
+
+- **Time to green** (from the agent's log): `t5577_writer` 8 minutes and
+  `t5577_tag` 8 minutes, each from its first line to green on both the
+  model and the RTL.
+- **PHY-GL-SDF candidate**: `test_t5577_write_and_read_back`
+  (2,076,045 ns simulated on the RTL). Gate-level run: group q66 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q66/q67/q68].
+
+Not done: no coil, field or real T5577 was used; the writer reads
+Manchester answers only; the Loom tag has no page 1, password, AOR,
+sequence terminator, extended mode or code but Manchester; where Table
+4-5's gap separation is measured is not settled, and the writer meets
+both readings; the RTL ran a scaled field clock.
+
+## NEC IEBus (Toyota AVC-LAN): iebus_node.loom
+
+Written on 2026-12-24, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): IEBus is in no design
+document. IEBus (NEC's Inter Equipment Bus) is a multi-master bus for car
+audio: head unit, CD changer, amplifier. Toyota's AVC-LAN runs it. The
+program is one IEBus unit at logic level, on a transceiver's driver input
+and receive output: it sends the frames the host gives it, with IEBus's
+bitwise arbitration on the broadcast bit and master address; it receives
+every frame on the bus and acknowledges each accepted field of a normal
+frame to its address; and it stops its own frame at a NAK. Threads 0 and
+2 run the same code as two units, each with its own TX pin, and the board
+joins the pins into one bus. There is no second program: the unit
+already reports every frame on the bus, so a separate listener would add
+nothing.
+
+- **Which mode**: the sources give NEC mode 1 for AVC-LAN (its 39 us bit
+  and its 32-byte limit are mode 1's), and the program follows them.
+- **New against J1850 PWM and CAN** (`j1850_pwm`, `can_loopback`): every
+  bit is a fixed 39 us with the value in where the line is released (a 1
+  driven 20 us, a 0 33 us), so a 0 dominates, as in J1850 PWM; but the
+  frame is a chain of fields (broadcast bit, 12-bit master address and
+  parity, 12-bit slave address, 4 control bits, 8-bit length and the data
+  bytes, each with even parity and an acknowledge bit that the receiver
+  drives), and the loser of the arbitration does not go deaf: it becomes
+  a receiver of the winner's frame in the same bit loop, and acknowledges
+  it if it is the slave. The one bit loop serves the sender, the receiver
+  and the acknowledging slave: each bit, every unit works on the last
+  bit's sample during the first 20 us, releases a 1 at 20 us, samples at
+  26 us and releases everything at 33 us.
+- **Hardware reused**: the timed waits and `NOW` at a fractional tick;
+  the per-thread output group (`OUTGRP` and `OUT`, built for parallel
+  buses) one pin wide, so one copy of the code drives a different pin in
+  each thread; the FIFOs; and `LD`/`ST` (built for the 24C02 emulation)
+  for the frame's fields.
+- **What the firmware does that no hardware does**: the bit coded by how
+  long the bus is driven in a fixed bit, the sample 26 us after the bus's
+  own rise, the bit grid that follows the earliest unit, the arbitration,
+  the even parity, the acknowledge bits (a slave holds the master's short
+  1 into a long 0) and the frame layout.
+- **Pins**: TX = OUT0 in thread 0, OUT1 in thread 2 (a transceiver's
+  driver input: 1 drives the bus to its logic-0 state, 0 leaves it idle).
+  RX = IN0, the transceiver's receive output, 1 while the bus is driven;
+  both units read it. The bus is a wired AND in logic terms: the driven
+  level, a logic 0, wins.
+- **Size**: 355 words: thread 0's section of 354 (code at 0x000-0x0F1
+  and 0x101-0x170, over thread 1's quarter into thread 2's) and thread
+  2's reset vector at 0x100, which jumps to the same code; node data at
+  0x180 and 0x1C0 (37 words each). Threads 1 and 3 must not be started.
+- **Timing, and where it comes from**: no NEC or Renesas document read
+  gives the bit timing. The bit and start-bit figures come from published
+  measurements of Toyota buses: a 2007 AVC-LAN sniffer write-up
+  (flux242.blogspot.com) and `src/avclan/timing.h` of the
+  halleysfifthinc/Toyota-AVC-LAN project, which agree within 2 us. They
+  are secondary, not NEC's, and unchecked: the start bit driven 170 us of
+  190 us, a 1 driven 20 us of 39 us, a 0 driven 33 us, and the read
+  threshold at 26 us. Also unchecked: the +-1 us transmit tolerances the
+  tests use, the 100 us of idle bus the unit waits for before its start
+  bit and the 60 us after a rise that end a frame. Measured on the model
+  at 45.45 MHz (a two-byte write): start driven 169.86 us, start bit
+  190.01 us, a 1 driven 19.98 to 20.07 us, a 0 32.83 us, rise to rise
+  38.99 to 39.08 us. `--strict`: 11 deadline pairs, worst slack 88 clocks
+  at the 11-clock tick; one `.bounded` (the `POP` after `WAITB INQ_NE`).
+- **Weaker than a NEC controller** (NEC uPD6708, the SH7264's IEBus
+  block), in five ways:
+  - a frame that lost arbitration is dropped and reported, not retried
+    (NEC's controllers retry it, the SH7264 up to 7 times); the host
+    sends it again;
+  - a NAKed data byte ends the frame, where NEC's master sends the byte
+    again;
+  - as a slave it serves write controls only (8 to F) and NAKs the read
+    controls (0 to 7), whose data the slave would send;
+  - it takes at most 32 data bytes (mode 1's limit) and does not handle
+    a length of 0 (256 bytes);
+  - it reads each bit from one sample at 26 us, not from timed edges, so
+    a glitch away from the sample is not seen.
+  Also: edges are ordinary `OUT` writes 1 to 2 slots after their tick,
+  and an acknowledging slave starts to drive up to 20 us into the
+  acknowledge bit, after its parity work (the master drives that part of
+  the bit anyway, so the bus does not show it).
+- **Sources**: the frame from the Renesas SH7262/SH7264 Group hardware
+  manual (R01UH0134EJ0400), section 21 "IEBus Controller" (the fields and
+  their widths, most significant bit first, even parity, acknowledge 0 =
+  ACK, the broadcast bit, the wired AND and the arbitration, table 21.2's
+  32 bytes in mode 1, table 21.4's control bits, the mode 1 frame time of
+  about 2090 + 410 N us), with NEC's uPD6708 data sheet (logic 0 is the
+  driven level) and uPD72042B data sheet (the same frame, the mode 0 and
+  1 frame times). The reference model is `tools/protomodels/iebus.py`.
+
+### Tests: IEBus
+
+Tests: `tools/tests/test_fw_iebus.py`, against `tools/protomodels/iebus.py`.
+The RTL runs a scaled bit, a 0.25 us tick instead of 0.5 us (every
+protocol time halved), because a real one-byte frame is 2.3 ms; the
+deadlines are proved at that tick. On the RTL, 5 of 5: a write
+acknowledged by a model slave, a write NAKed for want of a slave, a
+write to the chip acknowledged, a data byte with a bad parity NAKed, and
+two Loom units on threads 0 and 2 arbitrating, the loser acknowledging
+the winner's frame to it. On the model only: the real 39 us bit with
+every pulse and bit time the chip sent checked within +-1 us, a
+broadcast, frames the chip must refuse (another address, a read
+control), and arbitration lost to a model unit. The director's check
+after the merge: the program assembles clean under `--strict` (355
+words), 32 Python tests passed, and the RTL 5 of 5.
+
+- **Time to green** (from the agent's log): 15 minutes from the first
+  line to green on both the model and the RTL; the reference model took
+  5 minutes before that.
+- **PHY-GL-SDF candidate**: `test_iebus_nak_no_slave` (a write NAKed at
+  the slave address: the start bit and 28 bits; 2,714,445 ns simulated on
+  the RTL). Gate-level run: group q67 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q66/q67/q68].
+
+Not done: no transceiver, car unit or captured AVC-LAN traffic was used;
+the bit timing is from published measurements of Toyota buses, not from
+NEC, and unchecked; no retry, no resend of a NAKed byte, no slave reads,
+at most 32 data bytes; the RTL ran a scaled bit.
+
+## NOAA Weather Radio SAME / EAS alert headers: same_enc.loom and same_dec.loom
+
+Written on 2026-12-24, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Specific Area Message Encoding
+(SAME) starts every NOAA Weather Radio alert, and the US Emergency Alert
+System (EAS) uses the same protocol on broadcast stations: a burst of
+audio frequency-shift keying (AFSK) at 520 5/6 bit/s (a 1 at 2083 1/3
+Hz, a 0 at 1562.5 Hz), sixteen bytes of 0xAB, then the ASCII header
+`ZCZC-ORG-EEE-PSSCCC+TTTT-JJJHHMM-LLLLLLLL-`, three times with a
+one-second pause, then the attention signal and the message, then
+`NNNN` three times the same way. `same_enc` sends the bursts as a square
+wave on one pin; `same_dec` reads them back from a square wave, votes the
+three header copies and reports. The two load together.
+
+- **Sources**, both free and read for this work: 47 CFR 11.31, "EAS
+  protocol" (eCFR, current as of 2026-12-01), and NWS Instruction
+  10-1712 (NWS Directive 10-1712), "NOAA Weather Radio All Hazards (NWR)
+  Specific Area Message Encoding (SAME)" (2022-04-20). Every constant
+  cites one of them in `tools/protomodels/same.py`. The bit order, least
+  significant bit first, is stated only in the NWS instruction (A.1.1.1);
+  the CFR does not state it.
+- **New against Bell 202, Bell 103 and Caller ID** (`bell202_mod`,
+  `bell202_demod`, `bell103_*`, `callerid_*`): an odd bit rate, 520 5/6
+  bit/s, chosen so that a bit is exactly four cycles of the mark tone and
+  three of the space tone (1.92 ms); so the encoder needs no phase
+  accumulator at all (every bit starts at the same phase, and a 24th of a
+  bit is a whole number of half-cycles of both tones), where `bell202_mod`
+  carries the phase across bit boundaries in a register. No start or stop
+  bits: bit and byte alignment come from the 0xAB preamble, which the
+  decoder hunts for in its last eight bits (no rotation of 0xAB equals
+  0xAB). The whole header is sent three times with one-second pauses (the
+  encoder keeps it in data memory to send it again), and the receiver
+  votes the copies. Silence between bursts, not an idle mark tone. An
+  end-of-message code, NNNN, three times.
+- **Hardware reused**: the encoder writes every edge with a staged
+  `SETP ... D` (SEMANTICS 6.10, built for UART and WS2812 edges) on the
+  deadline schedule (`WAITD 3` or `WAITD 4` a half-cycle) of the tick
+  divider (built for UART baud rates), and keeps the header in data memory
+  (`LD`/`ST`, 6.11, built for device emulation). The decoder times every
+  half-cycle with the edge wait and its timeout (`WAITE ANY` with the T
+  bit, 6.4) against the tick counter `NOW`, and keeps two copies in data
+  memory.
+- **What the firmware does that no hardware does**: the two tones, the
+  framing (preamble, LSB-first bytes with no start or stop bits), the three
+  bursts and their pauses, NNNN; and on the receive side the tone decision,
+  the bit timing by counting half-cycles (3/24 of a bit a mark half, 4/24
+  a space half), the byte alignment on the preamble, the vote and the
+  end-of-message rule.
+- **Not sent: the attention signal.** It is two tones at once (853 and
+  960 Hz, 47 CFR 11.31(a)(2)), and one square wave on one pin cannot
+  carry two tones. NWR's 1050 Hz warning tone and the voice message are
+  not data either. The host sends them between the header command and
+  the NNNN command (the encoder pushes the header command back when its
+  third pause is over). The decoder does not check fields or match
+  locations (the NWS instruction's B.1 and B.2 are for the host;
+  `tools/protomodels/same.py` has the field checks).
+- **Pins**: `same_enc`: TX = OUT0. `same_dec`: RX = IN0. Wire OUT0 to IN0
+  to run them together.
+- **Size**: `same_enc` 117 words in thread 0's quarter (115 of code, the
+  "NNNN" constant), with the header buffer at 0x180-0x1FD in thread 3's
+  quarter (126 words: the longest header, 31 locations, 252 bytes, two a
+  word). `same_dec` 118 words (116 of code, two configuration words), on
+  thread 1 at 0x080 with `same_enc`, with its two stored copies at
+  0x100-0x17F in thread 2's quarter. Threads 2 and 3 must not be started
+  with these images.
+- **Decoder buffer limits**: each stored copy holds 64 bytes when
+  `same_enc` is loaded too, so a header of up to four location codes;
+  with the second copy at 0x180 (when `same_enc` is not loaded) a copy
+  holds 128 bytes, thirteen locations. The longest header the regulation
+  allows (31 locations) does not fit in the decoder.
+- **Host words, `same_enc`** (`INQ[0]`): a command, bits 7:0 the header's
+  length n in bytes, bits 13:8 the pause N in units of 250 ticks (20 ms; 50
+  is one second; 1 to 63), bit 15 set for NNNN (then no header words
+  follow); unless bit 15, (n + 1) / 2 words of header, two bytes a word,
+  the first in bits 7:0. One unit after the command it sends the three
+  bursts, each followed by N units of silence (the third too: the
+  regulation's "at least a one second pause" before the attention
+  signal), then pushes the command back to `OUTQ[0]`.
+- **Host words, `same_dec`**: once at start, `INQ` takes the second copy's
+  address (0x140 or 0x180, above). `OUTQ`: each voted header byte as the
+  third copy arrives, then 0x100 | n (the length of the third copy, the
+  program's choice: the sources say nothing on lengths); 0x200 once for an
+  end of message. The host must keep `OUTQ` from filling (a byte every
+  15.36 ms at the real rate).
+- **The vote is NWSI's recommendation, not a requirement**: the NWS
+  instruction's Appendix B.3 recommends that a receiver confirm two of
+  the three headers identical, else take each bit from two of the three.
+  A bitwise two-of-three vote does both (where two copies agree in every
+  bit, it returns them), so the program stores copies 1 and 2 and votes
+  each byte of copy 3 as it arrives, `(a & b) | (c & (a | b))`. The end
+  of message (B.4): the preamble and one N are enough; it is reported
+  once, until the next header. Copies are counted by burst, not by time
+  (the program's choice).
+- **Rate**: the encoder's tick is 1/24 of a bit, so the tones are 3 and 4
+  ticks a half-cycle: at 45.45 MHz TICK_INT 3636 is 80.000 us exactly and
+  the bit 87,264 clocks, 1.920000 ms, the tones and the bit rate with no
+  error (the NWS instruction allows +-1 us in 1920 us). It is proved down
+  to 27 clocks a tick, with every staged edge exact there; `--strict`: 25
+  deadline pairs, worst slack 5 clocks at the 27-clock tick. The
+  decoder's tick is 1/96 of a bit (TICK_INT 909 at 45.45 MHz, 20.000 us);
+  a mark half-cycle is 12 ticks and a space half 16 against a threshold
+  of 14. Its longest path from one edge to the next wait is 57 slots (228
+  clocks), so a bit must be at least about 1900 clocks (the real bit is
+  46 times that). The window it meets, measured on the model: a source
+  from 10 % fast to 8 % slow decodes (10 % slow fails); the tests run
+  +-5 %.
+- **Weaker than a dedicated receiver, or unchecked**:
+  - The decoder sees only zero crossings, so it needs an external
+    limiter, and it has no noise filtering beyond the half-cycle
+    threshold: a glitch edge corrupts a bit, which the three-copy vote
+    then repairs if the other two copies agree.
+  - The encoder's output is a square wave; the low-pass filter that
+    makes it a tone is outside the chip.
+  - The CFR gives no tolerance on the bit rate or the pause; the NWS
+    instruction's +-1 us and +-5 % are used. The NWS instruction's
+    footnote moves the purge time's limit from 6 to 99 hours 30, so the
+    model checks the purge-time steps and not the limit. The reported
+    length and counting copies by burst are the program's choices.
+- **RTL rate**: the programs count ticks, so the RTL scenarios run
+  shortened headers on scaled time: the encoder at TICK_INT 27 (a bit in
+  648 clocks) with the five-byte header "ZCZC-", the decoder at a bit of
+  2304 clocks (TICK_INT 24) with two preamble bytes and "ZCZC". TICK_INT
+  27 is also the real rate on a 337.5 kHz board, which the model's
+  real-rate scenario uses; the whole real header runs on the model only.
+
+### Tests: SAME
+
+`tools/tests/test_fw_same.py`, on the model and the RTL, checked against
+`tools/protomodels/same.py`, written from the two sources (never from the
+firmware). On the RTL, 3 of 3: `test_same_enc_header`, the shortened
+header "ZCZC-" three times with one-unit pauses, every edge equal to the
+clock to the model's ideal wave (preamble first, LSB first, 8
+half-cycles of 3 ticks a 1, 6 of 4 ticks a 0, continuous phase), the
+reference receiver reading every burst back, the pauses exact and the
+command back on `OUTQ`; `test_same_enc_preamble_start`, the first two
+preamble bytes after an NNNN command, every edge exact; and
+`test_same_dec_votes_bit_by_bit`, three shortened copies with no two
+identical (a bit flipped in copy 1, two different bits of one byte in
+copies 2 and 3), voted back to "ZCZC" and 0x104. On the model only: NNNN
+three times; the NWS weekly test header (42 bytes) three times with
+one-second pauses, then NNNN, at the real rate (bit 1.920000 ms,
+half-cycles 240 us and 320 us, every pause 1.000 s, the header parsed
+back to its fields); the first preamble byte at 45.45 MHz with TICK_INT
+3636; the decoder with the source 5 % fast and 5 % slow; the real header
+with copy 2 corrupted and outvoted, then NNNN reported once; and both
+programs on one chip, wired OUT0 to IN0. Two more tests check the model
+alone (the field checks, and the longest burst, 268 bytes). The
+director's check after the merge: both programs assemble clean under
+`--strict` (117 and 118 words), 35 Python tests passed, and the RTL 3 of
+3.
+
+- **Time to green** (from the agent's log): `same_enc` 6 minutes and
+  `same_dec` 4 minutes, each from its first line to green on both the
+  model and the RTL.
+- **PHY-GL-SDF candidate**: `test_same_enc_preamble_start` (1,066,085 ns
+  simulated on the RTL). Gate-level run: group q68 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q66/q67/q68].
+
+Not done: no radio, filter, limiter or broadcast capture was used; the
+two-tone attention signal is not sent; the decoder holds only short
+headers (four locations with the encoder loaded, thirteen alone) and does
+not check fields; the RTL ran shortened headers on a scaled bit.

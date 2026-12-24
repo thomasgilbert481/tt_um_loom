@@ -376,7 +376,7 @@ model run), RTL 03:10. `msf_rx`: first line 03:08, clean 03:11, model
 03:13, RTL 03:14 (the run of all three RTL scenarios).
 
 The TPI, DYNAMIXEL and PT2262/EV1527 rows (2026-12-23 and 2026-12-24,
-inside the 261) were added by hand on 2026-12-24 the same way, all from
+inside the 266) were added by hand on 2026-12-24 the same way, all from
 the agents' logs. `tpi_host`: first line 23:38, clean 23:41, model
 23:42, RTL 23:44. `tpi_target`: first line 23:45, clean 23:48, model
 23:50, RTL 23:53. The TPI agent's summary says that the first log
@@ -393,7 +393,7 @@ transmitter's model tests), RTL 23:56. `pt2262_rx`: first line about
 receiver scenario but the real-rate one, which passed at 00:16 on
 2026-12-24), RTL 23:56 (the run of all four RTL scenarios).
 
-The CAN FD, Qi and Wireless M-Bus rows (2026-12-24, inside the 261)
+The CAN FD, Qi and Wireless M-Bus rows (2026-12-24, inside the 266)
 were added by hand on 2026-12-24 with durations only. The three agents'
 wall clocks were unreliable that night, so FLEXIBILITY.md gives no clock
 time for them and this page quotes no log line for them; each duration
@@ -402,6 +402,15 @@ as its log and its final summary give it. `canfd_tx`: 6 minutes.
 `qi_rx_tx`: 8 minutes; `qi_decode`: 9 minutes. `wmbus_t_tx`: 6 minutes;
 `wmbus_t_rx`: 14 minutes, to its first green on both backends, before
 the sample point was moved and it passed again.
+
+The T5577, IEBus and SAME rows (2026-12-24, inside the 266) were added
+by hand on 2026-12-24 the same way, with durations only: FLEXIBILITY.md
+gives no clock time for them and this page quotes no log line for them.
+Each duration is the agent's own count from its first line to green on
+both backends, as its log and its final summary give it.
+`t5577_writer`: 8 minutes; `t5577_tag`: 8 minutes. `iebus_node`: 15
+minutes, after 5 minutes on its reference model. `same_enc`: 6 minutes;
+`same_dec`: 4 minutes.
 
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same
