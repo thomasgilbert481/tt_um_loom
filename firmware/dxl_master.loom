@@ -1,0 +1,401 @@
+; dxl_master.loom
+; A ROBOTIS DYNAMIXEL Protocol 2.0 main controller: it takes an
+; instruction (ID, instruction, parameters) from the host, sends it as
+; an instruction packet on the one half-duplex TTL wire with its byte
+; stuffing, length and CRC, lets go of the wire, waits for the status
+; packet with a timeout, checks its header, ID, instruction and CRC,
+; removes its stuffing and gives the host its error byte and parameters.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): DYNAMIXEL is in no design
+; document. It uses what dxl_servo.loom uses (its header says what each
+; part was built for): the M2 core (pins, deadlines, a timed WAITP for
+; the answer timeout and the byte-to-byte limit, the FIFOs), OEP for the
+; turn-around, OUT to drive the wire bit by bit, the tick restart on a
+; TICK_INT write (SEMANTICS 4) to lock the bit grid to every start edge,
+; SHI (6.9) for the data bits, the CRC unit given DYNAMIXEL's polynomial
+; 0x8005 and the initial value 0x0E28 (the CRC of FF FF FD 00), fed by SHO
+; to pin index 31 most significant bit first, and LD/ST (6.11). No
+; hardware knows DYNAMIXEL or a UART: the packet, the stuffing, the length
+; that counts it, the CRC, the turn-around, the timeout and the checks of
+; the status are firmware.
+;
+; The protocol is in dxl_servo.loom's header and in
+; tools/protomodels/dynamixel.py, which cites the ROBOTIS e-Manual
+; ("DYNAMIXEL Protocol 2.0", "CRC Calculation") and the RevEng catalogue.
+; A status is expected for every instruction except one to the broadcast
+; ID 0xFE that is not a PING.
+;
+; Pins: LINE = BIDIR0, the DYNAMIXEL data wire. Driven push-pull from one
+; bit before the first start edge of a packet to the end of its last stop
+; bit, released otherwise (the board's pull-up holds it high).
+;
+; Rate: two ticks a bit, as dxl_servo: the host sets TICK_INT/TICK_FRAC to
+; half a bit before RUN. The deadline pairs are proved for ticks of 60
+; clocks or more (.tick below).
+;
+; Settings: two words of data memory the host loads with the image (SET
+; below): the answer timeout, in half-bit ticks from the end of the last
+; stop bit to the status's first start edge (the servo's Return Delay Time
+; is at most 508 us), and the byte-to-byte limit, 1.5 ms in half-bit ticks
+; from the middle of a stop bit; both under 32768.
+;
+; Host (INQ[0]), one instruction at a time: INST << 8 | ID, then N, the
+; number of parameters (0 .. 28), then N words, one parameter byte each
+; (bits 7:0).
+;
+; Result (OUTQ[0]), one word an instruction, then the status's parameters:
+;     N << 8 | ERR   a good status: its error byte; then its ID and N
+;                    parameter words (N up to 28), stuffing removed. To a
+;                    broadcast PING the first servo to answer is taken
+;     0xFD00         sent; no status expected (broadcast, not PING)
+;     0xFE00         a status came but was bad: a CRC error, another ID,
+;                    not INST 0x55, a length under 4, or a framing
+;                    error after the header
+;     0xFF00         no status before the timeout, a gap over 1.5 ms, or
+;                    a length over 33 (the packet is not taken)
+; A long result may stall the program until the host pops it (the PUSHes
+; block; the wire is idle then).
+;
+; Data memory, first in thread 0's quarter behind a JMP at the reset
+; vector (so every MOV16 of an address is one word):
+;     SET  0x001 .. 0x002  the settings: the answer timeout, the gap limit
+;     TXB  0x003 .. 0x02E  the instruction packet: FF FF FD 00 (loaded with
+;                          the image), ID, LEN, INST, the parameters
+;                          stuffed (up to 28 + 9), the CRC
+;     BUF  0x02F .. 0x052  the status from its ID on (36: LEN up to 33)
+;
+; Words: 288 in the image (the JMP, the two settings and the header
+; among them), code 0x053 .. 0x16B, so it spills into thread 2's quarter
+; (threads 1 and 2 must not be started; thread 3's quarter is free). TXB
+; past its header and BUF are written before they are read.
+;
+; Timing: the bytes go out back to back on the half-bit grid, every edge
+; the slot after its WAITD; the status is received as in dxl_servo (each
+; bit sampled at its middle on a grid restarted 8 to 11 clocks after each
+; start edge). Building an instruction takes about 20 slots a parameter
+; while the wire is idle; checking a status takes about 30 slots a byte
+; after its last stop bit.
+;
+; Weaker than a controller with a UART: the master takes one status for
+; each instruction (for a broadcast PING, the first; the others would be
+; heard as noise before the next instruction), and nothing for Sync or
+; Bulk Read, whose several status packets it does not collect. It never
+; retries; the host decides.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .tick   60                      ; the shortest tick the pairs are proved for
+        .pins   LINE = BIDIR0
+        .equ    NOPIN = 31              ; SHO's pin: no write reaches it (6.3)
+        .equ    CFG_RX = 0              ; SHI: NRZ, LSB first, no CRC
+        .equ    CFG_CRC = 0x202         ; SHO: MSB first (DIR), CRC_EN
+        .equ    SET = 0x001
+        .equ    TMO = 0                 ; SET + 0: the answer timeout, ticks
+        .equ    GAPW = 1                ; SET + 1: 1.5 ms in half-bit ticks
+        .equ    TXB = SET + 2
+        .equ    BUF = TXB + 44
+        .equ    MAXLEN = 33
+
+        JMP     start
+        .org    SET
+        .word   1200, 174               ; 1.04 ms, 1.5 ms at 57600 baud
+        .org    TXB
+        .word   0xFF, 0xFF, 0xFD, 0x00  ; the header
+        .org    BUF + MAXLEN + 3
+
+start:  .csr    BE_PINS, pin(LINE) << 5 | NOPIN ; SHI reads LINE, SHO no pin
+        .csr    CRC_POLY, 0x8005        ; CRC-16/UMTS
+        .csr    CRC_INIT, 0x0E28        ; the CRC of FF FF FD 00
+        .csr    OUTGRP, (1 << 5) | pin(LINE)    ; OUT drives LINE alone
+        SETP    LINE, 1
+        OEP     LINE, 0                 ; released: the pull-up holds it high
+        CSRR    r6, TICK_INT            ; the host's half-bit
+
+; ------------------------------------------------- an instruction packet
+; From the host: INST << 8 | ID, N, N parameters. Built in TXB with the
+; parameters stuffed (r5 counts FF FF FD: 1 FF, 2 FF FF), then LEN, then
+; the CRC from the ID on (the header is in CRC_INIT).
+cmd:    .csr    BE_CFG, CFG_CRC
+        POP     r0
+        MOV16   r7, TXB
+        MOV     r1, r0
+        SHLI    r1, 8
+        SHRI    r1, 8
+        ST      r1, r7, 4               ; ID
+        SHRI    r0, 8
+        ST      r0, r7, 7               ; INST
+        LDI     r0, 0
+        ST      r0, r7, 6               ; LEN_H
+        POP     r3                      ; N
+        MOV     r4, r7
+        ADDI    r4, 8
+        LDI     r5, 0
+        TEST    r3, r3
+        BZ      bdone
+bl:     POP     r0
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ST      r0, r4, 0
+        INC     r4
+        LDI     r1, 0xFF
+        CMP     r0, r1
+        BZ      bff
+        LDI     r1, 0xFD
+        CMP     r0, r1
+        BNZ     bk0
+        CMPI    r5, 2
+        BNZ     bk0
+        ST      r1, r4, 0               ; FF FF FD: an FD is stuffed
+        INC     r4
+bk0:    LDI     r5, 0
+        JMP     bnext
+bff:    TEST    r5, r5
+        BZ      bf1
+        LDI     r5, 2
+        JMP     bnext
+bf1:    LDI     r5, 1
+bnext:  DJNZ    r3, bl
+bdone:  MOV     r0, r4
+        SUB     r0, r0, r7
+        SUBI    r0, 5                   ; LEN: INST, the parameters, CRC
+        ST      r0, r7, 5
+        MOV     r2, r7
+        ADDI    r2, 4
+        CRCI
+crct:   LD      r0, r2, 0
+        INC     r2
+        SHLI    r0, 8
+        LDSR    r0
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        CMP     r2, r4
+        BNZ     crct
+        STCRC   r0
+        ST      r0, r4, 0               ; CRC_L (the sender takes 7:0)
+        SWAP    r0, r0
+        ST      r0, r4, 1               ; CRC_H
+        MOV     r5, r4
+        ADDI    r5, 2
+        SUB     r5, r5, r7              ; the bytes to send
+
+; Sent on the half-bit grid: the wire driven high a bit before the first
+; start edge, the bytes back to back, released at the end of the last
+; stop bit.
+        LDI     r0, 1
+        OUT     r0
+        OEP     LINE, 1
+        MOV     r4, r7
+        SETD    0
+txby:   LD      r0, r4, 0
+        INC     r4
+        LDIH    r0, 1                   ; bit 8: the stop bit
+        SHLI    r0, 1                   ; bit 0: the start bit
+        LDI     r1, 10
+txb:    WAITD   2
+        OUT     r0                      ; every edge: the slot after its WAITD
+        SHRI    r0, 1
+        DJNZ    r1, txb
+        DJNZ    r5, txby
+        WAITD   2                       ; the end of the last stop bit
+        OEP     LINE, 0                 ; released
+
+; ---------------------------------------------------------- the status
+; None is expected for a broadcast that is not a PING.
+        LD      r0, r7, 4
+        LDI     r1, 0xFE
+        CMP     r0, r1
+        BNZ     want
+        LD      r0, r7, 7
+        CMPI    r0, 1
+        BZ      want
+        MOV16   r1, 0xFD00              ; sent, no status expected
+        JMP     res1
+
+; Registers while receiving, as in dxl_servo: r0 the byte; r1 where the
+; next byte goes; r2 0 while hunting for the header, else where the
+; packet (first its ID and length, then all of it) ends; r3 0 until the
+; length is in, 1 after (while hunting: the older two of the last four
+; bytes); r4 the newer two, then LEN_L's address; r5 the byte-to-byte
+; limit in ticks; r6 the half-bit tick; r7 scratch. The first start edge
+; must come within the timeout from the end of the last stop bit.
+want:   .csr    BE_CFG, CFG_RX
+        MOV16   r7, SET
+        LD      r5, r7, GAPW
+        LD      r0, r7, TMO
+        LDI     r2, 0
+        LDI     r3, 0
+        LDI     r4, 0
+        CSRR    r7, NOW
+        ADD     r7, r7, r0
+        CSRW    TD, r7
+        WAITP   LINE, 0, T
+        CSRW    TICK_INT, r6            ; the tick restarts on the start edge
+        BT      tmo
+        JMP     sbit
+glitch: JMP     bad
+tmo:    MOV16   r1, 0xFF00              ; no status, or a gap
+        JMP     res1
+bad:    MOV16   r1, 0xFE00              ; a bad status
+res1:   PUSH    r1
+        JMP     cmd
+
+; The stop bit, then the next start bit, or a gap over 1.5 ms.
+stop:   WAITD   2                       ; the middle of the stop bit
+        JP      LINE, 0, glitch
+        CSRR    r7, NOW
+        ADD     r7, r7, r5
+        CSRW    TD, r7
+        WAITP   LINE, 0, T
+        CSRW    TICK_INT, r6            ; the tick restarts on the start edge
+        BT      tmo                     ; (no harm done on a timeout)
+sbit:   SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      LINE, 1, glitch         ; high again: a glitch
+        LDI     r0, 8
+        CSRW    CNT, r0
+rbit:   WAITD   2
+        SHI
+        BNZ     rbit
+        STSR    r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        TEST    r2, r2
+        BZ      hbyte
+        ST      r0, r1, 0
+        INC     r1
+        CMP     r1, r2
+        BNZ     stop
+        TEST    r3, r3
+        BNZ     last
+        TEST    r0, r0                  ; LEN_H, just in: must be 0
+        BNZ     drop
+        LD      r7, r4, 0               ; LEN_L
+        SUBI    r7, 3
+        CMPI    r7, MAXLEN - 2          ; C: LEN under 3 or over MAXLEN
+        BC      drop
+        ADD     r2, r1, r7
+        ADDI    r2, 3                   ; the end: after the CRC
+        LDI     r3, 1
+        JMP     stop
+drop:   LDI     r2, 0                   ; back to hunting
+        LDI     r3, 0
+        LDI     r4, 0
+        JMP     stop
+
+; Hunting: the last four bytes must be FF FF FD 00.
+hbyte:  SHLI    r3, 8
+        MOV     r7, r4
+        SHRI    r7, 8
+        OR      r3, r3, r7
+        SHLI    r4, 8
+        OR      r4, r4, r0
+        MOV16   r7, 0xFD00
+        CMP     r4, r7
+        BNZ     stop
+        NOT     r7, r3                  ; Z: the older two are FF FF
+        BNZ     stop
+        MOV16   r1, BUF                 ; the header: the ID comes next
+        MOV16   r2, BUF + 3             ; first the ID and the length
+        LDI     r3, 0
+        MOV16   r4, BUF + 1             ; where LEN_L will be
+        JMP     stop
+
+; A whole status: its stop bit, then the CRC over ID .. the last
+; parameter as received, and the stuffing removed in place (r1 reads, r4
+; writes, r3 counts FF FF FD, r2 the CRC_L byte), as in dxl_servo.
+last:   WAITD   2                       ; the middle of the last stop bit
+        JP      LINE, 1, lstok
+        JMP     bad                     ; a framing error
+lstok:        .csr    BE_CFG, CFG_CRC
+        CRCI
+        MOV16   r1, BUF
+        MOV     r4, r1
+        SUBI    r2, 2
+        LDI     r3, 0
+crcl:   LD      r0, r1, 0
+        INC     r1
+        MOV     r7, r0
+        SHLI    r7, 8
+        LDSR    r7                      ; to the CRC, bit 7 first, and to no pin
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        LDI     r7, 0xFD
+        CMP     r0, r7
+        BZ      isfd
+        LDI     r7, 0xFF
+        CMP     r0, r7
+        BNZ     k0
+        CMPI    r3, 3                   ; FF: a second FF keeps 2, else 1
+        BZ      k1
+        TEST    r3, r3
+        BZ      k1
+        LDI     r3, 2
+        JMP     keep
+k1:     LDI     r3, 1
+        JMP     keep
+isfd:   CMPI    r3, 3
+        BZ      unst                    ; FF FF FD FD: the stuffed byte
+        CMPI    r3, 2
+        BNZ     k0
+        LDI     r3, 3
+        JMP     keep
+unst:   LDI     r3, 0
+        JMP     nextc
+k0:     LDI     r3, 0
+keep:   ST      r0, r4, 0
+        INC     r4
+nextc:  CMP     r1, r2
+        BNZ     crcl
+        STCRC   r0
+        LD      r3, r2, 0               ; CRC_L
+        LD      r7, r2, 1               ; CRC_H
+        SWAP    r7, r7
+        OR      r3, r3, r7
+        CMP     r3, r0
+        BNZ     bad                     ; a CRC error
+
+; The checks: its ID is the one sent (any, for a broadcast PING), INST
+; 0x55, an error byte. Then the result word, the ID and the parameters.
+        MOV16   r7, BUF
+        LD      r5, r7, 0               ; its ID
+        MOV16   r1, TXB
+        LD      r1, r1, 4
+        LDI     r0, 0xFE
+        CMP     r1, r0
+        BZ      anyid                   ; a broadcast PING: any servo's
+        CMP     r5, r1
+        BNZ     bad2                    ; another ID
+anyid:        LD      r0, r7, 3
+        LDI     r1, 0x55
+        CMP     r0, r1
+        BNZ     bad2
+        MOV     r2, r7
+        ADDI    r2, 5                   ; the first parameter
+        MOV     r3, r4
+        SUB     r3, r3, r2              ; C: at least the error byte
+        BNC     bad2
+        LD      r1, r7, 4               ; ERR
+        SWAP    r0, r3
+        OR      r1, r1, r0              ; N << 8 | ERR
+        PUSH    r1
+        PUSH    r5                      ; the ID it came from
+        TEST    r3, r3
+        BZ      cmdj
+par:    LD      r0, r2, 0
+        INC     r2
+        PUSH    r0
+        DJNZ    r3, par
+cmdj:   JMP     cmd
+bad2:   JMP     bad
