@@ -1,0 +1,243 @@
+; tpi_host.loom
+; A programmer for the AVR Tiny Programming Interface (TPI), the three-wire
+; programming port of the ATtiny4/5/9/10 (RESET, TPICLK, TPIDATA): it holds
+; RESET, clocks TPICLK, sends the frames the host gives it on TPIDATA and
+; reads the target's answers after the guard time, with parity and stop-bit
+; checks and a time-out, every answer byte and error reported on OUTQ.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): nothing in Loom was built for
+; TPI. What is new beside the shipped programmers (updi_host, swd_master,
+; jtag_master, swim_host): TPI is a synchronous bus clocked by the host, as
+; SWD is, but its frames look like UART frames (a start bit, eight data bits
+; LSB first, even parity, two stop bits) on one bidirectional data wire, as
+; UPDI's do; the target answers only after a guard time of idle bits that the
+; host must clock out itself (128 + 2 bits after reset); and NVM access is
+; opened by a 64-bit key sent with the SKEY instruction. The program uses:
+;   - the bit engine's SHO and SHI (SEMANTICS 6.9), built for the clocked
+;     serial protocols, with CNT as the bit counter: the frame leaves SR
+;     LSB first, the answer enters it; PAR, built for UART parity;
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10), built
+;     for clock-exact edges (ws2812): every TPICLK edge lands on its tick;
+;   - a bidirectional pin whose output enable the program turns (OEP),
+;     built for the SWD and JTAG turnarounds.
+; What the firmware does that no hardware does: the frames themselves (start,
+; parity and stop bits), the BREAK character, the turn of TPIDATA to the
+; target and back with the idle bit the host owes, the clocking of the guard
+; time while it watches for the start bit, the time-out, the parity and
+; stop-bit checks, and the enable sequence (RESET low, tRST, 16 cycles high).
+;
+; Source: Microchip, "ATtiny4/5/9/10 Data Sheet Complete", DS40002060A
+; (2018), chapter 15 "Programming interface":
+;   15.3.1  enabling: RESET low, wait tRST, TPIDATA high for 16 TPICLK cycles
+;   15.3.3  frame: ST, D0..D7 LSB first, P (even, 15.3.4), SP1, SP2
+;   15.3.5  BREAK: 12 bits or more low
+;   15.3.6  data changes at falling edges, is sampled at rising edges
+;   15.3.7  frame, parity and BREAK exceptions: the target waits for a BREAK
+;   15.3.9  the target drives every 0 and the first of successive 1s, then
+;           tri-states (internal pull-up) and watches for a collision
+;   15.3.10 the target inserts GT + 2 idle bits before it answers (GT from
+;           TPIPCR, 128 at reset); the host inserts at least one idle bit
+;           before its own next start bit
+;   15.4.2  two BREAKs resynchronise the access layer in every state
+;   Table 17-4: tRST >= 400 ns at 5 V. Table 17-9: TPICLK <= 2 MHz, low and
+;           high pulses >= 200 ns, setup 50 ns, hold 100 ns, target output
+;           valid <= 200 ns after the falling edge.
+; The instructions and the key (Tables 15-1 to 15-10) are the host's: this
+; program only carries bytes.
+;
+; Host words (INQ[0]):
+;   0x0000 | b     SEND b as one frame (an instruction or an operand)
+;   0x0100 | b     SEND b, then READ one answer frame (after SLD, SLD+,
+;                  SLDCS or SIN): TPIDATA released after b's second stop
+;                  bit, idle bits clocked until the start bit, the frame
+;                  taken, then TPIDATA driven high for 2 idle bits
+;   0x2000 | v     RESET pin = v (bit 0), then 128 ticks of wait (tRST)
+;   0x4000 | n     IDLE: n TPICLK cycles (1..255) with TPIDATA high; 16
+;                  after RESET low enable the TPI (15.3.1)
+;   0x6000         SYNC: push 0x4000 once everything before it is done
+;   0x8000         BREAK: 12 cycles low, then 2 idle cycles high
+;   0xA000 | t     RATE: TICK_INT = t (13 bits; t >= 17, see Timing)
+; OUTQ[0]: for each READ, the answer as 0x00bb, or an error 0x80cc:
+;   1 parity error, 2 frame error (a stop bit low), 3 time-out (no start
+;   bit within 255 cycles of the instruction: more than the longest guard
+;   time, 130 bits). After an error the target waits for a BREAK (15.3.7),
+;   which is the host's to send. Nothing else is pushed but SYNC's word.
+;
+; Timing, in ticks (TICK_INT = 17 clocks in the image): one TPICLK cycle is
+; 3 ticks, low for 2 and high for 1, every edge staged and exact on its
+; tick: 51 clocks, 891 kHz at 45.45 MHz (Table 17-9 allows 2 MHz; high
+; 374 ns and low 748 ns against 200 ns each). The program changes TPIDATA
+; 6 to 9 clocks after the falling edge (SHO), so setup to the rise is at
+; least 25 clocks (550 ns, against 50 ns) and hold after it at least 23
+; (506 ns, against 100 ns). It samples TPIDATA (SHI, JP) one tick into the
+; low phase plus 3 to 6 clocks, 20 to 23 clocks after the fall: later than
+; the target's 200 ns (9.1 clocks) and 11 clocks or more before the rise.
+; Between host words TPICLK rests high and simply stops: the host owns the
+; clock, so a pause costs nothing, and every word re-anchors with SETD.
+; The deadline pairs are proved for ticks of 17 clocks or more (.csr below):
+; at 16 the loops fit but a staged edge could land a clock late.
+;
+; Pins: TPICLK = OUT0, RESET = OUT1, TPIDATA = BIDIR0, push-pull (OD_MASK
+; stays 0): driven while the host sends, released while the target answers;
+; the board needs a pull-up on TPIDATA for the turnaround (the target has an
+; internal one, 15.3.9). Memory: thread 0's quarter, 0x000 .. 0x07F.
+;
+; Weaker than a dedicated programmer: no collision check on the host side
+; (the target has one, 15.3.9); one answer byte per host word (TPI has no
+; burst read: every SLD+ is its own message, so this costs nothing on the
+; wire); the time-out is fixed; RESET is a logic-level pin, so the 12 V
+; entry for a part whose RSTDISBL fuse is programmed needs a driver on the
+; board; and the NVM programs only at 5 V (15.2), so TPIDATA, TPICLK and
+; RESET need level shifters from Loom's pads.
+;
+; Registers: r0 the frame, r1 a count, r5 the host word, r7 scratch and the
+; status code.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TPICLK = OUT0, RESET = OUT1, TPIDATA = BIDIR0
+        .equ    TICK = 17               ; a third of a TPICLK cycle, clocks
+        .equ    TO = 255                ; the answer time-out, TPICLK cycles
+        .equ    E_PAR = 1
+        .equ    E_FRAME = 2
+        .equ    E_TO = 3
+
+; BE_CFG and BE_PINS keep their reset value 0: SHO and SHI use BIDIR0, LSB
+; first.
+start:  SETP    RESET, 1                ; released: the target runs
+        SETP    TPICLK, 0
+        SETP    TPIDATA, 1
+        OEP     TPIDATA, 1              ; the host owns TPIDATA
+        .csr    TICK_INT, TICK          ; proved from 17 clocks a tick up
+
+cmd:    POP     r5                      ; the next host word (blocks)
+        MOV     r7, r5
+        SHRI    r7, 13                  ; Z: a frame
+        BZ      frame
+        CMPI    r7, 1
+        BZ      rst
+        CMPI    r7, 2
+        BZ      idle
+        CMPI    r7, 3
+        BZ      sync
+        CMPI    r7, 4
+        BZ      brk
+        CMPI    r7, 5
+        BNZ     cmd                     ; 6 and 7: not defined, ignored
+        SHLI    r5, 3
+        SHRI    r5, 3                   ; t
+        CSRW    TICK_INT, r5
+        JMP     cmd
+sync:   LDI     r7, 0
+        LDIH    r7, 0x40                ; 0x4000
+        PUSH    r7
+        JMP     cmd
+rst:    ANDI    r5, 1
+        BZ      rst0
+        SETP    RESET, 1
+        JMP     rst_w
+rst0:   SETP    RESET, 0
+rst_w:  SETD    1
+        WAITD   128                     ; tRST: 2176 clocks at TICK 17
+        JMP     cmd
+idle:   MOV     r1, r5
+        LDIH    r1, 0                   ; n
+        CMPI    r1, 0
+        BZ      cmd
+        SETD    1
+        WAITD   1                       ; on a tick first (no older deadline
+        CALL    cyc                     ; can then fire the staged edge)
+        JMP     cmd
+
+; BREAK: 12 zeros and 2 ones through the same transmit loop as a frame.
+brk:    LDI     r0, 0
+        LDIH    r0, 0x30                ; bits 12 and 13: the two idle bits
+        LDI     r1, 14
+        JMP     txgo
+; A frame: ST at bit 0, D0..D7 at 8:1, P at 9, SP1 and SP2 at 10 and 11.
+frame:  MOV     r7, r5
+        LDIH    r7, 0                   ; b
+        PAR     r0, r7                  ; r0 = b, C = its parity
+        LDIH    r0, 6                   ; the stop bits at 9 and 10
+        BNC     f_p
+        LDIH    r0, 7                   ; and the parity bit at 8
+f_p:    SHLI    r0, 1                   ; the start bit at 0
+        LDI     r1, 12
+txgo:   LDSR    r0
+        CSRW    CNT, r1
+        SETD    1
+        WAITD   1                       ; on a tick first
+tx_b:   SETP    TPICLK, 0, D
+        WAITD   1                       ; the fall
+        SHO                             ; TPIDATA = the next bit; Z after the last
+        WAITD   1
+        SETP    TPICLK, 1, D
+        WAITD   1                       ; the rise: the target samples
+        BNZ     tx_b
+        MOV     r7, r5
+        SHRI    r7, 8
+        ANDI    r7, 1                   ; a READ? (BREAK's word has bit 8 clear)
+        BZ      cmd
+
+; READ: let TPIDATA go, clock idle bits until the start bit, take the frame.
+        OEP     TPIDATA, 0              ; the target's turn: the pull-up holds it
+        LDI     r1, 11
+        CSRW    CNT, r1                 ; D0..D7, P, SP1, SP2
+        LDI     r1, TO
+        SETD    1
+        WAITD   1                       ; on a tick first
+wt:     SETP    TPICLK, 0, D
+        WAITD   1                       ; the fall: the target changes TPIDATA
+        WAITD   1                       ; a tick into the low phase
+        JP      TPIDATA, 0, got         ; low: the start bit
+        SETP    TPICLK, 1, D
+        WAITD   1                       ; an idle bit's rise
+        DJNZ    r1, wt
+        LDI     r7, E_TO
+        JMP     fin
+got:    SETP    TPICLK, 1, D
+        WAITD   1                       ; the start bit's rise
+rx_b:   SETP    TPICLK, 0, D
+        WAITD   1
+        WAITD   1
+        SHI                             ; the bit, before its rise; Z after SP2
+        SETP    TPICLK, 1, D
+        WAITD   1
+        BNZ     rx_b
+        STSR    r0
+        SHRI    r0, 5                   ; D7..D0 at 7:0, P at 8, SP1 9, SP2 10
+        LDI     r7, 0
+; The host's turn again: TPIDATA high, then 2 idle bits (15.3.10 asks for 1).
+fin:    SETP    TPIDATA, 1
+        OEP     TPIDATA, 1              ; SP2 is never driven by the target
+        LDI     r1, 2
+        SETD    1
+        WAITD   1                       ; on a tick first
+        CALL    cyc
+        CMPI    r7, E_TO
+        BZ      err
+        MOV     r1, r0
+        SHRI    r1, 9                   ; SP2 SP1
+        LDI     r7, E_FRAME
+        CMPI    r1, 3
+        BNZ     err
+        LDI     r7, E_PAR
+        PAR     r1, r0                  ; C = 1: odd over the data and P
+        BC      err
+        LDIH    r0, 0                   ; 0x00bb
+        PUSH    r0
+        JMP     cmd
+err:    LDIH    r7, 0x80                ; 0x80cc
+        PUSH    r7
+        JMP     cmd
+
+; cyc: r1 TPICLK cycles with TPIDATA as it is. Entered on a deadline with
+; TPICLK high; returns at a rise's deadline.
+cyc:    SETP    TPICLK, 0, D
+        WAITD   1
+        WAITD   1
+        SETP    TPICLK, 1, D
+        WAITD   1
+        DJNZ    r1, cyc
+        RET

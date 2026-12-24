@@ -1,0 +1,275 @@
+; tpi_target.loom
+; The target side of the AVR Tiny Programming Interface (TPI): Loom plays an
+; ATtiny10's programming port, clocked by an external programmer on TPICLK.
+; It enters TPI on RESET low and 16 cycles of TPIDATA high, takes the
+; programmer's frames, answers identification reads (SLDCS of TPIIR, TPISR
+; and TPIPCR, SLD and SLD+ of the signature row) after the guard time set in
+; TPIPCR, takes SSTCS, SSTPR and the SKEY key, and treats parity, frame and
+; BREAK exceptions as the data sheet says.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): nothing in Loom was built for
+; TPI. The program uses:
+;   - the bit engine's SHI and SHO (SEMANTICS 6.9), built for the clocked
+;     serial protocols, with CNT as the bit counter, and PAR, built for UART
+;     parity;
+;   - an open-drain BIDIR pin (OD_MASK), built for I2C: SHO of a 0 pulls
+;     TPIDATA low, of a 1 lets the pull-up make the high;
+;   - level waits on an input pin (WAITP), built for the clocked slaves
+;     (spi_slave): every bit is taken at a level of TPICLK, not an edge, so
+;     work between bits may run into the next phase without losing a bit;
+;   - LD from instruction memory (SEMANTICS 6.11), built for tables: the key
+;     and the signature are words of this program.
+; What the firmware does that no hardware does: the whole physical layer
+; (frame, parity and stop-bit checks, BREAK detection, the error state that
+; waits for a BREAK, the count of guard bits before an answer) and the access
+; layer (instruction decode, the control and status space, the pointer
+; register, the key check).
+;
+; Source: Microchip, "ATtiny4/5/9/10 Data Sheet Complete", DS40002060A
+; (2018): 15.3.1 enabling; 15.3.3, 15.3.4 the frame; 15.3.5 BREAK; 15.3.6
+; data changes at falling edges and is sampled at rising edges; 15.3.7 the
+; exceptions and the error state; 15.3.10 GT + 2 idle bits before an answer;
+; 15.5, Tables 15-1 to 15-9 the instructions; 15.6, Table 15-10 the key
+; 0x1289AB45CDD888FF and NVMEN; 15.7, Tables 15-11 to 15-13 TPISR, TPIPCR,
+; TPIIR (0x80); Table 16-8 the ATtiny10 signature 0x1E 0x90 0x03, at 0x3FC0
+; (Figure 6-1). The key's byte order on the wire (least significant byte
+; first) is avrdude's, src/tpi.h lines 69-70: the data sheet does not say.
+;
+; Host words: none. The program runs from RUN and talks only to TPI.
+;
+; Answers: SLDCS TPIIR 0x80, TPISR (NVMEN, bit 1), TPIPCR (GT); SLD and SLD+
+; at 0x3FC0 .. 0x3FC2 the signature 0x1E 0x90 0x03, anywhere else 0xFF
+; (unprogrammed); SIN 0 (NVMCSR: never busy). Taken: SSTCS TPISR (NVMEN
+; can only be cleared) and TPIPCR (the guard time), SSTPR (bit a selects the
+; byte, 0 the low one), SKEY (the eight bytes compared with the key; all
+; equal sets NVMEN at once), SST and SST+ (no NVM here: the byte is
+; dropped, SST+ moves the pointer), SOUT (dropped). An undefined opcode is
+; taken as a write message with one operand byte.
+;
+; Exceptions (15.3.7): a stop bit low or a parity error puts the program in
+; the error state, where it counts low bits at the rises until 12 in a row
+; (a BREAK); a frame of all zeros is a BREAK. After a BREAK it waits for a
+; high bit, then for a start bit. RESET high with NVMEN clear leaves TPI
+; (15.3.2); with NVMEN set it stays.
+;
+; Timing: every bit is taken at TPICLK's levels: WAITP TPICLK 0, then WAITP
+; TPICLK 1, then the sample (SHI or JP), so a sample lands 4 to 7 clocks
+; after the rise and the work between two bits may run on until the next
+; low phase ends. The longest work, from the sample of a second stop bit to
+; the next WAITP TPICLK 0, is the SLD answer path, 40 slots (160 clocks), so
+; the program needs a TPICLK high plus low of about 168 clocks or more: on
+; the model it keeps up at 84 + 84 and loses a guard bit at 82 + 82. The
+; tests run 100 + 100 (227 kHz) and, on the model, 88 + 88 (258 kHz). That
+; is the finding: the ATtiny follows 2 MHz (Table 17-9), this program about
+; an eighth of it, because between two frames sent back to back it has one
+; bit time to decode a byte (the data sheet sets no lowest TPICLK, so a
+; programmer may always go slower). Its answer bits change 7 to 10 clocks
+; (154 to 220 ns) after the falling edge, by the slot phase (8 in the
+; tests): at the worst 1 clock past the data sheet's 200 ns (Table 17-9,
+; tCLOV), harmless to a programmer that samples late in the low phase, as
+; tpi_host and avrdude's bit-bang do.
+;
+; Pins: TPICLK = IN0, RESET = IN1, TPIDATA = BIDIR0, open drain (OD_MASK
+; bit 0, written whole): the 0s are pulled low and every 1 is the pull-up's,
+; where the ATtiny drives the first 1 of a run (15.3.9); no collision check.
+; Memory: 199 words, 0x000 .. 0x0C6: thread 0's quarter and 71 words of thread
+; 1's, so the program runs alone (thread 1 must not be started).
+;
+; Registers: r0 the frame and the byte, r1 a count, r2 the pointer register
+; PR, r3 GT in 15:8 and the idle bits before an answer (GT + 2) in 7:0, r4 the operand bytes still
+; due, r5 the instruction waiting for them (0: none), r6 NVMEN (bit 1) and
+; a key mismatch (bit 4), r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TPICLK = IN0, RESET = IN1, TPIDATA = BIDIR0
+        .equ    SIG = 0x3FC0
+
+start:  .csr    OD_MASK, 1 << pin(TPIDATA)
+        SETP    TPIDATA, 1              ; released
+off:    LDI     r6, 0                   ; NVMEN 0
+        LDI     r3, 130                 ; TPIPCR 0: 128 + 2 idle bits
+        LDI     r2, 0
+        WAITP   RESET, 0                ; 15.3.1: RESET low ...
+en0:    LDI     r1, 16
+en:     WAITP   TPICLK, 0
+        WAITP   TPICLK, 1
+        JP      TPIDATA, 0, en0         ; ... and 16 cycles with TPIDATA high
+        DJNZ    r1, en
+        JMP     dflt
+
+; The error state: wait for 12 lows in a row (a BREAK), then for a high.
+error:  LDI     r1, 12
+e_l:    WAITP   TPICLK, 0
+        WAITP   TPICLK, 1
+        JP      TPIDATA, 1, error
+        DJNZ    r1, e_l
+brk:    WAITP   TPICLK, 0
+        WAITP   TPICLK, 1
+        JP      TPIDATA, 0, brk         ; a BREAK may be longer than 12 bits
+        JMP     dflt
+rhigh:  CMPI    r6, 2
+        BC      idle                    ; NVMEN set: TPI stays (15.3.2)
+        JMP     off
+
+dflt:   LDI     r5, 0                   ; no instruction waits for operands
+idle:   WAITP   TPICLK, 0
+        JP      RESET, 1, rhigh
+        WAITP   TPICLK, 1
+        JP      TPIDATA, 1, idle        ; an idle bit; low: a start bit
+        LDI     r1, 11
+        CSRW    CNT, r1                 ; D0..D7, P, SP1, SP2
+rb:     WAITP   TPICLK, 0
+        WAITP   TPICLK, 1
+        SHI
+        BNZ     rb
+        STSR    r0
+        SHRI    r0, 5                   ; D7..D0 at 7:0, P at 8, SP1 9, SP2 10
+        TEST    r0, r0
+        BZ      brk                     ; twelve zeros: a BREAK
+        MOV     r1, r0
+        SHRI    r1, 9
+        CMPI    r1, 3
+        BNZ     error                   ; a stop bit low: frame error
+        PAR     r1, r0                  ; C = 1: parity error
+        BC      error
+        LDIH    r0, 0                   ; the byte
+        CMPI    r5, 0
+        BNZ     opnd
+; An instruction (Tables 15-2 to 15-9), by its high nibble.
+        MOV     r7, r0
+        SHRI    r7, 4
+        CMPI    r7, 8
+        BZ      i_ldcs                  ; SLDCS 1000aaaa
+        CMPI    r7, 2
+        BZ      i_sld                   ; SLD 0x20, SLD+ 0x24
+        MOV     r1, r7
+        ANDI    r1, 9
+        CMPI    r1, 1
+        BZ      i_sin                   ; SIN 0aa1aaaa
+        MOV     r5, r0                  ; a write message: operands follow
+        LDI     r4, 1
+        CMPI    r7, 14
+        BNZ     idle
+        LDI     r4, 8                   ; SKEY: eight bytes
+        ANDI    r6, 2                   ; no mismatch yet
+        JMP     idle
+i_sin:  LDI     r0, 0
+        JMP     answer
+i_ldcs: ANDI    r0, 15                  ; a
+        CMPI    r0, 15
+        BZ      c_iir
+        CMPI    r0, 2
+        BZ      c_pcr
+        CMPI    r0, 0
+        BNZ     answer                  ; reserved: 0
+        MOV     r0, r6
+        ANDI    r0, 2                   ; TPISR: NVMEN
+        JMP     answer
+c_iir:  LDI     r0, 0x80                ; TPIIR (Table 15-12)
+        JMP     answer
+c_pcr:  MOV     r0, r3
+        SHRI    r0, 8                   ; TPIPCR: GT, kept in r3[15:8]
+        JMP     answer
+i_sld:  MOV     r1, r2
+        CMPI    r0, 0x20
+        BZ      i_s0
+        ADDI    r2, 1                   ; SLD+: PR + 1
+i_s0:   LDI     r0, 0xFF                ; unprogrammed
+        MOV16   r7, SIG
+        SUB     r1, r1, r7              ; C: PR >= 0x3FC0
+        BNC     answer
+        CMPI    r1, 3
+        BC      answer                  ; past the three signature bytes
+        MOV16   r7, sigtab
+        ADD     r7, r7, r1
+        LD      r0, r7, 0
+        JMP     answer
+
+; An operand byte r0 for the instruction in r5.
+opnd:   MOV     r7, r5
+        SHRI    r7, 4
+        CMPI    r7, 14
+        BZ      o_key
+        CMPI    r7, 12
+        BZ      o_cs
+        CMPI    r7, 6
+        BNZ     o_end                   ; SOUT, undefined: dropped
+        MOV     r7, r5
+        ANDI    r7, 4
+        BNZ     o_inc                   ; SST+ 0x64: the byte dropped, PR + 1
+        MOV     r7, r5
+        ANDI    r7, 8
+        BZ      o_end                   ; SST 0x60: dropped
+        MOV     r7, r5                  ; SSTPR 0x68 | a: which byte?
+        ANDI    r7, 1
+        BNZ     o_prh
+        MOV     r7, r2
+        SHRI    r7, 8
+        SHLI    r7, 8
+        OR      r2, r7, r0              ; PR[7:0]
+        JMP     o_end
+o_prh:  LDIH    r2, 0
+        SWAP    r0, r0
+        OR      r2, r2, r0              ; PR[15:8]
+        JMP     o_end
+o_inc:  ADDI    r2, 1
+        JMP     o_end
+o_cs:   MOV     r7, r5
+        ANDI    r7, 15
+        CMPI    r7, 2
+        BZ      o_pcr
+        CMPI    r7, 0
+        BNZ     o_end
+        AND     r6, r6, r0              ; TPISR: NVMEN only cleared
+        ANDI    r6, 2
+        JMP     o_end
+o_pcr:  ANDI    r0, 7                   ; GT
+        MOV16   r7, gttab
+        ADD     r7, r7, r0
+        LD      r3, r7, 0               ; GT + 2
+        SWAP    r0, r0
+        OR      r3, r3, r0              ; and GT in 15:8
+        JMP     o_end
+o_key:  MOV16   r7, keytab + 8
+        SUB     r7, r7, r4
+        LD      r7, r7, 0               ; the byte due (Table 15-10, LSB first)
+        CMP     r7, r0
+        BZ      o_k1
+        ORI     r6, 16                  ; a mismatch
+o_k1:   SUBI    r4, 1
+        BNZ     o_more
+        CMPI    r6, 16                  ; (r6 is 0, 2, 16 or 18)
+        BC      o_end                   ; a mismatch: NVMEN unchanged
+        ORI     r6, 2                   ; NVMEN (15.6)
+o_end:  JMP     dflt
+o_more: JMP     idle
+
+; An answer r0: GT + 2 idle bits after the instruction, then the frame,
+; each bit set after the fall and held to the next fall (15.3.6, 15.3.10).
+answer: MOV     r1, r3
+        LDIH    r1, 0                   ; GT + 2 (2 at least)
+        WAITP   TPICLK, 0               ; the first idle bit: the frame is
+        PAR     r0, r0                  ; built in its low phase. C = parity
+        LDIH    r0, 6                   ; the stop bits at 9 and 10
+        BNC     a_p
+        LDIH    r0, 7                   ; and the parity bit at 8
+a_p:    SHLI    r0, 1                   ; the start bit at 0
+        LDSR    r0
+        LDI     r7, 12
+        CSRW    CNT, r7
+        WAITP   TPICLK, 1
+        SUBI    r1, 1
+a_g:    WAITP   TPICLK, 0
+        WAITP   TPICLK, 1
+        DJNZ    r1, a_g
+a_b:    WAITP   TPICLK, 0
+        SHO                             ; 0 pulls low, 1 lets go; Z after SP2
+        WAITP   TPICLK, 1
+        BNZ     a_b
+        JMP     dflt                    ; released since SP1
+
+gttab:  .word   130, 66, 34, 18, 10, 6, 4, 2        ; GT + 2 (Table 15-13)
+keytab: .word   0xFF, 0x88, 0xD8, 0xCD, 0x45, 0xAB, 0x89, 0x12
+sigtab: .word   0x1E, 0x90, 0x03                     ; ATtiny10 (Table 16-8)

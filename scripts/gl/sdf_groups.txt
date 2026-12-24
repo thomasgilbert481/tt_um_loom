@@ -134,3 +134,5 @@ q55	test_fw	test_fw_usbpd	test_usbpd_crc_error$
 q56	test_fw	test_fw_vitc	test_vitc_line14_field1$
 q57	test_fw	test_fw_msf	test_msf_gen_minute$
 q58	test_fw	test_fw_usbpd	test_usbpd_source_caps_goodcrc$
+q59	test_fw	test_fw_tpi	test_tpi_enables_reads_tpiir_with_both_guard_times_and_the_signature$
+q60	test_fw	test_fw_tpi	test_tpi_target_parity_error_wrong_key_break_and_reset$
