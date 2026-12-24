@@ -19975,7 +19975,8 @@ passed, and the RTL 3 of 3.
   model and the RTL.
 - **PHY-GL-SDF candidate**: `test_t5577_write_and_read_back`
   (2,076,045 ns simulated on the RTL). Gate-level run: group q66 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q66/q67/q68].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-24 (2.08 ms simulated, 1,537 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no coil, field or real T5577 was used; the writer reads
 Manchester answers only; the Loom tag has no page 1, password, AOR,
@@ -20093,8 +20094,9 @@ words), 32 Python tests passed, and the RTL 5 of 5.
   5 minutes before that.
 - **PHY-GL-SDF candidate**: `test_iebus_nak_no_slave` (a write NAKed at
   the slave address: the start bit and 28 bits; 2,714,445 ns simulated on
-  the RTL). Gate-level run: group q67 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q66/q67/q68].
+  the RTL). Gate-level run: group q67 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-24 (2.71 ms simulated,
+  1,695 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no transceiver, car unit or captured AVC-LAN traffic was used;
 the bit timing is from published measurements of Toyota buses, not from
@@ -20257,7 +20259,8 @@ director's check after the merge: both programs assemble clean under
   model and the RTL.
 - **PHY-GL-SDF candidate**: `test_same_enc_preamble_start` (1,066,085 ns
   simulated on the RTL). Gate-level run: group q68 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q66/q67/q68].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-24 (1.07 ms simulated, 954 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio, filter, limiter or broadcast capture was used; the
 two-tone attention signal is not sent; the decoder holds only short

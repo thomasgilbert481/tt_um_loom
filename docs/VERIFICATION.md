@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 68 groups (q1 to q68), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q65 on 2026-12-24, 7 of 7 passed; q66 to q68 [pending: gate-level q66/q67/q68] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 68 groups (q1 to q68), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -934,8 +934,9 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   sending a write that no slave acknowledges, on the scaled bit) and q68
   (the SAME encoder sending the first two preamble bytes after an NNNN
   command, at a scaled bit), to run with the same netlist (SHA-256
-  9dcb8c94), SDF and cell-model files: [pending: gate-level
-  q66/q67/q68].
+  9dcb8c94), SDF and cell-model files. q66 ran from 07:58 to 08:24 UTC,
+  q67 from 08:04 to 08:34 UTC and q68 from 08:15 to 08:33 UTC: **3 of 3
+  passed, none failing.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -1005,22 +1006,20 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q63 | CAN FD transmitter (`test_canfd_tx_four_bytes_acked`, a 6-clock tick) | 2.09 ms | 22 min |
 | q64 | Qi power receiver's modulator (`test_qi_tx_sends_a_control_error_packet`, 72 clocks a half-bit) | 1.01 ms | 14 min |
 | q65 | Wireless M-Bus receiver (`test_wmbus_rx_flags_a_bad_code_word`, the real 100 kchip/s) | 2.96 ms | 22 min |
-| q66 | T5577 writer (`test_t5577_write_and_read_back`, a 16-clock field clock) | [pending: gate-level q66] | [pending: gate-level q66] |
-| q67 | IEBus unit (`test_iebus_nak_no_slave`, a 0.25 us tick) | [pending: gate-level q67] | [pending: gate-level q67] |
-| q68 | SAME encoder (`test_same_enc_preamble_start`, a scaled bit) | [pending: gate-level q68] | [pending: gate-level q68] |
+| q66 | T5577 writer (`test_t5577_write_and_read_back`, a 16-clock field clock) | 2.08 ms | 26 min |
+| q67 | IEBus unit (`test_iebus_nak_no_slave`, a 0.25 us tick) | 2.71 ms | 28 min |
+| q68 | SAME encoder (`test_same_enc_preamble_start`, a scaled bit) | 1.07 ms | 16 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
   Nexa, ARINC 717, C64 tape, FDX-B, Game Boy Printer, DYNAMIXEL and
   PT2262 scenarios run their scaled bit times, ticks, fields or clocks,
-  as on the RTL. With gate 7 and q47 to q65 that is 139 groups and 203
-  scenario runs on the submitted netlist (201 distinct scenarios: q23 is
+  as on the RTL. With gate 7 and q47 to q68 that is 142 groups and 206
+  scenario runs on the submitted netlist (204 distinct scenarios: q23 is
   a second run of one of gate 7's, and q55 ran twice, before and after
-  the USB PD timing fix), none failing; q66 to q68 are [pending:
-  gate-level q66/q67/q68]. Of the 156 rows of the README's
-  post-hardware protocol table, every one but T5577, IEBus and SAME has
-  a scenario that passed on the netlist; those three are [pending:
-  gate-level q66/q67/q68].
+  the USB PD timing fix), none failing. Of the 156 rows of the README's
+  post-hardware protocol table, every one has a scenario that passed on
+  the netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

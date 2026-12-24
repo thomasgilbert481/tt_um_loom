@@ -1,4 +1,4 @@
-# PHY-GL-SDF groups q1 to q65: the programs added after gate 7 of D-037, on the submitted netlist,
+# PHY-GL-SDF groups q1 to q68: the programs added after gate 7 of D-037, on the submitted netlist,
 # typical-corner cell delays, with the build PDK's cell models
 #
 # Run with scripts/gl/sdf_groups.sh on a local machine (WSL on a Windows laptop, Icarus Verilog and
@@ -33,6 +33,9 @@
 #   q63:        alone, started 2026-12-24 06:38:29 UTC, ended 2026-12-24 07:01:27 UTC.
 #   q64:        alone, started 2026-12-24 06:44:56 UTC, ended 2026-12-24 07:00:19 UTC.
 #   q65:        alone, started 2026-12-24 06:58:10 UTC, ended 2026-12-24 07:21:25 UTC.
+#   q66:        alone, started 2026-12-24 07:58:14 UTC, ended 2026-12-24 08:24:39 UTC.
+#   q67:        alone, started 2026-12-24 08:04:53 UTC, ended 2026-12-24 08:34:22 UTC.
+#   q68:        alone, started 2026-12-24 08:15:54 UTC, ended 2026-12-24 08:33:05 UTC.
 # The run logs do not record the commit of the test bench. The working tree moved from 77be7cf to
 # 444ef07 while the runs went on (the group lines q34 to q37 not yet committed); between those two
 # commits no test module, model or program that q1 to q32 load changed. q38 to q46 ran on
@@ -43,8 +46,9 @@
 # q55 in b61e193, q56 in 645ccae, q57 in 3bf8b7b). q55 ran again, and q58 was added, after the
 # USB PD sink's timing fix (1ac02ba: the inter-frame gap and TXEN, checked against the USB PD
 # specification); both ran on 1ac02ba with the same netlist, SDF and cell models (group line q58 in 1ac02ba).
-# q59 to q65 ran on 2026-12-24 with the same netlist, SDF and cell models (group lines q59 and q60
-# in aceaf23, q61 in 7bbfc8c, q62 in d23b0ee, q63 in 9482a72, q64 in 7253cfc, q65 in 4781b06).
+# q59 to q68 ran on 2026-12-24 with the same netlist, SDF and cell models (group lines q59 and q60
+# in aceaf23, q61 in 7bbfc8c, q62 in d23b0ee, q63 in 9482a72, q64 in 7253cfc, q65 in 4781b06,
+# q66 in c3e24a7, q67 in 4d27bad, q68 in a1005e8).
 # Each group's scenario is the one named in scripts/gl/sdf_groups.txt, and each group's log names the same scenario.
 # Netlist SHA-256 9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143
 #   (the packaged netlist of Hazel build 2790134, the submission; equal to verilog/tt_um_loom.nl.v
@@ -146,6 +150,9 @@ q62   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2240  real_s 1453.66 
 q63   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2089  real_s 1333.14  exit 0  2026-12-24  test_canfd_tx_four_bytes_acked
 q64   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1013  real_s 851.03  exit 0  2026-12-24  test_qi_tx_sends_a_control_error_packet
 q65   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2963  real_s 1318.28  exit 0  2026-12-24  test_wmbus_rx_flags_a_bad_code_word
+q66   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2076  real_s 1537.38  exit 0  2026-12-24  test_t5577_write_and_read_back
+q67   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2714  real_s 1694.72  exit 0  2026-12-24  test_iebus_nak_no_slave
+q68   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1066  real_s 953.51  exit 0  2026-12-24  test_same_enc_preamble_start
 
 # Earlier runs, other cell-model files (2026-12-18 and 2026-12-19). Superseded by the runs above;
 # kept so nothing is lost.
