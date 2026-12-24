@@ -19507,7 +19507,8 @@ words), 33 Python tests passed, and the RTL 4 of 4.
 - **PHY-GL-SDF candidate**: `test_canfd_tx_four_bytes_acked` (2.09 ms
   simulated on the RTL, most of it the host loading the image; the frame
   itself is 3,960 clocks). Gate-level run: group q63 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q63/q64/q65].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-24 (2.09 ms simulated, 1,333 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no real CAN FD transceiver or controller was used; no
 receiver; no arbitration, bit monitoring, error frames or extended
@@ -19634,7 +19635,8 @@ director's check after the merge: both programs assemble clean under
   decoder tick to 96 clocks a quarter-bit, and both passed again.
 - **PHY-GL-SDF candidate**: `test_qi_tx_sends_a_control_error_packet`
   (1.01 ms simulated on the RTL). Gate-level run: group q64 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q63/q64/q65].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-24 (1.01 ms simulated, 851 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no coil, load modulator, demodulator or real Qi device was
 used; Qi v2.0 was not read; the modulator-off point after an odd-length
@@ -19807,8 +19809,9 @@ the RTL 5 of 5.
   Kamstrup frame at the real rate with a balanced 6-chip word that is not
   a code word; it runs the receiver's clock recovery, `SHI`, `LD`, the CRC
   unit and the flag path; 2.96 ms simulated on the RTL with the image
-  load). Gate-level run: group q65 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q63/q64/q65].
+  load). Gate-level run: group q65 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-24 (2.96 ms simulated,
+  1,318 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio, meter or over-the-air capture was used; EN 13757-4
 was not read; the receiver decodes 91 to 106 kchip/s, short of the 88 to

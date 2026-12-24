@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 65 groups (q1 to q65), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q62 on 2026-12-24, 4 of 4 passed; q63 to q65 [pending: gate-level q63/q64/q65] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 65 groups (q1 to q65), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q65 on 2026-12-24, 7 of 7 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -925,7 +925,9 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   at 72 clocks a half-bit) and q65 (the Wireless M-Bus receiver taking
   the Kamstrup frame at the real 100 kchip/s with a 6-chip word that is
   not a code word), to run with the same netlist (SHA-256 9dcb8c94), SDF
-  and cell-model files: [pending: gate-level q63/q64/q65].
+  and cell-model files. q63 ran from 06:38 to 07:01 UTC, q64 from 06:44
+  to 07:00 UTC and q65 from 06:58 to 07:21 UTC: **3 of 3 passed, none
+  failing.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -992,21 +994,20 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q60 | TPI target (`test_tpi_target_parity_error_wrong_key_break_and_reset`) | 3.15 ms | 33 min |
 | q61 | DYNAMIXEL servo (`test_dxl_stuffed_write_then_read`, scaled 128-clock bit) | 4.23 ms | 38 min |
 | q62 | PT2262/EV1527 receiver (`test_pt2262_rx_decodes_the_captured_ev1527_word`, scaled oscillator period) | 2.24 ms | 24 min |
-| q63 | CAN FD transmitter (`test_canfd_tx_four_bytes_acked`, a 6-clock tick) | [pending: gate-level q63] | [pending: gate-level q63] |
-| q64 | Qi power receiver's modulator (`test_qi_tx_sends_a_control_error_packet`, 72 clocks a half-bit) | [pending: gate-level q64] | [pending: gate-level q64] |
-| q65 | Wireless M-Bus receiver (`test_wmbus_rx_flags_a_bad_code_word`, the real 100 kchip/s) | [pending: gate-level q65] | [pending: gate-level q65] |
+| q63 | CAN FD transmitter (`test_canfd_tx_four_bytes_acked`, a 6-clock tick) | 2.09 ms | 22 min |
+| q64 | Qi power receiver's modulator (`test_qi_tx_sends_a_control_error_packet`, 72 clocks a half-bit) | 1.01 ms | 14 min |
+| q65 | Wireless M-Bus receiver (`test_wmbus_rx_flags_a_bad_code_word`, the real 100 kchip/s) | 2.96 ms | 22 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
   Nexa, ARINC 717, C64 tape, FDX-B, Game Boy Printer, DYNAMIXEL and
   PT2262 scenarios run their scaled bit times, ticks, fields or clocks,
-  as on the RTL. With gate 7 and q47 to q62 that is 136 groups and 200
-  scenario runs on the submitted netlist (198 distinct scenarios: q23 is
+  as on the RTL. With gate 7 and q47 to q65 that is 139 groups and 203
+  scenario runs on the submitted netlist (201 distinct scenarios: q23 is
   a second run of one of gate 7's, and q55 ran twice, before and after
   the USB PD timing fix), none failing. Of the 153 rows of the README's
-  post-hardware protocol table, every one but CAN FD, Qi and Wireless
-  M-Bus has a scenario that passed on the
-  netlist; those three are [pending: gate-level q63/q64/q65].
+  post-hardware protocol table, every one has a scenario that passed on the
+  netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:
