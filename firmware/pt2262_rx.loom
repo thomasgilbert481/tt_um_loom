@@ -1,0 +1,270 @@
+; pt2262_rx.loom
+;
+; PT2262 and EV1527 remote-control receiver at baseband (the codes of most
+; cheap 433 MHz key fobs, door and PIR sensors): IN1 is the data output of
+; an OOK receiver module, high = carrier present. The program finds a sync,
+; takes the remote's oscillator period from it, reads the 24 pulse cycles
+; of a word by their widths, and accepts the word when two consecutive
+; words match, as the PT2272 decoder does; it then reports it once, as
+; PT2262 tri-state pins when every pulse pair is a PT2262 bit, else as an
+; EV1527 code, with the measured sync period.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; these remotes. The bit engine's decoders (SEMANTICS 6.9.1) sample fixed
+; bit cells from a known rate; here the rate is not known in advance (a
+; PT2262's resistor oscillator varies with its supply, and the PT2272 must
+; run 2.5 to 8 times faster to cope), so they are not used. The program
+; uses the level waits with a timeout (`WAITP ... T`, SEMANTICS 6.4)
+; against deadlines it computes and writes (`CSRW TD`), built for the
+; timeouts of PS/2 and I2C, the `NOW` counter read as a time stamp (`CSRR
+; NOW`, 6.6), data memory (`LD`/`ST`, 6.11, built for EEPROM emulation) for
+; the previous word, and the FIFOs. What the firmware does that no
+; hardware does: the hunt for the sync by its 1:31 shape alone; the
+; oscillator period taken from the sync and every window scaled from it;
+; the pulse-width slicing; the two-word match; the PT2262 pair check and
+; the tri-state decode.
+;
+; Pin: RX = IN1, idle low (no carrier).
+;
+; Report (FIFO space read, thread 1), three words, once per accepted code:
+;   word 1  bit 15 the format: 1 PT2262 (every pulse pair short-short,
+;           long-long or short-long), 0 EV1527 (some pair long-short, no
+;           PT2262 bit). PT2262: bits 11:0 the pins tied high, A0 in bit
+;           11. EV1527: C0 in bit 11 .. C11 in bit 0.
+;   word 2  PT2262: bits 11:0 the floating pins, A0 in bit 11. EV1527: C12
+;           in bit 11 .. C19 in bit 4, D0 in bit 3 .. D3 in bit 0.
+;   word 3  the sync period that clocked the word, in ticks (128 alpha).
+; A burst of the same word is reported once; a bad pulse or the end of a
+; burst forgets the word, so the next burst is reported again. On the wire
+; a PT2262 word is also a valid EV1527 word (both are 24 pulse cycles and
+; the same sync): a code with no long-short pair is reported as PT2262.
+; The program blocks on a full OUTQ (four words): the host must read a
+; report's first word within a sync low (124 alpha) or the next word's
+; time stamps come late.
+;
+; Waveform (PT2262 V3.8, PT2272 V3.6, RT1527/EV1527; the reference is
+; tools/protomodels/pt2262.py): with alpha the remote's oscillator period, a
+; pulse cycle is 16 alpha, short (4 high, 12 low) or long (12 high, 4 low);
+; a word is 24 cycles and a sync of 4 high and 124 low, the sync after the
+; word (PT2262) or before it (EV1527).
+;
+; Windows (no document gives the PT2272's; these are the reference model's).
+; A sync is a pulse of H ticks and a low of L with 8 H <= L < 64 H (the
+; data sheets' 4:124 is 1:31); its period S = H + L sets U = S / 32 (4
+; alpha). A data cycle's next rise must come from 3U to 5U after its rise
+; (12 to 20 alpha), its high must last at least U/2 and its low at least
+; U/2 (2 alpha); a high of 2U or more is long (a 1). After the 24th cycle
+; the next sync completes the word, or no rise by 5U (the end of an EV1527
+; burst). Times are `NOW` stamps taken one slot after each level wait ends,
+; so each is late by 0 to 2 slots plus a tick; the windows are wide.
+;
+; Tick (set by the host before RUN): the time base of the stamps. It must
+; make U at least 8 ticks and H below 256 ticks, and alpha must be at
+; least 24 clocks (the program's work after an edge, 20 slots, within 4
+; alpha).
+;   45.45 MHz: TICK_INT 455 (10.01 us): alpha from about 20 us to 640 us
+;     (the captured remotes: 123.3 and 86 us).
+;   RTL tests: TICK_INT 4, with alpha 32 clocks, stated in the test module.
+;
+; Registers: r0 counts down from 25 in a word (2 at cycle 24, 1 at the
+; sync pulse after it), and in the sync code says what is pending (0
+; nothing, 1 a word ended by this sync, 2 a word ended by the end of the
+; burst); r1 the current rise's stamp; r2 U; r3 a pulse's high (H); r4 a
+; fall's stamp; r5 the data address, or the next rise's stamp; r6 cycles
+; 13..24 shifted in at bit 0 (1 long); r7 scratch.
+;
+; Words: 89 in thread 1's quarter (0x080..0x0D8), the report code spilled
+; into thread 2's (0x100..0x13F, 64 words), 8 data words at 0x0F8. With
+; pt2262_tx (86 words in thread 0's quarter) the pair runs on threads 0 and
+; 1 and leaves thread 3's quarter free; thread 2 must not be started.
+; Data memory: cycles 1..12, the previous word, its state (0 none, 1 seen
+; once, 2 reported), the sync period, two saved registers, cycles 13..24.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   RX = IN1
+        .tick   4                       ; the RTL test's tick (no WAITD here)
+        .equ    DATA  = 248             ; the data words, at the quarter's end
+        .equ    W_A   = 0               ; cycles 1..12 of the word being read
+        .equ    W_PA  = 1               ; the previous word, cycles 1..12
+        .equ    W_PB  = 2               ; and 13..24
+        .equ    W_ST  = 3               ; its state
+        .equ    W_S   = 4               ; the sync period before this word
+        .equ    W_H   = 5               ; r3 and r4 kept over the report
+        .equ    W_F   = 6
+        .equ    W_B   = 7               ; cycles 13..24, for an EV1527 report
+
+start:  NOP                             ; settle before the first wait
+
+; Hunt: a pulse of H, then a low of at least 8 H and below 64 H.
+bad:    LDI     r5, DATA                ; forget the previous word
+        LDI     r7, 0
+        ST      r7, r5, W_ST
+hwait:  LDI     r0, 0                   ; nothing pending
+        WAITP   RX, 1
+hrise:  CSRR    r1, NOW
+hfall:  WAITP   RX, 0
+        CSRR    r4, NOW
+        SUB     r3, r4, r1              ; H
+
+; The sync check from r3 = H, r4 = the fall, r0 = what is pending.
+sy:     MOV     r7, r3
+        SHRI    r7, 8
+        BNZ     bad                     ; H of 256 ticks or more
+        MOV     r7, r3
+        SHLI    r7, 3
+        ADD     r7, r7, r4
+        CSRW    TD, r7                  ; the fall + 8 H
+        WAITP   RX, 1, T
+        BNT     early                   ; a rise before 8 H: no sync
+        CMPI    r0, 0
+        BNZ     proc                    ; the word is complete
+sy2:    MOV     r7, r3
+        SHLI    r7, 6
+        ADD     r7, r7, r4
+        CSRW    TD, r7                  ; the fall + 64 H
+        WAITP   RX, 1, T
+        BT      bad                     ; no rise: the burst is over
+        CSRR    r1, NOW                 ; the first data rise
+        SUB     r7, r1, r4              ; L
+        ADD     r7, r7, r3              ; S = H + L
+        LDI     r5, DATA
+        ST      r7, r5, W_S
+        MOV     r2, r7
+        SHRI    r2, 5                   ; U = S / 32
+        LDI     r0, 25                  ; 24 cycles and the sync pulse
+        LDI     r6, 0
+
+; One pulse cycle from its rise at r1: the fall and the next rise by 5U.
+cyc:    MOV     r7, r2
+        SHLI    r7, 2
+        ADD     r7, r7, r2
+        ADD     r7, r7, r1
+        CSRW    TD, r7                  ; the rise + 5U
+        WAITP   RX, 0, T
+        BT      bad                     ; high to 5U
+        CSRR    r4, NOW                 ; the fall
+        SUB     r3, r4, r1              ; H
+        CMPI    r0, 1
+        BZ      sy                      ; the pulse after cycle 24: a sync must end the word
+        MOV     r7, r2
+        SHRI    r7, 1
+        CMP     r3, r7
+        BNC     bad                     ; H below U/2
+        MOV     r7, r2
+        SHLI    r7, 1
+        CMP     r3, r7                  ; C: H of 2U or more, long
+        BNC     short
+        SHLI    r6, 1
+        ORI     r6, 1
+        JMP     half
+short:  SHLI    r6, 1
+half:   CMPI    r0, 14
+        BNZ     rise
+        LDI     r5, DATA                ; twelve cycles in: keep them
+        ST      r6, r5, W_A
+        LDI     r6, 0
+rise:   WAITP   RX, 1, T                ; TD is still the rise + 5U
+        BT      tmo
+        CSRR    r5, NOW                 ; the next rise
+        SUB     r7, r5, r1              ; R
+        MOV     r1, r2
+        SHLI    r1, 1
+        ADD     r1, r1, r2
+        CMP     r7, r1
+        BNC     bad                     ; R below 3U
+        SUB     r7, r5, r4
+        MOV     r1, r2
+        SHRI    r1, 1
+        CMP     r7, r1
+        BNC     bad                     ; the low below U/2
+        MOV     r1, r5
+        DJNZ    r0, cyc                 ; r0 = 1 after cycle 24: a word is pending
+
+tmo:    CMPI    r0, 2
+        BNZ     bad                     ; no rise by 5U inside the word
+        JMP     proc                    ; r0 = 2: the burst ended after cycle 24
+
+early:  CSRR    r1, NOW                 ; this rise starts a pulse
+        LDI     r5, DATA
+        LDI     r7, 0
+        ST      r7, r5, W_ST            ; forget the previous word
+        LDI     r0, 0
+        JMP     hfall
+
+; Spilled into thread 2's quarter (the pair runs on threads 0 and 1 only).
+        .org    0x100
+
+; A complete word: cycles 1..12 in data, 13..24 in r6. Report it on the
+; second of two equal words; r0 says where to go on.
+proc:   LDI     r5, DATA
+        ST      r3, r5, W_H
+        ST      r4, r5, W_F
+        ST      r6, r5, W_B
+        LD      r1, r5, W_A
+        LD      r2, r5, W_PA
+        CMP     r1, r2
+        BNZ     pnew
+        LD      r2, r5, W_PB
+        CMP     r6, r2
+        BNZ     pnew
+        LD      r2, r5, W_ST
+        CMPI    r2, 0
+        BZ      pnew                    ; no previous word
+        CMPI    r2, 2
+        BZ      pdone                   ; reported already
+        LDI     r2, 2
+        ST      r2, r5, W_ST
+
+; Each pair from bit 11 of r1 (then r6): 00 a 0, 11 a 1, 01 an f, 10 no
+; PT2262 bit. r3 the pins high, r4 floating, r2 1 after a 10 pair.
+        SHLI    r1, 4
+        SHLI    r6, 4
+        LDI     r3, 0
+        LDI     r4, 0
+        LDI     r2, 0
+        LDI     r7, 12
+pair:   SHLI    r3, 1
+        SHLI    r4, 1
+        SHLI    r1, 1
+        BC      p1
+        SHLI    r1, 1                   ; 0x
+        BNC     pnext
+        ORI     r4, 1                   ; 01: f
+        JMP     pnext
+p1:     SHLI    r1, 1                   ; 1x
+        BC      p11
+        LDI     r2, 1                   ; 10
+        JMP     pnext
+p11:    ORI     r3, 1                   ; 11: 1
+pnext:  CMPI    r7, 7
+        BNZ     pn2
+        MOV     r1, r6                  ; six pairs: on to cycles 13..24
+pn2:    DJNZ    r7, pair
+        CMPI    r2, 0
+        BNZ     pev
+        LDI     r7, 0
+        LDIH    r7, 0x80
+        OR      r3, r3, r7              ; PT2262
+        JMP     ppush
+pev:    LD      r3, r5, W_A             ; EV1527: the cycles as they came
+        LD      r4, r5, W_B
+ppush:  PUSH    r3                      ; blocks while OUTQ is full
+        PUSH    r4
+        LD      r7, r5, W_S
+        PUSH    r7
+        JMP     pdone
+pnew:   ST      r1, r5, W_PA            ; remember this word, seen once
+        ST      r6, r5, W_PB
+        LDI     r2, 1
+        ST      r2, r5, W_ST
+pdone:  LD      r3, r5, W_H
+        LD      r4, r5, W_F
+        CMPI    r0, 1
+        BNZ     pend
+        JMP     sy2                     ; the sync: on to the next word
+pend:   JMP     bad                     ; the burst is over: forget it
+
+        .org    DATA
+data:   .word   0, 0, 0, 0, 0, 0, 0, 0

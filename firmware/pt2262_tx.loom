@@ -1,0 +1,169 @@
+; pt2262_tx.loom
+;
+; PT2262 and EV1527 remote-control encoder (the chips in most cheap 433 MHz
+; key fobs, door and PIR sensors) at baseband: OUT0 keys the data pin of an
+; OOK transmitter module, high = carrier on. The host gives a format, a
+; number of words and the code: for the PT2262 the twelve tri-state address
+; pins (each tied low, high or left floating), for the EV1527 the 20-bit
+; code and 4 data bits. The program sends the words back to back at the
+; oscillator period the host set, as a key held down would.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; these remotes. The bit engine's encoders (SEMANTICS 6.9.1) send fixed bit
+; cells of equal halves; a pulse cycle here is a 4:12 or 12:4 pulse width,
+; so they are not used. The program uses the deadline-latched pin write
+; (`SETP pin, v, D`, SEMANTICS 6.10, D-016), built so that WS2812 pulses
+; land on the exact clock, the tick divider (TICK_INT and TICK_FRAC,
+; SEMANTICS 4), built for UART rates and here set to the oscillator period,
+; and the host FIFO. What the firmware does that no hardware does: the
+; tri-state pins turned into pulse pairs, the sync after a PT2262 word or
+; before an EV1527 word, the word count, and a burst that ends low.
+;
+; Pin: TX = OUT0, push-pull, idle low (no carrier).
+;
+; Host command (FIFO space, thread 0), three words:
+;   word 1  control: bit 15 the format, 1 PT2262, 0 EV1527; bits 7:0 the
+;           number of words (0 is taken as 4, one PT2262 code frame);
+;           bits 14:8 ignored.
+;   word 2  PT2262: the pins tied high, A0 in bit 11 .. A11 in bit 0.
+;           EV1527: C0 in bit 11 .. C11 in bit 0.
+;   word 3  PT2262: the pins left floating, A0 in bit 11 .. A11 in bit 0
+;           (a pin marked both is sent high). EV1527: C12 in bit 11 ..
+;           C19 in bit 4, D0 in bit 3 .. D3 in bit 0.
+;   Bits 15:12 of words 2 and 3 are ignored. Nothing is pushed to OUTQ.
+;   The next command is taken after the last word.
+;
+; Waveform (the PT2262 V3.8 and PT2272 V3.6 data sheets of Princeton
+; Technology, the Rato RT1527 sheet for the EV1527; the reference is
+; tools/protomodels/pt2262.py, which cites them by page and checks itself on
+; a word captured from each kind of remote): with alpha the oscillator
+; period of the PT2262 (the lck of the EV1527, 8 of its oscillator clocks),
+; a pulse cycle is 16 alpha: short (4 alpha high, 12 low) or long (12 high,
+; 4 low). A PT2262 bit is two cycles: "0" short short, "1" long long, "f"
+; short long. An EV1527 bit is one cycle, short a 0. The sync is 4 alpha
+; high and 124 low. A PT2262 word is its 12 bits (24 cycles) then the sync;
+; an EV1527 word is the sync (its preamble) then C0..C19, D0..D3 (24
+; cycles). Either word is 512 alpha.
+;
+; Tick (set by the host before RUN): one tick is alpha.
+;   The captured PT2262 remote (alpha 123.3 us): at 45.45 MHz TICK_INT 5606
+;   (123.33 us). The captured EV1527 remote (lck about 86 us): TICK_INT
+;   3909 (86.0 us). Any alpha of at least 32 clocks (0.70 us) works.
+;   RTL tests: TICK_INT 32, stated in the test module.
+; Every edge is `SETP TX, v, D` and the WAITD that lands it, on the exact
+; clock edge of its tick (.tick: the schedule is proved for 32 clocks).
+;
+; Registers: r0 words left; r1 1 while the last EV1527 word is going out;
+; r2, r3 the 24 cycles, 1..12 and 13..24, left-aligned (1 long); r4
+; segments left; r5 cycles left in it; r6 the format; r7 the segment.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0
+        .tick   32                      ; the shortest tick the schedule is proved for
+        .equ    LEAD = 2                ; ticks from the third word to the first rise
+        .equ    SH   = 4                ; short high (and long low), alpha
+        .equ    LH   = 12               ; long high (and short low)
+        .equ    SYH  = 4                ; sync high
+        .equ    SYL  = 124              ; sync low
+
+start:  SETP    TX, 0                   ; no carrier
+
+idle:   POP     r1                      ; control
+        POP     r2
+        POP     r3
+        SHLI    r2, 4                   ; bit 11 to bit 15
+        SHLI    r3, 4
+        MOV     r0, r1
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; words
+        BNZ     fmt
+        LDI     r0, 4                   ; 0 is a code frame
+fmt:    MOV     r6, r1
+        SHRI    r6, 15                  ; 1 PT2262
+        BZ      go                      ; EV1527: r2, r3 are the cycles
+
+; PT2262: bit k is the pair (high, high or floating); 1 is a long cycle.
+        MOV     r4, r2                  ; first cycles
+        OR      r5, r2, r3              ; second cycles
+        LDI     r7, 12
+        LDI     r1, 0
+conv:   SHLI    r1, 1
+        SHLI    r4, 1                   ; C = tied high
+        BNC     c1
+        ORI     r1, 1
+c1:     SHLI    r1, 1
+        SHLI    r5, 1                   ; C = high or floating
+        BNC     c2
+        ORI     r1, 1
+c2:     CMPI    r7, 7
+        BNZ     c3
+        MOV     r2, r1                  ; six bits done: cycles 1..12
+        SHLI    r2, 4
+        LDI     r1, 0
+c3:     DJNZ    r7, conv
+        MOV     r3, r1
+        SHLI    r3, 4
+
+go:     SETD    0                       ; re-anchor after the unbounded POPs
+        SETP    TX, 1, D
+        WAITD   LEAD                    ; the first rise
+
+; A word from its first rise: the preamble (EV1527) or cycle 1 (PT2262).
+word:   MOV     r7, r2
+        LDI     r5, 12
+        LDI     r4, 2
+        LDI     r1, 0
+        CMPI    r6, 1
+        BZ      cyc                     ; PT2262: the cycles first
+        CMPI    r0, 1
+        BNZ     pre
+        LDI     r1, 1                   ; the last EV1527 word: end low
+pre:    SETP    TX, 0, D
+        WAITD   SYH                     ; the preamble falls
+        SETP    TX, 1, D
+        WAITD   SYL                     ; cycle 1 rises
+
+; One pulse cycle from bit 15 of r7. At the top its rise has landed.
+cyc:    SHLI    r7, 1                   ; C = long
+        BC      long
+        SETP    TX, 0, D
+        WAITD   SH                      ; a short pulse falls
+        CALL    rise
+        WAITD   LH
+        JMP     next
+long:   SETP    TX, 0, D
+        WAITD   LH                      ; a long pulse falls
+        CALL    rise
+        WAITD   SH                      ; the next rise (unless the end)
+next:   DJNZ    r5, cyc
+        MOV     r7, r3                  ; the second segment
+        LDI     r5, 12
+        DJNZ    r4, cyc
+
+; 24 cycles out. PT2262: the sync pulse has risen.
+        CMPI    r6, 1
+        BNZ     evend
+        SETP    TX, 0, D
+        WAITD   SYH                     ; the sync pulse falls
+        DJNZ    r0, more
+        WAITD   SYL                     ; nothing staged: low through the sync
+        JMP     idle
+more:   SETP    TX, 1, D
+        WAITD   SYL                     ; the next word's cycle 1 rises
+        JMP     word
+evend:  DJNZ    r0, word                ; the next preamble has risen
+        JMP     idle                    ; the line is low: the burst is over
+
+; Stage the rise that ends this cycle, unless it is the last cycle of the
+; last EV1527 word (r1 = 1, r4 = 1, r5 = 1).
+rise:   SETP    TX, 1, D
+        CMPI    r1, 1
+        BNZ     rret
+        CMPI    r4, 1
+        BNZ     rret
+        CMPI    r5, 1
+        BNZ     rret
+        SETP    TX, 0, D                ; replaces the staged rise
+rret:   RET
