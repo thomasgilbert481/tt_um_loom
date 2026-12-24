@@ -1764,3 +1764,30 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   q58 (the GoodCRC reply) was added: 2 of 2 passed, so there are 132
   groups and 196 scenario runs (docs/reviews/d037-q-results.txt). The
   chip was not touched.
+- 2026-12-23/24 (night): the RTL test job had outgrown GitHub's
+  six-hour limit (4 h 48 min at a103fdc; cancelled at six hours on
+  ae376f8 and 2729070; on 7178b25 the runner lost contact). The `test`
+  workflow now runs as seven parallel jobs, the hardware modules and six
+  shards of the firmware scenarios chosen by `LOOM_FW_SHARD` (1fb9a5e);
+  its first run (51508443105) passed all seven, the longest in 1 h 21
+  min. The tools tests in the `lint` workflow (2 h 06 min to 3 h 14 min
+  in one job) now run as four parallel jobs by test file (8d89e15).
+  Then nine protocols Loom was not designed for, in three batches,
+  15 programs: the AVR Tiny Programming Interface (programmer and
+  target), DYNAMIXEL Protocol 2.0 (servo and controller), the PT2262 and
+  EV1527 433 MHz remote codes, a CAN FD transmitter with bit-rate
+  switching (Bosch's frame; no receiver, and the write-up says why), Qi
+  wireless-power packets (both sides), Wireless M-Bus mode T1 (3-of-6
+  chips), a T5577 tag writer and tag, an IEBus (Toyota AVC-LAN) node,
+  and NOAA SAME / EAS headers (encoder and decoder). Each was written
+  from documents the program cites; where none exists (IEBus bit
+  timing) the figures are marked unchecked, and where a program falls
+  short of its specification (the Wireless M-Bus receiver's 91 to 106
+  kchip/s against 88 to 112; the TPI target's answer 20 ns past tCLOV)
+  the write-up says so. Gate level on the submitted netlist: q59 to q68,
+  one scenario per new protocol, 10 of 10 passed, so with gate 7 there
+  are 142 groups and 206 scenario runs and every one of the 156 protocol
+  rows has a passing gate-level scenario
+  (docs/reviews/d037-q-results.txt). Counts at a1005e8: 285 programs,
+  266 written after the hardware, 156 protocols. The chip was not
+  touched.
