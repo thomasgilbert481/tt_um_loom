@@ -1,0 +1,642 @@
+; dxl_servo.loom
+; A ROBOTIS DYNAMIXEL servo on the Protocol 2.0 bus: on the one
+; half-duplex TTL wire it finds instruction packets by their header,
+; checks the CRC over the packet as received, removes the byte stuffing,
+; answers PING, READ and WRITE addressed to its ID from a small control
+; table in data memory, stays silent for other IDs and, except for PING,
+; for the broadcast ID, waits its Return Delay Time before answering,
+; stuffs and CRCs its status packet, and turns the wire round itself.
+;
+; Written on 2026-12-23, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): DYNAMIXEL is in no design
+; document. It uses the M2 core (pins, deadlines, a timed WAITP for the
+; byte-to-byte limit, the FIFOs), OEP for the turn-around, OUT to drive
+; the wire bit by bit, the tick divider's restart on a TICK_INT write
+; (SEMANTICS 4) twice over: to lock the bit grid to every start edge, and
+; to switch the thread's tick to exactly 2 us for the Return Delay Time and
+; back to the bit rate for the answer; the bit engine in manual mode (SHI,
+; SEMANTICS 6.9, built for the synchronous serial programs) and its CRC
+; unit (built for USB's CRC5/CRC16 and CAN's CRC15), given DYNAMIXEL's
+; polynomial 0x8005 with the initial value 0x0E28, which is the CRC of
+; the fixed header FF FF FD 00, so the header need not be fed; and LD/ST
+; to data memory (6.11). As in srxl2_device.loom the CRC is fed by SHO most
+; significant bit first to pin index 31, which no write reaches (6.3):
+; the UART sends a byte least significant bit first, the CRC is defined
+; on bytes taken most significant bit first. No hardware knows DYNAMIXEL
+; or even a UART: the 8N1 framing, the header search, the length rule,
+; the byte stuffing both ways, the CRC feed and check, the control table,
+; the Return Delay Time and the turn-around are firmware.
+;
+; The protocol (ROBOTIS e-Manual "DYNAMIXEL Protocol 2.0", "CRC
+; Calculation" and the XM430-W210 control table; the RevEng catalogue's
+; CRC-16/UMTS; tools/protomodels/dynamixel.py cites each by section):
+; half-duplex UART 8N1, idle high, 57600 baud by default. A packet is
+; FF FF FD 00, ID, LEN_L, LEN_H, INST, the parameters, CRC_L, CRC_H. LEN
+; counts INST, the parameters and the CRC, stuffed bytes included. Any
+; FF FF FD inside INST .. parameters is sent as FF FF FD FD. The CRC is
+; CRC-16/UMTS (polynomial 0x8005, initial 0, not reflected, no final XOR,
+; check value 0xFEE8) over the header through the last parameter as sent,
+; stuffing included, and goes low byte first. Instructions: PING 0x01,
+; READ 0x02 (address, length, both 16-bit little endian), WRITE 0x03
+; (address, then the bytes); the status packet's INST is 0x55, followed
+; by an error byte (0x02 instruction error, 0x03 CRC error, 0x07 access
+; error). The broadcast ID 0xFE gets a status only for PING (and Sync and
+; Bulk Read, not implemented). The status follows the end of the
+; instruction packet after the Return Delay Time, table address 9, in
+; units of 2 us (0 .. 254, initial 250: 500 us). The Status Return Level
+; (address 68) holds back READ (0) and WRITE (0, 1) answers.
+;
+; Pins: LINE = BIDIR0, the DYNAMIXEL data wire (TTL). Released while idle
+; (the board's pull-up holds it high); driven push-pull from the first
+; start edge of an answer to the end of its last stop bit. LED = OUT0
+; follows bit 0 of the table's LED item (address 65) after every WRITE.
+;
+; Rate: two ticks a bit. The host sets TICK_INT/TICK_FRAC to half a bit
+; before RUN: 57600 baud at the signed-off 45.45 MHz is 789.14 clocks a
+; bit, a half-bit of 394 + 146/256 (115200: 197 + 73/256). The program writes TICK_INT back on
+; every start edge, which restarts the tick there, and samples each bit at
+; its middle on that grid; the answer goes out on the same half-bit grid.
+; The deadline pairs are proved for ticks of 60 clocks or more (.tick
+; below), so the fastest rate is 378 kbit/s: 9600, 57600 and 115200 baud
+; are offered; 1 Mbit/s (45.45 clocks a bit) is not, see below.
+;
+; Return Delay Time. At the end of the last stop bit (on the receive grid)
+; the program writes the host's 2-us tick pair into TICK_INT/TICK_FRAC,
+; which restarts the tick there, and anchors TD. It then checks the
+; packet, executes it and builds the answer, and waits for NOW to reach
+; the anchor plus the table's Return Delay Time (read after a WRITE, so a
+; WRITE to address 9 answers after the new value). At that tick it writes
+; the bit tick back (another restart) and starts the first start bit.
+; The first start edge of the answer comes RDT * 2 us plus 36 to 48
+; clocks (about 1 us) after the end of the instruction's last stop bit,
+; as long as the work is done by then (see Timing).
+;
+; Settings: three words of data memory the host loads with the image
+; (SET below): the 2-us tick, TICK_INT and TICK_FRAC (90 and 233 at
+; 45.45 MHz), and the byte-to-byte limit, 1.5 ms in half-bit ticks
+; counted from the middle of a stop bit (half a bit more than the idle:
+; 174 at 57600 baud), under 32768.
+;
+; Report (OUTQ[0]), one word for every packet that ends with a good
+; length, dropped if OUTQ is full:
+;     bits 7:0   the instruction byte
+;     bits 10:8  the error number of the status (sent or held back)
+;     bit 11     broadcast ID
+;     bit 12     CRC error (not executed)
+;     bit 13     a status packet was sent
+;     bit 15     another servo's ID: ignored (bits 14:8 0)
+;
+; Control table (data memory TAB, one item byte a word, bit 8 set on a
+; read-only item; the host reads and writes it through IMEM space with
+; the thread halted). The XM430-W210 items 0 .. 13 (model number 1030,
+; model information 0, firmware version 38, ID 1, baud rate 1, Return
+; Delay Time 250, drive mode 0, operating mode 3, secondary ID 255,
+; protocol type 2), 64 torque enable 0, 65 LED 0, 68 Status Return Level
+; 2, 69 registered instruction 0, 70 hardware error status 0 and 116 ..
+; 119 goal position 0. A READ or WRITE that is not wholly inside one of
+; 0 .. 13, 64 .. 65, 68 .. 70 or 116 .. 119, a READ of length 0, a WRITE
+; touching a read-only item, or a WRITE below 64 while torque enable is 1
+; gets an access error (0x07) and changes nothing. A PING, READ or WRITE
+; with a parameter count it does not allow, or any other instruction,
+; gets an instruction error (0x02). The baud rate item is kept but does not
+; change the rate (the host sets the tick); a WRITE of the ID item is
+; answered from the new ID.
+;
+;
+; Data memory, first in thread 0's quarter (under 0x100, so every MOV16
+; of an address is one word), behind a JMP at the reset vector:
+;     TAB  0x001 .. 0x017  the 23 table items (above), in address order
+;     RNG  0x018 .. 0x023  the four address ranges: start, count, TAB index
+;     SET  0x024 .. 0x029  the settings, then the bit tick's TICK_FRAC, the
+;                          anchor and the report (stored by the program)
+;     SCR  0x02A .. 0x02C  PING's three parameters
+;     TXB  0x02D .. 0x030  FF FF FD 00, the status header; the status goes
+;                          on over BUF, which it reuses
+;     BUF  0x031 .. 0x054  the packet from its ID on, one byte a word (36:
+;                          LEN up to 33; a longer packet is dropped)
+; Words: 456 in the image (43 of them the JMP and the data), code 0x055
+; .. 0x1F1, so it spills from thread 0's quarter through threads 1, 2 and
+; 3 (none of them may be started); 14 words are free (0x1F2 .. 0x1FF).
+; BUF, SCR and SET + 3 .. 5 (45 words) are written before they are read
+; and are not in the image.
+;
+; Timing.
+;   - Receive: each bit is sampled at its middle on the half-bit grid that
+;     restarts 8 to 11 clocks after each start edge (tested only at the
+;     nominal rates; the e-Manual allows 3 % baud error). After a byte's last data bit
+;     the program has one bit to store it (the longest path, the length
+;     check, is 29 slots, 116 clocks: the 60-clock tick); after its stop
+;     bit's middle it is watching the line again within 5 slots.
+;   - Answer: the work between the end of the packet and the status
+;     (the CRC and unstuffing pass over the packet, the table, the status
+;     built, stuffed and CRCed) takes 26 us (a CRC error) to 78 us (a READ
+;     of 14 bytes) at 45.45 MHz, whatever the baud rate. A Return Delay
+;     Time shorter than that answers late by the difference; 40 (80 us) or
+;     more is met by every READ under 14 bytes and every WRITE, 250 (the
+;     initial value) by everything.
+;   - Turn-around: the line is driven from the first start edge and let go
+;     at the end of the last stop bit; the bytes go back to back.
+;
+; Weaker than a real servo's UART: the line is not watched during the work
+; after a packet, so a packet that follows a broadcast WRITE (no status)
+; within about 80 us loses its first bytes and is not found (a real
+; controller waits for the status, or for the servo, before the next one).
+; 1 Mbit/s cannot be offered: a start edge is found to within a slot and
+; the tick restarts 8 to 11 clocks after it, a quarter of a 45-clock bit,
+; and storing a byte takes up to 29 slots, more than two bits. Not
+; implemented: Reg Write, Action, Factory Reset, Reboot, Clear, Control
+; Table Backup, Sync and Bulk Read and Write (answered with an
+; instruction error when addressed to this ID), the alert bit and
+; hardware errors, the data range and limit checks of each item, and how
+; several servos would share the answer to a broadcast PING (the e-Manual
+; does not say; this one answers after its Return Delay Time, as to a
+; direct PING). A packet with a bad CRC to this ID is answered with error
+; 0x03 and not executed (the e-Manual lists the error, not when it is
+; sent).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .tick   60                      ; the shortest tick the pairs are proved for
+        .pins   LINE = BIDIR0, LED = OUT0
+        .equ    NOPIN = 31              ; SHO's pin: no write reaches it (6.3)
+        .equ    CFG_RX = 0              ; SHI: NRZ, LSB first, no CRC
+        .equ    CFG_CRC = 0x202         ; SHO: MSB first (DIR), CRC_EN
+        .equ    TAB = 0x001             ; data first, under 0x100: one-word MOV16s
+        .equ    RNG = TAB + 23
+        .equ    SET = RNG + 12
+        .equ    T2I = 0                 ; SET + 0: the 2-us tick, TICK_INT
+        .equ    T2F = 1                 ; SET + 1: and TICK_FRAC
+        .equ    GAPW = 2                ; SET + 2: 1.5 ms in half-bit ticks
+        .equ    FRACB = 3               ; SET + 3: the bit tick's TICK_FRAC
+        .equ    ANCH = 4                ; SET + 4: NOW at the end of the packet
+        .equ    REP = 5                 ; SET + 5: the report while sending
+        .equ    SCR = SET + 6
+        .equ    TXB = SCR + 3           ; the status: its header, then over BUF
+        .equ    BUF = TXB + 4
+        .equ    MAXLEN = 33
+        .equ    I_ID = 7                ; TAB indices
+        .equ    I_RDT = 9
+        .equ    I_TORQUE = 14
+        .equ    I_LED = 15
+        .equ    I_SRL = 16
+
+        JMP     start
+        .org    TAB
+        .word   0x106, 0x104, 0x100, 0x100, 0x100, 0x100, 0x126   ; 0 .. 6, read-only
+        .word   1, 1, 250, 0, 3, 255, 2                           ; 7 .. 13
+        .word   0, 0                                              ; 64, 65
+        .word   2, 0x100, 0x100                                   ; 68, 69, 70
+        .word   0, 0, 0, 0                                        ; 116 .. 119
+        .word   0, 14, 0,  64, 2, 14,  68, 3, 16,  116, 4, 19      ; RNG
+        .word   90, 233, 173                                      ; SET: 2 us, 1.5 ms
+        .org    TXB
+        .word   0xFF, 0xFF, 0xFD, 0x00                            ; the status header
+        .org    BUF + MAXLEN + 3
+
+; Registers while receiving: r0 the byte; r1 where the next byte goes;
+; r2 0 while hunting for a header, else where the packet (first its
+; ID and length, then all of it) ends; r3 0 until the length is in, 1
+; after (while hunting: the older two bytes of the last four); r4 the
+; newer two while hunting, then LEN_L's address; r5 the byte-to-byte limit in ticks; r6 the
+; half-bit tick (TICK_INT); r7 scratch.
+start:  .csr    BE_PINS, pin(LINE) << 5 | NOPIN ; SHI reads LINE, SHO no pin
+        .csr    CRC_POLY, 0x8005        ; CRC-16/UMTS
+        .csr    CRC_INIT, 0x0E28        ; the CRC of FF FF FD 00
+        .csr    OUTGRP, (1 << 5) | pin(LINE)    ; OUT drives LINE alone
+        SETP    LINE, 1
+        OEP     LINE, 0                 ; released: the pull-up holds it high
+        SETP    LED, 0
+        CSRR    r6, TICK_INT            ; the host's half-bit
+        CSRR    r0, TICK_FRAC
+        MOV16   r7, SET
+        ST      r0, r7, FRACB
+        LD      r5, r7, GAPW
+
+; ---------------------------------------------------------------- the bus
+hunt:   WAITP   LINE, 1                 ; the line idle (high) first
+        LDI     r2, 0
+        LDI     r3, 0
+        LDI     r4, 0
+        WAITP   LINE, 0                 ; a start bit
+        CSRW    TICK_INT, r6            ; the tick restarts on the start edge
+        JMP     sbit
+
+glitch: JMP     hunt                    ; a low stop bit, a glitch: dropped
+
+; Inside a packet: the stop bit, then the next start bit, or a gap over
+; 1.5 ms drops the packet.
+stop:   WAITD   2                       ; the middle of the stop bit
+        JP      LINE, 0, glitch
+nextb:  CSRR    r7, NOW
+        ADD     r7, r7, r5
+        CSRW    TD, r7
+        WAITP   LINE, 0, T
+        CSRW    TICK_INT, r6            ; the tick restarts on the start edge
+        BT      hunt                    ; (no harm done on a timeout)
+sbit:   SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      LINE, 1, glitch         ; high again: a glitch
+        LDI     r0, 8
+        CSRW    CNT, r0
+rbit:   WAITD   2
+        SHI
+        BNZ     rbit
+        STSR    r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        TEST    r2, r2
+        BZ      hbyte
+        ST      r0, r1, 0
+        INC     r1
+        CMP     r1, r2
+        BNZ     stop
+        TEST    r3, r3
+        BNZ     last
+        TEST    r0, r0                  ; LEN_H, just in: must be 0
+        BNZ     drop
+        LD      r7, r4, 0               ; LEN_L
+        SUBI    r7, 3
+        CMPI    r7, MAXLEN - 2          ; C: LEN under 3 or over MAXLEN
+        BC      drop
+        ADD     r2, r1, r7
+        ADDI    r2, 3                   ; the end: after the CRC
+        LDI     r3, 1
+        JMP     stop
+drop:   LDI     r2, 0                   ; back to hunting
+        LDI     r3, 0
+        LDI     r4, 0
+        JMP     stop
+
+; Hunting: the last four bytes must be FF FF FD 00 (a stuffed FF FF FD FD
+; inside a packet never matches).
+hbyte:  SHLI    r3, 8
+        MOV     r7, r4
+        SHRI    r7, 8
+        OR      r3, r3, r7
+        SHLI    r4, 8
+        OR      r4, r4, r0
+        MOV16   r7, 0xFD00
+        CMP     r4, r7
+        BNZ     stop
+        NOT     r7, r3                  ; Z: the older two are FF FF
+        BNZ     stop
+        MOV16   r1, BUF                 ; the header: the ID comes next
+        MOV16   r2, BUF + 3             ; first the ID and the length
+        LDI     r3, 0
+        MOV16   r4, BUF + 1             ; where LEN_L will be
+        JMP     stop
+
+; ------------------------------------------------------- a whole packet
+; At the middle of its last stop bit; then at its end the tick becomes
+; 2 us, restarted there, and TD is anchored: the Return Delay Time starts.
+last:   MOV16   r7, SET
+        LD      r0, r7, T2I
+        LD      r3, r7, T2F
+        WAITD   2                       ; the middle of the last stop bit
+        JP      LINE, 1, lstok
+        JMP     hunt                    ; framing error: dropped
+lstok:  WAITD   1                       ; the end of the stop bit
+        CSRW    TICK_INT, r0
+        CSRW    TICK_FRAC, r3           ; a 2-us tick from here
+        SETD    0
+        CSRR    r0, TD
+        ST      r0, r7, ANCH
+
+; The CRC over ID .. the last parameter as received (the header is in
+; CRC_INIT), and the stuffing removed in place: r1 reads, r4 writes, r3
+; counts FF FF FD (1: FF, 2: FF FF, 3: FF FF FD), r2 the CRC_L byte.
+        .csr    BE_CFG, CFG_CRC
+        CRCI
+        MOV16   r1, BUF
+        MOV     r4, r1
+        SUBI    r2, 2
+        LDI     r3, 0
+crcl:   LD      r0, r1, 0
+        INC     r1
+        MOV     r7, r0
+        SHLI    r7, 8
+        LDSR    r7                      ; to the CRC, bit 7 first, and to no pin
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        LDI     r7, 0xFD
+        CMP     r0, r7
+        BZ      isfd
+        LDI     r7, 0xFF
+        CMP     r0, r7
+        BNZ     k0
+        CMPI    r3, 3                   ; FF: a second FF keeps 2, else 1
+        BZ      k1
+        TEST    r3, r3
+        BZ      k1
+        LDI     r3, 2
+        JMP     keep
+k1:     LDI     r3, 1
+        JMP     keep
+isfd:   CMPI    r3, 3
+        BZ      unst                    ; FF FF FD FD: the stuffed byte
+        CMPI    r3, 2
+        BNZ     k0
+        LDI     r3, 3
+        JMP     keep
+unst:   LDI     r3, 0
+        JMP     nextc
+k0:     LDI     r3, 0
+keep:   ST      r0, r4, 0
+        INC     r4
+nextc:  CMP     r1, r2
+        BNZ     crcl
+        STCRC   r0
+        LD      r3, r2, 0               ; CRC_L
+        LD      r7, r2, 1               ; CRC_H
+        SWAP    r7, r7
+        OR      r3, r3, r7
+        XOR     r3, r3, r0              ; r3: 0 if the CRC is good
+
+; Whose packet: r1 the report (the instruction, the flags), r2 the ID.
+        MOV16   r7, BUF
+        LD      r1, r7, 3
+        LD      r2, r7, 0
+        MOV16   r7, TAB
+        LD      r0, r7, I_ID
+        CMP     r2, r0
+        BZ      mine
+        LDI     r0, 0xFE
+        CMP     r2, r0
+        BZ      bcast
+        LDIH    r1, 0x80                ; another servo's: ignored
+        JMP     report
+bcast:  LDIH    r1, 0x08
+mine:   TEST    r3, r3
+        BZ      exec
+        MOV16   r7, 0x1000          ; CRC error
+        OR      r1, r1, r7
+        MOV     r0, r1
+        SHRI    r0, 12                  ; C: bit 11, broadcast
+        BNC     crcan
+        JMP     report                  ; not answered, not executed
+crcan:
+        LDI     r0, 3                   ; CRC error, no parameters
+        LDI     r3, 0
+        LDI     r5, 0                   ; answered at any Status Return Level
+        JMP     answer
+
+; Execute: r5 the instruction, r3 the parameter count (stuffing removed).
+; Every case ends at answer with r0 the error, r2 and r3 the parameters'
+; address and count, r5 the lowest Status Return Level that answers it.
+exec:   MOV     r5, r1
+        SHLI    r5, 8
+        SHRI    r5, 8                   ; the instruction
+        MOV16   r7, BUF + 4
+        SUB     r3, r4, r7              ; the parameter count
+        CMPI    r5, 1
+        BNZ     notpg
+        TEST    r3, r3
+        BNZ     badin
+        MOV16   r7, TAB                 ; PING: model number, firmware version
+        LD      r0, r7, 0
+        LD      r2, r7, 1
+        LD      r4, r7, 6
+        MOV16   r7, SCR
+        ST      r0, r7, 0
+        ST      r2, r7, 1
+        ST      r4, r7, 2
+        MOV     r2, r7
+        LDI     r3, 3
+        LDI     r0, 0
+        LDI     r5, 0                   ; answered at any level, and to broadcast
+        JMP     answer
+notpg:  CMPI    r5, 2
+        BZ      rd
+        CMPI    r5, 3
+        BZ      wr
+badin:  LDI     r0, 2                   ; instruction error
+        LDI     r3, 0
+        LDI     r5, 2
+        JMP     answer
+rd:     CMPI    r3, 4
+        BNZ     badin
+        MOV16   r7, BUF + 4
+        LD      r2, r7, 0
+        LD      r0, r7, 1
+        SWAP    r0, r0
+        OR      r2, r2, r0              ; the address
+        LD      r3, r7, 3               ; the length, high byte
+        TEST    r3, r3
+        BNZ     acc
+        LD      r3, r7, 2               ; low byte
+        JMP     loc
+wr:     CMPI    r3, 3
+        BNC     badin
+        MOV16   r7, BUF + 4
+        LD      r2, r7, 0
+        LD      r0, r7, 1
+        SWAP    r0, r0
+        OR      r2, r2, r0              ; the address
+        SUBI    r3, 2                   ; the data bytes
+
+; The range that holds address r2 and all r3 bytes after it: r2 becomes
+; the first item's word in TAB. r0, r4, r7 scratch.
+loc:    TEST    r3, r3
+        BZ      acc
+        MOV16   r7, RNG
+lp:     LD      r0, r7, 0               ; the range's first address
+        MOV     r4, r2
+        SUB     r4, r4, r0              ; C: at or after it
+        BNC     ln
+        LD      r0, r7, 1               ; its count
+        CMP     r4, r0
+        BC      ln                      ; after its end
+        ADD     r4, r4, r3
+        CMP     r0, r4                  ; C: the last byte inside too
+        BNC     acc
+        SUB     r4, r4, r3
+        LD      r0, r7, 2               ; its first TAB index
+        ADD     r4, r4, r0
+        MOV16   r2, TAB
+        ADD     r2, r2, r4
+        CMPI    r5, 3
+        BZ      wrok
+        LDI     r0, 0                   ; READ: the items themselves
+        LDI     r5, 1
+        JMP     answer
+ln:     ADDI    r7, 3
+        MOV16   r0, RNG + 12
+        CMP     r7, r0
+        BNZ     lp
+acc:    LDI     r0, 7                   ; access error
+        LDI     r3, 0
+        SUBI    r5, 1                   ; READ 1, WRITE 2
+        JMP     answer
+
+; WRITE: no read-only item, and the EEPROM area (TAB indices under 14,
+; addresses under 64) only while torque is off; then the bytes go in.
+wrok:   MOV16   r7, TAB
+        LD      r0, r7, I_TORQUE
+        SHRI    r0, 1                   ; C: torque on
+        BNC     wr1
+        MOV16   r0, TAB + 14
+        CMP     r2, r0
+        BNC     acc
+wr1:    MOV     r4, r2
+        MOV     r7, r3
+ro:     LD      r0, r4, 0
+        SHRI    r0, 9                   ; C: bit 8, read-only
+        BC      acc
+        INC     r4
+        DJNZ    r7, ro
+        MOV16   r7, BUF + 6             ; the data bytes
+cp:     LD      r0, r7, 0
+        ST      r0, r2, 0
+        INC     r7
+        INC     r2
+        DJNZ    r3, cp
+        MOV16   r7, TAB
+        LD      r0, r7, I_LED
+        SHRI    r0, 1
+        BC      ledon
+        SETP    LED, 0
+        JMP     wdone
+ledon:  SETP    LED, 1
+wdone:  LDI     r0, 0
+        LDI     r5, 2
+        JMP     answer
+
+; ---------------------------------------------------------- the answer
+; The error goes into the report; a broadcast gets a status only for PING
+; (r5 = 0), and the Status Return Level must be at least r5. The status
+; packet is built in TXB with its parameters stuffed (r5 counts FF FF FD
+; as above), its length and CRC, before the Return Delay Time is up.
+answer: MOV     r4, r0
+        SWAP    r4, r4
+        OR      r1, r1, r4              ; the error, bits 10:8
+        MOV     r4, r1
+        SHRI    r4, 12                  ; C: broadcast
+        BNC     an1
+        TEST    r5, r5
+        BNZ     report
+an1:    MOV16   r7, TAB
+        LD      r4, r7, I_SRL
+        CMP     r4, r5
+        BNC     report                  ; held back by the Status Return Level
+        LD      r4, r7, I_ID
+        MOV16   r7, TXB
+        ST      r4, r7, 4               ; ID
+        ST      r0, r7, 8               ; ERR
+        LDI     r4, 0x55
+        ST      r4, r7, 7               ; INST: status (LEN_H, BUF + 2, is 0)
+        ADDI    r7, 9
+        LDI     r5, 0
+        TEST    r3, r3
+        BZ      bdone
+bl:     LD      r0, r2, 0
+        INC     r2
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; without the read-only flag
+        ST      r0, r7, 0
+        INC     r7
+        LDI     r4, 0xFF
+        CMP     r0, r4
+        BZ      bff
+        LDI     r4, 0xFD
+        CMP     r0, r4
+        BNZ     bk0
+        CMPI    r5, 2
+        BNZ     bk0
+        ST      r4, r7, 0               ; FF FF FD: an FD is stuffed
+        INC     r7
+bk0:    LDI     r5, 0
+        JMP     bnext
+bff:    TEST    r5, r5
+        BZ      bf1
+        LDI     r5, 2
+        JMP     bnext
+bf1:    LDI     r5, 1
+bnext:  DJNZ    r3, bl
+bdone:  MOV16   r0, TXB
+        MOV     r4, r7
+        SUB     r4, r4, r0
+        SUBI    r4, 5                   ; LEN: INST, ERR, parameters, CRC
+        ST      r4, r0, 5               ; LEN_L (LEN_H is 0)
+        MOV     r2, r0
+        ADDI    r2, 4                   ; the CRC from the ID on
+        CRCI
+crct:   LD      r0, r2, 0
+        INC     r2
+        SHLI    r0, 8
+        LDSR    r0
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        CMP     r2, r7
+        BNZ     crct
+        STCRC   r0
+        ST      r0, r7, 0               ; CRC_L (the sender takes 7:0)
+        SWAP    r0, r0
+        ST      r0, r7, 1               ; CRC_H
+        ADDI    r7, 2
+        MOV16   r4, TXB
+        MOV     r5, r7
+        SUB     r5, r5, r4              ; the bytes to send
+
+; The Return Delay Time: TD = the anchor + RDT on the 2-us tick. Then the
+; bit tick again, restarted at once, and the first start edge.
+        MOV16   r7, SET
+        ST      r1, r7, REP
+        LD      r0, r7, ANCH
+        LD      r3, r7, FRACB
+        MOV16   r2, TAB
+        LD      r2, r2, I_RDT
+        ADD     r0, r0, r2
+        CSRW    TD, r0
+        LD      r0, r4, 0               ; 0xFF, with its stop bit (bit 8)
+        INC     r4
+        LDIH    r0, 1
+        LDI     r1, 9
+        SETP    LINE, 0                 ; PIN_OUT low, still released
+        WAITD   0                       ; the Return Delay Time is up
+        CSRW    TICK_INT, r6
+        CSRW    TICK_FRAC, r3           ; the bit tick, restarted here
+        SETD    0
+        OEP     LINE, 1                 ; driven: the first start edge
+        JMP     txb
+txby:   LD      r0, r4, 0
+        INC     r4
+        LDIH    r0, 1                   ; bit 8: the stop bit
+        SHLI    r0, 1                   ; bit 0: the start bit
+        LDI     r1, 10
+txb:    WAITD   2
+        OUT     r0                      ; every edge: the slot after its WAITD
+        SHRI    r0, 1
+        DJNZ    r1, txb
+        DJNZ    r5, txby
+        WAITD   2                       ; the end of the last stop bit
+        OEP     LINE, 0                 ; released
+        SETP    LINE, 1
+        MOV16   r7, SET
+        LD      r1, r7, REP
+        MOV16   r7, 0x2000              ; a status was sent
+        OR      r1, r1, r7
+
+; The report, and back to the bit tick and the bus.
+report: CSRW    TICK_INT, r6
+        MOV16   r7, SET
+        LD      r0, r7, FRACB
+        CSRW    TICK_FRAC, r0
+        LD      r5, r7, GAPW
+        .csr    BE_CFG, CFG_RX
+        SETD    0
+        WAITB   OUTQ_NF, T              ; TD is reached: T = 1 only if OUTQ is full
+        BT      rdone
+        .bounded "guarded by the WAITB above (TD reached); only this thread pushes OUTQ"
+        PUSH    r1
+rdone:  JMP     hunt
