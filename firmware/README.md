@@ -19190,7 +19190,8 @@ words), 37 Python tests passed, and the RTL 3 of 3.
   exercises the receive grid and its restarts, the unstuffing, the CRC
   unit, the switch to the 2-us tick and back, the Return Delay Time, the
   turnaround and a stuffed status. Gate-level run: group q61 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q61/q62].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-24 (4.23 ms simulated, 2,281 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no real ROBOTIS servo or controller was used; 1 Mbit/s is out
 of reach; under a Return Delay Time of 40 the answer can be late; the
@@ -19365,9 +19366,10 @@ under `--strict` (86 and 161 words), 36 Python tests passed, and the RTL
   about 23:49, green on the model 23:52 (all but the real-rate scenario,
   which was green at 00:16 on 2026-12-24), on the RTL 23:56.
 - **PHY-GL-SDF candidate**: `test_pt2262_rx_decodes_the_captured_ev1527_word`
-  (the captured EV1527 word three times at lck 32.6 clocks; 2.22 ms
+  (the captured EV1527 word three times at lck 32.6 clocks; 2.24 ms
   simulated on the RTL with the image load). Gate-level run: group q62 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q61/q62].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-24 (2.24 ms simulated, 1,454 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no real remote, PT2272, transmitter or receiver module was
 used; the capture files are not in the repository; the receiver's windows

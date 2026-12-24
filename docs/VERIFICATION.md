@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 62 groups (q1 to q62), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 and q60 on 2026-12-24, 2 of 2 passed; q61 and q62 [pending: gate-level q61/q62] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 62 groups (q1 to q62), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q62 on 2026-12-24, 4 of 4 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -917,8 +917,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   PT2262 receiver decoding the captured EV1527 word, at a scaled
   oscillator period), to run with the same netlist (SHA-256 9dcb8c94),
   SDF and cell-model files as q38 to q58. q59 and q60 ran together on
-  2026-12-24 from 05:01 to 05:36 UTC: **2 of 2 passed, none failing.**
-  q61 and q62: [pending: gate-level q61/q62].
+  2026-12-24 from 05:01 to 05:36 UTC, q61 from 05:23 to 06:03 UTC and
+  q62 from 05:36 to 06:02 UTC: **4 of 4 passed, none failing.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -983,20 +983,19 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q58 | USB Power Delivery sink's GoodCRC reply (`test_usbpd_source_caps_goodcrc`, the real 300 kbit/s) | 3.33 ms | 29 min |
 | q59 | TPI programmer (`test_tpi_enables_reads_tpiir_with_both_guard_times_and_the_signature`, TPICLK 891 kHz at 45.45 MHz) | 1.69 ms | 23 min |
 | q60 | TPI target (`test_tpi_target_parity_error_wrong_key_break_and_reset`) | 3.15 ms | 33 min |
-| q61 | DYNAMIXEL servo (`test_dxl_stuffed_write_then_read`, scaled 128-clock bit) | [pending: gate-level q61] | [pending: gate-level q61] |
-| q62 | PT2262/EV1527 receiver (`test_pt2262_rx_decodes_the_captured_ev1527_word`, scaled oscillator period) | [pending: gate-level q62] | [pending: gate-level q62] |
+| q61 | DYNAMIXEL servo (`test_dxl_stuffed_write_then_read`, scaled 128-clock bit) | 4.23 ms | 38 min |
+| q62 | PT2262/EV1527 receiver (`test_pt2262_rx_decodes_the_captured_ev1527_word`, scaled oscillator period) | 2.24 ms | 24 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
   Nexa, ARINC 717, C64 tape, FDX-B, Game Boy Printer, DYNAMIXEL and
   PT2262 scenarios run their scaled bit times, ticks, fields or clocks,
-  as on the RTL. With gate 7 and q47 to q60 that is 134 groups and 198
-  scenario runs on the submitted netlist (196 distinct scenarios: q23 is
+  as on the RTL. With gate 7 and q47 to q62 that is 136 groups and 200
+  scenario runs on the submitted netlist (198 distinct scenarios: q23 is
   a second run of one of gate 7's, and q55 ran twice, before and after
   the USB PD timing fix), none failing. Of the 150 rows of the README's
-  post-hardware protocol table, every one but DYNAMIXEL and
-  PT2262/EV1527 has a scenario that passed on the netlist; those two are
-  [pending: gate-level q61/q62].
+  post-hardware protocol table, every one has a scenario that passed on the
+  netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

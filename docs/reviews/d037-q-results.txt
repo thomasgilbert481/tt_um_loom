@@ -1,4 +1,4 @@
-# PHY-GL-SDF groups q1 to q58: the programs added after gate 7 of D-037, on the submitted netlist,
+# PHY-GL-SDF groups q1 to q62: the programs added after gate 7 of D-037, on the submitted netlist,
 # typical-corner cell delays, with the build PDK's cell models
 #
 # Run with scripts/gl/sdf_groups.sh on a local machine (WSL on a Windows laptop, Icarus Verilog and
@@ -26,6 +26,10 @@
 #   q57:        alone, started 2026-12-23 08:28:29 UTC, ended 2026-12-23 08:56:05 UTC.
 #   q55 again, q58: 2 at a time, started 2026-12-23 12:02:10 UTC, q55 ended 12:29:55 UTC,
 #               q58 ended 12:32:12 UTC.
+#   q59, q60:   2 at a time, started 2026-12-24 05:01:54 UTC, q59 ended 05:25:40 UTC,
+#               q60 ended 05:35:45 UTC.
+#   q61:        alone, started 2026-12-24 05:23:56 UTC, ended 2026-12-24 06:03:12 UTC.
+#   q62:        alone, started 2026-12-24 05:36:38 UTC, ended 2026-12-24 06:01:46 UTC.
 # The run logs do not record the commit of the test bench. The working tree moved from 77be7cf to
 # 444ef07 while the runs went on (the group lines q34 to q37 not yet committed); between those two
 # commits no test module, model or program that q1 to q32 load changed. q38 to q46 ran on
@@ -36,6 +40,8 @@
 # q55 in b61e193, q56 in 645ccae, q57 in 3bf8b7b). q55 ran again, and q58 was added, after the
 # USB PD sink's timing fix (1ac02ba: the inter-frame gap and TXEN, checked against the USB PD
 # specification); both ran on 1ac02ba with the same netlist, SDF and cell models (group line q58 in 1ac02ba).
+# q59 to q62 ran on 2026-12-24 with the same netlist, SDF and cell models (group lines q59 and q60
+# in aceaf23, q61 in 7bbfc8c, q62 in d23b0ee).
 # Each group's scenario is the one named in scripts/gl/sdf_groups.txt, and each group's log names the same scenario.
 # Netlist SHA-256 9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143
 #   (the packaged netlist of Hazel build 2790134, the submission; equal to verilog/tt_um_loom.nl.v
@@ -130,6 +136,10 @@ q56   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2297  real_s 1211.70 
 q57   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3246  real_s 1609.99  exit 0  2026-12-23  test_msf_gen_minute
 q55   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3049  real_s 1627.16  exit 0  2026-12-23  test_usbpd_crc_error (again, on 1ac02ba)
 q58   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3333  real_s 1764.22  exit 0  2026-12-23  test_usbpd_source_caps_goodcrc
+q59   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1687  real_s 1376.47  exit 0  2026-12-24  test_tpi_enables_reads_tpiir_with_both_guard_times_and_the_signature
+q60   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3147  real_s 1981.69  exit 0  2026-12-24  test_tpi_target_parity_error_wrong_key_break_and_reset
+q61   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 4230  real_s 2280.75  exit 0  2026-12-24  test_dxl_stuffed_write_then_read
+q62   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2240  real_s 1453.66  exit 0  2026-12-24  test_pt2262_rx_decodes_the_captured_ev1527_word
 
 # Earlier runs, other cell-model files (2026-12-18 and 2026-12-19). Superseded by the runs above;
 # kept so nothing is lost.
