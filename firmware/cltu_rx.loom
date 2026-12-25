@@ -1,0 +1,237 @@
+; cltu_rx.loom
+; A CCSDS telecommand receiver, at the synchronization and channel coding
+; sublayer (CCSDS 231.0-B-4): from a synchronous NRZ-L line (DATA and a
+; bit clock CLK) it searches for the CLTU start sequence, decodes each
+; BCH(63,56) codeword with single-error correction, derandomizes the
+; frame octets, and reports every codeword to the host until one is
+; rejected, which is how a CLTU ends at its tail (231.0 5.3, note 2).
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - the bit engine's SHI (SEMANTICS 6.9), built for the SPI, UART and USB
+;     receive paths: every bit, MSB first, into SR;
+;   - the CRC unit (6.9), built for USB, CAN and CRC-8: the BCH syndrome.
+;     SHI feeds it every received bit; with CRC_POLY 0x8A00 (g(x) = x^7 +
+;     x^6 + x^2 + 1 without its x^7, left-aligned) and CRC_INIT 0 it holds,
+;     after a codeword's 56 information bits, the remainder those bits give.
+;     XORed with the complement of the received parity it is the syndrome;
+;   - LD/ST (6.11), built for the EEPROM and USB programs: a 32-word table
+;     from syndrome to bit position;
+;   - PAR (6.1), built for UART parity: the syndrome's weight, and the
+;     pseudo-randomizer's feedback.
+; What the firmware does that no hardware does: the bit-by-bit start
+; sequence search with one error allowed, the codeword framing, the error
+; location and correction, the derandomizer (a sequence register stepped
+; once a bit) and the reception state machine.
+;
+; Compared with pocsag_rx.loom, the other BCH decoder: POCSAG's
+; BCH(31,21) syndromes are walked one by one, three a bit, while the next
+; codeword arrives; here the code is the (63,56) one, whose generator has
+; the factor x + 1, so one error always leaves a syndrome of odd weight
+; (64 of the 128): PAR rejects every even syndrome (two errors detected,
+; 3.5) and the odd ones index a 64-entry table directly. The search
+; tolerates one error, as 231.0 allows for this mode, where POCSAG's sync
+; search is exact.
+;
+; Standard: CCSDS 231.0-B-4, July 2021 (tools/protomodels/cltu.py gives
+; the sections). Mode: single-error correction (3.5: one error corrected,
+; two detected), so one error is allowed in the start sequence (5.3 note
+; 1, table 8-2). States (5.3, table 5-1): SEARCH, bit by bit, until the
+; last 16 bits differ from 0xEB90 in at most one place (E3); DECODE, 64
+; bits a codeword, until a codeword is rejected (E4), then SEARCH from
+; the end of that codeword (allowed "when a Tail Sequence is used"). The
+; tail C5C5 C5C5 C5C5 C579 gives the syndrome 0x43, odd, the one odd
+; syndrome no single error gives, so it is rejected, as 5.2.4.1 says it is
+; built to be. INACTIVE (S1) is not kept: with no clock nothing happens.
+; Derandomization (6.3.3): the sequence is preset to all ones at the
+; start sequence, XORed with the accepted information bits in order, and
+; preset again after a rejection. Whether frames are randomized is a
+; managed parameter (6.1, table 8-2): the host's configuration word. A
+; codeword with one error is corrected and passed on, as SEC does; its
+; information is derandomized after the correction (an XOR commutes with
+; the flip). Fill octets are passed on (3.4.2 note: the layer above
+; removes them).
+;
+; The line (cltu_tx.loom's): CLK falls at the start of a bit and rises in
+; its middle; DATA is sampled in the first slot after CLK is seen high.
+; The waits are on levels (WAITP), not edges, so the program can be busy
+; through an edge and still take the bit: it needs CLK low and then high
+; again for each bit. Pins: DATA = IN0, CLK = IN1.
+;
+; Timing. No tick: the sender's clock paces everything (no deadline pair,
+; like spi_slave.loom). The longest work, the decode and four PUSHes after
+; a codeword's last bit, must end before the next bit's CLK rise;
+; measured on the model (test_cltu_rx_rate_floor, the longest path: an
+; error in every codeword's seventh octet): a sender's half bit of 100
+; clocks or more (96 loses bits), a bit of 200 clocks, 227 kbit/s at
+; 45.45 MHz, with OUTQ drained in time. cltu_tx.loom's own floor (116)
+; is slower, so the pair is limited by the sender.
+;
+; Host words. INQ[1]: one configuration word at RUN, bit 0 set when the
+; frames are randomized. OUTQ[1], per codeword, its first word:
+;   bits 15:8 the codeword's seventh octet, bits 7:0 the status: 0x01
+;   accepted, 0x03 accepted with one bit corrected (in the information or
+;   the parity); then three words, octets 0 to 5, two a word, the first
+;   in bits 15:8;
+; and when a codeword is rejected (the tail, or two errors), one word:
+;   0x0080 | the syndrome (0x00C3 at the tail).
+; The host must take each report within a codeword's time (64 bits):
+; OUTQ holds four words, and a PUSH that stalls past the next bit's CLK
+; rise loses that bit.
+;
+; Memory (.imem 512): thread 1's code from 0x080, spilling past 0x0FF into
+; thread 2's quarter (the table is at its end), so thread 2 must not be
+; started with this program. With cltu_tx.loom (thread 0, 0x000 to 0x07D,
+; its buffer in thread 3's quarter) only threads 0 and 1 run.
+;
+; Registers: r0 r1 r2 the first six information octets, r3 the seventh in
+; 15:8 (each loaded with the sequence bits first, then XORed with the
+; received bits); r4 the sequence's next 16 bits; r5 its taps (0 when not
+; randomized: then r4 is 0 and the octets pass as received); r6 scratch,
+; the parity octet; r7 the CRC (the remainder), then the syndrome, then the
+; table entry. In SEARCH r2 holds 0xEB90.
+
+        .imem   512
+        .pins   DATA = IN0, CLK = IN1
+        .equ    CFG = (1 << 1) | (1 << 9)       ; DIR MSB first, CRC_EN, ENC NRZ
+        .equ    POLY = 0x45 << 9                ; x^6 + x^2 + 1 of g(x), left-aligned
+        .equ    START = 0xEB90                  ; 5.2.2.2
+        .equ    BTG0 = 0xFF39                   ; the sequence's first 16 bits (6.2)
+        .equ    TAPS = 0xFA                     ; a[k+8] from a[k..k+6] (6.2)
+        .equ    OK = 0x01
+        .equ    FIXED = 0x03
+        .equ    REJECT = 0x80
+
+        .thread 1
+        .csr    BE_PINS, (pin(DATA) << 5) | 31  ; SHI reads DATA; SHO is not used
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0
+        .csr    BE_CFG, CFG
+        POP     r5                      ; the configuration, before any bit
+        ANDI    r5, 1
+        BZ      search
+        LDI     r5, TAPS
+
+; SEARCH (S2): 16 fresh bits, then a comparison every bit.
+search: MOV16   r2, START
+        LDI     r7, 16
+        CSRW    CNT, r7
+sb:     WAITP   CLK, 0
+        WAITP   CLK, 1
+        SHI                             ; Z: 16 bits are in (CNT stays 0)
+        BNZ     sb
+        STSR    r7
+        XOR     r7, r7, r2              ; where the window differs from 0xEB90
+        BZ      found
+        MOV     r6, r7
+        DEC     r6
+        AND     r6, r6, r7              ; one difference: clearing it leaves 0
+        BNZ     sb
+
+; DECODE (S3): a codeword is 16 + 16 + 16 + 8 information bits, then the
+; parity octet.
+found:  LDI     r4, 0
+        CMPI    r5, 0
+        BZ      cw
+        MOV16   r4, BTG0                ; preset at the start sequence (6.3.3.1)
+cw:     CRCI                            ; CRC_INIT 0
+        MOV     r0, r4                  ; this word's sequence bits ...
+        CALL    dw
+        XOR     r0, r0, r6              ; ... XOR the received ones
+        MOV     r1, r4
+        CALL    dw
+        XOR     r1, r1, r6
+        MOV     r2, r4
+        CALL    dw
+        XOR     r2, r2, r6
+        MOV     r3, r4
+        LDI     r7, 8
+        CSRW    CNT, r7
+        CALL    db
+        SHLI    r6, 8
+        XOR     r3, r3, r6
+        SHRI    r3, 8
+        SHLI    r3, 8                   ; the seventh octet in 15:8
+        STCRC   r7                      ; the remainder of the 56 bits
+        LDI     r6, 8
+        CSRW    CNT, r6
+pb:     WAITP   CLK, 0                  ; the parity octet: no sequence step
+        WAITP   CLK, 1
+        SHI
+        BNZ     pb
+        STSR    r6                      ; P'0..P'6 and F0 in 7:0
+        NOT     r6, r6
+        SHRI    r6, 1                   ; P0..P6 in 6:0, P0 in bit 6
+        SHRI    r7, 9                   ; the remainder, its x^6 term in bit 6
+        XOR     r7, r7, r6
+        SHLI    r7, 9
+        SHRI    r7, 9                   ; the syndrome; Z: no error
+        BZ      good
+        PAR     r6, r7                  ; C: odd weight
+        BNC     bad                     ; even: two errors detected (3.5)
+        SHRI    r7, 1                   ; the table index
+        MOV16   r6, 2 * TBL
+        ADD     r6, r6, r7
+        SHRI    r6, 1                   ; the word; C: its high octet
+        LD      r7, r6, 0
+        BNC     lo
+        SHRI    r7, 8
+lo:     SHLI    r7, 8
+        SHRI    r7, 8                   ; t, or 62 (a parity bit), or 63
+        CMPI    r7, 56
+        BNC     fix                     ; t < 56: an information bit
+        CMPI    r7, 63
+        BNZ     fixed                   ; 62: the error was a parity bit
+        LDI     r7, 0x43                ; 63: the one odd syndrome no single
+bad:    LDI     r6, REJECT              ; error gives (the tail's)
+        OR      r7, r7, r6
+        PUSH    r7                      ; E4: rejected
+        JMP     search                  ; from the end of this codeword
+fix:    MOV16   r6, 0x8000
+        SHR     r6, r6, r7              ; bit t mod 16, counted from bit 15
+        SHRI    r7, 4                   ; and the word, t / 16
+        BZ      f0
+        DEC     r7
+        BZ      f1
+        DEC     r7
+        BZ      f2
+        XOR     r3, r3, r6
+        JMP     fixed
+f0:     XOR     r0, r0, r6
+        JMP     fixed
+f1:     XOR     r1, r1, r6
+        JMP     fixed
+f2:     XOR     r2, r2, r6
+fixed:  ORI     r3, FIXED
+        JMP     rep
+good:   ORI     r3, OK
+rep:    PUSH    r3                      ; the report: status and octet 6,
+        PUSH    r0                      ; then octets 0 to 5
+        PUSH    r1
+        PUSH    r2
+        JMP     cw
+
+; 16 information bits (dw), or CNT of them (db), each stepping the
+; sequence once while CLK is low; the received bits are in r6 after.
+dw:     LDI     r7, 16
+        CSRW    CNT, r7
+db:     WAITP   CLK, 0
+        AND     r6, r4, r5
+        SHLI    r4, 1
+        PAR     r6, r6                  ; C = a[k+8]
+        BNC     dk
+        ORI     r4, 1
+dk:     WAITP   CLK, 1
+        SHI
+        BNZ     db
+        STSR    r6
+        RET
+
+; The correction table (tools/protomodels/cltu.py, sec_table; checked
+; against it by tools/tests/test_fw_cltu.py): entry s >> 1 for each odd
+; syndrome s, two a word, the even entry in 7:0.
+TBL:    .word   0x3E3E, 0x243E, 0x1B3E, 0x230E, 0x2E3E, 0x1A0A, 0x0D11, 0x0622
+        .word   0x333E, 0x2D1F, 0x0927, 0x1619, 0x1001, 0x130C, 0x2921, 0x0503
+        .word   0x3F3E, 0x3237, 0x1E31, 0x362C, 0x261D, 0x3008, 0x3518, 0x152B
+        .word   0x0025, 0x1C0F, 0x2F0B, 0x1207, 0x3420, 0x2817, 0x0214, 0x2A04
