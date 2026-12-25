@@ -1,0 +1,199 @@
+; navtex_tx.loom
+; A NAVTEX transmitter at baseband: SITOR collective B-mode (the CCIR 476
+; forward error correction of ITU-R M.476-5 and M.625-4, the NAVTEX format
+; of ITU-R M.540-2) as a 100 Bd bit stream on OUT0, with a key output on
+; OUT1 that is high while an emission is going.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core: pins,
+; deadlines, INQ (SEMANTICS 6.7), the deadline-latched pin write (SETP ...
+; D, 6.10, built so that UART and timer edges land on the exact clock of
+; their tick), and LD from the data memory (6.11, built for tables and
+; buffers) for the code table. No hardware knows a 7-unit code, the time
+; diversity or the phasing: the firmware converts each five-unit ITA2
+; combination to its 7-unit signal through Table 1 held in this program,
+; sends every signal twice, the repeat five slots after the first copy,
+; puts phasing signals in the right positions, and fills gaps in the host's
+; supply with phasing as the recommendation asks. The RF side (F1B, a 170
+; Hz shift on 518 kHz, M.476 Annex 1 sec 1.4) is not this program's: the
+; pin is the bit stream a modulator would key.
+;
+; What differs from firmware/baudot_tx.loom, which sends the same ITA2
+; combinations: Baudot is start-stop (a start element, five code elements
+; and a 1.5-unit stop for every character, the line idle between
+; characters); SITOR-B is synchronous, seven elements a signal with no
+; start or stop, the stream never pauses during an emission, and every
+; valid signal has exactly three Y elements in seven (the constant ratio
+; that lets a receiver see a single error), so a character is 14 bits on
+; the air instead of 7.5 units, for error detection and time diversity.
+;
+; The air format (sources read 2026-12-24):
+;   100 Bd, a bit 10 ms (M.476-5 Annex 1 sec 1.2); a signal 7 bits, bit
+;   position 1 first, B = 0 and Y = 1 (M.625-4 Table 1 note 3); the pin
+;   is the bit value. Signals go out in slots, DX and RX alternating, DX
+;   first. Each signal is sent twice: its DX copy, then four other
+;   signals, then its RX copy (M.476 sec 3.2.1.1, M.625 sec 4.2: 280 ms
+;   between the copies). So the RX slot after DX(k) carries DX(k-2): the
+;   interleave buffer is two registers, DX(k-1) and DX(k-2), shifted once
+;   a DX slot. Phasing: phasing signal 2 (signal repetition, YBBYYBB) in
+;   DX and phasing signal 1 (idle signal alpha, BBBBYYY) in RX (M.476 sec
+;   3.2.1.2 and Table 2); an RX slot whose DX(k-2) was phasing signal 2
+;   sends phasing signal 1, so the RX lane stays in phasing until the
+;   first repeats are due (M.476 Figure 3). End of emission: idle signals
+;   alpha in the DX position (M.476 sec 3.2.7.2: three; M.625 sec 4.6.7.1
+;   and M.540-2 Figure 1: at least 2 s), then the emission stops after
+;   the last DX alpha: the RX copies of the end alphas are not sent.
+;
+; Host words (FIFO space, thread 0):
+;   0x0000 | c   c in bits 4:0: one ITA2 combination (element 1 in bit 0,
+;                Z = 1, as firmware/baudot_tx.loom takes them), sent as its
+;                Table 1 signal in the next DX position. The host owns the
+;                letter and figure shifts and the NAVTEX framing (ZCZC
+;                B1B2B3B4, CR LF, the text, NNNN, CR LF LF, M.540-2 Figure 1).
+;   0x8000 | n   n in bits 7:0: n phasing pairs (phasing 2 in DX); n = 0 is
+;                taken as 1. NAVTEX asks for at least 10 s (M.540 Figure 1):
+;                72 pairs at 140 ms a pair.
+;   0x4000 | n   end of emission: n idle signals alpha in DX (n = 0 as 1),
+;                then the key drops. M.476 asks for three; 2 s of
+;                consecutive alphas (M.625, M.540) needs n >= 17.
+;   A word that arrives while no emission is going starts one: the key
+;   rises, and the first signal's first bit begins 18 ticks after the
+;   word is taken. If INQ is empty when a DX position is due during an
+;   emission, the program sends a phasing pair (M.625 sec 4.6.2: phasing
+;   during breaks in the information flow). Nothing is written to OUTQ.
+;
+; Rate: 16 ticks a bit, set by the host through TICK_INT/TICK_FRAC before
+; RUN. At the signed-off 45.45 MHz a bit is 454 500 clocks: TICK_INT 28406,
+; TICK_FRAC 64 (28 406.25 clocks, exact). Every bit edge is `SETP TX, v, D`
+; and the WAITD that lands it, on the exact clock of its tick (6.10 rule 1),
+; so every bit is exactly 16 ticks. The schedule is proved for ticks of 10
+; clocks or more (.tick); every staged edge is exact there (no .staged_late).
+;
+; Memory: thread 0's quarter, 0x000 .. 0x07F (.imem 512). Code 0x000 ..
+; 0x03F (64 words), Table 1 at TABLE = 0x040 .. 0x05F (32 words): 96 words.
+; Registers: r0 the signal being sent, r1 DX(k-1), r2 DX(k-2), r3 DX(k)
+; and the host word, r4 bits left, r5 phasing pairs left, r6 end alphas
+; left, r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, KEY = OUT1
+        .tick   10                      ; the shortest tick the pairs are proved for
+        .equ    TPB   = 16              ; ticks a bit
+        .equ    BITS  = 7               ; elements a signal (M.476 sec 1.1)
+        .equ    ALPHA = 0x70            ; BBBBYYY: idle alpha, phasing signal 1
+        .equ    REP   = 0x19            ; YBBYYBB: repetition, phasing signal 2
+
+start:  SETP    TX, 0                   ; no emission: line 0, key low
+        SETP    KEY, 0
+
+idle:   POP     r3                      ; block until the host sends a word
+        SETP    KEY, 1                  ; the emission starts
+        LDI     r1, REP                 ; nothing before the first DX: the
+        LDI     r2, REP                 ; first two RX slots send phasing 1
+        LDI     r5, 0
+        LDI     r6, 0
+        SETD    2                       ; re-anchor after the unbounded POP
+        JMP     have
+
+; The next DX position. This runs in the gap after the last bit of the RX
+; signal before it; the first bit of DX(k) is staged at the end of the
+; path and lands on the exact tick where that RX signal ends.
+next:   CMPI    r5, 0
+        BNZ     phase                   ; phasing pairs still to send
+        CMPI    r6, 0
+        BNZ     ending                  ; end alphas still to send
+        WAITB   INQ_NE, T               ; a test, not a wait: TD is reached
+        BT      phase1                  ; no word: a phasing pair (M.625 4.6.2)
+        .bounded "guarded by the WAITB INQ_NE above; only this thread pops INQ"
+        POP     r3
+have:   MOV     r7, r3
+        SHRI    r7, 14                  ; r7 = bits 15:14, Z for a combination
+        BZ      char
+        SHLI    r3, 8
+        SHRI    r3, 8                   ; r3 = n, bits 7:0
+        BNZ     cnt
+        LDI     r3, 1                   ; n = 0 is taken as 1
+cnt:    CMPI    r7, 2
+        BZ      setph                   ; 0x8000: phasing pairs
+        MOV     r6, r3                  ; 0x4000 (or 0xC000): end of emission
+ending: SUBI    r6, 1
+        LDI     r0, ALPHA
+        BZ      last                    ; the last end alpha: no RX after it
+        JMP     dx
+setph:  MOV     r5, r3
+phase:  SUBI    r5, 1
+phase1: LDI     r0, REP                 ; phasing signal 2 in DX
+        JMP     dx
+char:   ANDI    r3, 0x1F
+        LDI     r7, TABLE & 0xFF
+        LDIH    r7, TABLE >> 8          ; the table on any thread
+        ADD     r7, r7, r3
+        LD      r0, r7, 0               ; Table 1: the 7-unit signal
+
+dx:     MOV     r3, r0                  ; keep DX(k) for the buffer
+        CALL    send                    ; the DX slot
+        MOV     r0, r2                  ; the RX slot repeats DX(k-2) ...
+        CMPI    r0, REP
+        BNZ     rx
+        LDI     r0, ALPHA               ; ... or sends phasing 1 for phasing 2
+rx:     CALL    send
+        MOV     r2, r1                  ; shift the interleave buffer
+        MOV     r1, r3
+        JMP     next
+
+last:   CALL    send                    ; the last DX alpha
+        SETP    TX, 0, D                ; its last bit ends on the tick, then
+        WAITD   TPB                     ; the line returns to 0
+        SETP    KEY, 0                  ; and the key drops
+        JMP     idle
+
+; Send r0's seven elements, bit position 1 (bit 0) first. Each is staged
+; and lands TPB ticks after the one before; the first lands TPB ticks after
+; the caller's last deadline.
+send:   LDI     r4, BITS
+bit:    SHRI    r0, 1                   ; C = the next element
+        BC      one
+        SETP    TX, 0, D                ; B
+        JMP     nx
+one:    SETP    TX, 1, D                ; Y
+nx:     WAITD   TPB                     ; the previous element ends, this one lands
+        DJNZ    r4, bit
+        RET
+
+; M.476-5 Table 1 (M.625-4 Table 1): the emitted signal of each ITA2
+; combination, indexed by the combination (element 1 in bit 0, Z = 1);
+; each word holds the signal with bit position 1 in bit 0, Y = 1.
+TABLE:
+        .word   0x15                    ; 00 AAAAA No. 32 blank: YBYBYBB
+        .word   0x29                    ; 01 ZAAAA No. 5 E: YBBYBYB
+        .word   0x13                    ; 02 AZAAA No. 28 LF: YYBBYBB
+        .word   0x38                    ; 03 ZZAAA No. 1 A: BBBYYYB
+        .word   0x23                    ; 04 AAZAA No. 31 space: YYBBBYB
+        .word   0x34                    ; 05 ZAZAA No. 19 S: BBYBYYB
+        .word   0x32                    ; 06 AZZAA No. 9 I: BYBBYYB
+        .word   0x31                    ; 07 ZZZAA No. 21 U: YBBBYYB
+        .word   0x07                    ; 08 AAAZA No. 27 CR: YYYBBBB
+        .word   0x2C                    ; 09 ZAAZA No. 4 D: BBYYBYB
+        .word   0x2A                    ; 0A AZAZA No. 18 R: BYBYBYB
+        .word   0x68                    ; 0B ZZAZA No. 10 J: BBBYBYY
+        .word   0x26                    ; 0C AAZZA No. 14 N: BYYBBYB
+        .word   0x64                    ; 0D ZAZZA No. 6 F: BBYBBYY
+        .word   0x62                    ; 0E AZZZA No. 3 C: BYBBBYY
+        .word   0x61                    ; 0F ZZZZA No. 11 K: YBBBBYY
+        .word   0x0B                    ; 10 AAAAZ No. 20 T: YYBYBBB
+        .word   0x1C                    ; 11 ZAAAZ No. 26 Z: BBYYYBB
+        .word   0x1A                    ; 12 AZAAZ No. 12 L: BYBYYBB
+        .word   0x58                    ; 13 ZZAAZ No. 23 W: BBBYYBY
+        .word   0x16                    ; 14 AAZAZ No. 8 H: BYYBYBB
+        .word   0x54                    ; 15 ZAZAZ No. 25 Y: BBYBYBY
+        .word   0x52                    ; 16 AZZAZ No. 16 P: BYBBYBY
+        .word   0x51                    ; 17 ZZZAZ No. 17 Q: YBBBYBY
+        .word   0x0E                    ; 18 AAAZZ No. 15 O: BYYYBBB
+        .word   0x0D                    ; 19 ZAAZZ No. 2 B: YBYYBBB
+        .word   0x4A                    ; 1A AZAZZ No. 7 G: BYBYBBY
+        .word   0x49                    ; 1B ZZAZZ No. 30 FIGS: YBBYBBY
+        .word   0x46                    ; 1C AAZZZ No. 13 M: BYYBBBY
+        .word   0x45                    ; 1D ZAZZZ No. 24 X: YBYBBBY
+        .word   0x43                    ; 1E AZZZZ No. 22 V: YYBBBBY
+        .word   0x25                    ; 1F ZZZZZ No. 29 LTRS: YBYBBYB
