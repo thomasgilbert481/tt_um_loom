@@ -1,0 +1,288 @@
+; itm_swo_rx.loom
+; The probe side of an Arm Cortex-M trace port: decodes the TPIU's
+; Manchester SWO line into bytes and the bytes into ITM packets, and
+; reports each packet (stimulus port, payload, local timestamp,
+; synchronization, overflow) to the host, as a debug probe's SWO
+; capture does.
+;
+; Written on 2026-12-25 after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Hardware it uses: the bit
+; engine's Manchester decoder (SEMANTICS 6.9.1, slice A of D-026, built in
+; the IEEE 802.3 convention for the shipped Manchester loopback) with INV
+; set, which reads the TPIU's "1 = HIGH-LOW" as a 1, and its T flag, which
+; marks a bit with no mid-bit transition: that is exactly the TPIU's stop
+; ("output LOW, not a valid Manchester symbol"); the tick generator's
+; restart on a TICK_INT write for the hard sync on the start bit; the data
+; memory (SEMANTICS 6.11) as a byte ring between two threads. What the
+; firmware does that no hardware does: the frame (start bit, 1 to 8 bytes,
+; stop) and the ITM packet protocol: header classes, little-endian source
+; payloads, the 47-zero synchronization pattern, the local timestamp's
+; 7-bit continuation groups, and skipping packets it does not decode.
+;
+; Sources: CoreSight Components TRM, ARM DDI 0314H, 11.11.2 Table 11-11;
+; ARMv7-M Architecture Reference Manual, ARM DDI 0403D, Appendix D (D.1.2
+; Table D-1, D.1.3, D.2.1, D.2.2 Table D-2, D.2.4, D.2.7 Table D-3, D.2.8).
+; The reference model is tools/protomodels/itm.py.
+;
+; Pin: SWO = IN0. Manchester only: NRZ is a UART (firmware/uart_rx.loom
+; reads it) and is not decoded here.
+;
+; Threads. Thread 2 decodes the line and writes each byte, with 0x100 set,
+; into a ring of 32 words at 0x1E0..0x1FF; a byte with a code violation
+; inside it is written as 0x200 instead. Thread 3 takes the ring words in
+; order (clearing each), parses packets and reports them on OUTQ[3]. The
+; two threads share only the ring. itm_swo_tx.loom (thread 0) spills into
+; thread 1's quarter, so this program uses threads 2 and 3 and thread 1 is
+; never started.
+;
+; Rate: the host writes TICK_INT of thread 2 before RUN, half a bit in
+; clocks, the same as the source's (40 at the floor); TICK_INT must be at
+; least 40 (the deadline checker proves 40). Thread 3's tick is not used.
+;
+; Reports (OUTQ[3]), a kind in bits 15:12:
+;   0x1xxx  a source packet (D.2.7): bits 4:0 the port (A), bits 6:5 SS,
+;           bit 7 a Hardware source packet; then the payload, one word
+;           for SS 1 and 2 (bits 7:0 or 15:0), two for SS 3 (bits 15:0,
+;           then 31:16).
+;   0x2xxx  a local timestamp (D.2.4): bits 5:4 TC (0 for format 2);
+;           then the value, bits 15:0 and bits 27:16.
+;   0x3000  a synchronization packet (D.2.1: at least five zero bytes,
+;           then 0x80).
+;   0x4000  an overflow packet (Table D-2, 0x70).
+;   0x5xhh  any other packet, skipped: hh the header byte (an Extension or
+;           Global timestamp packet, a reserved header, or a 0x80 that ends
+;           fewer than 47 zero bits); the bytes its C bits announce are
+;           skipped (D.2.2).
+;   0x6000  a byte with a Manchester code violation: the frame was left.
+; The host must drain OUTQ[3]: while it is full the parser waits, and the
+; line thread does not wait (32 bytes of ring cover about 1.1 ms at 40).
+;
+; Line timing (thread 2): it waits for the line LOW, then for the rising
+; edge that opens the start bit, and restarts its tick generator k slots
+; later (SEMANTICS 4: a TICK_INT write clears ACC), k = (P - 28) / 8 for
+; P = TICK_INT, so that each later sample falls near the middle of its
+; half bit (2 clocks after the middle at P = 40). There is no
+; resynchronisation inside a frame, which the source's frames (at most 8
+; bytes, 65 bits) do not need. A bit is two SHI; the second sets T when
+; the halves are equal. A byte is stored during the first bit of the next
+; one, so the stop, read as a first bit with T set, closes the frame with
+; the last byte stored.
+;
+; Words: 224. Thread 2 0x100-0x137; thread 3 0x180-0x1DF and, after
+; thread 2's code, 0x138-0x17C; the ring 0x1E0-0x1FF (32 words, loaded
+; empty).
+
+        .imem   512
+        .pins   SWO = IN0
+        .equ    CFG = (2 << 3) | (1 << 7)       ; ENC Manchester, INV, DIR 0 (LSB first)
+        .equ    RING = 0xFFE0                   ; + 0..31 is 0x1E0..0x1FF modulo 512 (6.11)
+        .equ    VALID = 0x01                    ; high byte of a ring word: a byte
+        .equ    LINE_ERR = 0x02                 ; high byte of a ring word: a violation
+
+        .thread 2
+        .tick   40                              ; the proved floor: half a bit
+rx:     NOP
+        .csr    BE_PINS, pin(SWO) << 5          ; in = SWO
+        CSRR    r5, TICK_INT                    ; P
+        MOV     r4, r5
+        SUBI    r4, 28
+        SHRI    r4, 3                           ; k, the delay after the edge
+        MOV16   r6, RING                        ; ring write pointer
+        MOV16   r3, RING
+        LDI     r2, 0
+frame:  .csr    BE_CFG, CFG                     ; also clears HALF (6.9.1)
+        CSRW    FLAGS, r2                       ; T = 0
+        WAITP   SWO, 0                          ; idle LOW
+        WAITE   SWO, RISE                       ; the start bit (a logic 1) begins
+        MOV     r1, r4
+dly:    DJNZ    r1, dly
+        CSRW    TICK_INT, r5                    ; the ticks restart here
+        SETD    0
+        WAITD   1                               ; the start bit's second half
+        WAITD   1
+        SHI                                     ; byte 1, bit 0, first half
+        LDI     r7, 8
+        CSRW    CNT, r7
+        WAITD   1
+        SHI                                     ; second half
+        BT      frame                           ; a stop at once: no byte
+bits:   WAITD   1
+        SHI
+        WAITD   1
+        SHI                                     ; Z = (CNT == 0)
+        BNZ     bits
+        BT      lerr                            ; a violation inside the byte
+        STSR    r0                              ; the byte in bits 15:8
+        WAITD   1
+        SHI                                     ; the next bit 0 (or the stop), first half
+        SHRI    r0, 8
+        LDIH    r0, VALID
+        LDI     r7, 8
+        CSRW    CNT, r7
+        WAITD   1
+        SHI                                     ; second half: T if no transition
+        ST      r0, r6, 0                       ; store the byte before it
+        INC     r6
+        OR      r6, r6, r3                      ; wrap inside the ring
+        BNT     bits                            ; a transition: the next byte goes on
+        JMP     frame                           ; none: the stop
+lerr:   LDI     r0, 0
+        LDIH    r0, LINE_ERR
+        ST      r0, r6, 0
+        INC     r6
+        OR      r6, r6, r3
+        JMP     frame
+
+; ---- thread 3: ring bytes to ITM packets (Appendix D)
+        .thread 3
+        .equ    K_SRC = 0x10                    ; report kinds, high byte
+        .equ    K_LTS = 0x20
+        .equ    K_SYNC = 0x30
+        .equ    K_OVF = 0x40
+        .equ    K_OTHER = 0x50
+        .equ    K_LERR = 0x60
+        .equ    OVERFLOW = 0x70                 ; Table D-2
+        .equ    SYNC_END = 0x80                 ; D.2.1: the 1 after the zeros
+parse:  MOV16   r6, RING                        ; ring read pointer
+        MOV16   r3, RING
+        LDI     r2, 0
+p_next: CALL    getb
+        BZ      zeros                           ; 0x00: a synchronization packet
+        MOV     r1, r0
+        ANDI    r1, 3                           ; SS (Table D-1)
+        BNZ     src
+        LDI     r7, OVERFLOW
+        CMP     r0, r7
+        BZ      ovf
+        MOV     r7, r0
+        ANDI    r7, 15
+        BNZ     other                           ; Extension, GTS, reserved
+        MOV     r1, r0
+        SHRI    r1, 4
+        ANDI    r1, 7                           ; DDD
+        BZ      other                           ; 0x80: not a timestamp
+        CMPI    r1, 7
+        BZ      other                           ; 0xF0: reserved
+        LDI     r4, 0                           ; TS[27:16]
+        LDI     r5, 0
+        LDIH    r5, K_LTS
+        MOV     r7, r0
+        SHLI    r7, 9                           ; C = bit 7: format 1
+        BNC     ltsdone                         ; format 2: TS = DDD, TC = 0
+        MOV     r1, r0
+        SHRI    r1, 4
+        ANDI    r1, 3
+        SHLI    r1, 4
+        OR      r5, r5, r1                      ; TC[1:0] in bits 5:4
+        CALL    getb
+        MOV     r1, r0
+        SHLI    r1, 9
+        SHRI    r1, 9                           ; TS[6:0]
+        MOV     r7, r0
+        SHLI    r7, 9
+        BNC     ltsdone
+        CALL    getb
+        MOV     r7, r0
+        SHLI    r7, 9
+        SHRI    r7, 2
+        OR      r1, r1, r7                      ; TS[13:7]
+        MOV     r7, r0
+        SHLI    r7, 9
+        BNC     ltsdone
+        CALL    getb
+        MOV     r7, r0
+        SHLI    r7, 14
+        OR      r1, r1, r7                      ; TS[15:14]
+        MOV     r4, r0
+        SHLI    r4, 9
+        SHRI    r4, 11                          ; TS[20:16]
+        MOV     r7, r0
+        SHLI    r7, 9
+        BNC     ltsdone
+        CALL    getb                            ; the fifth byte has no C bit
+        MOV     r7, r0
+        SHLI    r7, 9
+        SHRI    r7, 4
+        OR      r4, r4, r7                      ; TS[27:21]
+ltsdone:
+        PUSH    r5
+        PUSH    r1
+        PUSH    r4
+        JMP     p_next
+; the rest of thread 3 sits after thread 2's code, in thread 2's quarter
+        .org    0x138
+src:    MOV     r5, r0
+        SHRI    r5, 3                           ; A[4:0] (Table D-3)
+        MOV     r7, r0
+        ANDI    r7, 7
+        SHLI    r7, 5                           ; bit 2 (hardware) to 7, SS to 6:5
+        OR      r5, r5, r7
+        LDIH    r5, K_SRC
+        PUSH    r5
+        CALL    getb
+        MOV     r4, r0                          ; Payload[7:0] (Figure D-11)
+        CMPI    r1, 1
+        BZ      src_w
+        CALL    getb
+        SHLI    r0, 8
+        OR      r4, r4, r0                      ; Payload[15:8]
+        CMPI    r1, 2
+        BZ      src_w
+        PUSH    r4
+        CALL    getb
+        MOV     r4, r0                          ; Payload[23:16]
+        CALL    getb
+        SHLI    r0, 8
+        OR      r4, r4, r0                      ; Payload[31:24]
+src_w:  PUSH    r4
+        JMP     p_next
+zeros:  LDI     r4, 1                           ; zero bytes so far
+z_more: CALL    getb
+        BNZ     z_end
+        INC     r4
+        JMP     z_more
+z_end:  LDI     r7, SYNC_END
+        CMP     r0, r7
+        BNZ     other                           ; not a sync: report the byte
+        CMPI    r4, 5
+        BNC     other                           ; fewer than 47 zero bits
+        LDI     r7, 0
+        LDIH    r7, K_SYNC
+        PUSH    r7
+        JMP     p_next
+ovf:    LDI     r7, 0
+        LDIH    r7, K_OVF
+        PUSH    r7
+        JMP     p_next
+other:  MOV     r5, r0
+        LDIH    r5, K_OTHER
+        PUSH    r5
+        LDI     r4, 4                           ; at most 4 more bytes (D.2.2)
+o_more: MOV     r7, r0
+        SHLI    r7, 9                           ; C = bit 7, continuation
+        BNC     p_next
+        CALL    getb
+        DJNZ    r4, o_more
+        JMP     p_next
+
+; the next ring byte in r0 (Z if it is 0x00); a line error is reported here
+getb:   LD      r0, r6, 0
+        CMPI    r0, 0
+        BZ      getb                            ; nothing yet
+        ST      r2, r6, 0                       ; give the slot back
+        INC     r6
+        OR      r6, r6, r3
+        MOV     r7, r0
+        SHLI    r7, 7                           ; C = bit 9, a line error
+        BC      g_err
+        SHLI    r0, 8
+        SHRI    r0, 8                           ; the byte; Z if zero
+        RET
+g_err:  LDI     r7, 0
+        LDIH    r7, K_LERR
+        PUSH    r7
+        JMP     p_next                          ; the packet in progress is dropped
+
+        .org    0x1E0                           ; the ring, empty
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
