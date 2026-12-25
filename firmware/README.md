@@ -21514,8 +21514,9 @@ zero-crossing limit is 1/8 of a symbol, 125 ns (5.7 clocks).
   and the `WAITD` (SEMANTICS 6.10 rule 1); it now anchors with `SETD 2`.
 - **PHY-GL-SDF candidate**: `test_ble_tx_published_packet` (1,199,405 ns
   simulated on the RTL: the specification's sample packet on the pin).
-  Gate-level run: group q75 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q75/q76].
+  Gate-level run: group q75 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-25 (1.20 ms simulated,
+  838 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio, GFSK modem or real Bluetooth device was used, and no
 over-the-air capture was decoded (the specification's sample data is the
@@ -21702,7 +21703,8 @@ director's check after the merge: both programs assemble clean under
   simulated on the RTL: both rails at the full 2 Mchip/s, the half-chip
   offset between two threads' tick grids, and the deadline-latched edges
   at 22.7-clock spacing). Gate-level run: group q76 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q75/q76].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-25 (1.68 ms simulated, 1,001 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no modulator, radio or real 802.15.4 device was used and no
 over-the-air capture was decoded; the half-sine pulse shaping and the RF
