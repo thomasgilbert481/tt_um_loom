@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 68 groups (q1 to q68), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 71 groups (q1 to q71), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed; q69 to q71 [pending: gate-level q69/q70/q71] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -937,6 +937,14 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   9dcb8c94), SDF and cell-model files. q66 ran from 07:58 to 08:24 UTC,
   q67 from 08:04 to 08:34 UTC and q68 from 08:15 to 08:33 UTC: **3 of 3
   passed, none failing.**
+  Three more groups were added for the six programs written after
+  those: q69 (the KeeLoq transmitter sending a press held for two code
+  words, one cipher run on the chip, at TE 64 clocks), q70 (the NAVTEX
+  transmitter sending a header and text after 16 phasing pairs, at 160
+  clocks a bit) and q71 (the DCS encoder sending 023, then 754 inverted,
+  then a 4-cycle turn-off code, at a 256-clock bit), to run with the same
+  netlist (SHA-256 9dcb8c94), SDF and cell-model files: [pending:
+  gate-level q69/q70/q71].
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -1009,6 +1017,9 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q66 | T5577 writer (`test_t5577_write_and_read_back`, a 16-clock field clock) | 2.08 ms | 26 min |
 | q67 | IEBus unit (`test_iebus_nak_no_slave`, a 0.25 us tick) | 2.71 ms | 28 min |
 | q68 | SAME encoder (`test_same_enc_preamble_start`, a scaled bit) | 1.07 ms | 16 min |
+| q69 | KeeLoq transmitter (`test_keeloq_tx_sends_a_held_press`, TE 64 clocks) | [pending: gate-level q69] | [pending: gate-level q69] |
+| q70 | NAVTEX transmitter (`test_navtex_tx_message`, 160 clocks a bit) | [pending: gate-level q70] | [pending: gate-level q70] |
+| q71 | DCS encoder (`test_dcs_tx_codes_and_turn_off`, a 256-clock bit) | [pending: gate-level q71] | [pending: gate-level q71] |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
@@ -1017,9 +1028,12 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   as on the RTL. With gate 7 and q47 to q68 that is 142 groups and 206
   scenario runs on the submitted netlist (204 distinct scenarios: q23 is
   a second run of one of gate 7's, and q55 ran twice, before and after
-  the USB PD timing fix), none failing. Of the 156 rows of the README's
-  post-hardware protocol table, every one has a scenario that passed on
-  the netlist.
+  the USB PD timing fix), none failing. With q69 to q71 the totals will
+  be 145 groups and 209 scenario runs (207 distinct): [pending:
+  gate-level q69/q70/q71]. Of the 159 rows of the README's post-hardware
+  protocol table, every one but KeeLoq, NAVTEX and DCS has a scenario
+  that passed on the netlist; those three are [pending: gate-level
+  q69/q70/q71].
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

@@ -208,6 +208,9 @@
 - [T5577 (ATA5577C) rewritable RFID tag: t5577_writer.loom and t5577_tag.loom](#t5577-ata5577c-rewritable-rfid-tag-t5577_writerloom-and-t5577_tagloom)
 - [NEC IEBus (Toyota AVC-LAN): iebus_node.loom](#nec-iebus-toyota-avc-lan-iebus_nodeloom)
 - [NOAA Weather Radio SAME / EAS alert headers: same_enc.loom and same_dec.loom](#noaa-weather-radio-same--eas-alert-headers-same_encloom-and-same_decloom)
+- [KeeLoq code-hopping remote and receiver: keeloq_tx.loom and keeloq_rx.loom](#keeloq-code-hopping-remote-and-receiver-keeloq_txloom-and-keeloq_rxloom)
+- [NAVTEX, SITOR-B (CCIR 476 FEC) at baseband: navtex_tx.loom and navtex_rx.loom](#navtex-sitor-b-ccir-476-fec-at-baseband-navtex_txloom-and-navtex_rxloom)
+- [DCS (Digital-Coded Squelch) at baseband: dcs_tx.loom and dcs_rx.loom](#dcs-digital-coded-squelch-at-baseband-dcs_txloom-and-dcs_rxloom)
 
 </details>
 
@@ -535,6 +538,12 @@ own from the bit rate it measures on every sync byte.
 | `iebus_node.loom` | TX = OUT0 in thread 0, OUT1 in thread 2 (a transceiver's driver input, 1 drives the bus to its logic-0 state), RX = IN0 (its receive output, 1 while the bus is driven; shared by both units) | 355: code 0x000-0x0F1 and 0x101-0x170 (thread 0's section, over thread 1's quarter into thread 2's), thread 2's reset vector at 0x100 (one copy of the code serves threads 0 and 2), node data at 0x180 and 0x1C0 (37 words each); threads 1 and 3 must not be started | 0.5 us, from the host (22 + 186/256 at 45.45 MHz); proved down to 11 clocks (the 0.25 us tick of the scaled tests) | 88 clocks (11 pairs); 1 `.bounded` (the `POP` after `WAITB INQ_NE`) | 45.45 MHz on a scaled bit (0.25 us tick, a 19.5 us bit): a write acknowledged by a model slave, a write NAKed for want of a slave, a write to the chip acknowledged, a data byte with a bad parity NAKed, two Loom units on threads 0 and 2 arbitrating, the loser acknowledging the winner's frame to it (RTL and model); the real 39 us bit with every pulse and bit time against the windows, a broadcast, frames the chip must refuse (another address, a read control), arbitration lost to a model unit (model) |
 | `same_enc.loom` | TX = OUT0 (logic-level square wave; an external low-pass filter makes the tone; silence is a steady low) | 117: thread 0, 0x000-0x074 (115 of code, the "NNNN" constant at 0x073-0x074), and the header buffer at 0x180-0x1FD (thread 3's quarter, up to 252 bytes, two a word); loads with `same_dec` | 1/24 of a bit, from the host (TICK_INT 3636 at 45.45 MHz: 80.000 us exactly); proved down to 27 clocks | 5 clocks (25 pairs; no `.bounded`; no late staged edge) | the preamble and a header three times with the pauses, and NNNN three times: a shortened header "ZCZC-" with every edge on its exact clock (RTL and model); the first two preamble bytes (RTL and model); NNNN; a whole real header and NNNN at the real rate (1.92 ms bits, one-second pauses) on a 337.5 kHz board; the first preamble byte at 45.45 MHz with TICK_INT 3636 (model) |
 | `same_dec.loom` | RX = IN0 (a limiter's output: the tone's zero crossings) | 118: thread 1 when loaded with `same_enc` (116 of code, two configuration words), and the two stored copies at 0x100-0x17F (thread 2's quarter) | 1/96 of a bit, from the host (TICK_INT 909 at 45.45 MHz: 20.000 us), as the unit of its time stamps | no deadline pairs (edge-driven; longest edge-to-edge path 57 slots, 228 clocks) | three copies with no two identical, voted bit by bit back to the header (RTL and model); two identical copies outvoting a bad one, then NNNN reported once (model); a source 5 % fast and 5 % slow (model); and from `same_enc` on the same chip (model) |
+| `keeloq_tx.loom` | TX = OUT0 (to an OOK transmitter module's data input; 1 = carrier on) | 148: 0x000-0x093 (a `JMP` at 0x000, 14 data words at 0x001-0x00E), 20 words into thread 1's quarter, so thread 1 must not run; loads with `keeloq_rx` | TE from the host (TICK_INT 18181, TICK_FRAC 209 at 45.45 MHz for the data sheet's 400 us; 64 and 128 clocks in the RTL tests); proved down to 64 clocks | 8 clocks (20 pairs) at the 64-clock tick; no `.bounded`; no late staged edge | TE 64 clocks: a press held for two code words, every pulse to the clock and on the TE grid, the hopping code decrypting to the stored counter plus one (RTL and model); TE 128 clocks: a press into the receiver on thread 2 (RTL and model); three presses across the counter's wrap with VLOW (model); 45.45 MHz at TE 400.0 us: a code word with every pulse checked against Table 8-4 (model) |
+| `keeloq_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 215: 0x100-0x1D6 (a `JMP` at 0x100, 15 data words at 0x101-0x10F), 87 words into thread 3's quarter, so thread 3 must not run; loads with `keeloq_tx` | the time base of its stamps, from the host (TICK_INT 455, 10.01 us, at 45.45 MHz; 4 clocks in the RTL tests); TE is measured, not set | no deadline pairs (every window is a `WAITP` timeout against a computed `TD`); no `.bounded` | tick 4 clocks, TE 128 clocks: a counter 5 ahead accepted and its replay blocked, a press from the sender on thread 0 accepted (RTL and model); the resynchronization window, a code behind and one beyond 32K blocked, another remote's serial number, another key, a held press's repeat (model); tick 10.01 us: one press at TE 260, 400 and 660 us (model) |
+| `navtex_tx.loom` | TX = OUT0 (the 100 Bd bit stream, B = 0, Y = 1; 0 when no emission), KEY = OUT1 (high during an emission) | 96: thread 0, 0x000-0x05F (64 of code, the 32-word M.476 Table 1 at 0x040); relocatable (the tests also run it on thread 2) | 1/16 of a bit, from the host (TICK_INT 28406, TICK_FRAC 64 at 45.45 MHz: 10 ms exactly); proved down to 10 clocks | 24 clocks (3 pairs; one `.bounded` POP; no late staged edge) | a NAVTEX header and text after 16 phasing pairs with three end alphas, every edge on its exact clock (RTL and model); a host pause filled with phasing pairs (model); the first signal at the real 10 ms bit at 45.45 MHz (model); a whole message into `navtex_rx` on the same chip (model) |
+| `navtex_rx.loom` | RX = IN0 (the bit stream a discriminator gives, B = 0, Y = 1) | 155: thread 0, 0x000-0x09A (154 of code, the overrun word at 0x09A); it spills 27 words into thread 1's quarter, so thread 1 must not run; `navtex_tx` loads beside it on thread 2 or 3 | 1/16 of a bit, from the host (TICK_INT 28406, TICK_FRAC 64 at 45.45 MHz); proved down to 48 clocks | 8 clocks (9 pairs; one `.bounded` PUSH) | one character's DX copy mutilated and recovered from its RX copy, another's both copies mutilated and reported as an error, phasing and end (RTL and model); a whole message with the sender 0, +-0.5 % and +-1 % off rate (model); an emission cut off without its end, four errors then stand-by (model); from `navtex_tx` on the same chip (model) |
+| `dcs_tx.loom` | TXD = OUT0 (the NRZ stream, 1 the positive shift), TXEN = OUT1 (the key line) | 92: thread 0, 0x000-0x05B (91 of code, the turn-off code's cycle count at 0x05B) | an eighth of a bit, from the host (TICK_INT 42271 + 51/256 at 45.45 MHz: 134.40000 bit/s); proved down to 32 clocks | 40 clocks (10 pairs; one `.bounded` POP; no late staged edge) | a 256-clock bit: 023 for two codewords, a change to 754 inverted at a bit boundary, a stop with a 4-cycle turn-off code, every edge on its exact clock (RTL and model); test code 172 for three codewords and the full 24-cycle turn-off code read on a 34.4064 kHz board, every bit 7.440 ms (model); the real tick at 45.45 MHz for the first bits (model); into `dcs_rx` on the same chip (model) |
+| `dcs_rx.loom` | RXD = IN0 (the NRZ stream from an external filter and slicer) | 302: thread 1, 0x080-0x1AD (278 of code, 161 of them the unrolled search; the code to watch at 0x196 and a 23-word rotation table); it spills into threads 2 and 3's quarters, which must not be started; loads with `dcs_tx` | a sixteenth of a bit, from the host (TICK_INT 21135 + 154/256 at 45.45 MHz), restarted on every edge; proved down to 184 clocks | 24 clocks (1 pair; one `.bounded` PUSH) | a 2944-clock bit: 023 joined at a drawn rotation, one bit wrong after the open, then a quiet line (RTL and model); 023 2 % fast and 734 inverted 2 % slow (model); 054 inverted opening a decoder told 413, 027 never opening one told 172 (model); from `dcs_tx` on the same chip (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -20266,3 +20275,533 @@ Not done: no radio, filter, limiter or broadcast capture was used; the
 two-tone attention signal is not sent; the decoder holds only short
 headers (four locations with the encoder loaded, thirteen alone) and does
 not check fields; the RTL ran shortened headers on a scaled bit.
+
+## KeeLoq code-hopping remote and receiver: keeloq_tx.loom and keeloq_rx.loom
+
+Written on 2026-12-24, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): nothing in Loom was built for
+KeeLoq. KeeLoq is Microchip's code-hopping scheme, in the HCS301 encoder
+and its relatives inside many garage-door and car remotes. At each button
+press the remote increments a 16-bit counter and encrypts it, with ten
+discrimination bits and the buttons, under a 64-bit key with the KeeLoq
+block cipher (a 32-bit nonlinear feedback shift register run for 528
+rounds). It sends that 32-bit hopping code, its 28-bit serial number in
+the clear, the buttons and two status bits as a 66-bit code word of
+pulse-width coded on-off keying (OOK). The receiver decrypts with the
+same key and acts only on a counter ahead of the last one it accepted, so
+a recorded code word is useless once used. Loom works at baseband: the
+data pin of an OOK transmitter module, and the data output of a receiver
+module. `keeloq_tx` is the remote; `keeloq_rx` is the receiver. The two
+load together.
+
+- **New against the shipped programs**: a real block cipher computed by
+  the firmware itself, between frames. The transmitter encrypts on the
+  chip after each press; the receiver decrypts on the chip after each
+  code word and keeps the data sheet's synchronization window. Somfy RTS
+  (`somfy_tx`) is also a rolling code, but a weak one: the host keeps the
+  code, and the firmware only adds a nibble checksum and an XOR chain that
+  anyone can undo. Here the key is loaded once into the chip's data
+  memory and every hopping code is made from it on the chip. Against
+  PT2262/EV1527 (`pt2262_tx`, `pt2262_rx`, the same OOK module and the
+  same 433 MHz band): a fixed code there, a cipher here, and a 1:2 pulse
+  width sliced by comparing each bit's own high and low, so the receiver
+  needs no TE (the data sheet's basic pulse element) in advance.
+- **Hardware reused**: one tick of the transmitter is TE; every edge is a
+  deadline-latched pin write (`SETP ... D`, D-016, built so that WS2812
+  pulses land on the exact clock) with the proved deadline schedule, so
+  every edge is exact to the clock; the tick divider (built for UART baud
+  rates, with its fraction) gives 400.0 us. The receiver uses the `NOW`
+  counter as a time stamp (`CSRR NOW`) and level waits with a time-out
+  (`WAITP ... T`, built for PS/2 and I2C) against deadlines it computes
+  and writes with `CSRW TD`. Data memory (`LD`/`ST`, built for EEPROM
+  emulation) holds the key, the counters and the code word in both
+  programs. The bit engine's coders are not used: a KeeLoq bit is a 1:2
+  or 2:1 pulse width of 3 TE, not two equal halves.
+- **What the firmware does that no hardware does**: the whole cipher,
+  both ways (528 rounds, a 32-bit state in two 16-bit registers, the NLF
+  table 0x3A5C742E read by a shift of the half that bit 31 or 30 selects,
+  the key word taken from data memory every 16 rounds); the counter; the
+  code word's layout; the preamble, header, pulse widths and guard time;
+  the hunt for the preamble and header by shape; TE taken from the last
+  preamble pulse; the bit slicing; the serial-number and discrimination
+  checks; and the counter window with its resynchronization.
+- **The cipher's time on the chip, counted**: 33 slots a round (35 when
+  the state bit that selects the NLF table's upper half is set), 7 a group
+  of 16 rounds in the transmitter and 8 in the receiver: 17,655 to 18,711
+  slots to encrypt, 70,620 to 74,844 clocks, 1.55 to 1.65 ms at 45.45 MHz
+  (1.60 ms on average). Measured on the model for the tests' first press:
+  72,901 clocks from the press word to the first preamble pulse, of which
+  18,169 slots (72,676 clocks) are the cipher. Decrypting takes 17,688 to
+  18,744 slots, the same 1.6 ms, after the last bit and well inside the
+  code word's 39 TE guard time (15.6 ms at TE 400 us), so at the real
+  rate the receiver is back hunting before the next code word starts. A
+  real HCS301 also computes before it sends; the data sheet gives no
+  figure for its delay.
+- **Where the cipher comes from**: the reference model's cipher is
+  written from the published description (Wikipedia) and agrees with two
+  open implementations (hadipourh/KeeLoq `keeloq.c`, Flipper Zero's
+  `lib/subghz/protocols/keeloq_common.c`); it reproduces the two test
+  vectors of hadipourh/KeeLoq's README (key 0x5cec6701b79fd949). The
+  firmware's hopping codes are checked against the model in every test,
+  so the chip's cipher matches those vectors' cipher bit for bit. No
+  Microchip document of the cipher itself was read, and no captured real
+  code word was replayed. The test key 0x0123456789ABCDEF and serial
+  0x1234567 are chosen in the tests; nothing is attacked and no key is
+  recovered.
+- **Pins**: TX = OUT0 (`keeloq_tx`, thread 0, idle low); RX = IN1
+  (`keeloq_rx`, thread 2, idle low).
+- **Size**: they load together on threads 0 and 2 (363 of 512 words).
+  `keeloq_tx` 148 words from 0x000, 20 of them in thread 1's quarter;
+  `keeloq_rx` 215 words from 0x100, 87 of them in thread 3's quarter.
+  Both spill, so threads 1 and 3 must not be started.
+- **Host words**: `keeloq_tx` takes a configuration of nine words
+  (0x8000; the key in four words from bits 15:0; the serial number's bits
+  15:0 and 27:16; the configuration word's bits 11:0, DISC and OVR; the
+  stored counter) and a press of one word (bits 14:8 the code words to
+  send while the button is held, 0 taken as 1; bit 4 VLOW; bits 3:0 the
+  buttons, S2 S1 S0 S3 from bit 3). `keeloq_rx` pops eight words once at
+  start (the key, the serial number, DISC, the stored counter) and pushes
+  two words per code word: the status (1 accepted, 2 accepted on
+  resynchronization, 3 pending, 4 blocked, 5 wrong serial number, 6 wrong
+  discrimination bits) in bits 15:12 with RPT, VLOW and the buttons, then
+  the decrypted counter.
+- **Timing, transmitter** (HCS301 data sheet DS21143B, Table 8-4 and
+  Figures 4-1, 8-4, 8-5): a preamble of 12 pulses of 1 TE high and 1 TE
+  low (23 TE), a header of 10 TE low, 66 bits of 3 TE LSb first (a 0 2 TE
+  high and 1 TE low, a 1 1 TE high and 2 TE low), then a 39 TE guard time
+  after the last bit's period: 270 TE a word. At TE 400 us (`TICK_INT`
+  18181, `TICK_FRAC` 209: 18181.816 clocks, 400.0 us) the model test
+  checks every pulse against the model to a clock, and the preamble 9.2
+  ms, header 4.0 ms, bit 1200 us, guard 15.6 ms and word 108.0 ms of the
+  table's typical column. `--strict`: 20 deadline pairs, worst slack 8
+  clocks at the 64-clock tick, so every edge is exact to the clock for any
+  TE of 64 clocks or more.
+- **Timing, receiver: the pulse windows are the program's choice.** The
+  data sheet gives no decoder windows; these are the reference model's
+  own. A preamble pulse is a high of H followed by a low below 2 H; after
+  at least 8 of them, a low of 4 H to 16 H is the header, and U = H. Each
+  bit's high and low must each end within 4 U and its high last U / 2; it
+  is a 0 when its high is longer than its low. Bit 65's low runs into the
+  guard time, so it is a 0 when its high is at least 1.5 U. The work
+  after an edge is at most 23 slots (92 clocks), so TE must be at least
+  96 clocks (2.1 us at 45.45 MHz); with the 10.01 us tick the model
+  decodes a press at TE 260, 400 and 660 us, Table 8-4's minimum, typical
+  and maximum.
+- **Counter window** (data sheet section 7.3, Figure 7-3, which calls it
+  "a typical implementation"): accepted 1 to 16 ahead of the stored
+  counter (the single operation window); 17 to 32767 ahead held as
+  pending and not acted on until the next code word, which must be the
+  pending counter plus one (the double operation window; the "plus one"
+  is this program's reading of "sequential"); the stored counter and
+  anything behind it blocked, which is what blocks a replay.
+- **Weaker than the chips, or unchecked**:
+  - The counter steps once a press, and the data sheet reads both ways:
+    it says the counter increments "each time a button is pressed"
+    (section 1.0) and "after every transmission" (section 3.2). The
+    program follows the first: the repeats of a held button carry the
+    same hopping code with RPT set (section 5.3). So the receiver reports
+    a held button's repeats as blocked (same counter); a real decoder may
+    act on them as "still held".
+  - One learned transmitter only (a real decoder keeps a table of them);
+    no learning mode, no seed transmission (all buttons pressed), no OVR
+    tracking, no low-voltage LED, no Blank Alternate Code Word, no
+    auto-shutoff, no key generation from a manufacturer's code: the host
+    gives the crypt key.
+  - The resynchronization must be exactly pending plus one; the
+    discrimination check compares DISC's 10 bits, not OVR.
+  - The decryption takes 1.6 ms; at TE 400 us that is inside the guard
+    time, but at the RTL tests' scaled TE it is far longer, so the RTL
+    scenarios send one code word a press with a pause after it.
+  - The cipher has no Microchip document behind it here (the published
+    description, two open implementations that agree with it, and one
+    source's test vectors). No attack and no key recovery is done or
+    claimed.
+- **RTL rate**: at TE 400 us a code word is 4.9 M clocks, so the RTL
+  scenarios run with TE = 128 clocks (2.82 us, a time base 142 times
+  faster), the transmitter's own scenario at 64 clocks (its floor), and
+  the receiver's tick at 4 clocks; the logic is the same at any TE. The
+  real TE runs on the model only.
+- **Source**: Microchip HCS301 data sheet DS21143B: Figures 4-1, 4-2,
+  8-4 and 8-5, Tables 3-2, 3-3 and 8-4, sections 1.0, 3.2, 5.3 and 7.3
+  (Figure 7-3). The cipher as above. The reference model is
+  `tools/protomodels/keeloq.py`.
+
+### Tests: KeeLoq
+
+Reference model: `tools/protomodels/keeloq.py` (the cipher, checked
+against the two published vectors; the code word; the receiver's window).
+Tests: `tools/tests/test_fw_keeloq.py`, 12 bodies, 14 cases on the model.
+On the RTL, 3 of 3: the transmitter sending a press held for two code
+words at TE 64 clocks, every edge to the clock and on the TE grid, the
+hopping code decrypting to the stored counter plus one (3,064,205 ns
+simulated); the receiver taking a counter 5 ahead and blocking its replay
+(7,386,525 ns); and the transmitter on thread 0 sending into the
+receiver on thread 2 (5,787,725 ns). On the model only: three presses
+across the counter's wrap, the resynchronization window and old codes,
+another remote's serial number and another key, a held press's repeat,
+the transmitter at the real TE of 400.0 us with every pulse against Table
+8-4, and the receiver at TE 260, 400 and 660 us. The director's check
+after the merge: both programs assemble clean under `--strict` (148 and
+215 words), 35 Python tests passed, and the RTL 3 of 3.
+
+- **Time to green** (from the agent's log): `keeloq_tx` about 5 minutes
+  and `keeloq_rx` about 7 minutes, each from its first line to green on
+  both the model and the RTL.
+- **PHY-GL-SDF candidate**: `test_keeloq_tx_sends_a_held_press`
+  (3,064,205 ns simulated on the RTL: one cipher run and two code words
+  at TE 64 clocks). Gate-level run: group q69 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q69/q70/q71].
+
+Not done: no radio module, real HCS301 or captured code word was used;
+the cipher was not checked against a Microchip document; the counter
+steps once a press, one of the data sheet's two readings; one learned
+transmitter, no learning mode; no attack or key recovery; both programs
+spill into another thread's quarter; the RTL ran a scaled TE.
+
+## NAVTEX, SITOR-B (CCIR 476 FEC) at baseband: navtex_tx.loom and navtex_rx.loom
+
+Written on 2026-12-24, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). NAVTEX broadcasts maritime
+safety information (navigational and weather warnings) on 518 kHz as
+narrow-band direct-printing telegraphy in SITOR collective B-mode, the
+forward error correction (FEC) of CCIR Recommendation 476: a 7-unit
+constant-ratio code (every valid signal has three Y elements and four B,
+so any single error is seen) sent with time diversity (every signal
+twice: the first copy in a DX slot, the repeat in the RX slot five slots,
+35 bits, later), at 100 Bd. `navtex_tx` sends ITA2 combinations from the
+host as such a stream, with the phasing before it and the end of
+emission after it; `navtex_rx` recovers the bit clock, phases, pairs
+each signal with its repeat, keeps the unmutilated copy and reports. The
+two load together.
+
+- **Sources**, all free from itu.int and read for this work: ITU-R
+  M.476-5 (1995), "Direct-printing telegraph equipment in the maritime
+  mobile service" (Annex 1 section 1.2 the 100 Bd and its 30 parts in
+  10^6, Table 1 the 32 traffic signals with their ITA2 codes, Table 2 the
+  service signals, section 3.2 mode B: the DX/RX rule, phasing, the
+  receiver's choice, the end of emission); ITU-R M.625-4 (2012), the same
+  system for new equipment (Table 1 note 3 the bit order, sections 4.2 to
+  4.6.7: the "unmutilated but different" rule, sixteen phasing pairs,
+  phasing during breaks, the 2 s end); ITU-R M.540-2 (1990), the NAVTEX
+  format (Annex II Figure 1: at least 10 s of phasing, ZCZC, a space,
+  B1B2B3B4, CR LF, the message, NNNN, CR LF LF, at least 2 s of idle
+  alphas). Every constant cites one of them in
+  `tools/protomodels/navtex.py`. M.625's Table 1 was checked against
+  M.476's entry by entry; they agree.
+- **New against Baudot** (`baudot_tx`, `baudot_rx`, which send and read
+  the same ITA2 combinations): Baudot is start-stop, a start element, five
+  code elements and a 1.5-unit stop for each character, the line idle
+  between characters, and the receiver re-times on every start element.
+  SITOR-B is synchronous: seven elements a signal with no start or stop,
+  a stream that never pauses during an emission, and a receiver that must
+  keep a bit clock running for minutes and find where signals begin from
+  the phasing pattern. Each character costs 14 bits on the air (two
+  copies of seven) instead of 7.5 units: the price of seeing every single
+  error and correcting it from the other copy.
+- **Hardware reused**: the transmitter writes every bit edge with a staged
+  `SETP ... D` (SEMANTICS 6.10, built for UART and timer edges) on the
+  `WAITD 16` schedule of the tick divider (built for UART baud rates), and
+  reads its code table with `LD` (6.11, built for device emulation and
+  tables). The receiver samples with `IN` (the pin group read), keeps its
+  schedule with `WAITD`, starts it on an edge with `WAITE`, and keeps one
+  flag word with `LD`/`ST`.
+- **What the firmware does that no hardware does**: the ITA2 to 7-unit
+  conversion (M.476 Table 1, 32 words), the time-diversity interleave
+  (two registers hold DX(k-1) and DX(k-2); the RX slot after DX(k) sends
+  DX(k-2)), the phasing signals in their positions, the phasing fill when
+  the host falls behind (M.625 4.6.2), the end of emission; on the receive
+  side the bit clock (an early/late gate: each bit sampled at its expected
+  start and its middle, the next boundary moved one tick, 1/16 of a bit,
+  toward each transition), the phasing search on every bit, the
+  de-interleave, the constant-ratio check (the lowest 1 cleared three
+  times) and the choice of copy.
+- **Baseband only: the radio is out of scope.** NAVTEX is F1B, a 170 Hz
+  shift on 518 kHz (M.476 Annex 1 section 1.4). OUT0 is the bit stream a
+  modulator would key, IN0 the stream a discriminator would give (B = 0,
+  Y = 1, M.625 Table 1 note 3). The selective B-mode (call signs, inverted
+  3B/4Y signals) is not NAVTEX and is not done. ITA2 letter and figure
+  shifts, and the NAVTEX framing (ZCZC B1B2B3B4 ... NNNN) and its B1/B2
+  filtering (M.540 Annex II 2.1), are the host's, as the shift state is
+  for `baudot_rx`.
+- **Pins**: `navtex_tx`: TX = OUT0, KEY = OUT1. `navtex_rx`: RX = IN0.
+  Wire OUT0 to IN0 to run them together.
+- **Size**: `navtex_tx` 96 words (64 of code and Table 1's 32 words at
+  0x040-0x05F); it reads the table through a full 16-bit address, so it
+  runs on any thread. `navtex_rx` 155 words (154 of code and its overrun
+  flag word), 27 past thread 0's quarter, so thread 1 must not run with
+  it: the receiver spills. Its two constant-ratio checks are written out
+  in full (one shared subroutine called twice in a timed path makes an
+  anchor-free loop for the deadline checker), which is most of the
+  overrun. Together: `navtex_rx` on thread 0, `navtex_tx` on thread 2 (as
+  the loopback test loads them).
+- **Host words, `navtex_tx`** (`INQ[0]`): `c` (bits 4:0) one ITA2
+  combination, element 1 in bit 0, as `baudot_tx` takes them; `0x8000 |
+  n` n phasing pairs (NAVTEX's 10 s is 72 pairs at 140 ms); `0x4000 | n`
+  n end alphas in DX, then the key drops (M.476 asks for three; 2 s of
+  consecutive alphas needs 17). n = 0 is taken as 1. A word while idle
+  starts an emission. If `INQ` is empty when a DX position is due, the
+  program sends a phasing pair (M.625 4.6.2), so the stream never stops
+  mid-emission; the host must keep `INQ` fed to avoid gaps in the text.
+- **Host words, `navtex_rx`** (`OUTQ[0]`): 0x8000 phased; `s` a signal
+  taken from DX; 0x0200 | `s` taken from RX (the DX copy was mutilated);
+  0x0100 an error (both copies mutilated, or both unmutilated and
+  different, M.625 4.3: the host prints a space or its error character,
+  4.6.5); 0xC000 end of emission; 0xC001 four errors in a row, back to
+  stand-by; bit 10 on a word when an earlier word was dropped for a full
+  `OUTQ`. `s` (bits 6:0, bit position 1 in bit 0, Y = 1) is a Table 1
+  signal: the host maps it to ITA2 and through the shifts
+  (`tools/protomodels/navtex.py` and `baudot.py` do).
+- **Rate**: both programs count 16 ticks a bit. At 45.45 MHz TICK_INT
+  28406, TICK_FRAC 64 is 28,406.25 clocks, and sixteen of them are 454,500
+  clocks, 10.000 ms exactly (M.476 asks for better than 30 parts in
+  10^6). The transmitter lands every bit edge on its exact tick (no
+  `.staged_late`); it is proved down to 10 clocks a tick (`--strict`: 3
+  deadline pairs, worst slack 24 clocks; the longest path, from the last
+  bit of an RX signal through the next host word and the table read to
+  the first bit of the next DX signal, is 34 slots). The receiver is
+  proved down to 48 clocks a tick (9 pairs, worst slack 8 clocks: the
+  pair decision, 94 slots, in the half bit after a data sample).
+- **A finding: the receiver tracks a sender 1 % off rate and loses the
+  slot grid at 2 %.** Measured on the model with a whole NAVTEX message:
+  a sender 1 % fast or 1 % slow decodes with every character from its DX
+  copy; at 2 % it loses the slot grid (the gate moves the clock one
+  sixteenth of a bit per transition, and phasing has about five
+  transitions in fourteen bits). M.476's clock tolerance is far tighter,
+  30 parts in 10^6, so 1 % is over 300 times what a sender may be off.
+- **Weaker than a dedicated receiver, or the program's choice**:
+  - The receiver takes hard bits from a discriminator; a real NAVTEX
+    receiver demodulates the FSK itself and can weigh soft decisions. A
+    glitch shorter than a bit moves the clock by at most one tick.
+  - Phasing is taken only in the order it is sent (DX phasing 2, then RX
+    phasing 1, then one more such pair); M.625 4.4.3 also accepts the
+    other order, which would save at most one slot.
+  - Four errors in a row end a reception (M.625 4.6.6 leaves the rule to
+    the equipment, so this is the program's choice). The end is reported
+    when the second DX alpha is decided, 350 ms after it (M.625: not less
+    than 210 ms).
+  - Two copies that are both unmutilated but different are an error
+    (M.625 4.3); a double error that turns one valid signal into another
+    in both copies the same way cannot be seen (the code detects single
+    errors only).
+  - Not checked against a document: the line level outside an emission
+    (no carrier then; the program holds 0 and KEY low); M.625 4.6.1's CR
+    LF before the first traffic, which M.540's NAVTEX format does not
+    show (the host sends what it wants after phasing; the tests follow
+    M.540).
+- **RTL rate**: a real bit is 454,500 clocks, so the RTL scenarios run on
+  a scaled bit: the transmitter at TICK_INT 10 (160 clocks a bit, its
+  floor), the receiver at TICK_INT 48 (768 clocks, its floor). NAVTEX's
+  10 s of phasing is shortened to 16 pairs (M.625's minimum) for the
+  transmitter and 6 for the receiver, stated in each test. The real-rate
+  transmitter scenario runs on the model only.
+
+### Tests: NAVTEX
+
+Reference model: `tools/protomodels/navtex.py`, written from the three
+recommendations (never from the firmware): its `emission` gives the slot
+sequence a sender must emit, its `receive` decodes a sampled line by
+trying every bit offset for the slot grid, and its `LineSource` drives
+the receiver with chosen elements inverted. Tests:
+`tools/tests/test_fw_navtex.py`. On the RTL, 2 of 2:
+`test_navtex_tx_message`, the transmitter at 160 clocks a bit sending
+"ZCZC SA01", CR LF, "HI", CR LF, "NNNN", CR LF LF after 16 phasing pairs,
+with three end alphas, every edge of OUT0 equal to the clock to the
+emission's bits, KEY high around it all, and the reference receiver
+reading the message back with every character from its DX copy
+(2,561,805 ns simulated); and `test_navtex_rx_recovers`, the receiver at
+768 clocks a bit given six phasing pairs, "ZCZC NA" and three end alphas,
+with one element of the first C's DX copy inverted (taken from RX) and
+one element of each copy of the space inverted (reported as an error)
+(5,323,845 ns). On the model only: a host pause filled with phasing
+pairs; the first signal at the real 10 ms bit at 45.45 MHz; a whole
+message with the sender -1 %, -0.5 %, 0, +0.5 % and +1 % off rate; an
+emission cut off without its end (the characters that arrived, three
+errors, then 0xC001); and both programs on one chip, OUT0 wired to IN0.
+Two more tests need no backend (Table 1 against `baudot.py`'s ITA2 code
+and the constant-ratio property, and the tick arithmetic). The
+director's check after the merge: both programs assemble clean under
+`--strict` (96 and 155 words), 36 Python tests passed, and the RTL 2 of
+2.
+
+- **Time to green** (from the agent's log): `navtex_tx` about 5 minutes
+  and `navtex_rx` about 15 minutes, each from its first line to green on
+  both the model and the RTL.
+- **PHY-GL-SDF candidate**: `test_navtex_tx_message` (2,561,805 ns
+  simulated on the RTL: the transmitter alone, every edge checked to the
+  clock). Gate-level run: group q70 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q69/q70/q71].
+
+Not done: no radio, FSK modulator or discriminator was used and no
+broadcast was captured; baseband only; the receiver tracks a sender
++-1 % off rate and loses the slot grid at 2 %; it spills into thread 1's
+quarter; phasing order, the four-error rule and the end rule are the
+program's choices; the RTL ran a scaled bit and shortened phasing.
+
+## DCS (Digital-Coded Squelch) at baseband: dcs_tx.loom and dcs_rx.loom
+
+Written on 2026-12-24, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). DCS (Digital-Coded Squelch;
+CDCSS generically, Motorola's DPL, GE's DCG) is the sub-audible digital
+squelch of FM two-way radios: a receiver opens its audio only while it
+hears its own code under the voice. The code is a 23-bit codeword of a
+(23,12) Golay code, repeated with nothing between at 134.4 bit/s.
+`dcs_tx` sends a host-given code, normal or inverted, and the turn-off
+code on stop; `dcs_rx` is told a code and opens and closes the squelch.
+The two load together and run together (threads 0 and 1).
+
+- **Source**: there is no free copy of TIA-603 or of Motorola's DPL
+  document. The programs and `tools/protomodels/dcs.py` follow ETSI TS
+  103 236 V1.1.1 (2014-01), which is free: 4.2.1 (a 23-bit frame at
+  134.4 bit/s; bits 1-9 the code, bit 1 the LSB of the octal digits; bits
+  12..10 fixed at 100; bits 13-23 the check bits of a (23,12) cyclic
+  Golay code; bit 1 sent first), 4.2.2 Table 2 (the 83 codewords), 4.2.3
+  (NRZ, a 1 the positive shift), 6.3.3 (encoder rate within +-2 %) and
+  6.7.3 (DCS decoder response under 350 ms).
+- **The generator reproduces all 83 codewords of Table 2.** ETSI prints
+  no generator polynomial: x^11+x^10+x^6+x^5+x^4+x^2+1 reproduces all 83
+  rows of Table 2 (a test checks every row; 023 is 0x763813), and its
+  reciprocal does not. The UV-K5 radio firmware (`dcs.c` lines 66-91)
+  computes the same words and inverts a code by XOR with 0x7FFFFF (line
+  87).
+- **Unchecked: the turn-off code.** No document read defines it. A bench
+  measurement of a Motorola-compatible decoder board, published by a
+  hobbyist (repeater-builder.com, WA1MIK), calls it "a 180msec burst of
+  134.4 Hz tone", and a wiki gives 136 Hz for 100 to 300 ms. The encoder
+  sends 24 cycles of a 134.4 Hz square (178.6 ms, a level every half
+  bit), the cycle count in a configuration word.
+- **Hardware reused**: the CRC unit (SEMANTICS 6.9), built for the USB
+  CRC-5/CRC-16 and the CAN CRC, divides by the Golay generator: an 11-bit
+  "CRC" left-aligned (CRC_POLY = 0x8EA0, CRC_INIT = 0), the 12 data bits
+  fed highest power first with `SHO` to no pin; CRC[15:5] is the check
+  bits. That takes 34 slots (136 clocks) for a normal code and 38 for an
+  inverted one, CALL to RET, 12 of them `SHO`s. The deadline-latched pin
+  write (6.10, built for WS2812) puts every bit edge on its exact clock.
+  The decoder recovers the bit clock by restarting its tick on every edge
+  (SEMANTICS 4, built for UART start bits), as `pocsag_rx` does, and
+  reads its rotation table with `LD` (6.11, built for the EEPROM
+  program).
+- **What the firmware does that no hardware does**: the codeword layout,
+  the endless LSB-first stream with no sync, inverted codes, a change of
+  code at the next bit, the turn-off code and the key line; in the
+  decoder, the 23-word table of the codeword's rotations, the search of
+  every rotation, normal and inverted, after every bit, and the open and
+  close rules.
+- **New against POCSAG** (`pocsag_tx`, `pocsag_rx`, the other BCH-coded
+  stream Loom runs): both divide by a cyclic code's generator on the CRC
+  unit. POCSAG has a 32-bit sync codeword, so `pocsag_rx` aligns once and
+  then counts codewords, and corrects one bit error from the syndrome. DCS
+  has no sync at all, so the decoder cannot align and must accept the
+  codeword at any of its 23 rotations, in either polarity, after every
+  bit.
+- **Rotations alias, so the decoder is told which code to watch.**
+  Because the code is cyclic, every rotation is itself a codeword, and
+  some rotations meet the 100 pattern as another code (023's also read as
+  340 and 766; 054 inverted is 413). So the decoder is told the code to
+  watch for, as a radio is; it does not name a code it hears.
+- **Errors are rejected, not corrected.** One wrong bit spoils the 23
+  windows that hold it, which delays the open (the count restarts) or is
+  outlasted once open.
+- **Decoder rules (the program's choice; no document fixes them)**: the
+  squelch opens after 24 consecutive matching windows of one polarity,
+  two whole codewords, 46 bits, 342.3 ms: inside 6.7.3's 350 ms, which
+  one more window would miss. It closes after 46 consecutive windows that
+  do not match. The turn-off code is not recognised as such: it ends the
+  matches, and the squelch closes 342 ms later (a radio that recognises
+  it mutes sooner). The search is unrolled (a loop with no anchor would
+  be unbounded for the deadline checker): 23 compares of the window's low
+  half with the table, then the first candidate's high seven bits, which
+  are the low seven of the rotation 16 on, so the table holds only low
+  halves. For every one of the 512 codes, both polarities and all
+  rotations, the first candidate is the true one (a model test proves
+  it), so a clean window is never missed. Per bit: 225 slots, 900 clocks,
+  inside 6/16 of a bit at the 184-clock tick.
+- **Rate**: the encoder's tick is an eighth of a bit (half a bit,
+  169,084.8 clocks at 45.45 MHz, does not fit TICK_INT): TICK_INT 42271 +
+  51/256 gives 134.40000 bit/s, 1.5e-7 fast, every edge within one clock
+  of the fractional grid. The decoder's sixteenth-of-a-bit tick is 21135
+  + 154/256. `--strict`: `dcs_tx` 10 deadline pairs, worst slack 40
+  clocks at the 32-clock tick, no late staged edge, one `.bounded` POP
+  (guarded by a `WAITB INQ_NE, T`); `dcs_rx` one pair (the sample's SETD
+  to the `WAITD 6` that ends the bit's work), worst slack 24 clocks at the
+  184-clock tick, one `.bounded` PUSH (guarded by a `WAITB OUTQ_NF, T`).
+- **A finding: the decoder's rate window is 0.98 to 1.08 of the nominal
+  bit, with under 0.5 % to spare on the fast side.** Every Table 2 stream
+  has at most 6 equal bits in a row, so the decoder meets 6.3.3's +-2 %
+  (tested on 023, which has a run of 6, 2 % fast, and 734 inverted 2 %
+  slow). Measured on the model with 023: it opens and closes correctly
+  with bits from 0.98 to 1.08 of nominal (rate +2.0 % to -7.4 %) and fails
+  at 0.975 and 1.10. The fast side is the tight one: an edge after a run
+  of 6 arrives just after the watch opens at 6/16 of a bit (the bit's work
+  fills the first 6/16), so 6.3.3's +2 % is met with less than 0.5 % to
+  spare. Codes outside Table 2 can have runs of 11, for which +-2 % is not
+  claimed.
+- **Baseband only**: the programs make and read the NRZ level. The
+  low-pass filter that keeps the stream under 300 Hz on the air (ETSI 5.7
+  asks for less than 1 % of its power above 300 Hz), the mixing with the
+  voice and, at the receiver, the filter and slicer that recover the NRZ
+  from the audio are analog and out of scope.
+- **Pins**: `dcs_tx`: TXD = OUT0, TXEN = OUT1 (the key). `dcs_rx`: RXD =
+  IN0. Wire OUT0 to IN0 to run them together.
+- **Size**: `dcs_tx` 92 words (91 of code, 1 data) in thread 0's
+  quarter. `dcs_rx` 302 words (278 of code, 161 of them the unrolled
+  search; the code to watch and a 23-word table) from 0x080 to 0x1AD: it
+  spills into the quarters of threads 2 and 3, which must not be started
+  with it. Together 394 of 512 words.
+- **Host words**: `dcs_tx`, `INQ[0]`: a word with bit 15 clear sends the
+  code in bits 8:0 (023 octal is 0x013), inverted if bit 9 is set; the key
+  rises on a tick and the first bit starts a bit later; a new code while
+  sending starts at its bit 1 at the end of the current bit. Bit 15 set:
+  stop: the turn-off code starts at the end of the current bit, and the
+  key falls at the end of its last half cycle. The word at 0x05B holds the
+  turn-off code's cycle count, default 24. `dcs_rx`: the word at 0x196
+  holds the code to watch for, read at RUN; `OUTQ[1]`: 0x8000 | inverted
+  << 9 | code on open, 0x4000 | inverted << 9 | code on close.
+- **RTL rate**: the real bit is 338,169.6 clocks at 45.45 MHz, so the
+  scenarios run on scaled time at 45.45 MHz, stated in each: the encoder
+  at TICK_INT 32 (a bit in 256 clocks), the decoder at TICK_INT 184 (a
+  bit in 2944 clocks). The encoder's clocks are exactly 134.4 bit/s on a
+  34.4064 kHz board, and one model scenario reads them that way; another
+  runs the real tick at 45.45 MHz for the first bits.
+
+### Tests: DCS
+
+Reference model: `tools/protomodels/dcs.py`, from ETSI TS 103 236.
+Tests: `tools/tests/test_fw_dcs.py`, 8 bodies on the backends and 3
+pure reference tests. On the RTL, 2 of 2: `test_dcs_tx_codes_and_turn_off`,
+023 for two codewords, a change to 754 inverted at a bit boundary and a
+stop with a 4-cycle turn-off code, bit-exact, every data edge exactly on
+the 256-clock grid, the turn-off square on the 128-clock grid, the key up
+a bit ahead and down at the end (1,016,525 ns simulated); and
+`test_dcs_rx_rotation_bit_error_and_loss`, 023 joined at a rotation drawn
+with a fixed seed, one bit wrong after the open, then a quiet line: open
+under 350 ms, the bad bit rejected without closing, the close on the 46th
+failing window, the same events as the reference receiver, each within a
+bit (9,199,245 ns). On the model only: ETSI test code 172 for three
+codewords and the full 24-cycle turn-off code read on a 34.4064 kHz
+board, every bit 7.440 ms to the clock and the turn-off code 178.6 ms;
+the real tick at 45.45 MHz, every edge within one clock of the fractional
+grid; 023 2 % fast and 734 inverted 2 % slow; 054 inverted opening a
+decoder told 413, 027 never opening a decoder told 172, and 172 joined at
+bit 22 opening on time; and both programs on one chip, OUT0 wired to IN0.
+The reference tests check the 83 Table 2 rows, 023 = 0x763813, the
+reciprocal polynomial rejected, 413 = 054 inverted, 023's aliases 340 and
+766, and the decoder's low-half-first search exact for all 512 codes. The
+director's check after the merge: both programs assemble clean under
+`--strict` (92 and 302 words), 34 Python tests passed, and the RTL 2 of
+2.
+
+- **Time to green** (from the agent's log): `dcs_tx` about 7 minutes and
+  `dcs_rx` about 7 minutes, each from its first line to green on both the
+  model and the RTL.
+- **PHY-GL-SDF candidate**: `test_dcs_tx_codes_and_turn_off` (1,016,525
+  ns simulated on the RTL: code 023, then 754 inverted, then a 4-cycle
+  turn-off code, every edge checked on its exact clock). Gate-level run:
+  group q71 in `scripts/gl/sdf_groups.txt`: [pending: gate-level
+  q69/q70/q71].
+
+Not done: no radio, filter, slicer or captured DCS signal was used; the
+turn-off code rests on a hobby measurement and a wiki and is unchecked;
+the decoder is told its code and does not name one it hears; it rejects
+errors rather than correcting them and does not recognise the turn-off
+code; it spills into threads 2 and 3's quarters; the RTL ran scaled bit
+times.

@@ -144,3 +144,6 @@ q65	test_fw	test_fw_wmbus	test_wmbus_rx_flags_a_bad_code_word$
 q66	test_fw	test_fw_t5577	test_t5577_write_and_read_back$
 q67	test_fw	test_fw_iebus	test_iebus_nak_no_slave$
 q68	test_fw	test_fw_same	test_same_enc_preamble_start$
+q69	test_fw	test_fw_keeloq	test_keeloq_tx_sends_a_held_press$
+q70	test_fw	test_fw_navtex	test_navtex_tx_message$
+q71	test_fw	test_fw_dcs	test_dcs_tx_codes_and_turn_off$

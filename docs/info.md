@@ -71,12 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-285 programs come with the design (the `.loom` files in `firmware/` at
-a1005e8, with the HP-IL loop device and the LocalTalk, Maple bus,
+291 programs come with the design (the `.loom` files in `firmware/` at
+8e19f35, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
-PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus and SAME programs
+PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX
+and KeeLoq programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -85,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-266 more were written after the hardware was complete: 265 for
+272 more were written after the hardware was complete: 271 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -148,6 +149,9 @@ side of the PS/2 host above). By date and RTL:
   transmitter and receiver at baseband, a T5577 125 kHz RFID tag and the
   reader that writes it, an NEC IEBus (Toyota AVC-LAN) unit, and a NOAA
   Weather Radio SAME / EAS alert-header encoder and decoder.
+- 6 more late on 2026-12-24: a DCS (Digital-Coded Squelch) encoder and
+  decoder, a NAVTEX (SITOR-B) transmitter and receiver at baseband, and
+  a KeeLoq code-hopping remote and receiver.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -161,8 +165,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 266. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 266 (the repository's
+the 272. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 272 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -474,7 +478,26 @@ serializer and with the receiver and still pass. Among the 266 (the repository's
   recommendation; the two-tone attention signal is not sent, because one
   square wave cannot carry two tones; the decoder holds four location
   codes a copy with the encoder loaded, thirteen alone; the RTL runs
-  shortened headers on a scaled bit, the model the real rate).
+  shortened headers on a scaled bit, the model the real rate), DCS, the
+  digital squelch of FM two-way radios (a 23-bit Golay codeword at 134.4
+  bit/s, the check bits on the CRC unit; from ETSI TS 103 236 V1.1.1,
+  whose 83 Table 2 codewords the generator reproduces; the turn-off code
+  comes from a hobby measurement and a wiki and is unchecked; rotations
+  of one codeword read as other codes, so the decoder is told which code
+  to watch; errors are rejected, not corrected; the decoder works from
+  0.98 to 1.08 of the nominal bit, under 0.5 % to spare on the fast
+  side of ETSI's +-2 %; the RTL runs scaled bit times), NAVTEX maritime
+  broadcasts in SITOR-B, the 7-unit constant-ratio code of CCIR 476 with
+  every character sent twice (from ITU-R M.476-5, M.625-4 and M.540-2;
+  the bit stream only, no 518 kHz FSK; the receiver tracks a sender 1 %
+  off rate and loses the slot grid at 2 %, where M.476 asks for 30 parts
+  in 10^6; the RTL runs a scaled bit), and a KeeLoq code-hopping remote
+  and receiver (the HCS301 code word; the 528-round cipher computed on
+  the chip, 1.55 to 1.65 ms at 45.45 MHz, from the published description
+  and checked against two open implementations and two published test
+  vectors, with no Microchip document of the cipher read; the counter
+  steps once a press, one of the data sheet's two readings; one learned
+  transmitter; no attack or key recovery; the RTL runs a scaled TE).
 - Storage: an SD memory card host in SD bus mode (commands and
   responses on CMD with their CRC7, the host side running card
   identification; no block read; the RTL runs a scaled 1.89 MHz clock,

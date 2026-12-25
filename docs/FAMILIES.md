@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 285 programs: the 281 counted on this page, and
+`firmware/` holds 291 programs: the 287 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -48,7 +48,8 @@ program that needed a new idiom and what the later members reused.
   on 2026-12-23, and two TPI, two DYNAMIXEL and two PT2262/EV1527
   programs, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577,
   the IEBus node and two SAME
-  programs on 2026-12-24.
+  programs on 2026-12-24, and two DCS, two NAVTEX and two KeeLoq
+  programs late on 2026-12-24.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -66,16 +67,16 @@ program that needed a new idiom and what the later members reused.
 | F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 52 (2 / 50) | 29 (2 / 27) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 45 (1 / 44) | 24 (1 / 23) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 26 (0 / 26) | 16 (0 / 16) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F6 | Pulse width, pulse distance and pulse position | 47 (1 / 46) | 25 (1 / 24) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F7 | Tone, FSK and PSK synthesis and detection | 30 (0 / 30) | 18 (0 / 18) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 16 (1 / 15) | 13 (1 / 12) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **281 (15 / 266)** | **156 (10 / 146)** | | |
+| | **Total** | **287 (15 / 272)** | **159 (10 / 149)** | | |
 
-In one line: **12 families, 156 protocols (146 of them post-hardware), 281
+In one line: **12 families, 159 protocols (149 of them post-hardware), 287
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -848,6 +849,7 @@ places edges on exact ticks.
 | ISO/IEC 15693 (NFC-V) vicinity card and reader ("1 out of 4" pulse position), at baseband | `nfcv_card`, `nfcv_reader` | 2026-12-23 |
 | MSF time code (UK, NPL, 60 kHz), at baseband | `msf_gen`, `msf_rx` | 2026-12-23 |
 | PT2262 and EV1527 433 MHz remote codes (pulse width in cycles of the remote's own oscillator), at baseband | `pt2262_tx`, `pt2262_rx` | 2026-12-24 |
+| KeeLoq code-hopping remote and receiver (HCS301 code word, OOK), at baseband | `keeloq_tx`, `keeloq_rx` | 2026-12-24 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -1003,6 +1005,23 @@ places edges on exact ticks.
   the two words as run lengths. The PT2272's windows are unpublished, so
   the receiver's are the program's own, and the receiver spills into
   thread 2's quarter (headers of `pt2262_tx.loom` and `pt2262_rx.loom`).
+- `keeloq_tx` and `keeloq_rx` (a KeeLoq code-hopping remote and
+  receiver, the HCS301 code word at baseband, 2026-12-24) sit beside
+  `pt2262_tx` and `pt2262_rx`: the same OOK module, pulse widths of 1:2
+  and 2:1, and a receiver that slices each bit by its own high and low,
+  so it needs no TE in advance. New: a block cipher computed by the
+  firmware between frames, the 528-round KeeLoq cipher with its key in
+  data memory (1.55 to 1.65 ms at 45.45 MHz), and the data sheet's
+  counter window, which blocks a replay. Against `somfy_tx`, also a
+  rolling code, the code is made on the chip, not by the host. Written
+  from the HCS301 data sheet DS21143B; the cipher from the published
+  description, checked against two open implementations and two
+  published test vectors, with no Microchip document of the cipher read.
+  The counter steps once a press, one of the data sheet's two readings;
+  the receiver's pulse windows are the program's own; one learned
+  transmitter, no attack or key recovery; both programs spill into
+  another thread's quarter. The RTL ran a scaled TE (headers of
+  `keeloq_tx.loom` and `keeloq_rx.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -1028,6 +1047,8 @@ Loom has no oscillator, no DAC and no PWM unit.
 | Bell 103 FSK modem, originate band (300 baud, 1270/1070 Hz) | `bell103_orig`, `bell103_answer_rx` | 2026-12-19 |
 | Z-Wave (ITU-T G.9959) R2 and R1, at baseband | `zwave_tx`, `zwave_rx` | 2026-12-21 |
 | NOAA Weather Radio SAME / EAS alert headers (AFSK at 520 5/6 bit/s) | `same_enc`, `same_dec` | 2026-12-24 |
+| DCS (Digital-Coded Squelch, Golay (23,12) at 134.4 bit/s), at baseband | `dcs_tx`, `dcs_rx` | 2026-12-24 |
+| NAVTEX, SITOR-B (CCIR 476 FEC, 100 Bd), at baseband | `navtex_tx`, `navtex_rx` | 2026-12-24 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -1119,6 +1140,37 @@ Loom has no oscillator, no DAC and no PWM unit.
   encoder loaded, thirteen alone. The RTL ran shortened headers on a
   scaled bit, the real rate only on the model (headers of
   `same_enc.loom` and `same_dec.loom`).
+- `navtex_tx` and `navtex_rx` (NAVTEX, SITOR-B with the FEC of CCIR
+  476, at baseband, 2026-12-24) send and read the same ITA2 combinations
+  as `baudot_tx` and `baudot_rx`, but synchronously: seven elements a
+  signal in a constant-ratio code (three Y and four B, so any single
+  error is seen), no start or stop, every character sent twice five
+  slots apart, and a stream that never pauses during an emission. They
+  sit here with `pocsag_tx`, as the bit stream an FSK modulator would
+  key (NAVTEX is a 170 Hz shift on 518 kHz, not done). New: the
+  time-diversity interleave and the phasing fill in the transmitter, and
+  in the receiver an early/late gate bit clock that runs for a whole
+  emission, a phasing search on every bit and the choice of the
+  unmutilated copy. Written from ITU-R M.476-5, M.625-4 and M.540-2.
+  Measured on the model, the receiver tracks a sender 1 % off rate and
+  loses the slot grid at 2 %; M.476 asks for 30 parts in 10^6. It
+  spills into thread 1's quarter. The RTL ran a scaled bit, the real 10
+  ms bit only on the model (headers of `navtex_tx.loom` and
+  `navtex_rx.loom`).
+- `dcs_tx` and `dcs_rx` (DCS, the digital squelch of FM two-way radios,
+  at baseband, 2026-12-24) are closest to `pocsag_tx` and `pocsag_rx`:
+  NRZ under a cyclic code whose generator divides on the CRC unit (built
+  for USB and CAN), here a (23,12) Golay code at 134.4 bit/s. New: there
+  is no sync word at all, so the decoder searches all 23 rotations of
+  the codeword, normal and inverted, after every bit, and because
+  rotations of one codeword read as other codes it is told which code to
+  watch. It rejects errors rather than correcting them. Written from
+  ETSI TS 103 236 V1.1.1, whose 83 Table 2 codewords the generator
+  reproduces; the turn-off code is from a hobby measurement and a wiki
+  and is unchecked. The decoder works from 0.98 to 1.08 of the nominal
+  bit, under 0.5 % to spare on the fast side, and spills into threads 2
+  and 3's quarters. The RTL ran scaled bit times (headers of
+  `dcs_tx.loom` and `dcs_rx.loom`).
 
 ## F8. Video and display scan timing
 
@@ -1777,3 +1829,14 @@ on the RTL of the submission, 033939f (`src/` unchanged at a1005e8,
 which holds all five), under the same rules as the 157, so they count:
 266 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and
 99 on 033939f's. 285 files, 281 of them in exactly one row.
+
+Added 2026-12-24/25 at 9820228, 2733c75 and 2c6de8a (six programs, three
+new protocols, in the count): `dcs_tx` and `dcs_rx` (F7: DCS, the
+digital squelch of FM two-way radios, at baseband), `navtex_tx` and
+`navtex_rx` (F7: NAVTEX, SITOR-B, at baseband) and `keeloq_tx` and
+`keeloq_rx` (F6: a KeeLoq code-hopping remote and receiver). Written
+late on 2026-12-24 on the RTL of the submission, 033939f (`src/`
+unchanged at 8e19f35, which holds all six), under the same rules as the
+157, so they count: 272 post-hardware programs, 157 on fdd16ef's RTL,
+ten on 19a5513's and 105 on 033939f's. 291 files, 287 of them in exactly
+one row.

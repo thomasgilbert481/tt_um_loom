@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 266 programs written after the hardware froze (265 for
+There are 272 programs written after the hardware froze (271 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 270 `.loom` files that are not design targets, which include
+the 276 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -105,9 +105,13 @@ wireless charging at baseband) and `wmbus_t_tx` and `wmbus_t_rx`
 those, on the same RTL, on 2026-12-24: `t5577_writer` and `t5577_tag`
 (the T5577 rewritable 125 kHz RFID tag and its writer), `iebus_node`
 (NEC IEBus as Toyota's AVC-LAN runs it) and `same_enc` and `same_dec`
-(the NOAA Weather Radio SAME / EAS alert headers).
+(the NOAA Weather Radio SAME / EAS alert headers). Six more were
+written after those, on the same RTL, late on 2026-12-24: `dcs_tx` and
+`dcs_rx` (DCS, the digital squelch of FM two-way radios), `navtex_tx`
+and `navtex_rx` (NAVTEX, SITOR-B, at baseband) and `keeloq_tx` and
+`keeloq_rx` (a KeeLoq code-hopping remote and receiver).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 266.
+judge-style trial, which is not one of the 272.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -390,7 +394,13 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `iebus_node` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at a scaled bit (a 0.25 us tick), the real 39 us bit on the model | 15 min | 355 | 4d27bad |
 | `same_enc` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL on a shortened header at a scaled bit, the real rate on the model | 6 min | 117 | 2c91a2d |
 | `same_dec` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL on shortened copies at a scaled bit, the real rate on the model | 4 min | 118 | 2c91a2d |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 266, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `dcs_tx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at a 256-clock bit, the real 134.4 bit/s tick on the model | about 7 min | 92 | 9820228 |
+| `dcs_rx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at a 2944-clock bit | about 7 min | 302 | 9820228 |
+| `navtex_tx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at 160 clocks a bit, the real 10 ms bit on the model | about 5 min | 96 | 2733c75 |
+| `navtex_rx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at 768 clocks a bit | about 15 min | 155 | 2733c75 |
+| `keeloq_tx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at TE 64 clocks, the real 400 us TE on the model | about 5 min | 148 | 2c6de8a |
+| `keeloq_rx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at TE 128 clocks, TE 260, 400 and 660 us on the model | about 7 min | 215 | 2c6de8a |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 272, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -840,6 +850,24 @@ Programs written in later nights are added here as they are integrated.
   AVC-LAN; the SAME agent found the bit
   order stated only in the NWS instruction and left out the two-tone
   attention signal, which one square wave cannot carry.
+- Then DCS, NAVTEX and KeeLoq (three agents, started together late on
+  2026-12-24) took about 7 and 7 minutes for `dcs_tx` and `dcs_rx`,
+  about 5 and 15 minutes for `navtex_tx` and `navtex_rx`, and about 5
+  and 7 minutes for `keeloq_tx` and `keeloq_rx`, from the first line to
+  green on both backends. Only these durations are quoted for them, as
+  for the six before. Each agent spent its first minutes on the sources
+  (ETSI TS 103 236; ITU-R M.476-5, M.625-4 and M.540-2; the HCS301 data
+  sheet DS21143B, the published description of the KeeLoq cipher and two
+  open implementations of it) and on a model. On the way, the DCS agent
+  found that a generator polynomial ETSI does not print reproduces all
+  83 codewords of its Table 2, that no document read defines the
+  turn-off code (it is marked unchecked), and that the decoder's rate
+  window has under 0.5 % to spare on the fast side; the NAVTEX agent
+  found that the receiver tracks a sender 1 % off rate and loses the
+  slot grid at 2 %, and hit one bug on the way (the data sample borrowed
+  the pair counter's register); the KeeLoq agent found that the data
+  sheet says the counter steps both at each press and after every
+  transmission, and chose one step a press.
 
 ## Three time measures
 
@@ -922,7 +950,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 266) and
+(ten of the 272) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -931,7 +959,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus and SAME rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX and KeeLoq rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -972,8 +1000,10 @@ Delivery rows (2026-12-23, commits a1bd7dd and 7c08c82), the VITC
 and MSF rows (2026-12-23, commits d0495e8 and 1046f2c), the TPI,
 DYNAMIXEL and PT2262/EV1527 rows (2026-12-23 and 2026-12-24, commits
 aceaf23, 7bbfc8c and 6c00669), the CAN FD, Qi and Wireless M-Bus
-rows (2026-12-24, commits 9482a72, 7253cfc and 1718132) and the T5577,
+rows (2026-12-24, commits 9482a72, 7253cfc and 1718132), the T5577,
 IEBus and SAME rows (2026-12-24, commits c3e24a7, 4d27bad and 2c91a2d)
+and the DCS, NAVTEX and KeeLoq rows (2026-12-24, commits 9820228,
+2733c75 and 2c6de8a)
 were written on
 that RTL: `src/` at those commits
 is the same as at 033939f.
