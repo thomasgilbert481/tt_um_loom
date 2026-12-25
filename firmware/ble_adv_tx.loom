@@ -1,0 +1,229 @@
+; ble_adv_tx.loom
+; Bluetooth Low Energy advertiser at baseband: an ADV_NONCONN_IND packet
+; from the host goes out on OUT0 as the LE 1M link-layer bit stream, 1 bit
+; a microsecond, with the CRC-24 and the data whitening computed here.
+; TXEN (OUT1) is high exactly for the packet's bits. The transmit side of
+; ble_adv_rx.loom: wire OUT0 to IN0.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): Bluetooth is in no design
+; document. The hardware it uses, and what that hardware was built for:
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10, D-016),
+;     built for clock-exact edges of any period (WS2812, the NEC carrier):
+;     every bit edge lands on its tick's exact clock;
+;   - the fractional tick (SEMANTICS 4), built for UART baud rates: one bit
+;     is one tick, 45 + 116/256 clocks at 45.45 MHz (31 ppm short of 1 us;
+;     Core v5.4 Vol 6 Part A 3.1 allows +-50 ppm);
+;   - LD and ST on the instruction memory (6.11, slice B), built for device
+;     emulation (the 24C02): the packet is built in memory before it is sent;
+;   - INQ for the advertising data, OUTQ for the reports.
+; What the firmware does that no hardware does: the whole link layer of
+; Core v5.4 Vol 6 Part B: the preamble and access address (2.1.1, 2.1.2),
+; the ADV_NONCONN_IND header (2.3, Figure 2.5), the CRC-24 of 3.1.1 (the
+; CRC unit is 16 bits wide, so it cannot hold this register: firmware runs
+; Figure 3.4's 24-bit LFSR in two registers), and the whitening of 3.2
+; (Figure 3.5's 7-bit LFSR seeded from the channel index).
+;
+; The cost, and why the packet is built first: at 45.45 clocks a bit a
+; thread has 11 slots a bit. The CRC-24 alone takes 7 to 10 slots a bit
+; here and the whitening 4 to 6 more, so they cannot run between the bits.
+; The program builds the whitened packet in memory (0x001-0x018) as the
+; host's octets arrive, and then sends it at 1 Mbit/s with 5 slots a bit
+; (9 at a word boundary, which loads the next 16 bits). The first bit goes
+; out 57 to 64 us after the host's last word (measured on the model at
+; 45.45 MHz, no AdvData and 31 octets). A dedicated link-layer controller
+; does both on the fly.
+;
+; Out of scope: GFSK and the radio (Part A 3.1). OUT0 carries the bit stream
+; at baseband, a 1 high, as the data input of a transmitter that does the
+; modulation would take it; it idles low. TXEN rises at the start of the
+; first preamble bit and falls at the end of the last CRC bit. Advertising
+; events (the three channels in turn, advInterval, advDelay) are the
+; host's: it sends one packet a command, on the channel it names.
+;
+; Tick (set by the host before RUN): one bit. 45 + 116/256 clocks at the
+; signed-off 45.45 MHz; at 50 MHz, 50 exactly. Proved for ticks of 45
+; clocks and more (.tick 45, worst slack in the listing).
+;
+; Host words (FIFO space, thread 0), one packet a command:
+;   INQ: W0 = the channel index (bits 5:0, 0..39) | TxAdd << 6; W1 = n,
+;     the AdvData octets (0..31); then the 6 octets of AdvA, least
+;     significant first (Part B 1.2), then the n AdvData octets, one octet
+;     a word (bits 7:0). The packet is built as the octets arrive and sent
+;     once the last is in.
+;   OUTQ, one word a command: 8 + n (the PDU octets) after the last bit;
+;     0xA000 for a channel index above 39, a W0 with other bits set, or
+;     n above 31: refused, nothing sent (send no octets after it).
+;
+; Registers while building: r0 the whitening LFSR, positions 0..6 in bits
+; 9..15; r1 CRC positions 23..8, r2 CRC positions 7..0 in bits 15..8 (so a
+; left shift carries position 23 out and position 7 across); r3 the octet,
+; r4 a count, r5 r6 scratch, r7 q, the octet slot from the end (the octet
+; goes to word (q >> 1) + 1, its low half when q is odd).
+; Sending: r3 the bits of this word, r4 bits left in it, r5 the word's
+; address (the packet's first word is the highest, so DJNZ walks it down).
+;
+; Memory: 149 words: 0x000 a JMP, 0x001-0x018 the packet (24 words), code
+; 0x019-0x0AC, so it spills into thread 1's quarter: thread 1 must not run
+; with it. Runs together with ble_adv_rx.loom (thread 2): threads 0 and 2.
+; --strict: 9 deadline pairs, worst slack 9 clocks, no late staged edge.
+
+        .imem   512
+        .thread 0
+        .pins   DATA = OUT0, TXEN = OUT1
+        .tick   45                      ; the shortest tick (one bit) proved
+        .equ    BUF = 1                 ; the packet's words: BUF .. BUF + 23
+        .equ    PL = 0x5B00             ; Figure 3.4 taps x^0..x^6, positions 0-7 in bits 15..8
+        .equ    WTAP = 0x2200           ; Figure 3.5: position 0 and the x^4 tap, in bits 9 and 13
+
+        JMP     start
+        .org    0x019
+start:  SETP    DATA, 0
+        SETP    TXEN, 0
+idle:   POP     r0                      ; channel | TxAdd << 6
+        POP     r6                      ; n
+        MOV     r3, r0
+        ANDI    r3, 63
+        CMPI    r3, 40                  ; channel index 0..39 (Table 1.3)
+        BC      bad
+        MOV     r3, r0
+        SHRI    r3, 7                   ; nothing above TxAdd
+        BNZ     bad
+        CMPI    r6, 32                  ; AdvData 0..31 octets (Figure 2.8)
+        BC      bad
+        CSRW    CNT, r6                 ; n, kept in the idle CNT register
+        MOV     r7, r6                  ; q = 15 + n: 16 + n octets, and a pad
+        ADDI    r7, 15                  ;  slot before the first when n is odd
+        MOV     r5, r7                  ; clear the first word (its low half
+        SHRI    r5, 1                   ;  is the pad when n is odd)
+        LDI     r6, 0
+        ST      r6, r5, BUF
+        LDI     r3, 0xAA                ; preamble: 0 first, as the AA's LSB (2.1.1)
+        CALL    app
+        LDI     r3, 0xD6                ; the AA 0x8E89BED6, low octet first (2.1.2)
+        CALL    app
+        LDI     r3, 0xBE
+        CALL    app
+        LDI     r3, 0x89
+        CALL    app
+        LDI     r3, 0x8E
+        CALL    app
+        MOV16   r1, 0x5555              ; CRC preset 0x555555 (3.1.1)
+        MOV16   r2, 0x5500
+        MOV     r3, r0                  ; header octet 0: ADV_NONCONN_IND,
+        SHRI    r3, 6                   ;  TxAdd (Figure 2.5, Table 2.3)
+        SHLI    r3, 6
+        ORI     r3, 2
+        ANDI    r0, 63                  ; whitening preset (3.2): position 0
+        REV     r0, r0                  ;  a 1, positions 1..6 the channel
+        MOV16   r5, 0x0200              ;  index MSB first
+        OR      r0, r0, r5
+        CALL    octet
+        CSRR    r3, CNT                 ; header octet 1: Length = 6 + n
+        ADDI    r3, 6
+        CALL    octet
+adv:    POP     r3                      ; AdvA, then AdvData
+        CALL    octet
+        CMPI    r7, 2                   ; the CRC's three slots are left
+        BNZ     adv
+        REV     r1, r1                  ; the CRC, position 23 first (3.1.1)
+        REV     r2, r2
+        MOV     r3, r1
+        CALL    wapp
+        SWAP    r3, r1
+        CALL    wapp
+        MOV     r3, r2
+        CALL    wapp
+        CSRR    r6, CNT                 ; r5 = the first word's address,
+        MOV     r4, r6                  ;  BUF - 1 + (16 + n + (n & 1)) / 2
+        ANDI    r4, 1
+        ADD     r5, r6, r4
+        ADDI    r5, 16
+        SHRI    r5, 1
+        LD      r3, r5, BUF - 1
+        LDI     r6, 16
+        TEST    r4, r4                  ; n odd: the first word's low half is
+        BZ      even                    ;  the pad, its high half the preamble
+        SHRI    r3, 8
+        LDI     r6, 8
+even:   SHRI    r3, 1                   ; bit 0 is the preamble's 0: the line
+        SUBI    r6, 1                   ;  is already low, TXEN marks its start
+        MOV     r4, r6
+        SETD    2                       ; anchor two ticks on: the tick to NOW + 1
+        SETP    TXEN, 1, D              ;  may come before WAITD commits, and
+        WAITD   1                       ;  would fire the latch (6.10 rule 1)
+                                        ; t0: TXEN high, bit 0 (low) starts
+        JMP     bit
+load:   LD      r3, r5, BUF - 1         ; the next 16 bits
+        LDI     r4, 16
+bit:    SHRI    r3, 1                   ; C = the bit, LSB first
+        BC      one
+        SETP    DATA, 0, D
+        WAITD   1                       ; the bit starts on its tick
+        DJNZ    r4, bit
+        DJNZ    r5, load
+        JMP     fin
+one:    SETP    DATA, 1, D
+        WAITD   1
+        DJNZ    r4, bit
+        DJNZ    r5, load
+fin:    SETP    TXEN, 0, D              ; TXEN falls at the end of the last bit
+        WAITD   1
+        SETP    DATA, 0                 ; back to idle low, two slots on
+        CSRR    r3, CNT
+        ADDI    r3, 8                   ; the PDU octets
+        PUSH    r3
+        JMP     idle
+bad:    MOV16   r3, 0xA000
+        PUSH    r3
+        JMP     idle
+
+; One PDU octet in r3: through the CRC, then whitened and stored.
+octet:  MOV     r6, r3
+        CALL    crc8
+        MOV     r3, r6
+; One octet in r3 (PDU or CRC): whitened, then stored.
+wapp:   LDI     r4, 8                   ; Figure 3.5, one bit at a time
+        LDI     r5, 1                   ; the bit of r3 this whitening bit hits
+        MOV16   r6, WTAP
+wb:     SHLI    r0, 1                   ; C = position 6, the whitening bit
+        BNC     w0
+        XOR     r0, r0, r6              ; it feeds position 0 and the x^4 tap
+        XOR     r3, r3, r5
+w0:     SHLI    r5, 1
+        DJNZ    r4, wb
+; One octet in r3 (bits 7:0) stored in octet slot q, then q - 1.
+app:    SHLI    r3, 8                   ; bits 7:0 only
+        SHRI    r3, 8
+        MOV     r5, r7
+        SHRI    r5, 1                   ; C = q odd: the word's low half
+        BC      lowh
+        LD      r6, r5, BUF
+        SWAP    r3, r3
+        OR      r3, r3, r6
+lowh:   ST      r3, r5, BUF
+        SUBI    r7, 1
+        RET
+
+; Eight bits of the octet in r3 (LSB first) through Figure 3.4's register.
+crc8:   LDI     r4, 8
+        MOV16   r5, PL
+cb:     SHLI    r1, 1                   ; C = position 23
+        BC      h1
+        SHRI    r3, 1                   ; C = the data bit: feedback = it
+        BC      fy
+        JMP     fn
+h1:     SHRI    r3, 1                   ; feedback = not the data bit
+        BC      fn
+fy:     SHLI    r2, 1                   ; C = position 7
+        BNC     y1
+        ORI     r1, 1                   ; position 8 takes it
+y1:     XORI    r1, 6                   ; the x^9 and x^10 taps
+        XOR     r2, r2, r5              ; position 0 and the x^1..x^6 taps
+        DJNZ    r4, cb
+        RET
+fn:     SHLI    r2, 1
+        BNC     n1
+        ORI     r1, 1
+n1:     DJNZ    r4, cb
+        RET

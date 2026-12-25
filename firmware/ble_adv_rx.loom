@@ -1,0 +1,231 @@
+; ble_adv_rx.loom
+; Bluetooth Low Energy advertising receiver at baseband: finds the
+; advertising access address in the LE 1M bit stream on IN0 (1 bit a
+; microsecond), takes the packet, de-whitens it, checks the CRC-24 and
+; reports the PDU to the host. The receive side of ble_adv_tx.loom: wire
+; OUT0 to IN0.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): Bluetooth is in no design
+; document. The hardware it uses, and what that hardware was built for:
+;   - the bit engine's shift register and SHI (SEMANTICS 6.9), built for
+;     the serial buses: SHI samples IN0 into SR, LSB first, so SR is a
+;     sliding 16-bit window and one compare a bit finds the access address;
+;   - the tick restart on a TICK_INT write (SEMANTICS 4), built for UART
+;     start bits: the grid is put at mid-bit from the preamble's first edge;
+;   - LD and ST (6.11, slice B), built for device emulation: the packet is
+;     stored as it comes and checked after its last bit;
+;   - INQ for the channel, OUTQ for the reports.
+; What the firmware does that no hardware does: the access-address search
+; (Core v5.4 Vol 6 Part B 2.1.2), the Length (2.3, Figure 2.5), the
+; de-whitening of 3.2 (Figure 3.5's LFSR seeded from the channel index)
+; and the CRC-24 check of 3.1.1 (Figure 3.4's register in two registers;
+; the CRC unit is 16 bits wide): the packet's PDU and CRC, de-whitened, run
+; through the register leave it zero exactly when the CRC is right.
+;
+; As in the transmitter, the CRC and the whitening cost more slots than a
+; bit has (11 at 45.45 clocks a bit), so the bits are stored first (3 slots
+; a bit, 9 at a word boundary) and decoded after the packet, at about 19
+; slots a bit: the status word comes 164 us (no AdvData) to 568 us (31
+; octets) after the last bit (measured on the model at 45.45 MHz). A
+; dedicated controller checks on the fly.
+;
+; Timing: one sync, no tracking. The first rising edge of the preamble
+; (2.1.1: 0101..., its first bit equal to the AA's LSB, a 0) restarts the
+; tick grid so that IN0 is sampled near mid-bit; the grid then runs free
+; at the programmed bit time. Part A 3.1 allows each side +-50 ppm: over
+; the longest packet (376 bits) that is 38 ns of drift, under 2 clocks.
+; The search matches the AA's low 16 bits (0xBED6) anywhere in a 40-bit
+; window after the edge, then needs the high 16 (0x8E89) at once; on a
+; miss it waits for the next rising edge. A false low-half match in noise
+; just before a real AA would make it miss that packet: a correlator with
+; a 32-bit window would not.
+;
+; Out of scope: GFSK and the radio. IN0 takes the bit stream at baseband
+; (a 1 high), as a receiver's data output would give it.
+;
+; Tick (set by the host before RUN): one bit, 45 + 116/256 clocks at
+; 45.45 MHz. Proved for ticks of 45 clocks and more (.tick 45).
+;
+; Host words (FIFO space, thread 2):
+;   INQ: the channel index (0..39) to de-whiten with; the program then
+;     listens for one packet.
+;   OUTQ, per packet: the PDU octets, header first (2 + Length words, one
+;     octet a word), then 0x8000 | (2 + Length) when the CRC is right,
+;     0xC000 | (2 + Length) when it is wrong; or 0xA000 | Length alone
+;     for a Length above 37 (longer than a legacy advertising PDU: not
+;     taken), and 0xA000 | 0x40 for a channel index above 39.
+;
+; Memory: 170 words, code 0x100-0x1A9, so it spills into thread 3's
+; quarter: thread 3 must not run with it. The packet at 0x1C0-0x1D5 (22
+; words), the octet count at 0x1DF. Runs together with ble_adv_tx.loom
+; (thread 0, 0x000-0x0AC,
+; which keeps thread 1 off): threads 0 and 2. --strict: 9 deadline
+; pairs, worst slack 5 clocks, no staged edge.
+
+        .imem   512
+        .thread 2
+        .pins   RXD = IN0
+        .tick   45                      ; the shortest tick (one bit) proved
+        .equ    BUF = 0x1C0             ; the received words, the header first
+        .equ    TOTAL = 0x1DF           ; the octets to decode: 2 + Length + 3
+        .equ    AALO = 0xBED6           ; 0x8E89BED6, low half first (2.1.2)
+        .equ    AAHI = 0x8E89
+        .equ    PL = 0x5B00             ; Figure 3.4 taps x^0..x^6, positions 0-7 in bits 15..8
+        .equ    WTAP = 0x2200           ; Figure 3.5: position 0 and the x^4 tap
+
+start:  .csr    BE_PINS, pin(RXD) << 5  ; SHI from IN0
+        .csr    BE_CFG, 0               ; LSB first, NRZ, no CRC unit
+idle:   POP     r0                      ; the channel index
+        CMPI    r0, 40
+        BNC     chok
+        LDI     r3, 0x40
+        JMP     rep
+chok:   REV     r0, r0                  ; whitening preset (3.2): position 0 a
+        MOV16   r5, 0x0200              ;  1, positions 1..6 the channel MSB
+        OR      r0, r0, r5              ;  first (positions 0..6 in bits 9..15)
+        MOV     r7, r0                  ; the header's 16 whitening bits, for
+        LDI     r3, 0                   ;  the Length at the word boundary
+        CALL    white8
+        MOV     r1, r3
+        LDI     r3, 0
+        CALL    white8
+        SWAP    r3, r3
+        OR      r5, r1, r3              ; r5: the header's whitening mask
+        MOV     r0, r7                  ; the preset again, for the decode
+        CSRR    r6, TICK_INT
+sync:   WAITE   RXD, 1                  ; a rising edge: a bit boundary
+        NOP                             ; half a bit on (about 19 clocks),
+        NOP                             ;  then the grid restarts there
+        NOP
+        CSRW    TICK_INT, r6
+        SETD    1                       ; the first sample, one bit on
+        LDI     r7, 40                  ; the search window, in bits
+        MOV16   r4, AALO
+hunt:   WAITD   1
+        SHI                             ; SR: the last 16 bits, newest on top
+        STSR    r1
+        CMP     r1, r4
+        BZ      half
+        DJNZ    r7, hunt
+        JMP     sync
+half:   MOV16   r4, AAHI
+        LDI     r3, 16
+ahi:    WAITD   1
+        SHI
+        DJNZ    r3, ahi
+        STSR    r1
+        CMP     r1, r4
+        BNZ     sync                    ; not the AA: wait for another edge
+        MOV16   r2, BUF                 ; the header word
+        LDI     r3, 16
+hdr:    WAITD   1
+        SHI
+        DJNZ    r3, hdr
+        STSR    r1
+        ST      r1, r2, 0
+        XOR     r1, r1, r5              ; de-whitened: Length in bits 15:8
+        SWAP    r1, r1
+        WAITD   1                       ; the first body bit, and in its time
+        SHI                             ;  the Length is read
+        SHLI    r1, 8
+        SHRI    r1, 8
+        CMPI    r1, 38                  ; up to 37 (AdvA and 31 octets)
+        BC      long
+        ADDI    r1, 4                   ; the words still to come:
+        SHRI    r1, 1                   ;  (Length + 3 octets) / 2, rounded up
+        MOV     r4, r1
+        LDI     r3, 15
+body:   WAITD   1
+        SHI
+        DJNZ    r3, body
+        INC     r2
+        STSR    r1
+        ST      r1, r2, 0
+        LDI     r3, 16
+        DJNZ    r4, body
+        MOV16   r6, BUF                 ; the line is done with: decode
+        LD      r1, r6, 0               ; Length again, from the header word
+        XOR     r1, r1, r5
+        SWAP    r1, r1
+        SHLI    r1, 8
+        SHRI    r1, 8
+        ADDI    r1, 5                   ; the octets: header, payload, CRC
+        ST      r1, r6, TOTAL - BUF
+        MOV16   r1, 0x5555              ; CRC preset 0x555555 (3.1.1)
+        MOV16   r2, 0x5500
+        LDI     r7, 0                   ; r7: the octet, in received order
+dloop:  MOV     r5, r7
+        SHRI    r5, 1
+        MOV16   r6, BUF
+        ADD     r5, r5, r6
+        LD      r3, r5, 0
+        MOV     r6, r7
+        ANDI    r6, 1                   ; odd octets are in the high half
+        BZ      lo
+        SWAP    r3, r3
+lo:     SHLI    r3, 8
+        SHRI    r3, 8
+        CALL    white8                  ; de-whitened (3.2)
+        MOV16   r6, BUF
+        LD      r6, r6, TOTAL - BUF
+        SUBI    r6, 3
+        CMP     r7, r6                  ; a PDU octet goes to the host
+        BC      nopush
+        PUSH    r3
+nopush: CALL    crc8                    ; PDU and CRC alike through the register
+        INC     r7
+        MOV16   r6, BUF
+        LD      r6, r6, TOTAL - BUF
+        CMP     r7, r6
+        BNZ     dloop
+        MOV16   r6, BUF
+        LD      r3, r6, TOTAL - BUF
+        SUBI    r3, 3                   ; 2 + Length
+        MOV16   r4, 0x8000              ; CRC right: the register is zero
+        OR      r1, r1, r2
+        BZ      good
+        MOV16   r4, 0xC000              ; CRC wrong
+good:   OR      r3, r3, r4
+        PUSH    r3
+        JMP     idle
+long:   MOV     r3, r1                  ; Length above 37: not taken
+rep:    MOV16   r4, 0xA000
+        OR      r3, r3, r4
+        PUSH    r3
+        JMP     idle
+
+; Eight whitening bits xored into the octet in r3 (Figure 3.5).
+white8: LDI     r4, 8
+        LDI     r5, 1                   ; the bit of r3 this whitening bit hits
+        MOV16   r6, WTAP
+wb:     SHLI    r0, 1                   ; C = position 6, the whitening bit
+        BNC     w0
+        XOR     r0, r0, r6              ; it feeds position 0 and the x^4 tap
+        XOR     r3, r3, r5
+w0:     SHLI    r5, 1
+        DJNZ    r4, wb
+        RET
+
+; Eight bits of the octet in r3 (LSB first) through Figure 3.4's register.
+crc8:   LDI     r4, 8
+        MOV16   r5, PL
+cb:     SHLI    r1, 1                   ; C = position 23
+        BC      h1
+        SHRI    r3, 1                   ; C = the data bit: feedback = it
+        BC      fy
+        JMP     fn
+h1:     SHRI    r3, 1                   ; feedback = not the data bit
+        BC      fn
+fy:     SHLI    r2, 1                   ; C = position 7
+        BNC     y1
+        ORI     r1, 1                   ; position 8 takes it
+y1:     XORI    r1, 6                   ; the x^9 and x^10 taps
+        XOR     r2, r2, r5              ; position 0 and the x^1..x^6 taps
+        DJNZ    r4, cb
+        RET
+fn:     SHLI    r2, 1
+        BNC     n1
+        ORI     r1, 1
+n1:     DJNZ    r4, cb
+        RET
