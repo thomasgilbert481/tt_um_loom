@@ -20450,7 +20450,8 @@ after the merge: both programs assemble clean under `--strict` (148 and
 - **PHY-GL-SDF candidate**: `test_keeloq_tx_sends_a_held_press`
   (3,064,205 ns simulated on the RTL: one cipher run and two code words
   at TE 64 clocks). Gate-level run: group q69 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q69/q70/q71].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-25 (3.06 ms simulated, 2,103 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio module, real HCS301 or captured code word was used;
 the cipher was not checked against a Microchip document; the counter
@@ -20628,8 +20629,9 @@ director's check after the merge: both programs assemble clean under
   both the model and the RTL.
 - **PHY-GL-SDF candidate**: `test_navtex_tx_message` (2,561,805 ns
   simulated on the RTL: the transmitter alone, every edge checked to the
-  clock). Gate-level run: group q70 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q69/q70/q71].
+  clock). Gate-level run: group q70 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-25 (2.56 ms simulated,
+  1,955 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio, FSK modulator or discriminator was used and no
 broadcast was captured; baseband only; the receiver tracks a sender
@@ -20796,8 +20798,9 @@ director's check after the merge: both programs assemble clean under
 - **PHY-GL-SDF candidate**: `test_dcs_tx_codes_and_turn_off` (1,016,525
   ns simulated on the RTL: code 023, then 754 inverted, then a 4-cycle
   turn-off code, every edge checked on its exact clock). Gate-level run:
-  group q71 in `scripts/gl/sdf_groups.txt`: [pending: gate-level
-  q69/q70/q71].
+  group q71 in `scripts/gl/sdf_groups.txt`, passed on the submitted
+  netlist on 2026-12-25 (1.02 ms simulated, 1,078 s;
+  `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio, filter, slicer or captured DCS signal was used; the
 turn-off code rests on a hobby measurement and a wiki and is unchecked;
