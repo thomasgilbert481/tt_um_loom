@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 303 programs: the 299 counted on this page, and
+`firmware/` holds 304 programs: the 300 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -52,7 +52,8 @@ program that needed a new idiom and what the later members reused.
   programs late on 2026-12-24, two CCSDS CLTU, two JJY and two
   SMBus programs on 2026-12-25, two Bluetooth LE advertising and
   two IEEE 802.15.4 O-QPSK programs later on 2026-12-25, and two Arm
-  ITM trace (SWO) programs after them on 2026-12-25.
+  ITM trace (SWO) programs after them on 2026-12-25, and the CAN FD
+  receiver after those on 2026-12-25.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -75,11 +76,11 @@ program that needed a new idiom and what the later members reused.
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
-| F11 | Shared bus with arbitration, collision or token | 16 (1 / 15) | 13 (1 / 12) | `knx_device` | 2026-11-05 |
+| F11 | Shared bus with arbitration, collision or token | 17 (1 / 16) | 13 (1 / 12) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **299 (15 / 284)** | **165 (10 / 155)** | | |
+| | **Total** | **300 (15 / 285)** | **165 (10 / 155)** | | |
 
-In one line: **12 families, 165 protocols (155 of them post-hardware), 299
+In one line: **12 families, 165 protocols (155 of them post-hardware), 300
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -1408,7 +1409,7 @@ waits for a token.
 | PJON over SoftwareBitBang (PJDL mode 1), one wire with a pull-down | `pjon_node` | 2026-12-18 |
 | SAE J1850 PWM (41.6 kbit/s, a differential pair) | `j1850_pwm` | 2026-12-18 |
 | Apple LocalTalk (LLAP, FM-0 at 230.4 kbit/s, CSMA/CA) | `ltalk_node`, `ltalk_send` | 2026-12-21 |
-| CAN FD with bit-rate switching (Bosch CAN FD 1.0 frame), transmitter only | `canfd_tx` | 2026-12-24 |
+| CAN FD with bit-rate switching (Bosch CAN FD 1.0 frame), a transmitter, and a receiver at up to 541 kbit/s data | `canfd_tx`, `canfd_rx` | 2026-12-24 (the receiver 2026-12-25) |
 | NEC IEBus as Toyota's AVC-LAN runs it (mode 1, a 39 us bit) | `iebus_node` | 2026-12-24 |
 
 - **First post-hardware:** `knx_device` (2026-11-05).
@@ -1506,10 +1507,25 @@ waits for a token.
   delimiter's with an absolute `TD`. 500 kbit/s with 2 Mbit/s is tested;
   the fastest data rate is 2.27 Mbit/s. Written from Bosch's CAN FD
   specification 1.0 (non-ISO CAN FD); ISO 11898-1:2015 was not read and
-  ISO frames are not sent. There is no receiver, a finding: it must ACK
-  inside the CRC delimiter, and a 17- or 21-bit CRC in software on every
-  received bit tops out near 870 kbit/s. Error frames and extended
-  identifiers are not done; it runs alone (header of `canfd_tx.loom`).
+  ISO frames are not sent. Error frames and extended identifiers are not
+  done; it runs alone (header of `canfd_tx.loom`).
+- `canfd_rx` (the CAN FD receiver, 2026-12-25) receives the same frames
+  in one thread. New: the ACK decided inside the CRC delimiter from a
+  CRC-17 kept bit by bit in software with the stuff bits in it (the
+  register as two parts, so a step is one `ADD` and one `OR`, 9 slots a
+  bit), the bit engine's CAN destuffer counting the data bits, and a
+  hard sync on SOF only (no resynchronisation; the clock tolerance was
+  not measured). The fixed stuff bits and the CRC delimiter are checked,
+  and the ACK is sent only for a good frame. Proved at up to 541 kbit/s
+  data with 270.5 kbit/s arbitration at 45.45 MHz; 500 kbit/s with
+  250 kbit/s is tested on the model. A finding: one thread does not
+  reach the real 2 Mbit/s; the earlier estimate of about 870 kbit/s left
+  out the byte store and the counter reload. CRC-21 frames (DLC 11 to
+  15) are received but their CRC is not checked and they are never
+  acknowledged. A three-thread design for the full rate came to about
+  910 words of the 512 by count and was not finished. It cannot be
+  loaded with `canfd_tx`, so its tests play the reference model's
+  transmitter (header of `canfd_rx.loom`).
 - `iebus_node` (NEC IEBus as Toyota's AVC-LAN runs it, 2026-12-24) is
   closest to `j1850_pwm`: a fixed bit whose value is how long the bus is
   driven, so a 0 dominates, and arbitration by reading the bus. New
@@ -1979,3 +1995,11 @@ on the RTL of the submission, 033939f (`src/` unchanged at d2b02db),
 under the same rules as the 157, so they count: 284 post-hardware
 programs, 157 on fdd16ef's RTL, ten on 19a5513's and 117 on 033939f's.
 303 files, 299 of them in exactly one row.
+
+Added 2026-12-25 at de56742 (one program, no new protocol, in the
+count): `canfd_rx` (F11: a CAN FD receiver, in the CAN FD row beside
+`canfd_tx`). Written on 2026-12-25 on the RTL of the submission,
+033939f (`src/` unchanged at de56742), under the same rules as the 157,
+so it counts: 285 post-hardware programs, 157 on fdd16ef's RTL, ten on
+19a5513's and 118 on 033939f's. 304 files, 300 of them in exactly one
+row.

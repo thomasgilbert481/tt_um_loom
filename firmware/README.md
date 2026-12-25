@@ -203,6 +203,7 @@
 - [ROBOTIS DYNAMIXEL Protocol 2.0: dxl_servo.loom and dxl_master.loom](#robotis-dynamixel-protocol-20-dxl_servoloom-and-dxl_masterloom)
 - [PT2262 and EV1527 remote-control codes at baseband: pt2262_tx.loom and pt2262_rx.loom](#pt2262-and-ev1527-remote-control-codes-at-baseband-pt2262_txloom-and-pt2262_rxloom)
 - [CAN FD transmitter with bit-rate switching: canfd_tx.loom](#can-fd-transmitter-with-bit-rate-switching-canfd_txloom)
+  - [CAN FD receiver: canfd_rx.loom](#can-fd-receiver-canfd_rxloom)
 - [Qi wireless-power packets at baseband: qi_rx_tx.loom and qi_decode.loom](#qi-wireless-power-packets-at-baseband-qi_rx_txloom-and-qi_decodeloom)
 - [Wireless M-Bus mode T1 at baseband: wmbus_t_tx.loom and wmbus_t_rx.loom](#wireless-m-bus-mode-t1-at-baseband-wmbus_t_txloom-and-wmbus_t_rxloom)
 - [T5577 (ATA5577C) rewritable RFID tag: t5577_writer.loom and t5577_tag.loom](#t5577-ata5577c-rewritable-rfid-tag-t5577_writerloom-and-t5577_tagloom)
@@ -535,6 +536,7 @@ own from the bit rate it measures on every sync byte.
 | `pt2262_tx.loom` | TX = OUT0 (to an OOK transmitter module's data input; 1 = carrier on) | 86: thread 0, 0x000-0x055 | alpha, the remote's oscillator period, from the host (TICK_INT 5606 at 45.45 MHz for the captured PT2262 remote's 123.3 us); proved down to 32 clocks | 28 clocks (24 pairs); no `.bounded`; no late staged edge | 45.45 MHz at alpha 123.33 us: two PT2262 words, every pulse 4, 12 or 124 alpha to the clock and inside rtl_433's windows (model); alpha 32 clocks: two PT2262 words to the clock (RTL and model), three PT2262 words into the receiver on thread 1 (RTL and model); three EV1527 words, the 0-words rule (a code frame of four) and a second command (model) |
 | `pt2262_rx.loom` | RX = IN1 (from an OOK receiver module's data output; 1 = carrier) | 161: 89 in thread 1's quarter (0x080-0x0D8), 64 spilled into thread 2's (0x100-0x13F), 8 data words at 0x0F8; thread 2 must not be started; loads with `pt2262_tx` | the time base of its stamps, from the host (TICK_INT 455, 10.01 us, at 45.45 MHz; 4 clocks in the RTL tests); alpha is measured, not set | no deadline pairs (every window is a `WAITP` timeout against a computed `TD`); no `.bounded` | tick 4 clocks: a word from an rtl_433_tests capture of a real EV1527 key fob at 120 times its speed, a corrupted word, three PT2262 words from the sender (RTL and model); tick 10.01 us: the captured PT2262 and EV1527 words at their own speed (model); alpha 24 and 80 clocks, an EV1527 code that is also a PT2262 word, a burst whose last word breaks off (model) |
 | `canfd_tx.loom` | TX = OUT0 (to a CAN transceiver's TXD, 1 = recessive), RX = IN0 (its RXD, for the ACK slot) | 316: thread 0 alone (code to 0x13B, the frame buffer 0x1C0-0x1EF, variables 0x1F0-0x1FB), so no other program runs with it | a quarter of the data bit, from the host (5.68 clocks for 2 Mbit/s at 45.45 MHz: TICK_INT 5, TICK_FRAC 174); the data bit is 4 ticks, the nominal bit 4R ticks; proved down to 5 clocks | 0 clocks at the 5-clock tick (17 pairs) | 500 kbit/s with 2 Mbit/s (R = 4), every bit time checked in ns; at a 6-clock tick (473 kbit/s with 1.894 Mbit/s) 4 bytes acknowledged, 12 bytes (DLC 9) not acknowledged, a CRC error on a corrupted wire (RTL and model); 64 bytes with CRC-21 and three other bit timings (model); fastest data rate 2.27 Mbit/s |
+| `canfd_rx.loom` | RX = IN0 (a CAN transceiver's RXD, the bus), ACK = OUT0 (its TXD, 1 = recessive, driven only in the ACK slot) | 251 (235 code, 16 for the DLC table): thread 0, the code to 0x0EA spilling into thread 1's quarter, the DLC table, arbitration word and data buffer in thread 3's (0x180-0x1D5), so threads 1 and 3 must not run with it | a quarter of the data bit, from the host (22.73 clocks for 500 kbit/s with 250 kbit/s: TICK_INT 22, TICK_FRAC 186); the data bit is 4 ticks, the nominal bit 8 (R = 2, fixed); proved down to 21 clocks | 0 clocks at the 21-clock tick (18 pairs) | at the 21-clock tick (541 kbit/s data with 270.5 kbit/s arbitration) frames of 0, 8 and 16 bytes acknowledged and a frame with one data bit inverted not acknowledged (RTL and model); a 20-byte CRC-21 frame (received, not checked, not acknowledged) and 500 kbit/s with 250 kbit/s, 12 bytes acknowledged (model); fastest data rate 541 kbit/s |
 | `qi_rx_tx.loom` | TX = OUT0 (the load modulator's logic-level control, 1 = modulator on) | 149: 120 in thread 0's quarter, the 29-word packet buffer at 0x1E3-0x1FF (the top of thread 3's); loads with `qi_decode` | half a bit, from the host (TICK_INT 11363, TICK_FRAC 163 for 2 kbit/s at 45.45 MHz); proved down to 72 clocks | 8 clocks at the 72-clock tick (27 pairs); every edge staged on its tick | 2 kbit/s on the model: two Control Error packets, every edge within 1 clock of the 250 us grid, the silence between packets 6.25 ms; at 72 clocks a half-bit (RTL and model): a Control Error packet to the clock, three Received Power packets with a gap; even-length and 20-byte packets, a host-given checksum (model) |
 | `qi_decode.loom` | RX = IN0 (a demodulated copy of the modulation, either polarity) | 157: all 128 words of thread 1's quarter and the 29-word buffer at 0x163-0x17F (the top of thread 2's); loads with `qi_rx_tx` | a quarter of a bit, from the host (TICK_INT 5681, TICK_FRAC 210 at 45.45 MHz), restarted on every edge; needs about 80 clocks or more | no deadline pairs (no `WAITD`) | at 96 clocks a quarter-bit (RTL and model): the two programs together over a board wire, a parity error, a checksum error and a good packet, an Identification packet 4 % slow and 4 % fast; a framing error, a 3-bit preamble ignored, the largest packet (29 bytes) and both programs at the real 2 kbit/s (model) |
 | `wmbus_t_tx.loom` | W = OUT0 (the data input of an FSK radio; idles low, a 1 chip high) | 127: thread 0, 0x000-0x07F (111 of code, the 16-word code table at 0x070) | one chip, from the host (TICK_INT 454, TICK_FRAC 140 at 45.45 MHz for 100 kchip/s); proved down to 160 clocks | 8 clocks (7 pairs; one `.bounded` POP; no late staged edge) | 100 kchip/s: a block-1-only Kamstrup frame from rtl_433_tests with every edge within a clock of the chip grid (RTL and model); the 59-byte Techem mode T frame from rtl_433_tests with a 200-clock chip (RTL) and at the real rate (model); a 40-pair preamble then a second frame, a refused L-field, an underrun, and both ends on one wire (model) |
@@ -19429,8 +19431,9 @@ classic CAN 2.0A (`can_loopback`); CAN FD is in no design document. CAN FD
 nominal bit rate, then, if the BRS bit (bit-rate switch) is recessive,
 sends the data phase at a faster data bit rate, with up to 64 data bytes
 and a 17- or 21-bit CRC. `canfd_tx` sends one base-format data frame with
-BRS per host command and reads the ACK slot back. There is no receiver;
-why is below.
+BRS per host command and reads the ACK slot back. A receiver,
+`canfd_rx`, was written the next day at a lower data rate; it has its
+own part below.
 
 - **Which CAN FD**: the frame of Bosch's "CAN with Flexible Data-Rate
   Specification" version 1.0 (2012), what controllers call non-ISO CAN FD:
@@ -19487,17 +19490,19 @@ why is below.
   The deadline pairs are proved at a 5-clock tick; the word reload needs
   four or five slots between deadlines, which a 4-clock tick does not
   leave.
-- **No receiver, a finding** (`canfd_rx` was not written): a receiver
-  must decide its ACK within the CRC delimiter (6 ticks, 34 clocks, at
-  the real pair), so its CRC must be complete when the last CRC bit
-  arrives. The CRC covers the stuff bits, which the CRC unit skips, and is
-  17 or 21 bits, wider than its 16-bit register, so it must run in
-  software on every received bit. A bit-serial two-register step with
-  `WAITD`, `SHI` and the raw bit is about 13 slots, a 52-clock data bit:
-  at most about 870 kbit/s at 45.45 MHz, far from 2 Mbit/s. A nibble
-  table spread over an unrolled 4-bit loop might reach about 1 Mbit/s;
-  that was not tried. A receiver that stores the raw bits and checks the
-  CRC after the frame cannot ACK correctly.
+- **The receiver, a finding**: a receiver must decide its ACK within
+  the CRC delimiter (6 ticks, 34 clocks, at the real pair), so its CRC
+  must be complete when the last CRC bit arrives. The CRC covers the
+  stuff bits, which the CRC unit skips, and is 17 or 21 bits, wider than
+  its 16-bit register, so it must run in software on every received bit.
+  A receiver that stores the raw bits and checks the CRC after the frame
+  cannot ACK correctly. `canfd_rx` (see
+  [CAN FD receiver](#can-fd-receiver-canfd_rxloom)) does this in one
+  thread: it receives the data phase at up to 541 kbit/s with the
+  arbitration phase at 270.5 kbit/s (45.45 MHz), checks the CRC-17 bit by
+  bit and acknowledges only a good frame. It does not reach the real
+  2 Mbit/s data rate, and it does not check the CRC-21 of frames longer
+  than 16 bytes. The two programs cannot be loaded together.
 - **Weaker than a CAN FD controller, or unchecked**:
   - Not done: arbitration and bit monitoring (no read-back, so the bus
     must be free; no transmitter delay compensation), error and overload
@@ -19546,8 +19551,129 @@ words), 33 Python tests passed, and the RTL 4 of 4.
   2026-12-24 (2.09 ms simulated, 1,333 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no real CAN FD transceiver or controller was used; no
-receiver; no arbitration, bit monitoring, error frames or extended
-identifiers; ISO 11898-1:2015 was not read and ISO frames are not sent.
+receiver at the real 2 Mbit/s data rate; no arbitration, bit monitoring,
+error frames or extended identifiers; ISO 11898-1:2015 was not read and
+ISO frames are not sent.
+
+### CAN FD receiver: canfd_rx.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). `canfd_rx` receives one
+base-format CAN FD data frame with BRS at a time, the same Bosch 1.0
+(non-ISO) frame that `canfd_tx` sends, removes the dynamic stuff bits,
+keeps a CRC-17 in software with the stuff bits in it, checks the fixed
+stuff bits of the CRC field and the CRC delimiter, drives the ACK slot
+dominant only when the frame was good, and reports the frame to the
+host. It is one thread and 251 words (235 of code and a 16-word DLC
+table; the 64-byte buffer is written at run time). It is smaller on
+purpose: an earlier attempt at the real 2 Mbit/s data rate did not fit
+(below).
+
+- **Hardware used, and what it was built for**: the bit engine of slice
+  A (SEMANTICS 6.9, 6.9.1), built for USB and classic CAN, here its CAN
+  destuffer (`STUFF` = 2): `SHI` drops each dynamic stuff bit, sets `T`
+  on a stuff error and counts only data bits in `CNT`, which marks the
+  end of the arbitration bits, of the header and of each data byte. `IN`
+  reads the same raw bit for the CRC. The data memory (6.11) holds the
+  DLC table and the received bytes.
+- **What the firmware does that no hardware does**: the hard
+  synchronisation on SOF (a `TICK_INT` write restarts the tick grid,
+  SEMANTICS 4), the switch to the data bit time at the sample point of
+  BRS (Bosch section 8), the CRC-17 with the stuff bits in it (the
+  engine's CRC is 16 bits and leaves stuff bits out), the DLC codes 9 to
+  15, the fixed stuff bits, the CRC delimiter check and the ACK.
+- **Synchronisation**: hard sync on the SOF edge only. There is no
+  resynchronisation inside the frame (as in `can_loopback`), so the two
+  clocks must agree closely; the clock tolerance this leaves was not
+  measured.
+- **The CRC**: bit-serial, 9 slots a bit. The 17-bit register is kept as
+  `r1` = reg[16:1] and `r5` = reg[0]. The polynomial's bit 0 is 1, so
+  reg[0] after a step is that step's feedback bit, and the 17-bit shift
+  is one `ADD` and one `OR`. The CRC bits go through the same register as
+  the frame bits, so a good frame leaves it at zero. A fixed stuff error
+  or a CRC-21 frame flips reg[0], which no later bit can undo, so the ACK
+  decision is one compare.
+- **Pins**: RX = IN0 (a transceiver's RXD), ACK = OUT0 (its TXD, 1 =
+  recessive).
+- **Size**: 251 words in thread 0. The code runs to 0x0EA, into thread
+  1's quarter, and the DLC table, the arbitration word and the buffer are
+  in thread 3's (0x180-0x1D5), so threads 1 and 3 must not run with it.
+  `canfd_tx` uses thread 0 alone, so the two programs cannot be loaded
+  together; the tests play the frames from the reference model's
+  transmitter instead.
+- **Host words** (`OUTQ[0]`, per frame, after the ACK slot): a status
+  word (bit 0 ACK sent, bit 1 fixed stuff error, bit 2 CRC delimiter
+  dominant, bit 3 dynamic stuff error, bit 4 CRC mismatch, bit 5 CRC-21
+  frame, not checked), then `{ID[10:0], r1, IDE, EDL, r0, BRS}`,
+  `{ESI, DLC[3:0]}` and one word per data byte. The host sets thread 0's
+  tick to a quarter of the data bit; the nominal bit is 8 ticks (R = 2,
+  fixed by the program).
+- **Rate, proved**: every deadline pair is proved at a 21-clock tick
+  (`--strict`: 18 pairs, worst slack 0 clocks): a data bit of 84 clocks,
+  **541 kbit/s** at 45.45 MHz, with the nominal bit at **270.5 kbit/s**.
+  The tight gaps are a byte's last bit and d0, 21 slots each: the CRC
+  step plus the byte store and the `CNT` reload, or the DLC table lookup.
+  500 kbit/s with 250 kbit/s (TICK_INT 22, TICK_FRAC 186) is tested on
+  the model.
+- **Why not 2 Mbit/s, a finding**: the real 500 kbit/s with 2 Mbit/s pair
+  is not reached by one thread. The transmitter's write-up above had
+  estimated about 870 kbit/s for a one-thread receiver; that estimate
+  counted the CRC step but left out the byte store and the counter
+  reload, and those cost the difference down to 541 kbit/s.
+- **An earlier attempt at the full rate, not finished**: before this
+  program, a three-thread design for the real pair (one thread to take
+  the raw bits, one to destuff and stage the ACK, one for a
+  nibble-table CRC) was worked out and most of its source drafted. By
+  count it fits the time (about 4.75 slots a bit against 5.68 at
+  2 Mbit/s, counted, never run), but it needed about 910 words against
+  the 512 of the instruction memory, which also holds the data
+  (SEMANTICS 6.11). That figure is an estimate by count from the draft;
+  the draft did not ship.
+- **Timings measured on the model** (transmitter sample points NSP 6 of
+  8 ticks and DSP 3 of 4): nominal bits are read at 68 % of the bit, data
+  bits at about 62 %. The ACK falls 15 to 16 clocks after the ACK slot
+  starts and rises 184 clocks after it (21-clock tick) or 196 to 199
+  clocks (22.73-clock tick), so it covers the transmitter's ACK sample
+  point (126 / 136 clocks) and is released before the ACK delimiter's
+  (294 / 318).
+- **CRC-21 not checked, a finding**: frames of DLC 11 to 15 (20 to 64
+  bytes) are received byte by byte and reported with status bit 5, but
+  their CRC is not checked and they are never acknowledged. Checking
+  them needs CRC-17 and CRC-21 kept side by side until the DLC is known,
+  about 24 slots a bit by count here, which would drop the data rate to
+  about 470 kbit/s; not done in this first receiver.
+- **Also not done**: error and overload frames, extended identifiers,
+  frames without BRS (BRS must be recessive), resynchronisation,
+  transmitter delay compensation, ISO CAN FD. The dynamic stuff bit that
+  would fall right after the last data bit is read as not sent (the
+  reference model's reading of Bosch 1.0).
+
+### Tests: CAN FD receiver
+
+Tests: `tools/tests/test_fw_canfd_rx.py`. The reference model's
+transmitter (`canfd.Frame` in `tools/protomodels/canfd.py`) plays each
+frame onto IN0 with the Bosch section 8 bit lengths; the bus is the AND
+of that and the receiver's ACK pin. On the RTL, 4 of 4, at the proved
+21-clock tick (not scaled): frames of 0, 8 and 16 bytes acknowledged and
+reported (the 16-byte one with dynamic stuff bits in the data), and one
+data bit inverted (no ACK, an error reported). On the model, 7 of 7:
+those, the strict assembly, a 20-byte CRC-21 frame (status bit 5, no
+ACK) and 500 kbit/s with 250 kbit/s (12 bytes acknowledged). The model
+and the RTL agreed on every scenario. The director's check after the
+merge: the program assembles clean (251 words), 30 Python tests passed,
+and the RTL 4 of 4.
+
+- **Time to green** (from the agent's log): first line about 03:28 ET,
+  assembled clean about 03:33, green on the model 03:41 and on the RTL
+  03:43, about 15 minutes from the first line to green on both backends.
+- **PHY-GL-SDF candidate**: `test_canfd_rx_eight_bytes_acked` (1,686,445
+  ns simulated on the RTL). Gate-level run: group q78 in
+  `scripts/gl/sdf_groups.txt`, [pending: gate-level q78].
+
+Not done: no real CAN FD transceiver or controller was used; the data
+rate is at most 541 kbit/s, not the real 2 Mbit/s; CRC-21 frames are not
+checked or acknowledged; no resynchronisation, error frames or extended
+identifiers; ISO frames are not received.
 
 ## Qi wireless-power packets at baseband: qi_rx_tx.loom and qi_decode.loom
 

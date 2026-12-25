@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 284 programs written after the hardware froze (283 for
+There are 285 programs written after the hardware froze (284 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 288 `.loom` files that are not design targets, which include
+the 289 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -118,9 +118,11 @@ were written after those, on the same RTL, later on 2026-12-25:
 `ble_adv_tx` and `ble_adv_rx` (Bluetooth LE advertising at baseband)
 and `oqpsk_tx` and `oqpsk_rx` (the IEEE 802.15.4 O-QPSK PHY of the
 2450 MHz band). Two more came after them the same day, on the same
-RTL: `itm_swo_tx` and `itm_swo_rx` (Arm ITM trace on SWO).
+RTL: `itm_swo_tx` and `itm_swo_rx` (Arm ITM trace on SWO). One more
+came after those the same day, on the same RTL: `canfd_rx` (a CAN FD
+receiver for the frames `canfd_tx` sends, at a lower data rate).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 284.
+judge-style trial, which is not one of the 285.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -421,7 +423,8 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `oqpsk_rx` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at Tc 212 clocks, about a tenth of the chip rate | 8 min | 200 | df75141 |
 | `itm_swo_tx` | 2026-12-25 | about 02:21 | about 02:23 | about 02:29; the RTL at the floor, TICK_INT 40 (568.2 kbit/s Manchester, 1.136 Mbaud NRZ) | about 8 min | 145 | d2b02db |
 | `itm_swo_rx` | 2026-12-25 | 02:31 | 02:33 | 02:36 (model 02:34); the RTL at the floor, with the loopback | about 5 min | 224 | d2b02db |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 284, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `canfd_rx` | 2026-12-25 | about 03:28 | about 03:33 | 03:43 (model 03:41); the RTL at the proved 21-clock tick (541 kbit/s data with 270.5 kbit/s arbitration), not scaled | about 15 min | 251 (235 code, 16 for the DLC table) | de56742 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 285, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -845,9 +848,11 @@ Programs written in later nights are added here as they are integrated.
   1.0 and the RevEng catalogue; WPC's Qi Communications Physical Layer
   v1.3 and Parts 1 and 2 v1.2.3; TI's AN067, rtl_433 and RevEng for
   Wireless M-Bus) and on a model. On the way, the CAN FD agent found
-  that a receiver cannot be written: a 17- or 21-bit CRC over the stuff
-  bits, in software on every bit, tops out near 870 kbit/s, and the ACK
-  is due inside the CRC delimiter; the Qi agent's first test caught a
+  that a receiver for the real 2 Mbit/s data rate could not be written
+  that way: a 17- or 21-bit CRC over the stuff bits, in software on
+  every bit, tops out near 870 kbit/s by its estimate, and the ACK is
+  due inside the CRC delimiter (a slower receiver came the next day,
+  below); the Qi agent's first test caught a
   byte count off by one, and a count of the decoder's byte-end path (37
   slots) raised its RTL tick; the Wireless M-Bus agent's first receiver
   did not fit in 128 words or in its deadlines and was rebuilt around
@@ -927,6 +932,14 @@ Programs written in later nights are added here as they are integrated.
   On the way it found that SWO's Manchester is the opposite convention
   to the bit engine's encoder (the INV bit fixes it) and that the
   decoder's missing-transition flag is exactly the TPIU's stop symbol.
+- Then the CAN FD receiver (one agent, 2026-12-25) took about 15
+  minutes for `canfd_rx`, from the first line to green on both backends.
+  It came after an earlier attempt that night at a receiver for the real
+  2 Mbit/s data rate, which came to about 910 words of the 512 by count
+  and was not finished. This one is a single thread at a lower rate,
+  proved at up to 541 kbit/s data. On the way the agent found that the
+  earlier one-thread estimate of about 870 kbit/s had left out the byte
+  store and the counter reload.
 
 ## Three time measures
 
@@ -1009,7 +1022,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 284) and
+(ten of the 285) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -1064,8 +1077,9 @@ IEBus and SAME rows (2026-12-24, commits c3e24a7, 4d27bad and 2c91a2d),
 the DCS, NAVTEX and KeeLoq rows (2026-12-24, commits 9820228,
 2733c75 and 2c6de8a), the CCSDS CLTU, JJY and SMBus rows
 (2026-12-25, commits 797276e, c514350 and e0198a3), the Bluetooth LE
-and O-QPSK rows (2026-12-25, commits 90563ab and df75141) and the ITM
-trace rows (2026-12-25, commit d2b02db)
+and O-QPSK rows (2026-12-25, commits 90563ab and df75141), the ITM
+trace rows (2026-12-25, commit d2b02db) and the CAN FD receiver row
+(2026-12-25, commit de56742)
 were written on
 that RTL: `src/` at those commits
 is the same as at 033939f.
