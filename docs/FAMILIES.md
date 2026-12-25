@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 301 programs: the 297 counted on this page, and
+`firmware/` holds 303 programs: the 299 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -50,8 +50,9 @@ program that needed a new idiom and what the later members reused.
   the IEBus node and two SAME
   programs on 2026-12-24, two DCS, two NAVTEX and two KeeLoq
   programs late on 2026-12-24, two CCSDS CLTU, two JJY and two
-  SMBus programs on 2026-12-25, and two Bluetooth LE advertising and
-  two IEEE 802.15.4 O-QPSK programs later on 2026-12-25.
+  SMBus programs on 2026-12-25, two Bluetooth LE advertising and
+  two IEEE 802.15.4 O-QPSK programs later on 2026-12-25, and two Arm
+  ITM trace (SWO) programs after them on 2026-12-25.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -68,7 +69,7 @@ program that needed a new idiom and what the later members reused.
 | F2 | Synchronous serial with a separate clock line | 34 (4 / 30) | 20 (3 / 17) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 52 (2 / 50) | 29 (2 / 27) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 54 (2 / 52) | 30 (2 / 28) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 49 (1 / 48) | 26 (1 / 25) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 34 (0 / 34) | 20 (0 / 20) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
@@ -76,9 +77,9 @@ program that needed a new idiom and what the later members reused.
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 16 (1 / 15) | 13 (1 / 12) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **297 (15 / 282)** | **164 (10 / 154)** | | |
+| | **Total** | **299 (15 / 284)** | **165 (10 / 155)** | | |
 
-In one line: **12 families, 164 protocols (154 of them post-hardware), 297
+In one line: **12 families, 165 protocols (155 of them post-hardware), 299
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -588,6 +589,7 @@ on transitions.
 | Qi wireless-power packets (differential bi-phase at 2 kbit/s), at baseband | `qi_rx_tx`, `qi_decode` | 2026-12-24 |
 | Wireless M-Bus mode T1 (3-out-of-6 chips at 100 kchip/s), at baseband | `wmbus_t_tx`, `wmbus_t_rx` | 2026-12-24 |
 | T5577 (ATA5577C) rewritable 125 kHz RFID tag (downlink by field gaps, Manchester answer), at baseband | `t5577_writer`, `t5577_tag` | 2026-12-24 |
+| Arm ITM trace on SWO (Manchester or NRZ; the probe takes Manchester) | `itm_swo_tx`, `itm_swo_rx` | 2026-12-25 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -851,6 +853,28 @@ on transitions.
   counts its own 125 kHz. The RTL ran a scaled field clock, the real
   125 kHz only on the model (headers of `t5577_writer.loom` and
   `t5577_tag.loom`).
+- `itm_swo_tx` and `itm_swo_rx` (Arm ITM trace on SWO, 2026-12-25) are
+  the trace output of a Cortex-M debug port, beside `swd_master` (F2),
+  its command link. The source builds ITM packets (synchronization,
+  stimulus writes of 1, 2 and 4 bytes, overflow and local timestamps)
+  and frames them as the TPIU does, in Manchester or in NRZ as the host
+  picks with the TPIU_SPPR TXMODE values; the probe decodes Manchester
+  and parses the packets on a second thread. They are here for their
+  Manchester line. New: a Manchester of the opposite convention. SWO's
+  Manchester (CoreSight Table 11-11: a 0 is LOW-HIGH) is the reverse of
+  the bit engine's IEEE 802.3 encoder, and the engine's INV bit turns
+  one into the other on both sides; the decoder's flag for a bit with no
+  mid-bit transition is exactly the TPIU's stop symbol, so the probe
+  finds a frame's end with no firmware test of the line. Written from
+  the ARMv7-M ARM, DDI 0403D, Appendix D (the D issue is cited; the E
+  issue could not be fetched) and the CoreSight Components TRM, DDI
+  0314H, 11.11.2; the open-source orbuculum decoder was read as a
+  cross-check. The 16-bit timestamp counter wraps (57.7 ms at the
+  floor); the one-byte timestamp form is never sent; Overflow is sent
+  only on the host's command; no DWT, Extension or Global timestamp
+  packets are made; the probe takes Manchester only, since NRZ SWO is a
+  UART that the shipped `uart_rx` reads (headers of `itm_swo_tx.loom`
+  and `itm_swo_rx.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -1947,3 +1971,11 @@ unchanged at 81f80e4, which holds all four), under the same rules as the
 157, so they count: 282 post-hardware programs, 157 on fdd16ef's RTL,
 ten on 19a5513's and 115 on 033939f's. 301 files, 297 of them in exactly
 one row.
+
+Added 2026-12-25 at d2b02db (two programs, one new protocol, in the
+count): `itm_swo_tx` and `itm_swo_rx` (F5: Arm ITM trace on SWO, a
+Manchester or NRZ source and a Manchester probe). Written on 2026-12-25
+on the RTL of the submission, 033939f (`src/` unchanged at d2b02db),
+under the same rules as the 157, so they count: 284 post-hardware
+programs, 157 on fdd16ef's RTL, ten on 19a5513's and 117 on 033939f's.
+303 files, 299 of them in exactly one row.

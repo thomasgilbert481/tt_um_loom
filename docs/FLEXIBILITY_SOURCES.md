@@ -376,7 +376,7 @@ model run), RTL 03:10. `msf_rx`: first line 03:08, clean 03:11, model
 03:13, RTL 03:14 (the run of all three RTL scenarios).
 
 The TPI, DYNAMIXEL and PT2262/EV1527 rows (2026-12-23 and 2026-12-24,
-inside the 282) were added by hand on 2026-12-24 the same way, all from
+inside the 284) were added by hand on 2026-12-24 the same way, all from
 the agents' logs. `tpi_host`: first line 23:38, clean 23:41, model
 23:42, RTL 23:44. `tpi_target`: first line 23:45, clean 23:48, model
 23:50, RTL 23:53. The TPI agent's summary says that the first log
@@ -393,7 +393,7 @@ transmitter's model tests), RTL 23:56. `pt2262_rx`: first line about
 receiver scenario but the real-rate one, which passed at 00:16 on
 2026-12-24), RTL 23:56 (the run of all four RTL scenarios).
 
-The CAN FD, Qi and Wireless M-Bus rows (2026-12-24, inside the 282)
+The CAN FD, Qi and Wireless M-Bus rows (2026-12-24, inside the 284)
 were added by hand on 2026-12-24 with durations only. The three agents'
 wall clocks were unreliable that night, so FLEXIBILITY.md gives no clock
 time for them and this page quotes no log line for them; each duration
@@ -403,7 +403,7 @@ as its log and its final summary give it. `canfd_tx`: 6 minutes.
 `wmbus_t_rx`: 14 minutes, to its first green on both backends, before
 the sample point was moved and it passed again.
 
-The T5577, IEBus and SAME rows (2026-12-24, inside the 282) were added
+The T5577, IEBus and SAME rows (2026-12-24, inside the 284) were added
 by hand on 2026-12-24 the same way, with durations only: FLEXIBILITY.md
 gives no clock time for them and this page quotes no log line for them.
 Each duration is the agent's own count from its first line to green on
@@ -412,7 +412,7 @@ both backends, as its log and its final summary give it.
 minutes, after 5 minutes on its reference model. `same_enc`: 6 minutes;
 `same_dec`: 4 minutes.
 
-The DCS, NAVTEX and KeeLoq rows (2026-12-24, inside the 282) were added
+The DCS, NAVTEX and KeeLoq rows (2026-12-24, inside the 284) were added
 by hand on 2026-12-25 the same way, with durations only: FLEXIBILITY.md
 gives no clock time for them and this page quotes no log line for them.
 Each duration is the agent's own count from its first line to green on
@@ -421,7 +421,7 @@ about 7 minutes; `dcs_rx`: about 7 minutes. `navtex_tx`: about 5
 minutes; `navtex_rx`: about 15 minutes. `keeloq_tx`: about 5 minutes;
 `keeloq_rx`: about 7 minutes.
 
-The CCSDS CLTU, JJY and SMBus rows (2026-12-25, inside the 282) were
+The CCSDS CLTU, JJY and SMBus rows (2026-12-25, inside the 284) were
 added by hand on 2026-12-25 the same way, with durations only:
 FLEXIBILITY.md gives no clock time for them and this page quotes no log
 line for them. Each duration is the agent's own count from its first
@@ -430,13 +430,24 @@ it. `cltu_tx`: 7 minutes; `cltu_rx`: 6 minutes. `jjy_gen`: about 8
 minutes; `jjy_rx`: about 9 minutes. `smbus_device`: 20 minutes;
 `smbus_host`: 8 minutes.
 
-The Bluetooth LE and O-QPSK rows (2026-12-25, inside the 282) were
+The Bluetooth LE and O-QPSK rows (2026-12-25, inside the 284) were
 added by hand on 2026-12-25 the same way, with durations only:
 FLEXIBILITY.md gives no clock time for them and this page quotes no log
 line for them. Each duration is the agent's own count from its first
 line to green on both backends, as its log and its final summary give
 it. `ble_adv_tx`: 6 minutes; `ble_adv_rx`: 7 minutes, with the
 loopback. `oqpsk_tx`: 9 minutes; `oqpsk_rx`: 8 minutes.
+
+The ITM trace rows (2026-12-25, inside the 284) were added by hand on
+2026-12-25 the same way, from the agent's log and its write-up. Its
+write-up gives `itm_swo_tx`: first line about 02:21, assembled clean
+about 02:23, green on both backends 02:29 (about 8 minutes); and
+`itm_swo_rx`: first line 02:31, assembled clean 02:33, green on the
+model 02:34, on the RTL 02:36 (about 5 minutes). Its log carries a
+clock note: its earliest times came from two clocks a few minutes
+apart, so the `itm_swo_tx` times are given as "about". The log's line
+for the second program's green reads: "02:36 itm_swo_rx GREEN on both
+backends."
 
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same

@@ -216,6 +216,7 @@
 - [SMBus 3.1 with PEC, timeout and ARP: smbus_device.loom and smbus_host.loom](#smbus-31-with-pec-timeout-and-arp-smbus_deviceloom-and-smbus_hostloom)
 - [Bluetooth Low Energy advertising at baseband: ble_adv_tx.loom and ble_adv_rx.loom](#bluetooth-low-energy-advertising-at-baseband-ble_adv_txloom-and-ble_adv_rxloom)
 - [IEEE 802.15.4 2450 MHz O-QPSK PHY: oqpsk_tx.loom and oqpsk_rx.loom](#ieee-802154-2450-mhz-o-qpsk-phy-oqpsk_txloom-and-oqpsk_rxloom)
+- [Arm ITM trace on SWO: itm_swo_tx.loom and itm_swo_rx.loom](#arm-itm-trace-on-swo-itm_swo_txloom-and-itm_swo_rxloom)
 
 </details>
 
@@ -559,6 +560,8 @@ own from the bit rate it measures on every sync byte.
 | `ble_adv_rx.loom` | RXD = IN0 (the same stream) | 170: thread 2, code 0x100-0x1A9 (in thread 3's quarter: thread 3 must not run), the packet at 0x1C0-0x1D5, a count at 0x1DF | 45 clocks per tick (one bit) | 5 clocks (9 pairs) | Part C 4.2.1's packet (RTL and model); one flipped AdvA bit fails the CRC (RTL and model); `ble_adv_tx` on the same chip, channels 37, 38 and 39 (RTL and model); the longest packet at -100, +100, -1000 and +1500 ppm (model); a Length of 40 refused, the wrong channel's de-whitening fails, channel 40 refused (model) |
 | `oqpsk_tx.loom` | I = OUT0, Q = OUT1 (to an external O-QPSK modulator's I and Q chip inputs) | 224, three threads: I rail 0x000-0x02A (thread 0), framer 0x080-0x0E3 (thread 1), Q rail 0x180-0x1AB (thread 3), data 0x1D8-0x1FC (the rail table, a two-entry ring, the symbol count) in thread 3's quarter; thread 2 is free (loads with `oqpsk_rx`) | 2Tc, one chip on a rail, set by the host for threads 0 and 3: TICK_INT 45, TICK_FRAC 116 at 45.45 MHz (2.00006 Mchip/s, 31 ppm fast); proved down to 45 clocks | 9 clocks (16 pairs in each rail thread), every staged edge exact; one `.bounded` POP | 2 Mchip/s at 45.45 MHz: 7.2.1.9's example ACK, and a 15-octet frame then the ACK, chip for chip against the model, every I edge within a clock of the I grid, every Q edge 23 clocks after it (RTL and model); 127 octets, a refused length, a late octet (model); 50 MHz, tick 50 (model) |
 | `oqpsk_rx.loom` | I = IN0, Q = IN1 (hard chip decisions from a demodulator) | 200: code 0x100-0x17D (thread 2) and 0x1AC-0x1CD (thread 3's quarter, free when `oqpsk_tx` runs), table and variables 0x040-0x067 (thread 0's quarter, free when `oqpsk_tx` runs); thread 3 must not run another program | Tc / 2, from the host: TICK_INT 106 (Tc = 212 clocks, 214 kchip/s at 45.45 MHz, about a tenth of 2 Mchip/s); proved down to 106 clocks | 0 clocks at the 106-clock floor (3 pairs; 24 at 112); one `.bounded` PUSH | Tc 212 clocks: the example ACK with 3 wrong chips in every symbol after the first (RTL and model); 5 wrong chips a symbol, the Q rail 100 clocks early and late, the chip rate 40 ppm fast and slow, the transmitter wired to it at the same rate (model) |
+| `itm_swo_tx.loom` | SWO = OUT0 (push-pull; Manchester idles LOW, NRZ idles HIGH) | 145: thread 0, 0x000-0x090 (spills into thread 1's quarter: thread 1 must not be started with it); loads with `itm_swo_rx` | half a Manchester bit or one NRZ bit, from the host (TICK_INT 40 at the floor: 568.2 kbit/s Manchester, 1.136 Mbaud NRZ at 45.45 MHz) | 0 clocks (10 pairs; no `.bounded`; no staged edge) | a sync, stimulus writes of 1, 2 and 4 bytes (ports 3, 7, 31) and an overflow, every edge on the TICK_INT grid, in Manchester and in NRZ (RTL and model); local timestamps with one and two payload bytes, each within 2 ticks of the interval between the host's writes (RTL and model); a 20,000-tick interval, three payload bytes, NRZ (model) |
+| `itm_swo_rx.loom` | SWO = IN0 (the same line) | 224: thread 2, 0x100-0x137; thread 3, 0x180-0x1DF and 0x138-0x17C (in thread 2's quarter); the 32-word byte ring at 0x1E0-0x1FF | half a bit, from the host (TICK_INT of thread 2 = the source's; 40 at the floor) | 12 clocks (thread 2, 9 pairs; thread 3 has no deadline pairs) | a line built from Table 11-11 alone: a sync, source packets of each size (one split over two frames, one hardware source), local timestamps in format 2 and in format 1 with 3 and 4 payload bytes and TC = 01, an overflow, packed several to a frame (RTL and model); the same at 41, 64 and 100 clocks a half bit off the 4-clock grid (model); a code violation inside a byte, then the next frame (model); and from `itm_swo_tx` on the same chip, OUT0 wired to IN0 (RTL and model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -21712,3 +21715,169 @@ are out of scope; the receiver runs at about a tenth of the chip rate,
 does not track the chip clock and does not check the FCS; the
 independent chip table (gr-ieee802-15-4) is in another form and was not
 compared bit for bit.
+
+## Arm ITM trace on SWO: itm_swo_tx.loom and itm_swo_rx.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). A Cortex-M3 or M4 streams
+`printf`-style output and event packets on one pin, SWO (Serial Wire
+Output). Software writes a stimulus port of the ITM (Instrumentation Trace
+Macrocell); the ITM wraps the value in a packet and adds timestamp
+packets; the TPIU (Trace Port Interface Unit) sends the bytes in
+Manchester or in NRZ (UART) at a prescaled clock. A debug probe captures
+the line and decodes it. `itm_swo_tx` is the target side: the host plays
+the software that writes the stimulus ports, and Loom is the ITM and the
+TPIU. `itm_swo_rx` is the probe side. The two load together (threads 0,
+2 and 3). It sits beside the shipped SWD master: SWD is the debug port's
+command link, SWO its trace output.
+
+- **Sources**: ARMv7-M Architecture Reference Manual, ARM DDI 0403D
+  (errata markup 2010_Q3). The D issue is the one cited; the E issue
+  could not be fetched. Appendix D: D.1.2 Table D-1 (header classes),
+  D.1.3 (header first, each byte LSB first), D.2.1 (a Synchronization
+  packet is at least 47 zero bits then a 1; Figure D-2, the smallest, is
+  five 0x00 and a 0x80), D.2.2 Table D-2 (Overflow 0b01110000, Local
+  timestamp 0bCDDD0000, Extension, Global timestamp 0b10T10100, reserved
+  forms) and the continuation bit, D.2.4 (Local timestamp formats 1 and
+  2, TC), D.2.7 Table D-3 (source header 0bAAAAA0SS, SS 01/10/11 = 1, 2,
+  4 bytes), D.2.8 Figure D-11 (payload byte 0 is Payload[7:0]); and C1.10
+  Table C1-44 (TPIU_SPPR.TXMODE: 01 Manchester, 10 NRZ). CoreSight
+  Components Technical Reference Manual, ARM DDI 0314H, 11.11.2: Table
+  11-11 (the Manchester pin protocol) and Table 11-12 (the UART pin
+  protocol). Cross-check: the open-source orbuculum decoder,
+  `Src/itmDecoder.c` (sync window, overflow value, header masks, at most
+  5 bytes a packet), agrees with the model. It was read, not copied, and
+  its line numbers were not available in the copy read. The reference
+  model is `tools/protomodels/itm.py`.
+- **Hardware reused**: the bit engine's Manchester encoder and decoder
+  (SEMANTICS 6.9.1, slice A of D-026), built in the IEEE 802.3
+  convention ("0 = high then low") for the shipped Manchester loopback.
+  SWO's Manchester is the opposite convention (Table 11-11: a 0 is
+  LOW-HIGH, a 1 HIGH-LOW), and the engine's INV bit turns one into the
+  other on both sides. The decoder's T flag, which marks a bit with no
+  transition in its middle, is exactly the TPIU's stop symbol ("output
+  LOW, not a valid Manchester symbol"), so the probe finds the end of a
+  frame with no firmware test of the line. The plain shifter sends NRZ;
+  the deadline register holds the bit grid; INQ carries the stimulus
+  writes. The probe also reuses the tick generator's restart on a
+  TICK_INT write (the hard sync on the start bit) and the data memory
+  (SEMANTICS 6.11) as a ring between its two threads.
+- **What the firmware does that no hardware does**: the whole ITM packet
+  protocol (header classes, little-endian payloads, the 47-zero
+  synchronization pattern, overflow, the local timestamp counter and its
+  7-bit continuation groups) and the TPIU's framing (a start bit, 1 to 8
+  bytes, the stop; 10-bit characters for NRZ).
+
+**The source.** The host first writes the TXMODE value (1 Manchester,
+2 NRZ, as TPIU_SPPR has it), then commands: a sync, an overflow, or a
+stimulus write (port, size, one or two payload words), with a flag that
+asks for a local timestamp after it. The program counts its own
+timestamps. The counter is `NOW`, sampled when the command word is taken
+from INQ (the ITM's "packet generated"), so TC is always 00, and it
+restarts at each timestamp as D.2.4 says. Each packet is its own
+Manchester frame (start, 1 to 6 bytes, stop) or its bytes as NRZ
+characters. Manchester is the 6.9.1 loop, `WAITD 1; SHO; WAITD 1; SHO`,
+with the next two bytes loaded at the end of the 16th bit. Every edge is
+one slot after its tick, so at a TICK_INT that is a multiple of 4 every
+edge sits exactly on the half-bit grid (the tests check that on the pin).
+The stop holds the line LOW for at least one bit time.
+
+**The probe.** Thread 2 waits for the line LOW, then for the rising edge
+of a start bit, restarts its ticks so that every sample falls near the
+middle of its half bit, and reads bits with two `SHI` each. A byte is
+stored in the ring during the first bit of the next byte, so the stop
+(read as a first bit with T set) closes the frame with the last byte
+already stored. Thread 3 takes the ring words in order and parses
+packets across frame boundaries (a TPIU may split a packet over two
+frames or put several in one; the reference test does both). It reports
+each packet on OUTQ[3]: a source packet with its port, size, hardware
+bit and payload; a local timestamp with TC and its value (28 bits, two
+words); a sync; an overflow; any other packet's header (its C-bit bytes
+skipped); a code violation inside a byte.
+
+**Limits, said plainly.**
+
+- The bit rate is the program's choice (the TPIU's prescaler sets it on
+  a real chip): 40 clocks a half bit at the floor, 568.2 kbit/s
+  Manchester at 45.45 MHz, below the several Mbit/s a Cortex-M TPIU can
+  reach. The probe does not resynchronise inside a frame, which a frame
+  of at most 65 bits does not need at the source's exact grid.
+- Table 11-11 does not give the Manchester stop's length; the source
+  holds at least one bit.
+- The timestamp unit is Loom's tick (an ITM counts a prescaled processor
+  clock). The counter is `NOW`'s 16 bits, so it wraps: an interval of
+  65,536 ticks or more (57.7 ms at the floor) is sent modulo 65,536, and
+  an interval of exactly a multiple of 65,536 sends no timestamp.
+- Format 2 (one byte, 1 to 6 ticks) is never sent: one packet lasts far
+  longer than 6 ticks. The probe decodes it.
+- The source cannot see the ITM's real overflow cause (a stimulus write
+  into a full FIFO): a host push into a full INQ is dropped by the chip
+  (SEMANTICS 6.7), so Overflow is sent only on the host's command.
+- No Hardware source (DWT), Extension (page register) or Global
+  timestamp packets are made, and one stimulus write is one packet. The
+  probe decodes Hardware source packets and reports the others by
+  header.
+- The probe reads Manchester only. NRZ SWO is a UART, and the shipped
+  `uart_rx.loom` reads it.
+- The host must drain OUTQ[3]; the ring holds 32 bytes.
+
+- **Words**: `itm_swo_tx` 145 (0x000-0x090); `itm_swo_rx` 224 (192 of
+  code and the 32-word ring). They load together (threads 0, 2 and 3);
+  thread 1 is never started.
+- **`--strict`**: `itm_swo_tx` 10 deadline pairs, worst slack 0 clocks
+  at TICK_INT 40, no `.bounded`, no late staged edge; `itm_swo_rx`
+  thread 2 9 pairs, worst slack 12 clocks at TICK_INT 40, thread 3 no
+  pairs.
+
+### Tests: Arm ITM trace on SWO
+
+Reference model: `tools/protomodels/itm.py`, written from Appendix D and
+Tables 11-11 and 11-12. Tests: `tools/tests/test_fw_itm.py`, 12 tests on
+the model, 5 of them on the RTL (7.75 ms simulated; RTL and model agree
+on every scenario). Expected bytes come from the model's `source`, `lts`
+and `SYNC`, built from Appendix D, and the line is read by the model's
+decoders, built from Tables 11-11 and 11-12, never from what the firmware
+did. The probe's reference test drives IN0 with a line built from the
+documents alone. RTL scenarios run at the floor, TICK_INT 40, at 22 ns
+(45.45 MHz).
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_itm_reference_examples` | model (pure) | the model against the documents' own examples: Figure D-12 (a halfword write of 0x03A1), Figure D-5 (a local timestamp with two payload bytes), Figure D-6 (format 2), Figure D-2 (47 zeros then a 1), Table 11-11 (Manchester 1 = HIGH-LOW, 0 = LOW-HIGH, start a 1, stop LOW), Table 11-12 (a 10-bit NRZ character) |
+| `test_itm_tx_fits_its_quarters` | model (pure) | the source's words end below 0x100 (it spills into thread 1's quarter) and its worst slack is not negative |
+| `test_itm_tx_packets_txmode_1` | RTL and model | Manchester: a sync, stimulus writes of 1, 2 and 4 bytes on ports 3, 7 and 31, and an overflow, each packet the bytes D.2.1, D.2.8 and Table D-2 give, every edge on the grid (1,139,085 ns simulated on the RTL) |
+| `test_itm_tx_packets_txmode_2` | RTL and model | the same in NRZ (1,075,085 ns) |
+| `test_itm_tx_timestamp_continuation` | RTL and model | local timestamps (format 1, TC = 00): a packet's own stamp, then intervals of 300 ticks (two payload bytes) and 100 ticks (one), each within 2 ticks of the interval between the host's pushes (1,237,005 ns) |
+| `test_itm_tx_timestamp_three_bytes` | model | an interval of 20,000 ticks: three payload bytes, two C bits; NRZ |
+| `test_itm_rx_reference_line` | RTL and model | the probe on a line built from the documents alone: a sync, source packets of each size (one split over two frames, one a hardware source), local timestamps in format 2 and in format 1 with three and four payload bytes and TC = 01, an overflow, several packets to a frame (1,733,965 ns) |
+| `test_itm_rx_other_rates[64, 100, 41]` | model | the same line at 64, 100 and 41 clocks a half bit, off the 4-clock grid |
+| `test_itm_rx_code_violation` | model | a bit with no mid-bit transition inside a byte is reported as a line error, and the next frame is read |
+| `test_itm_loopback` | RTL and model | source and probe on one chip (threads 0, 2 and 3), OUT0 wired to IN0: a sync, writes of each size, an overflow and a timestamped write in Manchester at the floor; the probe reports exactly the packets the reference finds on the recorded line (2,565,645 ns) |
+
+Pin timings, measured on the model at TICK_INT 40 (the documents give no
+rate; these are the program's promises): Manchester edge intervals of 40
+and 80 clocks inside a frame (half a bit, a bit), every edge exactly on
+the grid from the start bit's rising edge (RTL and model, by test); the
+LOW between one frame's end and the next start bit 240 to 360 clocks (3
+to 4.5 bit times; Table 11-11 asks only for a stop LOW). NRZ: every edge
+of a character on its 40-clock grid; characters start 520 to 640 clocks
+apart, so the stop and idle between them last 4 to 7 bit times (a UART
+needs at least 1). The director's check after the merge: both programs
+assemble clean under `--strict`, 35 Python tests passed (with
+`test_counts` and `test_loomasm_firmware`), the three import checks
+pass, and the RTL 5 of 5.
+
+- **Time to green** (from the agent's log): `itm_swo_tx` about 8 minutes
+  and `itm_swo_rx` about 5 minutes, each from its first line to green on
+  both the model and the RTL; the documents were read and the model
+  written before either.
+- **PHY-GL-SDF candidate**: `test_itm_tx_packets_txmode_1` (1,139,085 ns
+  simulated on the RTL: Manchester with a sync, writes of 1, 2 and 4
+  bytes and an overflow, every edge on the grid). Gate-level run: group
+  q77 in `scripts/gl/sdf_groups.txt`: [pending: gate-level q77].
+
+Not done: no Cortex-M chip, real TPIU or debug probe was used, and no
+capture from one was decoded; the bit rate is far below a fast TPIU's;
+the timestamp counter wraps at 16 bits; the one-byte timestamp form is
+never sent; Overflow is sent only on command; no DWT, Extension or
+Global timestamp packets are made; the probe takes Manchester only.
