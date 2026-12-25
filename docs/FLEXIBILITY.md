@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 272 programs written after the hardware froze (271 for
+There are 278 programs written after the hardware froze (277 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 276 `.loom` files that are not design targets, which include
+the 282 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -109,9 +109,13 @@ those, on the same RTL, on 2026-12-24: `t5577_writer` and `t5577_tag`
 written after those, on the same RTL, late on 2026-12-24: `dcs_tx` and
 `dcs_rx` (DCS, the digital squelch of FM two-way radios), `navtex_tx`
 and `navtex_rx` (NAVTEX, SITOR-B, at baseband) and `keeloq_tx` and
-`keeloq_rx` (a KeeLoq code-hopping remote and receiver).
+`keeloq_rx` (a KeeLoq code-hopping remote and receiver). Six more were
+written after those, on the same RTL, on 2026-12-25: `cltu_tx` and
+`cltu_rx` (the CCSDS telecommand CLTU), `jjy_gen` and `jjy_rx`
+(Japan's JJY time code at baseband) and `smbus_device` and
+`smbus_host` (SMBus with PEC, the clock-low timeout and ARP).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 272.
+judge-style trial, which is not one of the 278.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -400,7 +404,13 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `navtex_rx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at 768 clocks a bit | about 15 min | 155 | 2733c75 |
 | `keeloq_tx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at TE 64 clocks, the real 400 us TE on the model | about 5 min | 148 | 2c6de8a |
 | `keeloq_rx` | 2026-12-24 | not quoted (see below) | not quoted | not quoted; the RTL at TE 128 clocks, TE 260, 400 and 660 us on the model | about 7 min | 215 | 2c6de8a |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 272, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `cltu_tx` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at its real floor, a bit of 232 clocks | 7 min | 126 | 797276e |
+| `cltu_rx` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at a bit of 232 clocks from the sender | 6 min | 158 | 797276e |
+| `jjy_gen` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at a scaled tick (a "millisecond" in 2 clocks), real seconds on the model | about 8 min | 251 | c514350 |
+| `jjy_rx` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at a scaled tick, real seconds on the model | about 9 min | 156 | c514350 |
+| `smbus_device` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at the 400 kHz class and a scaled timeout tick, the real 1 ms tick on the model | 20 min | 481 | e0198a3 |
+| `smbus_host` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at a 60-clock tick (the 400 kHz class) | 8 min | 136 | e0198a3 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 278, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -868,6 +878,22 @@ Programs written in later nights are added here as they are integrated.
   the pair counter's register); the KeeLoq agent found that the data
   sheet says the counter steps both at each press and after every
   transmission, and chose one step a press.
+- Then CCSDS CLTU, JJY and SMBus (three agents, started together on
+  2026-12-25) took 7 and 6 minutes for `cltu_tx` and `cltu_rx`, about 8
+  and 9 minutes for `jjy_gen` and `jjy_rx`, and 20 and 8 minutes for
+  `smbus_device` and `smbus_host`, from the first line to green on both
+  backends. Only these durations are quoted for them, as for the six
+  before. Each agent spent its first minutes on the sources (CCSDS
+  231.0-B-4 and the Yamcs test vectors; NICT's JJY page and its two
+  time-code figures; the SMBus specification 3.1) and on a model. On
+  the way, the CLTU agent found that the standard's drawing of the tail
+  shows 72 bits where its text and note give 64 (the programs follow the
+  text); the JJY agent found no source for the Morse speed of the call
+  sign and chose the unit, marked unchecked; the SMBus agent found that
+  the device does not fit beside the host in 512 words, restructured the
+  device twice to answer inside the 54 clocks the 400 kHz class leaves,
+  and fixed the host's START hold (148 clocks against Table 2's 182)
+  after its own timing check caught it.
 
 ## Three time measures
 
@@ -950,7 +976,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 272) and
+(ten of the 278) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -959,7 +985,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX and KeeLoq rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY and SMBus rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -1001,9 +1027,10 @@ and MSF rows (2026-12-23, commits d0495e8 and 1046f2c), the TPI,
 DYNAMIXEL and PT2262/EV1527 rows (2026-12-23 and 2026-12-24, commits
 aceaf23, 7bbfc8c and 6c00669), the CAN FD, Qi and Wireless M-Bus
 rows (2026-12-24, commits 9482a72, 7253cfc and 1718132), the T5577,
-IEBus and SAME rows (2026-12-24, commits c3e24a7, 4d27bad and 2c91a2d)
-and the DCS, NAVTEX and KeeLoq rows (2026-12-24, commits 9820228,
-2733c75 and 2c6de8a)
+IEBus and SAME rows (2026-12-24, commits c3e24a7, 4d27bad and 2c91a2d),
+the DCS, NAVTEX and KeeLoq rows (2026-12-24, commits 9820228,
+2733c75 and 2c6de8a) and the CCSDS CLTU, JJY and SMBus rows
+(2026-12-25, commits 797276e, c514350 and e0198a3)
 were written on
 that RTL: `src/` at those commits
 is the same as at 033939f.

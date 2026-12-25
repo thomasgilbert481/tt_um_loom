@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 291 programs: the 287 counted on this page, and
+`firmware/` holds 297 programs: the 293 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -48,8 +48,9 @@ program that needed a new idiom and what the later members reused.
   on 2026-12-23, and two TPI, two DYNAMIXEL and two PT2262/EV1527
   programs, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577,
   the IEBus node and two SAME
-  programs on 2026-12-24, and two DCS, two NAVTEX and two KeeLoq
-  programs late on 2026-12-24.
+  programs on 2026-12-24, two DCS, two NAVTEX and two KeeLoq
+  programs late on 2026-12-24, and two CCSDS CLTU, two JJY and two
+  SMBus programs on 2026-12-25.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -63,20 +64,20 @@ program that needed a new idiom and what the later members reused.
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 51 (4 / 47) | 26 (1 / 25) | `lin_master`, `lin_slave` | 2026-10-25 |
-| F2 | Synchronous serial with a separate clock line | 32 (4 / 28) | 19 (3 / 16) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
-| F3 | Open-drain two-wire clocked bus | 17 (3 / 14) | 9 (2 / 7) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
+| F2 | Synchronous serial with a separate clock line | 34 (4 / 30) | 20 (3 / 17) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 52 (2 / 50) | 29 (2 / 27) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 47 (1 / 46) | 25 (1 / 24) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F6 | Pulse width, pulse distance and pulse position | 49 (1 / 48) | 26 (1 / 25) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 30 (0 / 30) | 18 (0 / 18) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 16 (1 / 15) | 13 (1 / 12) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **287 (15 / 272)** | **159 (10 / 149)** | | |
+| | **Total** | **293 (15 / 278)** | **162 (10 / 152)** | | |
 
-In one line: **12 families, 159 protocols (149 of them post-hardware), 287
+In one line: **12 families, 162 protocols (152 of them post-hardware), 293
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -288,6 +289,7 @@ recovers timing.
 | Game Boy link port and the Game Boy Printer (packets on a clocked byte exchange) | `gbprinter_dev`, `gbprinter_host` | 2026-12-22 |
 | Quad-SPI NOR flash (JEDEC ID, quad enable, Fast Read Quad Output) | `qspi_flash` | 2026-12-23 |
 | AVR Tiny Programming Interface (TPI: UART-like frames on one data wire, clocked by the host) | `tpi_host`, `tpi_target` | 2026-12-24 |
+| CCSDS telecommand CLTU (BCH(63,56) codewords on a bit-clocked line) | `cltu_tx`, `cltu_rx` | 2026-12-25 |
 
 - **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
 - **Idiom it needed first:** a data line that changes direction inside
@@ -392,6 +394,21 @@ recovers timing.
   against the data sheet's 200 ns, it has no collision detection, and at
   199 words it runs alone (headers of `tpi_host.loom` and
   `tpi_target.loom`).
+- `cltu_tx` and `cltu_rx` (the CCSDS telecommand CLTU, 2026-12-25) run
+  on a data line and a bit clock the sender drives, so the receiver
+  keeps no time and waits on levels, like `spi_slave`. That line,
+  synchronous NRZ-L, is the program's choice: CCSDS 231.0-B-4 leaves the
+  physical layer to CCSDS 401, which was not read. New: an
+  error-correcting code, BCH(63,56), whose parity octet and syndrome come
+  from the CRC unit (built for USB, CAN and CRC-8); one error a codeword
+  corrected by a table and two detected by the syndrome's parity
+  (`PAR`); a pseudo-randomizer; and a start-sequence search that allows
+  one bit error. The model reproduces the Yamcs test vectors, and the
+  sender's pin carries Yamcs's CLTU octet for octet. The tail's drawing
+  in 231.0 (72 bits) disagrees with its text and note (64 bits); the
+  programs follow the text. Only single-error-correcting mode is in the
+  firmware, and the sender holds one frame of at most 256 octets
+  (headers of `cltu_tx.loom` and `cltu_rx.loom`).
 
 ## F3. Open-drain two-wire clocked bus
 
@@ -410,6 +427,7 @@ order in which the two lines change.
 | IBM PC/XT keyboard link | `xt_kbd`, `xt_host` | 2026-12-18 |
 | TI graphing-calculator link (two lines, no clock) | `tilink_node` | 2026-12-18 |
 | Macintosh M0110 keyboard link (Mac 128K, 512K and Plus; not ADB) | `m0110_kbd`, `m0110_host` | 2026-12-19 |
+| SMBus 3.1 (PEC, clock-low timeout, ARP) | `smbus_device`, `smbus_host` | 2026-12-25 |
 
 - **First post-hardware:** `tm1637_controller` and `tm1637_device`
   (2026-11-05).
@@ -477,6 +495,22 @@ order in which the two lines change.
   wiki, and the command codes from TMK's `m0110.h`, all unchecked
   against Apple (headers of `m0110_kbd.loom` and `m0110_host.loom`).
   Apple Desktop Bus (`adb_host`, `adb_device`, F4) replaced this link.
+- `smbus_device` and `smbus_host` (SMBus 3.1, 2026-12-25) are the I2C
+  bus of `i2c_master` and `i2c_slave_eeprom` with SMBus's protocol layer
+  on top. The CRC unit's `smbus8` preset was put in the hardware for
+  SMBus PEC, so the CRC part was anticipated: every bit on SDA enters the
+  CRC as it is sent or read. New in firmware: the command protocols, the
+  PEC appended and checked on every transaction (a bad PEC NACKed), the
+  25 to 35 ms clock-low timeout, and the Address Resolution Protocol
+  with bit-by-bit arbitration on the UDID, in which two Loom devices on
+  threads 0 and 2, one copy of the code on two SDA pins through the
+  per-thread pin groups, arbitrate against each other. That arbitration
+  would also fit F11; the bus is I2C, so it is here. Written from the
+  SMBus specification 3.1 (2018). The device answers 51 clocks after an
+  SCL fall against 54 at the 400 kHz class, and the specification gives
+  no data-valid time; device and host cannot be loaded together; the
+  host's ARP loop runs on the PC, and the host has no clock-low timeout
+  (headers of `smbus_device.loom` and `smbus_host.loom`).
 
 ## F4. Single-wire open-drain time slots
 
@@ -850,6 +884,7 @@ places edges on exact ticks.
 | MSF time code (UK, NPL, 60 kHz), at baseband | `msf_gen`, `msf_rx` | 2026-12-23 |
 | PT2262 and EV1527 433 MHz remote codes (pulse width in cycles of the remote's own oscillator), at baseband | `pt2262_tx`, `pt2262_rx` | 2026-12-24 |
 | KeeLoq code-hopping remote and receiver (HCS301 code word, OOK), at baseband | `keeloq_tx`, `keeloq_rx` | 2026-12-24 |
+| JJY time code (Japan, NICT, 40 and 60 kHz), at baseband | `jjy_gen`, `jjy_rx` | 2026-12-25 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -1022,6 +1057,25 @@ places edges on exact ticks.
   transmitter, no attack or key recovery; both programs spill into
   another thread's quarter. The RTL ran a scaled TE (headers of
   `keeloq_tx.loom` and `keeloq_rx.loom`).
+- `jjy_gen` and `jjy_rx` (Japan's JJY time code at baseband, NICT's 40
+  and 60 kHz stations, 2026-12-25) are the same kind of line as
+  `wwvb_gen`, `dcf77_gen` and `msf_gen`: one bit a second, every edge
+  on its exact 1 ms tick with the deadline-latched write, the bits from
+  the shifter's carry. The sense and the widths are WWVB's turned round:
+  full carrier for the pulse width, reduced after it, and a marker is
+  the short pulse (0.2 s), a 1 is 0.5 s and a 0 the long one (0.8 s).
+  PA1 and PA2, even parity over the hour and the minute, come from
+  `PAR`. New: the generator keeps time itself, counting minute, hour,
+  day of year, year and day of week on the chip, where `wwvb_gen` and
+  `dcf77_gen` take every minute from the host; and in minutes 15 and 45
+  it keys the call sign in Morse in seconds 40 to 48. Written from
+  NICT's English page and its two time-code figures, whose example
+  minutes are reproduced bit for bit. The Morse unit (90 ms) is the
+  program's choice and unchecked; leap years are right for 2000 to 2099
+  only; no leap second is inserted; one pin cannot tell the call sign's
+  "off" from the time code's "reduced"; both programs spill into another
+  thread's quarter. The RTL ran a scaled tick, real seconds only on the
+  model (headers of `jjy_gen.loom` and `jjy_rx.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -1839,4 +1893,15 @@ late on 2026-12-24 on the RTL of the submission, 033939f (`src/`
 unchanged at 8e19f35, which holds all six), under the same rules as the
 157, so they count: 272 post-hardware programs, 157 on fdd16ef's RTL,
 ten on 19a5513's and 105 on 033939f's. 291 files, 287 of them in exactly
+one row.
+
+Added 2026-12-25 at 797276e, c514350 and e0198a3 (six programs, three
+new protocols, in the count): `cltu_tx` and `cltu_rx` (F2: the CCSDS
+telecommand CLTU on a bit-clocked line), `smbus_device` and
+`smbus_host` (F3: SMBus 3.1 with PEC, the clock-low timeout and ARP)
+and `jjy_gen` and `jjy_rx` (F6: Japan's JJY time code at baseband).
+Written on 2026-12-25 on the RTL of the submission, 033939f (`src/`
+unchanged at 7200e06, which holds all six), under the same rules as the
+157, so they count: 278 post-hardware programs, 157 on fdd16ef's RTL,
+ten on 19a5513's and 111 on 033939f's. 297 files, 293 of them in exactly
 one row.

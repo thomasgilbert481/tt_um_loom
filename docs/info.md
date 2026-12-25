@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-291 programs come with the design (the `.loom` files in `firmware/` at
-8e19f35, with the HP-IL loop device and the LocalTalk, Maple bus,
+297 programs come with the design (the `.loom` files in `firmware/` at
+7200e06, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
-PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX
-and KeeLoq programs
+PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
+KeeLoq, CCSDS CLTU, JJY and SMBus programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-272 more were written after the hardware was complete: 271 for
+278 more were written after the hardware was complete: 277 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -152,6 +152,9 @@ side of the PS/2 host above). By date and RTL:
 - 6 more late on 2026-12-24: a DCS (Digital-Coded Squelch) encoder and
   decoder, a NAVTEX (SITOR-B) transmitter and receiver at baseband, and
   a KeeLoq code-hopping remote and receiver.
+- 6 more on 2026-12-25: a CCSDS telecommand CLTU sender and receiver,
+  a JJY (Japan) time code generator and receiver at baseband, and an
+  SMBus device and host.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -165,8 +168,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 272. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 272 (the repository's
+the 278. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 278 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -372,7 +375,17 @@ serializer and with the receiver and still pass. Among the 272 (the repository's
   Parts 1 and 2 v1.2.3; Qi v2.0 was not read; where the modulator goes
   off after an odd-length packet and where the 6 ms of silence between
   packets is measured from are the program's readings; no coil or load
-  switch; the RTL runs scaled ticks, the model the real rate).
+  switch; the RTL runs scaled ticks, the model the real rate), and
+  SMBus 3.1 (2018), device and host: the command protocols, the PEC on
+  every transaction, the clock-low timeout and the Address Resolution
+  Protocol with bit-by-bit UDID arbitration, two Loom devices on threads
+  0 and 2 arbitrating against each other. The CRC unit's `smbus8` preset
+  was put in the hardware for SMBus PEC, so the CRC part was
+  anticipated; the protocol layer is the firmware's. The device answers
+  51 clocks after an SCL fall against 54 at the 400 kHz class (the
+  specification gives no data-valid time); device and host cannot be
+  loaded together; the host's ARP loop runs on the PC, and the host has
+  no clock-low timeout.
 - Access, framing and audio: Wiegand, HDLC, I2S transmit, PDM microphone
   receive, S/PDIF transmit and receive at 32 kHz, MIDI 1.0, Morse code, MFM floppy write and
   read (IBM double density), an EPC Gen2 UHF RFID tag and reader at
@@ -497,7 +510,21 @@ serializer and with the receiver and still pass. Among the 272 (the repository's
   and checked against two open implementations and two published test
   vectors, with no Microchip document of the cipher read; the counter
   steps once a press, one of the data sheet's two readings; one learned
-  transmitter; no attack or key recovery; the RTL runs a scaled TE).
+  transmitter; no attack or key recovery; the RTL runs a scaled TE),
+  and Japan's JJY time code (one bit a second as a full-carrier pulse of
+  0.2, 0.5 or 0.8 s, the generator counting the calendar on the chip;
+  from NICT's page and its two time-code figures, whose example minutes
+  are reproduced bit for bit; the Morse unit of the call sign is the
+  program's choice and unchecked; leap years right for 2000 to 2099
+  only; no leap second inserted; one pin cannot tell the call sign's
+  "off" from the time code's "reduced"; the RTL runs a scaled tick).
+- Space: the CCSDS telecommand CLTU, sender and receiver (BCH(63,56)
+  codewords with parity from the CRC unit, the randomizer, one error a
+  codeword corrected; from CCSDS 231.0-B-4, whose tail drawing disagrees
+  with its text, which the programs follow; the Yamcs test vectors
+  reproduced; synchronous NRZ-L with a bit clock is the program's
+  choice, since CCSDS 401 was not read; single-error-correcting mode
+  only; one frame of at most 256 octets a CLTU).
 - Storage: an SD memory card host in SD bus mode (commands and
   responses on CMD with their CRC7, the host side running card
   identification; no block read; the RTL runs a scaled 1.89 MHz clock,

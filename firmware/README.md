@@ -211,6 +211,9 @@
 - [KeeLoq code-hopping remote and receiver: keeloq_tx.loom and keeloq_rx.loom](#keeloq-code-hopping-remote-and-receiver-keeloq_txloom-and-keeloq_rxloom)
 - [NAVTEX, SITOR-B (CCIR 476 FEC) at baseband: navtex_tx.loom and navtex_rx.loom](#navtex-sitor-b-ccir-476-fec-at-baseband-navtex_txloom-and-navtex_rxloom)
 - [DCS (Digital-Coded Squelch) at baseband: dcs_tx.loom and dcs_rx.loom](#dcs-digital-coded-squelch-at-baseband-dcs_txloom-and-dcs_rxloom)
+- [CCSDS telecommand CLTU, BCH(63,56) and the randomizer: cltu_tx.loom and cltu_rx.loom](#ccsds-telecommand-cltu-bch6356-and-the-randomizer-cltu_txloom-and-cltu_rxloom)
+- [JJY time code (Japan, 40 and 60 kHz) at baseband: jjy_gen.loom and jjy_rx.loom](#jjy-time-code-japan-40-and-60-khz-at-baseband-jjy_genloom-and-jjy_rxloom)
+- [SMBus 3.1 with PEC, timeout and ARP: smbus_device.loom and smbus_host.loom](#smbus-31-with-pec-timeout-and-arp-smbus_deviceloom-and-smbus_hostloom)
 
 </details>
 
@@ -544,6 +547,12 @@ own from the bit rate it measures on every sync byte.
 | `navtex_rx.loom` | RX = IN0 (the bit stream a discriminator gives, B = 0, Y = 1) | 155: thread 0, 0x000-0x09A (154 of code, the overrun word at 0x09A); it spills 27 words into thread 1's quarter, so thread 1 must not run; `navtex_tx` loads beside it on thread 2 or 3 | 1/16 of a bit, from the host (TICK_INT 28406, TICK_FRAC 64 at 45.45 MHz); proved down to 48 clocks | 8 clocks (9 pairs; one `.bounded` PUSH) | one character's DX copy mutilated and recovered from its RX copy, another's both copies mutilated and reported as an error, phasing and end (RTL and model); a whole message with the sender 0, +-0.5 % and +-1 % off rate (model); an emission cut off without its end, four errors then stand-by (model); from `navtex_tx` on the same chip (model) |
 | `dcs_tx.loom` | TXD = OUT0 (the NRZ stream, 1 the positive shift), TXEN = OUT1 (the key line) | 92: thread 0, 0x000-0x05B (91 of code, the turn-off code's cycle count at 0x05B) | an eighth of a bit, from the host (TICK_INT 42271 + 51/256 at 45.45 MHz: 134.40000 bit/s); proved down to 32 clocks | 40 clocks (10 pairs; one `.bounded` POP; no late staged edge) | a 256-clock bit: 023 for two codewords, a change to 754 inverted at a bit boundary, a stop with a 4-cycle turn-off code, every edge on its exact clock (RTL and model); test code 172 for three codewords and the full 24-cycle turn-off code read on a 34.4064 kHz board, every bit 7.440 ms (model); the real tick at 45.45 MHz for the first bits (model); into `dcs_rx` on the same chip (model) |
 | `dcs_rx.loom` | RXD = IN0 (the NRZ stream from an external filter and slicer) | 302: thread 1, 0x080-0x1AD (278 of code, 161 of them the unrolled search; the code to watch at 0x196 and a 23-word rotation table); it spills into threads 2 and 3's quarters, which must not be started; loads with `dcs_tx` | a sixteenth of a bit, from the host (TICK_INT 21135 + 154/256 at 45.45 MHz), restarted on every edge; proved down to 184 clocks | 24 clocks (1 pair; one `.bounded` PUSH) | a 2944-clock bit: 023 joined at a drawn rotation, one bit wrong after the open, then a quiet line (RTL and model); 023 2 % fast and 734 inverted 2 % slow (model); 054 inverted opening a decoder told 413, 027 never opening one told 172 (model); from `dcs_tx` on the same chip (model) |
+| `cltu_tx.loom` | DATA = OUT0, CLK = OUT1 (synchronous NRZ-L: CLK falls at a bit's start, DATA changes 4 clocks later, CLK rises mid-bit) | 126: thread 0, 0x000-0x07D, and the frame buffer at 0x180-0x1FF (thread 3's quarter, up to 256 octets, two a word); loads with `cltu_rx` | half a bit, from the host (TICK_INT = clocks a half bit; 116 at the floor, 195.9 kbit/s at 45.45 MHz) | 0 clocks (3 pairs; 2 `.bounded` POPs; no staged edge) | Yamcs's own CLTU for its 36-octet test frame, exact on the pin (RTL and model); a randomized 9-octet frame, read back by the reference receiver (RTL and model); the longest frame (256 octets, 37 codewords, 16 acquisition octets) then a second CLTU at once (model); a slower line, TICK_INT 400 (model) |
+| `cltu_rx.loom` | DATA = IN0, CLK = IN1 (the same line) | 158: thread 1, 0x080-0x11D (126 of code at 0x080-0x0FD, the 32-word correction table at 0x0FE-0x11D, in thread 2's quarter) | none: paced by the sender's clock (`WAITP` on levels) | no deadline pairs (clock-driven, like `spi_slave`); longest path after a codeword's last bit about 50 slots, so a sender's half bit of 100 clocks or more (measured) | three single errors (start sequence, information, parity) corrected, the frame back, the tail rejected (RTL and model); and from `cltu_tx` on the same chip (RTL and model); the receiver's floor, half bit 100, an error in every codeword (model); Yamcs's CLTU not randomized (model); a double error rejected and the search resumed, a start sequence with two errors missed, the next CLTU found (model) |
+| `jjy_gen.loom` | TX = OUT0 (the JJY envelope: high = full carrier, low = reduced) | 251: thread 0 from 0x000, running into thread 1's quarter, so thread 1 must not run; loads with `jjy_rx` | 1 ms, from the host (TICK_INT 45450, TICK_FRAC 0 at 45.45 MHz, exact; TICK_INT 2 in the RTL tests); proved down to 2 clocks | 80 clocks at the 2-clock tick (19 pairs; 4 `.bounded` guarded POPs; no late staged edge) | TICK_INT 2, a "millisecond" in 2 clocks: P0, M and seconds 1 to 19 of NICT's figure minute, the whole figure minute, and a call-sign minute counted on from the host's 17:14, every edge exact (RTL and model); real seconds on an 8 kHz board: the call-sign minute 17:45 and the minute after, every pulse checked (model); the calendar across a leap year's end, 99 to 00, a new time from the host mid-run (model) |
+| `jjy_rx.loom` | RX = IN0 (the JJY envelope, as a receiver module gives it) | 156: thread 2 from 0x100, running into thread 3's quarter, so thread 3 must not run; loads with `jjy_gen` | 1 ms, from the host (TICK_INT 45450 at 45.45 MHz; 2 in the RTL tests); proved down to 2 clocks | 64 clocks (6 pairs; no `.bounded`) | TICK_INT 2: a minute with a PA2 error rejected, then a call-sign minute reported (RTL and model); NICT's minutes, a PA1 error, resync after a lost second (model); real seconds at +-5 ms and +140 ms (model); from `jjy_gen` through a module stand-in 3 ms late with pulses 15 ms long (model) |
+| `smbus_device.loom` | SCL = BIDIR0 (read, never driven); SDA = BIDIR1 (thread 0) and BIDIR5 (thread 2); open drain | 481: 353 of code at 0x000-0x0E0 and 0x100-0x17F, data blocks at 0x180 and 0x1C0 (64 words each); threads 0 and 2 run the same code as two devices; threads 1 and 3 must not be started; it cannot load with `smbus_host` | 1 ms for the clock-low timeout, the TICK word of its data block (45450 clocks at 45.45 MHz; 32 clocks in the scaled RTL test) | no deadline pairs (no `WAITD`); worst answer 51 clocks after an SCL fall, against 54 at the 400 kHz class | 400 kHz class: a byte with PEC, then a bad PEC NACKed; two Loom devices arbitrating ARP on threads 0 and 2; the timeout on a scaled tick (RTL and model); every protocol at 100 and 400 kHz, ARP against a model device, the real 25 to 35 ms timeout window (model) |
+| `smbus_host.loom` | SCL = BIDIR0, SDA = BIDIR1, open drain | 136: thread 0, 0x000-0x087, 8 words into thread 1's quarter, so thread 1 must not run | half an SCL period, set by a host word (228 clocks by default, 99.7 kHz); proved down to 60 clocks | 56 clocks at the 60-clock tick (8 pairs) | tick 60 (the 400 kHz class), to a model device: Write Byte with PEC, a bad PEC NACKed, Read Byte with the device's PEC checked, Table 2 on the wire (RTL and model); two model devices enumerated by the PC's ARP loop at 100 kHz (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -20808,3 +20817,511 @@ the decoder is told its code and does not name one it hears; it rejects
 errors rather than correcting them and does not recognise the turn-off
 code; it spills into threads 2 and 3's quarters; the RTL ran scaled bit
 times.
+
+## CCSDS telecommand CLTU, BCH(63,56) and the randomizer: cltu_tx.loom and cltu_rx.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): nothing in Loom was built for
+space links. Spacecraft are commanded with CCSDS telecommands. At the
+synchronization and channel coding sublayer each transfer frame travels
+as a Communications Link Transmission Unit (CLTU): a 16-bit start
+sequence (0xEB90), codewords of seven frame octets and one octet of
+parity (the complements of the seven parity bits of a (63,56) modified
+BCH code) and a filler bit, then a 64-bit tail sequence; the frame may be
+pseudo-randomized first. `cltu_tx` sends a frame from the host as a CLTU;
+`cltu_rx` searches for the start sequence with one error allowed,
+corrects one bit error per codeword, derandomizes, and reports every
+codeword until one is rejected, which is how a CLTU ends at its tail. The
+two load together.
+
+- **Source**, free and read for this work: CCSDS 231.0-B-4, "TC
+  Synchronization and Channel Coding", Recommended Standard, July 2021
+  (ccsds.org). Every constant cites its section in
+  `tools/protomodels/cltu.py`: the codeword (3.2, 3.3, figure 3-2), fill
+  (3.4), decoding modes (3.5), start and tail sequences (5.2.2.2,
+  5.2.4.1), the reception logic (5.3), the randomizer (6.2, 6.3), the
+  acquisition and idle sequences and PLOP-2 (7.2, 7.5).
+- **A finding: the tail's drawing and its text disagree.** The bit
+  drawing in 5.2.4.1 shows nine octets (eight of 11000101 and one of
+  01111001, 72 bits), under a text that says 64 bits and a note that gives
+  C5C5 C5C5 C5C5 C579. The programs follow the text and the note. In
+  single-error-correcting mode the tail's syndrome is 0x43, which no
+  single error makes, so the tail is always rejected, as the standard
+  intends.
+- **Independent check of the code**: the open-source Yamcs mission
+  control system's test `BchCltuGeneratorTest.java` (testBch: four
+  codewords with their parity octets; testCltu2: a 36-octet frame, not
+  randomized, to a whole CLTU). The model reproduces both, and
+  `cltu_tx`'s pin carries testCltu2's CLTU octet for octet, on the RTL
+  too. The randomizer is checked against the first 40 bits that 231.0
+  6.2 lists.
+- **New against HDLC, AX.25 and POCSAG** (`hdlc_loopback`, `ax25_tx`,
+  `pocsag_rx`): AX.25 protects a whole frame with one CRC and only
+  detects errors, and needs zero-bit insertion and NRZI; a CLTU has no
+  stuffing and no line code, and its code corrects errors, one codeword
+  of eight octets at a time. POCSAG's BCH(31,21) decoder in `pocsag_rx`
+  walks the 31 single-error syndromes three a bit; the CCSDS generator
+  has the factor x + 1, so one error always leaves an odd-weight
+  syndrome: `PAR` rejects every even syndrome (two errors detected), and
+  the odd ones index a 64-entry table (32 words) at once. And two things
+  no shipped program had: a pseudo-randomizer (an 8-bit linear sequence
+  stepped once a bit, preset at every frame), and a start-sequence
+  search that tolerates one bit error.
+- **Hardware reused**: the CRC unit (SEMANTICS 6.9, built for USB, CAN
+  and CRC-8) is the BCH encoder and the syndrome generator: g(x) = x^7 +
+  x^6 + x^2 + 1 is a 7-bit CRC with CRC_POLY 0x8A00 and CRC_INIT 0, fed
+  MSB first by every `SHO` or `SHI`. After a codeword's 56 information
+  bits CRC[15:9] is figure 3-2's register: the sender's parity octet is
+  four instructions (`STCRC`, `NOT`, `AND` with 0xFE00, `LDSR`), the
+  receiver's syndrome six. The bit engine's `SHO`/`SHI` (built for SPI,
+  UART and USB) move every bit; `LD`/`ST` (built for device emulation)
+  hold the sender's frame buffer and the receiver's table; `PAR` (built
+  for UART parity) is the randomizer's feedback and the syndrome's
+  weight.
+- **What the firmware does that no hardware does**: the bit clock; the
+  randomizer; the codeword framing and the fill; the start and tail
+  sequences; the acquisition and idle sequences; on the receive side the
+  search with one error allowed (`v & (v - 1) == 0` on the difference),
+  the error location and the bit flip, the derandomizer and the
+  reception state machine (SEARCH, DECODE, back to SEARCH from the end
+  of a rejected codeword).
+- **The line is the program's choice, not the standard's.** 231.0
+  leaves the physical layer to CCSDS 401, which was not read. The
+  programs use synchronous NRZ-L: DATA and a bit clock, CLK falling at a
+  bit's start, DATA changing one slot (4 clocks) after the fall, CLK
+  rising half a bit after the fall; the receiver samples in the first
+  slot after it sees CLK high. A bit synchronizer hands a decoder exactly
+  this, and 231.0's reception logic starts at "bit lock" (table 5-2, E1).
+  The sender drives the clock, so the receiver keeps no time of its own
+  and its waits are on levels (`WAITP`), which lets it stay busy through
+  a clock edge and still take the bit. No phase ambiguity is resolved
+  (5.1.2 asks for it only where the physical layer leaves one; a wired
+  NRZ-L line does not).
+- **Pins**: `cltu_tx`: DATA = OUT0, CLK = OUT1. `cltu_rx`: DATA = IN0,
+  CLK = IN1. Wire OUT0 to IN0 and OUT1 to IN1 to run them together.
+- **Size**: `cltu_tx` 126 words, thread 0 (0x000-0x07D), its frame
+  buffer in thread 3's quarter (0x180-0x1FF, 256 octets, two a word).
+  `cltu_rx` 158 words on thread 1 from 0x080: 126 of code (0x080-0x0FD)
+  and the 32-word table (0x0FE-0x11D), which spills into thread 2's
+  quarter. Threads 2 and 3 must not be started with these images.
+- **Host words, `cltu_tx`** (`INQ[0]`): a command, bits 8:0 the frame's
+  length n (1 to 256 octets), bits 14:9 the acquisition octets A (0 to
+  63; 231.0 7.2.2 prefers at least 16), bit 15 set to randomize; then
+  (n + 1) / 2 words of frame, two octets a word, the first in bits 7:0.
+  The line idles with alternating ones and zeros from RUN; the command
+  and its words are taken one word per idle octet; then A octets of
+  acquisition, the start sequence, ceil(n / 7) codewords (the last
+  filled with 0x55, not randomized: 3.4.3 allows either), the tail, and
+  idle again (at least one octet before the next CLTU, PLOP-2's 7.5.2).
+  Nothing is pushed back.
+- **Host words, `cltu_rx`**: once at RUN, `INQ[1]` takes a configuration
+  word, bit 0 set if the frames are randomized (a managed parameter,
+  231.0 table 8-2). `OUTQ[1]`, for each accepted codeword: a word with
+  octet 6 in bits 15:8 and the status in 7:0 (0x01 clean, 0x03 one bit
+  corrected), then octets 0 to 5, two a word, the first in 15:8. For a
+  rejected codeword: one word, 0x80 | the syndrome (0xC3 for the tail;
+  an even syndrome is two errors). The host must read each report within
+  a codeword's time (64 bits): `OUTQ` holds four words, and a `PUSH`
+  stalled past the next bit's clock rise loses that bit. Fill octets
+  come back derandomized (3.4.3's note: the layer above removes them).
+- **Rate**: the sender's tick is half a bit; it is proved down to 116
+  clocks (`--strict`: 3 deadline pairs, worst slack 0, two `.bounded`
+  POPs), a bit of 232 clocks, 195.9 kbit/s at 45.45 MHz; with TICK_INT a
+  multiple of 4 every half bit is exactly TICK_INT clocks (checked on the
+  pins in every sender scenario). 231.0 sets no bit rate. The receiver
+  has no tick; its longest work, after a codeword's last bit, must end
+  before the next bit's clock rise: measured on the model with an error
+  in every codeword's seventh octet (the longest path), it works with a
+  sender's half bit of 100 clocks (a bit of 200, 227 kbit/s at 45.45 MHz)
+  and loses bits at 96. So together the pair runs at the sender's floor.
+- **Weaker than a dedicated decoder, or left out**:
+  - Only single-error-correcting (SEC) mode is in the firmware; 3.5's
+    triple-error-detecting mode (and its exact start-sequence match) is
+    in the reference model, not in the programs.
+  - The receiver keeps no INACTIVE state (S1) and does no bit
+    synchronization: it needs the clock. It reports the syndrome of the
+    rejected codeword but does not tell the tail from a codeword with two
+    errors (the standard relies on rejection alone, 5.3 note 2).
+  - The frame size is limited: the sender holds at most 256 octets and
+    one frame per CLTU (231.0 allows several frames in one CLTU; the
+    longest transfer frame is set by the TC Space Data Link Protocol,
+    which was not read).
+  - No PLOP-1 carrier control: the line never stops.
+- **RTL rate**: the programs run at their real floor on the RTL too (a
+  bit in 232 clocks); the RTL scenarios use short frames (8, 9 and 36
+  octets) and one or two acquisition octets.
+- **Source**: CCSDS 231.0-B-4 as above; the independent vectors from
+  Yamcs's `BchCltuGeneratorTest.java`. The reference model is
+  `tools/protomodels/cltu.py`.
+
+### Tests: CCSDS CLTU
+
+Reference model: `tools/protomodels/cltu.py`, written from 231.0-B-4
+(never from the firmware) and itself checked against the Yamcs vectors
+and 231.0's randomizer bits. Tests: `tools/tests/test_fw_cltu.py`, on the
+model and the RTL. On the RTL, 4 of 4: `test_cltu_tx_yamcs_frame`, Yamcs
+testCltu2's 36-octet frame, not randomized, with two acquisition octets:
+the pin carries Yamcs's CLTU exactly (start, six codewords and their
+parity octets, the fill, the tail), the line alternates before it and
+idles after it, and every bit is exactly 232 clocks with the clock and
+data edges where the header says (4,327,885 ns simulated);
+`test_cltu_tx_randomized`, a 9-octet frame randomized, the model's CLTU
+on the pin and the reference receiver reading the frame back (2,141,005
+ns); `test_cltu_rx_single_errors`, a CLTU with one error in its start
+sequence, one in codeword 0's information and one in codeword 1's
+parity: both codewords reported corrected, the frame back, then the tail
+rejected with syndrome 0x43 (2,034,125 ns); `test_cltu_together`, both
+programs on one chip wired OUT0/OUT1 to IN0/IN1, an 8-octet randomized
+frame, two clean codewords and the tail (3,166,605 ns). On the model
+only: the longest frame (256 octets, 37 codewords, 16 acquisition
+octets) then a second CLTU at once; a slower line (TICK_INT 400); the
+receiver's floor (half bit 100, an error in every codeword's seventh
+octet); Yamcs's CLTU through the receiver, not randomized; and a CLTU
+with a double error (rejected, even syndrome; the search resumes and
+lets the rest go by), a CLTU whose start sequence has two errors
+(missed, as SEC allows only one), and a clean third CLTU (found). Three
+more tests check the model alone (Yamcs vectors, the 6.2 bits, the
+tail's syndrome, every single error corrected and double errors
+detected), that the receiver's table equals the model's, and that the
+two images fit together. The director's check after the merge: both
+programs assemble clean under `--strict`, 35 Python tests passed (with
+`test_counts` and `test_loomasm_firmware`), and the RTL 4 of 4.
+
+- **Time to green** (from the agent's log): `cltu_tx` about 7 minutes
+  and `cltu_rx` about 6 minutes, each from its first line to green on
+  both the model and the RTL.
+- **PHY-GL-SDF candidate**: `test_cltu_rx_single_errors` (2,034,125 ns
+  simulated on the RTL: three single errors corrected and the tail
+  rejected). Gate-level run: group q72 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q72/q73/q74].
+
+Not done: no radio, modulator or bit synchronizer was used and no real
+uplink capture was replayed (the Yamcs vectors are the external check);
+the bit-clocked NRZ-L line is the program's choice, since CCSDS 401 was
+not read; triple-error-detecting mode is in the model only, not in the
+firmware; one frame of at most 256 octets per CLTU.
+
+## JJY time code (Japan, 40 and 60 kHz) at baseband: jjy_gen.loom and jjy_rx.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names
+JJY. JJY is Japan's long-wave time signal, sent by NICT (the National
+Institute of Information and Communications Technology) from its
+stations at Ohtakadoyayama (40 kHz) and Haganeyama (60 kHz). It sends one
+bit a second: the carrier is at full power from the start of each second
+for a pulse width, and reduced after it. A marker is 0.2 s, a 1 is 0.5 s
+and a 0 is 0.8 s, each to +-5 ms. Both programs work at baseband: the
+envelope (carrier at full power or reduced) is a level on a pin, as a
+receiver module outputs it, as `wwvb_gen` does for WWVB. `jjy_gen` is
+the generator; `jjy_rx` is the receiver. The two load together.
+
+- **Sources**: NICT, "The Method of Emitting Standard Time and Frequency
+  Signal Emission" (jjy.nict.go.jp, the English page), for the widths,
+  markers, fields, parity, the LS and ST bits; NICT's two time-code
+  figures (read as images) for the second-by-second map and the call-sign
+  minute. The figures' example minutes, 17:25 and 17:15 on day 92 of
+  2004, are reproduced bit for bit by the reference model and checked by
+  the tests. Wikipedia, "JJY", for the call sign being sent twice in
+  Morse in seconds 40 to 48. Full citations are in
+  `tools/protomodels/jjy.py`.
+- **New against the shipped WWVB, DCF77 and MSF programs**: JJY's pulse
+  sense is the inverse of WWVB's: the carrier is at full power for the
+  pulse width and reduced after it. The widths are the other way round:
+  a marker is the short pulse (0.2 s), a 1 is 0.5 s, a 0 the long one
+  (0.8 s). The field order differs (minute in seconds 1 to 8, hour 12 to
+  18, day of year 22 to 33, year 41 to 48, day of week 50 to 52, LS1 and
+  LS2 53 and 54, no DUT1). Two even-parity bits, PA1 over the hour and
+  PA2 over the minute (seconds 36 and 37), are JJY's own. In minutes 15
+  and 45, seconds 40 to 48 carry the station's call sign in Morse (keyed
+  0 to 100 %) in place of SU2 and the year, and seconds 50 to 55 carry
+  the service interruption notice ST1 to ST6 in place of the day of week
+  and the leap-second bits. And `jjy_gen` keeps time itself, where
+  `wwvb_gen` and `dcf77_gen` take every minute from the host.
+- **Hardware reused**: the deadline-latched pin write (`SETP pin, v, D`,
+  SEMANTICS 6.10, built so that WS2812 pulses land on the exact clock)
+  lands every edge of the generator on the exact tick of a 1 ms grid; the
+  shifter's carry (`SHLI`) gives each second's bit; `PAR` (built for UART
+  parity) computes PA1 and PA2 in the generator and checks them in the
+  receiver; `WAITE` (built for clock-following protocols) finds each
+  second's rise in the receiver, and `SETD`/`WAITD` sample the pin 100,
+  350 and 650 ms after it; the FIFOs carry the time. Nothing in Loom was
+  built for a one-bit-a-second code or a calendar.
+- **What the firmware does that no hardware does**: the second grid, the
+  three widths, the markers, the BCD placement, the parity, the BCD
+  calendar count with leap years, the call-sign minute; on the receive
+  side the width classes, the minute sync and the frame checks.
+- **Pins**: `jjy_gen`: TX = OUT0 (high = full carrier). `jjy_rx`: RX =
+  IN0.
+- **Size**: 512-word build. `jjy_gen` is 251 words from word 0 (thread 1
+  must not be started); `jjy_rx` is 156 words from word 256 (thread 3
+  must not be started). They run together as threads 0 and 2, as the
+  loopback test does. The generator is large because it counts the
+  calendar on the chip.
+- **Host words, `jjy_gen`** (thread 0 `INQ`, BCD): word 0 the minute
+  (bits 6:0) and hour (13:8), Japan Standard Time; word 1 the day of
+  year (11:0); word 2 the year (7:0), LS2 (8), LS1 (9) and the day of
+  week (12:10, 0 = Sunday); word 3 ST1 to ST6 (5:0). The signal starts
+  with P0 and M (two markers in a row) and the host's minute. At each P0
+  the program counts one minute on (minute, hour, day of year, year, day
+  of week), unless the host has queued four new words by 200 ms into
+  second 59, which then become the next minute.
+- **Calendar: right for 2000 to 2099 only.** After day 365, or 366 in a
+  leap year, comes day 1 of the next year. A leap year is a two-digit
+  year divisible by four, which is right for 2000 to 2099; the code
+  carries only two digits.
+- **No leap seconds are inserted or deleted.** LS1 and LS2 go out as
+  the host gives them, and P0 never moves to second 58 or 60.
+- **Timing, generator**: every edge lands exactly on its tick: rises
+  1000 ticks apart, widths 200, 500 or 800 ticks, against NICT's +-5 ms.
+  At 45.45 MHz one tick is 1 ms (TICK_INT 45450, TICK_FRAC 0, exact).
+  `--strict`: 19 deadline pairs, worst slack 80 clocks at a 2-clock tick,
+  4 bounded by declaration (guarded POPs), no late staged edge.
+- **The call sign: the Morse unit is the program's choice, unchecked.**
+  NICT's figure marks seconds 40 to 48 of minutes 15 and 45 "Call sign"
+  and says its modulation is 0 to 100 %; Wikipedia says the call sign is
+  sent twice in Morse in those seconds. No page read gives the Morse
+  speed, so the unit is the program's own: 90 ms, so that "JJY JJY" in
+  standard Morse proportions (97 units) plus its trailing gap is 100
+  units and fills 40.0 to 49.0 s exactly. It is the one figure not taken
+  from a source.
+- **One pin cannot show "off" and "reduced" apart.** One pin has two
+  levels, so the call sign's "off" (0 %) and the time code's "reduced"
+  (10 %) are the same low level here; a transmitter gate would need a
+  second pin to tell them apart.
+- **Receiver**: a pulse is a marker if the pin is low 350 ms after the
+  rise, a 1 if low at 650 ms, a 0 if still high at 650 ms, and no pulse
+  (sync lost) if low at 100 ms: thresholds halfway between NICT's widths,
+  so the receiver takes each width with a 150 ms margin. It syncs on two
+  markers in a row (P0, M), checks that every group between markers has
+  its length (8 data seconds before P1, 9 before the others), checks PA1
+  and PA2, and pushes four words at P0 (59.35 s) in the generator's host
+  layout, word 3 bit 15 set in a call-sign minute. A minute that fails
+  PA1 or PA2 is not reported. In a call-sign minute it does not read
+  seconds 40 to 48: after P4 it waits to 48.95 s and takes the next rise
+  as P5, and it reports the year, day of week and LS bits it last read
+  (that minute does not carry them, and PA1 and PA2 do not cover them).
+  The host must read each report before the next minute's P0 (`OUTQ`
+  holds four words). `--strict`: 6 deadline pairs, worst slack 64 clocks.
+- **Weaker than a dedicated decoder**: no averaging over minutes and no
+  plausibility check of the BCD digits.
+- **RTL rate**: the RTL runs scaled time: TICK_INT 2, a "millisecond" in
+  2 clocks, so a minute is 120 k clocks; the program never sees the
+  clock. Real seconds (TICK_INT 8 on an 8 kHz board, a tick a real
+  millisecond) run on the model only, with every pulse checked.
+- **Source**: NICT's English page and its two time-code figures, and
+  Wikipedia for the Morse seconds, as above. The reference model is
+  `tools/protomodels/jjy.py`.
+
+### Tests: JJY
+
+Reference model: `tools/protomodels/jjy.py` (it reproduces NICT's two
+figure minutes bit for bit). Tests: `tools/tests/test_fw_jjy.py`, 14
+bodies, 4 of them on the RTL. On the RTL, 4 of 4 at TICK_INT 2:
+`test_jjy_gen_first_seconds`, P0, M and seconds 1 to 19 of NICT's figure
+minute, every edge exact (2,229,505 ns simulated);
+`test_jjy_gen_first_minute`, NICT's figure minute, every edge exact
+(3,877,505 ns); `test_jjy_gen_call_sign_minute`, 17:14 from the host and
+17:15 counted on by the chip, with the Morse and the ST bits (6,261,505
+ns); `test_jjy_rx_parity_error_and_call_sign`, a minute with a PA2 error
+rejected, then the call-sign minute reported (5,904,505 ns). On the model
+only: the model against NICT's figures; parity and calendar; the
+calendar across a leap year's end; 99 to 00; a new time from the host
+mid-run; real seconds (the generator's call-sign minute 17:45 and the
+minute after); the receiver on NICT's minutes and a PA1 error; resync
+after a lost second; tolerance on real seconds (+-5 ms, NICT's
+tolerance, and +140 ms); and the generator and receiver together through
+a module stand-in (3 ms late, pulses 15 ms long), 17:13 to 17:15. The
+director's check after the merge: both programs assemble clean under
+`--strict` (251 and 156 words), 37 Python tests passed (with
+`test_counts` and `test_loomasm_firmware`), and the RTL 4 of 4.
+
+- **Time to green** (from the agent's log): `jjy_gen` about 8 minutes
+  and `jjy_rx` about 9 minutes, each from its first line to green on
+  both the model and the RTL.
+- **PHY-GL-SDF candidate**: `test_jjy_gen_first_seconds` (2,229,505 ns
+  simulated on the RTL: P0, M and seconds 1 to 19 of NICT's figure
+  minute). Gate-level run: group q73 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q72/q73/q74].
+
+Not done: no radio, receiver module or off-air capture was used; the
+Morse unit is the program's choice and unchecked; the calendar is right
+for 2000 to 2099 only; no leap second is inserted or deleted; one pin
+cannot tell the call sign's "off" from the time code's "reduced"; the
+receiver does not average over minutes; both programs spill into
+another thread's quarter; the RTL ran a scaled tick, real seconds only
+on the model.
+
+## SMBus 3.1 with PEC, timeout and ARP: smbus_device.loom and smbus_host.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032). SMBus
+(the System Management Bus) is a two-wire bus built on I2C, with rules
+added: commands, a Packet Error Code (PEC, a CRC-8 byte at the end of
+a message), a clock-low timeout and the Address Resolution Protocol
+(ARP), by which a host finds devices and gives them addresses.
+`smbus_device` is a device; `smbus_host` is a host.
+
+- **What was anticipated in the hardware, and what was not.** The CRC
+  unit's `smbus8` preset (docs/ISA.md: the SMBus PEC polynomial x^8 +
+  x^2 + x + 1) was put in the hardware for SMBus PEC. So the CRC part of
+  SMBus was anticipated, and both programs use it: every bit on SDA,
+  whoever drives it, enters the CRC (`SHI` at the SCL rise for bits a
+  program receives, `SHO` for bits it sends), so the PEC of a message is
+  the CRC register, and a received PEC is right when the CRC reads 0
+  after it. SMBus itself was never a design target: Loom ships an I2C
+  master and an I2C EEPROM slave, and no hardware and no earlier program
+  does SMBus. The protocol layer is what the firmware adds: the command
+  protocols (the command byte chooses the protocol, as section 6.4.1.3
+  says it must), the PEC appended and checked on every transaction with
+  a wrong PEC NACKed and the write dropped, the clock-low timeout reset,
+  and ARP with arbitration on the 16-byte Unique Device Identifier
+  (UDID). The programs are counted with the protocols Loom was not
+  designed for (D-035), because SMBus was never a design target.
+- **Source**: System Management Bus (SMBus) Specification, Version 3.1,
+  2018-03-19 (System Management Interface Forum, free from smbus.org).
+  Every constant is cited in `tools/protomodels/smbus.py`: Table 2
+  (timing), 4.2.2 and Table 2 note 3 (timeout), 6.4 and 6.4.1.3 (PEC),
+  6.5.4 to 6.5.7 (protocols), 6.6.1 Table 5 (UDID), 6.6.3 Table 10
+  (default address 0x61 and ARP command codes), 6.6.3.4 and 6.6.3.5 (Get
+  UDID and Assign Address), 6.6.3.12 (device behaviour, the collision
+  rule).
+- **Other hardware reused**, all built for other jobs: the per-thread pin
+  groups (`OUTGRP`, `INGRP`, `BE_PINS`), so one copy of the code drives a
+  different SDA pin in each thread, which is what lets two Loom devices
+  arbitrate against each other in Get UDID; the timed wait (`WAITP` with
+  `T` against a `SETD` deadline) for the timeout; `LD` and `ST` (built
+  for the 24C02 emulation) for the data block; in the host, the deadline
+  register for the bit timing, and the FIFOs.
+- **The device** is a "Default Slave Address" device (6.6.2, Table 9):
+  its address is valid from reset at its default address (0x30 for device
+  A, 0x31 for device B in the image), Reset Device returns it there, and
+  Assign Address moves it. Commands at its address: 0x00 to 0x0F Write
+  and Read Byte of R[c]; 0x10 to 0x1E Write and Read Word of R[c-16] (low
+  byte first) and R[c-15]; 0x20 Block Write and Read of a 16-byte buffer;
+  0x30 Process Call (it answers the one's complement of the word). Any
+  other command byte is NACKed. At 0x61: 01 Prepare to ARP, 02 Reset
+  Device, 03 Get UDID, 04 Assign Address, odd 0x05 and up directed Get
+  UDID, even directed Reset Device; ARP messages act only with a right
+  PEC. A write is applied when its PEC is ACKed, or at the STOP if no PEC
+  came; a read sends the PEC when the host clocks for it.
+- **ARP arbitration between two Loom devices.** In Get UDID each device
+  sends its UDID and address and watches SDA; at the first 1 it sent
+  that reads 0 it has lost and stops (6.6.3.12 step 22). Threads 0 and 2
+  run the same code as devices A and B, each on its own SDA pin, and the
+  RTL test wires the two together. Their UDIDs are illustrative, as the
+  specification's own examples are, and differ only in the last bit, so
+  Get UDID arbitrates to the very end: A loses the last bit to B, both
+  are assigned, and Get UDID is then NACKed.
+- **The clock-low timeout**: at every SCL fall inside a message the
+  device sets a deadline 30 ticks of 1 ms (45450 clocks at 45.45 MHz)
+  ahead; SCL still low then makes it let go of SDA and wait for a START.
+  Measured 29 to 30 ms after the fall, inside tTIMEOUT (25 to 35 ms).
+- **Timing, device: 51 clocks against 54 at the 400 kHz class.** The
+  host owns SCL. Every answer to an SCL fall (an ACK, a data bit, the
+  release after an ACK) reaches the pad within a few slots: measured
+  worst 51 clocks after the fall in the two-device ARP run at the 400 kHz
+  class, where Table 2 leaves 54 (tLOW 1.3 us = 60 clocks minus tSU:DAT
+  100 ns), and the same 51 against 201 at the 100 kHz class. The margin
+  at 400 kHz is 3 clocks; reaching it took two restructurings (the ARP
+  dispatch inlined, and bookkeeping moved inside the ACK clock). The
+  specification gives no data-valid time (I2C's tVD), so the tests
+  require a bit the device drives to be on SDA tSU:DAT before the rise,
+  after the host's shortest legal low phase.
+- **The host** takes one bus operation per `INQ` word and answers each
+  with one `OUTQ` word: 0x01 START (repeated if a message is open),
+  0x02bb write byte (answers ACK or NACK), 0x03 0a read byte with ACK a,
+  0x04 STOP, 0x05 write the PEC, 0x06 read the CRC (0 after a right PEC),
+  0x07tt set the half period to tt clocks (tt of 60 or more). One tick is
+  half an SCL period, 228 clocks by default (99.7 kHz). After letting SCL
+  go the host waits for the line (clock stretching) and rewrites
+  `TICK_INT` with its own value, which restarts the tick grid at that
+  edge (SEMANTICS 4), so every high phase and the START hold are one
+  whole tick wherever the rise landed. `--strict` proves the schedule at
+  60 clocks a tick, the fastest allowed (8 pairs, worst slack 56 clocks).
+  Measured on the wire (model, clocks at 45.45 MHz) against Table 2's
+  minimum: at tick 228 (100 kHz class) tLOW 228 (214), tHIGH 244 (182),
+  period 472 (455), tHD:STA 240 (182), tSU:STA 248 (214), tSU:STO 244
+  (182), tBUF 1648 (214); at tick 60 (400 kHz class) tLOW 60 (60), tHIGH
+  76 (28), period 136 (114), tHD:STA 72 (28), tSU:STA 80 (28), tSU:STO 76
+  (28), tBUF 1744 (60). The long tLOW maxima, up to 3420 clocks, are the
+  host waiting for the PC's next operation with SCL low; SMBus allows a
+  master to extend the clock (tLOW:MEXT, 10 ms a byte).
+- **Pins**: SCL = BIDIR0, open drain; the device only reads it. SDA =
+  BIDIR1, open drain (BIDIR5 for the device on thread 2).
+- **Size: device and host cannot be loaded together.** `smbus_device` is
+  481 words: 353 of code (0x000-0x0E0, thread 0's and most of thread 1's
+  quarter, and 0x100-0x17F, all of thread 2's quarter, whose first word
+  is thread 2's entry jump) and two 64-word data blocks at 0x180 (device
+  A) and 0x1C0 (device B): tick, SDA pin, default and current address,
+  flags, the Get UDID count, the 16-byte UDID, staging, 16 registers, the
+  block buffer. Threads 1 and 3 must not be started. The code does not fit
+  two quarters, so it cannot share the 512-word memory with `smbus_host`
+  (136 words from 0x000, 8 of them in thread 1's quarter). So the host is
+  tested against the model device, the device against the model host,
+  and two firmware devices against each other.
+- **Weaker than a dedicated device or host controller, said plainly**:
+  - The device never stretches SCL (it reads SCL, it does not drive it),
+    so all its work must fit in the host's clock.
+  - A Block Write goes straight into the buffer, so one with a wrong PEC
+    (or cut short by a STOP) leaves the buffer empty (count 0), never the
+    bad bytes, but the previous block is lost.
+  - The reserved ARP command 00 is ACKed and then ignored; a read at 0x61
+    with no Get UDID before it is ACKed and answered with released bytes
+    (0xFF); the device is not a persistent-address device (no
+    non-volatile address).
+  - The host's ARP enumeration loop runs on the PC, not in `smbus_host`
+    (the test does it: Prepare, then Get UDID and Assign Address until
+    Get UDID is NACKed).
+  - The host has no clock-low timeout: it does not time out a device that
+    holds SCL low (4.2.2 lets it). It is a single master, with no
+    arbitration against a second master, and it takes one FIFO round
+    trip per operation, so a message takes longer than its bits.
+- **RTL rate**: the RTL scenarios run at the 400 kHz class to stay
+  inside the clock budget; the timeout scenario rewrites the device's
+  TICK word to 32 clocks before RUN. The real 1 ms tick runs on the model
+  only.
+- **Source**: SMBus 3.1 as above. The reference model is
+  `tools/protomodels/smbus.py`.
+
+### Tests: SMBus
+
+Reference model: `tools/protomodels/smbus.py` (the PEC, Table 2's timing
+checker, a model host and a model device). Tests:
+`tools/tests/test_fw_smbus.py`, 12 tests (9 scenarios on the backends
+and 3 plain). On the RTL, 4 of 4, at the 400 kHz class:
+`test_smbus_byte_with_pec_and_a_bad_pec` (2,828,685 ns simulated);
+`test_smbus_arp_two_loom_devices`, both device threads arbitrating, A
+losing the last bit to B, both assigned, Get UDID then NACKed (4,691,085
+ns); `test_smbus_timeout_scaled`, the TICK word rewritten to 32 clocks
+before RUN, the release 29 to 30 ticks after the fall, then the device
+answering (2,779,405 ns); and `test_smbus_host_byte_and_pec_to_a_model_device`,
+at tick 60: Write Byte with PEC, a bad PEC NACKed, Read Byte with the
+device's PEC checked by the CRC, Table 2 on the wire (1,815,405 ns). On
+the model only: every protocol at 100 kHz and at 400 kHz (Word, Block,
+Process Call, a write without PEC applied at the STOP, a bad block PEC
+emptying the buffer, an unknown command and a foreign address NACKed);
+ARP against a model device at 100 kHz (Assign Address with a wrong UDID
+NACKed at the first differing byte, with a wrong PEC NACKed and ignored,
+directed Get UDID, general Reset Device); the real timeout window (the
+real 1 ms tick, SCL held 40 ms while the device drives a 0, the release
+inside 25 to 35 ms, then a normal read); and the host enumerating two
+model devices whose UDIDs differ in the last bit, found lowest first and
+assigned. A plain test checks that the host assembles under `--strict`
+with every pair proved. The director's check after the merge: both
+programs assemble clean under `--strict`, 35 Python tests passed (with
+`test_counts` and `test_loomasm_firmware`), and the RTL 4 of 4.
+
+- **Time to green** (from the agent's log): `smbus_device` about 20
+  minutes and `smbus_host` about 8 minutes, each from its first line to
+  green on both the model and the RTL.
+- **PHY-GL-SDF candidate**: `test_smbus_byte_with_pec_and_a_bad_pec`
+  (2,828,685 ns simulated on the RTL). Gate-level run: group q74 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q72/q73/q74].
+
+Not done: no real SMBus device, host or PC chipset was used; the CRC
+part of SMBus was anticipated in the hardware, and only the protocol
+layer is new; the device answers 51 clocks after a fall against 54 at the
+400 kHz class, a 3-clock margin, and the specification gives no
+data-valid time to check against; device and host cannot be loaded
+together; the host's ARP loop runs on the PC, and the host has no
+clock-low timeout; the device never stretches the clock; the RTL ran the
+timeout on a scaled tick.
