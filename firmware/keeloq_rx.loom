@@ -1,0 +1,314 @@
+; keeloq_rx.loom
+;
+; KeeLoq code-hopping receiver (the decoder side of a Microchip HCS301
+; remote) at baseband: IN1 is the data output of an OOK receiver module,
+; high = carrier present. The host loads one learned transmitter (crypt
+; key, serial number, discrimination value, stored counter); the program
+; reads each 66-bit code word by its pulse widths, decrypts the hopping
+; code with the KeeLoq block cipher on the chip, checks the serial number,
+; the discrimination bits and the counter against the data sheet's
+; synchronization window, and reports every code word with its verdict.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; KeeLoq. The bit engine's decoders (SEMANTICS 6.9.1) sample bit cells of a
+; known rate; a KeeLoq remote's TE drifts with its supply and temperature
+; (260 to 660 us for a nominal 400, data sheet Table 8-4), so they are not
+; used. The program uses the level waits with a timeout (`WAITP ... T`,
+; SEMANTICS 6.4) against deadlines it computes and writes (`CSRW TD`),
+; built for the timeouts of PS/2 and I2C, the `NOW` counter read as a time
+; stamp (`CSRR NOW`, 6.6), data memory (`LD`/`ST`, 6.11, built for EEPROM
+; emulation) for the key, the stored counter and the received word, and
+; the FIFOs. What the firmware does that no hardware does: the hunt for
+; the preamble and the header by shape alone, TE taken from the last
+; preamble pulse, each bit sliced by comparing its own high and low (so
+; any TE works), the whole decryption (528 rounds of the NLFSR run
+; backwards), and the counter window with its resynchronization.
+;
+; Pin: RX = IN1, idle low (no carrier).
+;
+; Configuration (FIFO space, thread 2), eight words popped once at start:
+;   the key, bits 15:0, 31:16, 47:32, 63:48; the serial number's bits
+;   15:0, then 27:16 in bits 11:0; the discrimination value (10 bits);
+;   the stored counter (the last one accepted).
+; Report (FIFO space read, thread 2), two words per code word received:
+;   word 1  bits 15:12 the status: 1 accepted (1 to 16 ahead of the stored
+;           counter), 2 accepted on resynchronization (the code after a
+;           pending one), 3 pending (17 to 32767 ahead: held, not acted
+;           on), 4 blocked (the stored counter or behind it: a replay, an
+;           old code or a repeat of a held button), 5 wrong serial number
+;           (not decrypted), 6 wrong discrimination bits (a wrong key);
+;           bit 5 RPT, bit 4 VLOW, bits 3:0 the fixed portion's buttons,
+;           S2 S1 S0 S3 from bit 3 down.
+;   word 2  the decrypted counter (0 for a wrong serial number).
+; Statuses 1 and 2 store the counter; 3 holds it as pending. The program
+; blocks on a full OUTQ (four words): the host must read the reports.
+;
+; Windows (data sheet section 7.3, Figure 7-3: a "Single Operation" window
+; of 16 codes, a "Double Operation" window up to 32K codes that needs a
+; second, sequential code word, the rest blocked; the data sheet calls the
+; method "a typical implementation"). This program's own choices: the
+; resynchronizing code must be exactly the pending counter plus one; the
+; discrimination check compares DISC's 10 bits (not OVR); one transmitter.
+; Pulse windows (the data sheet gives none for a decoder; these are the
+; reference model's): a preamble pulse is a high of H followed by a low
+; below 2 H; after at least 8 of them, a low of 4 H up to 16 H is the
+; header and U = H (1 TE). A bit's high and low must each end within 4 U
+; and the high last U / 2; the bit is 0 when the high is longer than the
+; low. Bit 65's low runs into the guard time: it is 0 when its high is at
+; least 1.5 U. Anything else drops the word and the hunt starts again.
+;
+; Tick (set by the host before RUN): the time base of the stamps. U must
+; be at least 8 ticks and H below 2048, and TE at least 96 clocks (the
+; work after an edge, at most 23 slots, within 1 TE).
+;   45.45 MHz: TICK_INT 455 (10.01 us): TE from about 80 us to 2 ms, the
+;     data sheet's whole range (100 to 800 us nominal).
+;   RTL tests: TICK_INT 4, with TE 128 clocks, stated in the test module.
+; The decryption takes 17,688 to 18,744 slots (33 a round, 35 when s30 is
+; set, 8 a group), 70,752 to 74,976 clocks, 1.6 ms at 45.45 MHz, after a
+; code word, inside its 39 TE guard time; at the scaled RTL TE it is far
+; longer than a guard time, so the tests send one code word a press there.
+;
+; Registers: r0 bits left; r1 a rise's stamp; r2 U; r3 a high (H); r4 a
+; fall's stamp; r5 the bits, shifted in at bit 0; r6 the next received
+; word's address; r7 scratch. Decrypting as in keeloq_tx.loom, the state
+; shifted left.
+;
+; Words: see the test module's count; data words at 0x101..0x10F, after
+; the jump at the thread's entry; the code spills into thread 3's quarter.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 2
+        .pins   RX = IN1
+        .tick   4                       ; the RTL test's tick (no WAITD here)
+        .equ    BASE  = 0x100           ; the data words' base (r7)
+        .equ    KEY   = 1               ; the key, 4 words from bits 15:0
+        .equ    SERL  = 5               ; serial 15:0
+        .equ    SERH  = 6               ; serial 27:16
+        .equ    DISC  = 7               ; the discrimination value
+        .equ    LAST  = 8               ; the stored counter
+        .equ    PEND  = 9               ; the pending counter
+        .equ    PVAL  = 10              ; 1 while one is pending
+        .equ    RXW0    = 11              ; the code word: hop 15:0, hop 31:16,
+        .equ    RXW2    = 13              ;   serial 15:0, serial 27:16 | buttons,
+        .equ    RXW3    = 14              ;   VLOW | RPT << 1
+        .equ    RXW4    = 15
+        .equ    ACCEPT  = 1             ; statuses
+        .equ    RESYNC  = 2
+        .equ    PENDING = 3
+        .equ    BLOCKED = 4
+        .equ    BADSER  = 5
+        .equ    BADDISC = 6
+
+        JMP     start
+        .word   0, 0, 0, 0              ; KEY
+        .word   0, 0, 0, 0, 0, 0        ; SERL, SERH, DISC, LAST, PEND, PVAL
+        .word   0, 0, 0, 0, 0           ; RXW0..RXW4
+
+start:  MOV16   r1, BASE + KEY          ; eight words to KEY..LAST
+        LDI     r2, 8
+cfg:    POP     r0
+        ST      r0, r1, 0
+        ADDI    r1, 1
+        DJNZ    r2, cfg
+
+; Hunt: preamble pulses (a low below 2 H), then the header (4 H .. 16 H).
+hunt:   LDI     r0, 0                   ; preamble pulses seen
+        WAITP   RX, 1
+        CSRR    r1, NOW
+hfall:  WAITP   RX, 0
+        CSRR    r4, NOW
+        SUB     r3, r4, r1              ; H
+        BZ      hunt
+        MOV     r7, r3
+        SHRI    r7, 11
+        BNZ     hunt                    ; H of 2048 ticks or more
+        MOV     r7, r3
+        SHLI    r7, 4
+        ADD     r7, r7, r4
+        CSRW    TD, r7                  ; the fall + 16 H
+        WAITP   RX, 1, T
+        BT      hunt                    ; no rise by 16 H
+        CSRR    r1, NOW
+        SUB     r5, r1, r4              ; L
+        MOV     r7, r3
+        SHLI    r7, 1
+        CMP     r5, r7                  ; C = L >= 2 H
+        BC      long
+        ADDI    r0, 1                   ; a preamble pulse
+        JMP     hfall
+long:   SHLI    r7, 1
+        CMP     r5, r7                  ; C = L >= 4 H
+        BNC     notp
+        CMPI    r0, 8
+        BC      header
+notp:   LDI     r0, 0                   ; this rise may start a preamble
+        JMP     hfall
+
+; 66 bits from the rise in r1; a word stored at every 16th.
+header: MOV     r2, r3                  ; U = the last preamble high
+        LDI     r0, 66
+        MOV16   r6, BASE + RXW0
+bit:    MOV     r7, r2
+        SHLI    r7, 2
+        ADD     r7, r7, r1
+        CSRW    TD, r7                  ; the rise + 4 U
+        WAITP   RX, 0, T
+        BT      hunt                    ; high too long
+        CSRR    r4, NOW
+        SUB     r3, r4, r1              ; the high
+        MOV     r7, r2
+        SHRI    r7, 1
+        CMP     r3, r7
+        BNC     hunt                    ; high below U / 2
+        CMPI    r0, 1
+        BZ      lastb
+        MOV     r7, r2
+        SHLI    r7, 2
+        ADD     r7, r7, r4
+        CSRW    TD, r7                  ; the fall + 4 U
+        WAITP   RX, 1, T
+        BT      hunt                    ; low too long
+        CSRR    r1, NOW
+        SUB     r7, r1, r4              ; the low
+        CMP     r7, r3                  ; C = low >= high: a 1
+        BNC     b0
+        SHLI    r5, 1
+        ORI     r5, 1
+        JMP     b1
+b0:     SHLI    r5, 1
+b1:     SUBI    r0, 1
+        MOV     r7, r0
+        ANDI    r7, 15
+        CMPI    r7, 2                   ; 16, 32, 48 or 64 bits in
+        BNZ     bit
+        REV     r7, r5                  ; the first bit in bit 0
+        ST      r7, r6, 0
+        ADDI    r6, 1
+        JMP     bit
+lastb:  MOV     r7, r2
+        SHRI    r7, 1
+        ADD     r7, r7, r2
+        CMP     r3, r7                  ; C = high >= 1.5 U: a 0
+        BC      l0
+        SHLI    r5, 1
+        ORI     r5, 1
+        JMP     l1
+l0:     SHLI    r5, 1
+l1:     REV     r7, r5
+        SHRI    r7, 14                  ; bit 64 (VLOW) in bit 0, 65 (RPT) in 1
+        ST      r7, r6, 0
+
+; The serial number, then the hopping code decrypted.
+        MOV16   r7, BASE
+        LD      r0, r7, RXW2
+        LD      r1, r7, SERL
+        CMP     r0, r1
+        BNZ     badser
+        LD      r0, r7, RXW3
+        SHLI    r0, 4
+        SHRI    r0, 4                   ; serial 27:16
+        LD      r1, r7, SERH
+        CMP     r0, r1
+        BNZ     badser
+        LD      r0, r7, RXW0
+        LD      r1, r7, RXW0 + 1
+
+; 528 rounds in 33 groups of 16; group g takes key word -g mod 4 from
+; bit 15 down (key bits 15 - i mod 64). The new bit is NLF(s30, s25, s19,
+; s8, s0) ^ s31 ^ s15 ^ the key bit, into bit 0.
+        LDI     r4, 33
+dgrp:   MOV     r7, r4
+        ADDI    r7, 3
+        ANDI    r7, 3                   ; (groups left - 33) mod 4
+        LDIH    r7, BASE >> 8
+        LD      r2, r7, KEY
+        LDI     r3, 16
+drnd:   MOV     r5, r0
+        ANDI    r5, 1                   ; s0
+        MOV     r6, r0
+        SHRI    r6, 7
+        ANDI    r6, 2                   ; s8
+        OR      r5, r5, r6
+        MOV     r6, r1
+        SHRI    r6, 1
+        ANDI    r6, 4                   ; s19
+        OR      r5, r5, r6
+        MOV     r6, r1
+        SHRI    r6, 6
+        ANDI    r6, 8                   ; s25
+        OR      r5, r5, r6
+        MOV     r7, r1
+        SHLI    r7, 2                   ; C = s30: the table's upper half
+        MOV16   r6, 0x742E              ; NLF 15:0 (LDI, LDIH keep C)
+        BNC     dnlf
+        MOV16   r6, 0x3A5C              ; NLF 31:16
+dnlf:   SHR     r6, r6, r5
+        SHLI    r6, 15                  ; the NLF output in bit 15
+        XOR     r6, r6, r1              ; ^ s31
+        XOR     r6, r6, r0              ; ^ s15
+        XOR     r6, r6, r2              ; ^ the key bit
+        SHRI    r6, 15                  ; the new bit, alone in bit 0
+        SHLI    r1, 1
+        MOV     r7, r0
+        SHRI    r7, 15
+        OR      r1, r1, r7              ; s15 into bit 16
+        SHLI    r0, 1
+        OR      r0, r0, r6
+        SHLI    r2, 1                   ; the next key bit
+        DJNZ    r3, drnd
+        DJNZ    r4, dgrp
+
+; The discrimination bits, then the counter window (r0 the counter).
+        MOV16   r7, BASE
+        MOV     r5, r1
+        SHLI    r5, 6
+        SHRI    r5, 6                   ; DISC, block bits 25:16
+        LD      r6, r7, DISC
+        CMP     r5, r6
+        BNZ     baddisc
+        LD      r6, r7, LAST
+        SUB     r5, r0, r6              ; how far ahead
+        BZ      blocked
+        CMPI    r5, 17
+        BNC     accept                  ; 1 .. 16
+        MOV     r6, r5
+        SHLI    r6, 1
+        BC      blocked                 ; 32768 or more: behind
+        LD      r6, r7, PVAL
+        CMPI    r6, 0
+        BZ      setpd
+        LD      r6, r7, PEND
+        ADDI    r6, 1
+        CMP     r6, r0
+        BNZ     setpd
+        LDI     r3, RESYNC              ; the code after the pending one
+        JMP     store
+setpd:  ST      r0, r7, PEND
+        LDI     r6, 1
+        ST      r6, r7, PVAL
+        LDI     r3, PENDING
+        JMP     report
+accept: LDI     r3, ACCEPT
+store:  ST      r0, r7, LAST
+        LDI     r6, 0
+        ST      r6, r7, PVAL
+        JMP     report
+blocked: LDI    r3, BLOCKED
+        JMP     report
+baddisc: LDI    r3, BADDISC
+        JMP     report
+badser: LDI     r3, BADSER
+        LDI     r0, 0
+
+; Report: status, RPT, VLOW, buttons; the counter.
+report: SHLI    r3, 12
+        LD      r6, r7, RXW4
+        SHLI    r6, 4
+        OR      r3, r3, r6
+        LD      r6, r7, RXW3
+        SHRI    r6, 12
+        OR      r3, r3, r6
+        PUSH    r3
+        PUSH    r0
+        JMP     hunt
