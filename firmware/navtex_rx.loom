@@ -1,0 +1,281 @@
+; navtex_rx.loom
+; A NAVTEX receiver at baseband: SITOR collective B-mode (the CCIR 476
+; forward error correction of ITU-R M.476-5 and M.625-4) from a 100 Bd bit
+; stream on IN0, delivering each received signal, its error status and the
+; phasing and end events to the host through OUTQ[0].
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core: pins,
+; deadlines and OUTQ (SEMANTICS 6.7), and LD/ST on one data word (6.11).
+; No hardware knows a synchronous 100 Bd stream, a constant-ratio code or
+; time diversity: the firmware recovers the bit clock with an early/late
+; gate, finds the slot grid in the phasing signals, pairs every DX signal
+; with its RX repeat five slots later, checks both for the 3Y/4B constant
+; ratio and keeps the unmutilated one. The demodulator (170 Hz FSK, M.476
+; Annex 1 sec 1.4) is not this program's: IN0 is the bit stream a
+; discriminator would give, B = 0 and Y = 1 (M.625-4 Table 1 note 3).
+;
+; What differs from firmware/baudot_rx.loom: a Baudot receiver re-times on
+; every start element and samples five elements from it; this stream has
+; no start elements and runs for minutes, so the program keeps a bit clock
+; running and nudges it on every transition, and it finds where a signal
+; begins from the phasing pattern, not from the line.
+;
+; The rules (sources read 2026-12-24):
+;   Bit clock: 16 ticks a bit. Each bit is sampled twice, at its expected
+;   start (the boundary sample e) and at its middle (the data sample d).
+;   When d differs from the previous data bit p, e shows which side of the
+;   edge the boundary sample fell: e = d means the edge came early (move
+;   the next boundary one tick earlier), e = p late (one tick later). This
+;   early/late gate is the program's choice; the recommendations set only
+;   the rate (100 Bd, M.476 Annex 1 sec 1.2, 30 parts in 10^6). The first
+;   edge after stand-by starts the clock (WAITE, then the middle of that
+;   bit). The bit that ends a signal pair skips the nudge (its time goes
+;   to the pair's decision).
+;   Phasing: phasing signal 2 (YBBYYBB) in DX and phasing signal 1
+;   (BBBBYYY) in RX, then one more such pair in position (M.625 sec 4.4.3:
+;   a phasing 1 - phasing 2 sequence and at least two further phasing
+;   signals in position). The program looks for the 14-bit pattern DX
+;   phasing 2 then RX phasing 1 on every bit, and phases when the next 14
+;   bits repeat it; the other order (1 then 2) is not taken, which costs
+;   at most one slot of the at least sixteen pairs a sender gives.
+;   Time diversity: the RX slot after DX(k) carries DX(k-2) (M.476 sec
+;   3.2.1.1, four other signals between the copies). The program reads
+;   signals in DX + RX pairs and decides DX(k-2) when its RX copy ends.
+;   Choice (M.625 sec 4.3 and 4.6.5, M.476 sec 3.2.4.1): the unmutilated
+;   copy; both mutilated, or both unmutilated but different, is an error.
+;   Unmutilated = exactly three Y elements in seven.
+;   Not traffic, nothing reported: an unmutilated DX that is phasing
+;   signal 2 or alpha, and a mutilated DX whose RX copy is alpha (RX
+;   positions carry phasing signal 1 for phasing in DX).
+;   End: two consecutive DX alphas (M.625 sec 4.6.7.2). The program
+;   reports it when it reaches the second one's decision, five slots (350
+;   ms) after that alpha ends (M.625: "not less than 210 ms" after it).
+;   Loss: four errors in a row send the program back to stand-by (M.625
+;   sec 4.6.6 leaves the count to the equipment: the program's choice).
+;
+; Result format (FIFO space read, thread 0), one word per event:
+;   0x8000         phased: the receiver is in the CBRS condition
+;   0x0000 | s     a traffic signal s (bits 6:0, bit position 1 in bit 0,
+;                  Y = 1) taken from DX; s is a M.476 Table 1 signal (or
+;                  idle beta), which the host maps to ITA2 and through
+;                  the shifts (tools/protomodels/navtex.py, baudot.py)
+;   0x0200 | s     the same, taken from RX: the DX copy was mutilated
+;   0x0100         error: both copies mutilated or different (M.625
+;                  4.6.5: print a space or an error character)
+;   0xC000         end of emission: back to stand-by
+;   0xC001         four errors in a row: back to stand-by
+;   bit 10 is set on a word when OUTQ was full and at least one word
+;   before it was dropped. Nothing is read from INQ.
+;
+; Rate: 16 ticks a bit, the host's TICK_INT/TICK_FRAC: at the signed-off
+; 45.45 MHz a 10 ms bit is TICK_INT 28406, TICK_FRAC 64. The schedule is
+; proved for ticks of 48 clocks or more (.tick): the longest path, the pair
+; decision after a data sample, is 94 slots in the 8 ticks before the next
+; boundary sample (8 clocks of slack at 48). At the test rate (TICK_INT 48)
+; a bit is 768 clocks.
+;
+; Memory: code 0x000 .. 0x099 (154 words) and the overrun word OVR at
+; 0x09A: 155 words, more than thread 0's quarter (0x000 .. 0x07F). The
+; program spills 27 words into thread 1's quarter, so thread 1 must not be
+; started with it; firmware/navtex_tx.loom (96 words) fits beside it on
+; thread 2 or 3. The two signal checks are written out twice (a shared
+; subroutine would put an anchor-free loop in the deadline graph), which is
+; most of the overrun.
+; Registers: r0 the last 14 bits (newest in bit 13), r1 bits left in the
+; pair (and a scratch in the decision), r2 0x2000, r3 DX(k-2), r4 DX(k-1),
+; r5 the state (bits 1:0: 0 hunting, 1 confirming, 2 phased, 3 phased and
+; the last DX decided was alpha; bits 4:2 the errors in a row), r6 the
+; clock nudge (0 none, 1 earlier, 2 later) and the RX copy, r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0
+        .tick   48                      ; the shortest tick the pairs are proved for
+        .equ    TPB   = 16              ; ticks a bit
+        .equ    HALF  = TPB / 2
+        .equ    PAIR  = 14              ; bits in a DX + RX pair
+        .equ    REP   = 0x19            ; YBBYYBB: phasing signal 2
+        .equ    ALPHA = 0x70            ; BBBBYYY: phasing signal 1, idle alpha
+        .equ    PATLO = 0x19            ; REP | ALPHA << 7 = 0x3819: DX phasing 2
+        .equ    PATHI = 0x38            ; then RX phasing 1, oldest bit in bit 0
+        .equ    LOSS  = 4               ; errors in a row that end the reception
+
+start:  LDI     r2, 0
+        LDIH    r2, 0x20                ; r2 = 0x2000: bit 13, the newest bit
+        .csr    INGRP, 8 | 1 << 5       ; IN reads IN0 alone, into bit 0
+
+; Stand-by. The first edge is a bit boundary: start the clock on it.
+acq:    LDI     r5, 0                   ; hunting
+        WAITE   RX, ANY                 ; the next edge (unbounded: stand-by)
+        SETD    HALF                    ; re-anchor: TD = the middle of that bit
+        IN      r0
+        SHLI    r0, 13                  ; p = the level after the edge: no nudge
+        WAITD   0                       ; wait for the middle
+        JMP     dsamp
+
+; The boundary sample e, after a plain or a nudged half bit.
+norm:   WAITD   HALF
+        IN      r7
+        JMP     mid
+late:   WAITD   HALF + 1                ; the last edge came late: one tick later
+        IN      r7
+        JMP     mid
+early:  WAITD   HALF - 1                ; the last edge came early: one tick earlier
+        IN      r7
+mid:    WAITD   HALF                    ; the middle of the bit
+
+; The data sample d; the nudge for the next boundary (e = d: the edge was
+; before the boundary sample; e = p: after it); d into the window.
+dsamp:  IN      r6                      ; d
+        SHRI    r0, 1                   ; p moves to bit 12
+        CMPI    r6, 0
+        BZ      dz
+        OR      r0, r0, r2              ; d enters at bit 13
+dz:     XOR     r7, r7, r6              ; r7 = e ^ d
+        MOV     r6, r0
+        SHLI    r6, 1
+        XOR     r6, r6, r0              ; bit 13 = d ^ p
+        TEST    r6, r2
+        LDI     r6, 0
+        BZ      win                     ; no edge: no nudge
+        LDI     r6, 1
+        CMPI    r7, 0
+        BZ      win                     ; e = d: the edge was early
+        LDI     r6, 2                   ; e = p: the edge was late
+win:
+
+        LDI     r7, PATLO               ; r7 = the phasing pattern
+        LDIH    r7, PATHI
+        CMPI    r5, 0
+        BNZ     framed
+        CMP     r0, r7                  ; hunting: DX phasing 2, RX phasing 1?
+        BNZ     disp
+        LDI     r5, 1                   ; found: confirm on the next pair
+        LDI     r1, PAIR
+disp:   CMPI    r6, 1                   ; the nudge for the next boundary
+        BZ      early
+        CMPI    r6, 2
+        BZ      late
+        JMP     norm
+
+framed: DJNZ    r1, disp                ; bits left in this pair
+        CMPI    r5, 1
+        BNZ     pair
+        LDI     r5, 0                   ; confirming: the same pattern again?
+        CMP     r0, r7
+        BNZ     norm                    ; no: hunt on
+        LDI     r5, 2                   ; phased
+        LDI     r4, REP                 ; the DX lane so far was phasing
+        LDI     r7, 0
+        LDIH    r7, 0x80                ; 0x8000: phased
+        JMP     out
+
+; A DX + RX pair has ended: r0 bits 6:0 are DX(k), bits 13:7 the RX slot,
+; which repeats DX(k-2) = r3. Decide DX(k-2). A signal is unmutilated when
+; clearing its lowest 1 three times leaves 0 only the third time (exactly
+; three Y elements); r6 bit 13 records that for the RX copy.
+pair:   MOV     r6, r0
+        SHRI    r6, 7                   ; r6 = the RX copy
+        MOV     r7, r6
+        MOV     r1, r7
+        SUBI    r1, 1
+        AND     r7, r7, r1
+        BZ      dxchk                   ; at most one Y
+        MOV     r1, r7
+        SUBI    r1, 1
+        AND     r7, r7, r1
+        BZ      dxchk                   ; two Y
+        MOV     r1, r7
+        SUBI    r1, 1
+        AND     r7, r7, r1
+        BNZ     dxchk                   ; four or more Y
+        OR      r6, r6, r2              ; RX unmutilated
+dxchk:  MOV     r7, r3
+        MOV     r1, r7
+        SUBI    r1, 1
+        AND     r7, r7, r1
+        BZ      dbad
+        MOV     r1, r7
+        SUBI    r1, 1
+        AND     r7, r7, r1
+        BZ      dbad
+        MOV     r1, r7
+        SUBI    r1, 1
+        AND     r7, r7, r1
+        BNZ     dbad
+
+        CMPI    r3, REP                 ; DX unmutilated
+        BZ      phas                    ; phasing signal 2: not traffic
+        LDI     r7, ALPHA
+        CMP     r3, r7
+        BZ      alpha
+        TEST    r6, r2
+        BZ      outdx                   ; RX mutilated: take DX
+        XOR     r6, r6, r2
+        CMP     r3, r6                  ; both unmutilated: they must agree
+        BZ      outdx
+        JMP     oerr
+dbad:   TEST    r6, r2                  ; DX mutilated
+        BZ      oerr                    ; and RX too
+        XOR     r6, r6, r2
+        LDI     r7, ALPHA
+        CMP     r6, r7
+        BZ      phas                    ; RX alpha: the RX copy of phasing
+        MOV     r7, r6
+        LDIH    r7, 0x02                ; 0x0200 | s: taken from RX
+        JMP     ochar
+outdx:  MOV     r7, r3                  ; 0x0000 | s: taken from DX
+ochar:  ANDI    r5, 2                   ; phased, no errors in a row, last not alpha
+        JMP     out
+
+oerr:   ANDI    r5, 0x3E                ; the last DX decided was not alpha
+        ADDI    r5, 4                   ; one more error in a row
+        LDI     r7, 0
+        LDIH    r7, 0x01                ; 0x0100: error
+        CMPI    r5, LOSS * 4 + 2
+        BNZ     out
+        LDI     r5, 0                   ; LOSS in a row: back to stand-by
+        LDI     r7, 1
+        LDIH    r7, 0xC0                ; 0xC001: lost
+        JMP     out
+
+alpha:  MOV     r7, r5                  ; DX alpha: the second in a row?
+        ANDI    r7, 1
+        BNZ     endm
+        ORI     r5, 1                   ; remember it, report nothing
+        JMP     shift
+endm:   LDI     r5, 0                   ; end of emission: stand-by
+        LDI     r7, 0
+        LDIH    r7, 0xC0                ; 0xC000: end
+        JMP     out
+phas:   ANDI    r5, 0x3E                ; phasing: report nothing
+        JMP     shift
+
+; Report r7 with the overrun flag if OUTQ has room, else drop it and flag
+; the next word. TD was reached at the data sample: the WAITB is a test.
+out:    LDI     r1, OVR
+        LD      r1, r1, 0
+        OR      r7, r7, r1              ; bit 10: a word was dropped before
+        WAITB   OUTQ_NF, T
+        BT      full
+        .bounded "guarded by the WAITB OUTQ_NF above; only the host takes words out"
+        PUSH    r7
+        LDI     r1, 0                   ; the flag is delivered
+        JMP     ovst
+full:   LDI     r1, 0
+        LDIH    r1, 0x04                ; 0x0400 on the next word
+ovst:   LDI     r7, OVR
+        ST      r1, r7, 0
+
+shift:  CMPI    r5, 0
+        BNZ     keep
+        JMP     acq                     ; stand-by again: wait for an edge
+keep:   MOV     r3, r4                  ; DX(k-1) becomes DX(k-2)
+        MOV     r4, r0
+        SHLI    r4, 9
+        SHRI    r4, 9                   ; DX(k) = r0 bits 6:0
+        LDI     r1, PAIR
+        JMP     norm
+
+OVR:    .word   0                       ; the overrun flag for the next word
