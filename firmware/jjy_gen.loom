@@ -1,0 +1,387 @@
+; jjy_gen.loom
+; JJY time code generator on OUT0: the baseband envelope of NICT's long-wave
+; stations (40 kHz Ohtakadoyayama, 60 kHz Haganeyama), as a receiver module
+; outputs it or as a gate for a transmitter's power. The host sets the time
+; once; the program then sends minute after minute and counts the time up
+; itself (minute, hour, day of year, year, day of week), with the parity
+; bits and, in minutes 15 and 45, the call sign "JJY JJY" in Morse.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names JJY.
+; It uses hardware built for other jobs: the deadline-latched pin write
+; (`SETP pin, v, D`, SEMANTICS 6.10, D-016), built so that WS2812 pulses land
+; on the exact clock, here landing every edge on the exact tick of a 1 ms
+; grid; the shifter's carry out (SHLI, built for serial shifting) as the bit
+; source; PAR (the parity of a register, built for UART parity) for PA1 and
+; PA2; and the FIFOs (POP, WAITB INQ_NE). Nothing in Loom was built for a
+; one-bit-a-second code or for counting a calendar. What the firmware does
+; that no hardware does: the second grid, the three widths, the markers, the
+; placement of every BCD digit, the even parity, the call-sign minute, and
+; the BCD calendar count with its leap years.
+;
+; What is new against wwvb_gen (the shipped NIST code): the pulse sense is
+; the inverse (JJY's carrier is at full power for the pulse width, from the
+; start of the second, and reduced after it); the widths are swapped round
+; (a marker is the short pulse, 0.2 s, a binary 0 the long one, 0.8 s, a 1
+; 0.5 s); the field order differs (year at 41..48, day of week at 50..52, no
+; DUT1); two even-parity bits (PA1 over the hour, PA2 over the minute) that
+; WWVB does not have; the call-sign minutes (15 and 45), whose seconds
+; 40..48 carry Morse in place of SU2 and the year and whose seconds 50..55
+; carry the service interruption bits ST1..ST6 in place of the day of week
+; and LS1 LS2; and the program counts time, where wwvb_gen takes every
+; minute from the host.
+;
+; Pin: JJY = OUT0, push-pull, high while the carrier is at full power (the
+; start of each second), low while it is reduced. During the call sign high
+; is carrier on and low carrier off: NICT keys the call sign between 0 % and
+; 100 %, the time code between 10 % and 100 %, and one pin has two levels,
+; so off and reduced are the same level here. For an inverted module swap
+; the levels of the SETP instructions.
+;
+; Host format (FIFO space, thread 0): four words, the time of the minute
+; that starts at the next marker M (second 0), all in BCD:
+;   word 0  bits 6:0 minute (00..59), bits 13:8 hour (00..23), JST
+;   word 1  bits 11:0 day of year (001..366)
+;   word 2  bits 7:0 year (00..99), bit 8 LS2, bit 9 LS1, bits 12:10 day of
+;           week (0 Sunday .. 6 Saturday)
+;   word 3  bits 5:0 ST1..ST6 (ST1 at bit 5), sent in minutes 15 and 45
+; Bits the format does not name must be 0; the digits are sent as given (not
+; checked). LS1, LS2 and ST1..ST6 are kept until the host sends new words.
+; Nothing goes to OUTQ.
+;
+; Start: the first four words are popped as they come; the signal then
+; starts with P0 and M (two markers in a row, a receiver's minute sync) and
+; second 1. At each P0 (second 59) the program counts one minute on, unless
+; the host has queued four new words by 200 ms into that second: then they
+; are the next minute's time. If the host's first word is there but a later
+; one is not, the line stays low until they come and restarts with P0 and M.
+;
+; Calendar (the count at second 59): the minute, hour and day carry in BCD;
+; after day 365, or 366 in a leap year, comes day 1 of the next year (99
+; wraps to 00); the day of week goes on from 6 to 0 at midnight. A leap
+; year is a year whose two digits are a multiple of four: right for 2000 to
+; 2099 (the code carries two digits of the year only; NICT index page).
+; Leap seconds are not inserted or deleted: LS1 and LS2 are sent as the
+; host gives them, and the program never moves P0 to second 58 or 60.
+;
+; Wire format, all from NICT (jjy.nict.go.jp/jjy/trans/index-e.html and the
+; two figures of timecode1-e.html and timecode2-e.html, read 2026-12-25):
+; each second starts with the rise of the full-carrier pulse, which lasts
+; 0.2 s for M and P0..P5, 0.5 s for a 1 and 0.8 s for a 0 (+-5 ms); M at
+; second 0, P1..P5 at 9, 19, 29, 39, 49, P0 at 59; minute at 1..8, hour at
+; 12..18, day of year at 22..33, PA1 36, PA2 37, SU1 38, SU2 40, year at
+; 41..48, day of week at 50..52, LS1 53, LS2 54, the rest 0; the code gives
+; the time of its own minute's M. Call-sign minutes (timecode2-e): seconds
+; 40..48 "Call sign", 50..55 ST1..ST6. NICT does not publish the Morse
+; speed: the unit of 90 ms below is this program's choice (unchecked), set
+; so that "JJY JJY" in standard proportions plus its trailing gap is 100
+; units and fills 40.0 to 49.0 exactly. Full citations:
+; tools/protomodels/jjy.py.
+;
+; Tick (set by the host before RUN, the M2 convention): one tick is 1 ms.
+;   45.45 MHz: TICK_INT 45450, TICK_FRAC 0 (exact). A minute is 60,000 ticks.
+;   Scaled time (the RTL tests): TICK_INT 2, one "millisecond" in 2 clocks.
+; The deadline schedule is proved for ticks of 2 clocks or more (.tick).
+; Every edge is `SETP JJY, v, D` landed by a WAITD on the exact clock edge
+; of its tick (SEMANTICS 6.10 rule 1): rises exactly 1000 ticks apart,
+; widths exactly 200, 500 or 800 ticks, Morse units exactly 90.
+;
+; Memory: 512-word build, thread 0's code runs past its quarter into thread
+; 1's (see the word count in the firmware README): thread 1 must not be
+; started with this image. jjy_rx goes on thread 2.
+;
+; Registers: r0 minute and hour; r1 day; r2 year, LS, day of week; r3 the
+; ST bits, bit 15 set in a call-sign minute; r4 the group word (the data
+; seconds between two markers, first at bit 15, then a 1, the sentinel); r5
+; the group (0..5 after M and P1..P5; 5 at P0 means count; 6 a starting P0;
+; 7 M next); r6 the next second's symbol; r7 the current symbol, scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   JJY = OUT0
+        .tick   2                       ; the shortest tick the schedule is proved for
+        .equ    FULL  = 1               ; the pin at full carrier
+        .equ    LOW   = 0               ; reduced (time code) or off (call sign)
+        .equ    MK    = 0               ; symbols: a marker (falls at 200 ms),
+        .equ    ONE   = 1               ; a 1 (falls at 500 ms),
+        .equ    ZRO   = 2               ; a 0 (falls at 800 ms)
+        .equ    STEP  = 200             ; ticks per WAITD, the marker's width
+        .equ    HALF  = 150             ; 200, 350, 500, 650, 800
+        .equ    UNIT  = 90              ; the Morse unit, ticks (see the header)
+        .equ    LEAD  = 110             ; 39.8 s + LEAD + UNIT = 40.0 s
+        .equ    MJ    = 0b1011101110111000  ; J .--- and its letter gap, 16 units
+        .equ    MY    = 0b1110101110111000  ; Y -.-- and its letter gap
+
+start:  SETP    JJY, LOW
+
+; No time in hand: wait for all four words (blocking), then P0 and M.
+late0:  POP     r0
+late1:  POP     r1
+late2:  POP     r2
+late3:  POP     r3
+        SETD    1                       ; re-anchor after the unbounded POPs
+        LDI     r5, 6                   ; a starting P0, then M
+        LDI     r6, MK
+        JMP     rise
+
+; P0 (second 59), 200 ms in: four new words from the host if they are
+; there, else the time counts one minute on. M is next (r6 is MK).
+m59:    LDI     r5, 7
+        WAITB   INQ_NE, T               ; a test, not a wait: TD is reached
+        BT      count                   ; nothing queued: count
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r0
+        WAITB   INQ_NE, T
+        BT      late1
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r1
+        WAITB   INQ_NE, T
+        BT      late2
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r2
+        WAITB   INQ_NE, T
+        BT      late3
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that slot's X cycle; only this thread pops INQ (SEMANTICS 6.7)"
+        POP     r3
+        JMP     mfin
+
+; One minute on, in BCD. r6 and r7 are scratch; r6 is MK again at the end.
+count:  INC     r0                      ; minute units
+        MOV     r7, r0
+        ANDI    r7, 15
+        CMPI    r7, 10
+        BNZ     cdone
+        ADDI    r0, 6                   ; units 10: 0, tens + 1
+        MOV     r7, r0
+        SHRI    r7, 4
+        ANDI    r7, 7
+        CMPI    r7, 6
+        BNZ     cdone
+        SHRI    r0, 8                   ; minute 60: 00, the hour alone
+        INC     r0
+        MOV     r7, r0
+        ANDI    r7, 15
+        CMPI    r7, 10
+        BNZ     ch1
+        ADDI    r0, 6
+ch1:    CMPI    r0, 0x24
+        BNZ     ch2
+        LDI     r0, 0                   ; midnight: the next day
+        SWAP    r2, r2                  ; day of week at 4:2
+        ADDI    r2, 4
+        MOV     r7, r2
+        ANDI    r7, 28
+        CMPI    r7, 28
+        BNZ     cw1
+        SUBI    r2, 28                  ; 7 is Sunday again
+cw1:    SWAP    r2, r2
+        INC     r1                      ; day units
+        MOV     r7, r1
+        ANDI    r7, 15
+        CMPI    r7, 10
+        BNZ     cd1
+        ADDI    r1, 6
+        MOV     r7, r1
+        SHRI    r7, 4
+        ANDI    r7, 15
+        CMPI    r7, 10
+        BNZ     cd1
+        ADDI    r1, 48                  ; tens 10: 0, hundreds + 1
+        ADDI    r1, 48
+cd1:    MOV     r7, r2                  ; leap year: (tens odd) * 2 + units
+        SHRI    r7, 3                   ; is a multiple of four
+        ANDI    r7, 2
+        MOV     r6, r2
+        ANDI    r6, 15
+        ADD     r7, r7, r6
+        ANDI    r7, 3
+        LDI     r6, 0x67                ; one past day 366
+        BZ      cd2
+        LDI     r6, 0x66                ; one past day 365
+cd2:    LDIH    r6, 3
+        CMP     r1, r6
+        BNZ     ch2
+        LDI     r1, 1                   ; day 1 of the next year
+        INC     r2
+        MOV     r7, r2
+        ANDI    r7, 15
+        CMPI    r7, 10
+        BNZ     ch2
+        ADDI    r2, 6
+        MOV     r7, r2
+        SHRI    r7, 4
+        ANDI    r7, 15
+        CMPI    r7, 10
+        BNZ     ch2
+        SHRI    r2, 8                   ; 99 to 00
+        SHLI    r2, 8
+ch2:    SHLI    r0, 8                   ; the hour back to 13:8, minute 00
+cdone:  LDI     r6, MK
+        JMP     mfin
+
+; A second starts: TD is its start and its rise has landed on it; r6 is its
+; symbol, copied to r7. A marker falls at 200 ms, a 1 at 500, a 0 at 800.
+sec:    MOV     r7, r6
+        CMPI    r7, MK
+        BNZ     s1
+        SETP    JJY, LOW, D
+s1:     WAITD   STEP                    ; 200: a marker's fall
+        CMPI    r7, MK
+        BZ      mark
+        SHLI    r4, 1                   ; the next second's bit
+        LDI     r6, MK
+        BZ      s2                      ; only the sentinel left: a marker
+        LDI     r6, ZRO
+        BNC     s2
+        LDI     r6, ONE
+s2:     WAITD   HALF                    ; 350
+        CMPI    r7, ONE
+        BNZ     s3
+        SETP    JJY, LOW, D
+s3:     WAITD   HALF                    ; 500: a 1's fall
+        WAITD   HALF                    ; 650
+        CMPI    r7, ZRO
+        BNZ     s4
+        SETP    JJY, LOW, D
+s4:     WAITD   HALF                    ; 800: a 0's fall
+rise:   SETP    JJY, FULL, D
+        WAITD   STEP                    ; 1000: the next rise
+        JMP     sec
+
+; A marker, 200 ms in: the next second is worked out (a new group word, the
+; minute's end, or M and the next minute's first group).
+mark:   CMPI    r5, 5
+        BZ      m59
+        CMPI    r5, 6
+        BZ      m59s
+        CMPI    r5, 7
+        BZ      m0
+        INC     r5                      ; P1..P5: the next group
+        CMPI    r5, 1
+        BZ      g1
+        CMPI    r5, 2
+        BZ      g2
+        CMPI    r5, 3
+        BZ      g3
+        MOV     r7, r3
+        CMPI    r5, 4
+        BNZ     g5
+        SHLI    r7, 1                   ; C: a call-sign minute
+        BC      morse
+        MOV     r4, r2                  ; 40..48: SU2 (0), year 80..1
+        SHLI    r4, 8
+        SHRI    r4, 7                   ; year at 8:1
+        JMP     t6
+g5:     SHLI    r7, 1
+        BC      g5c
+        MOV     r4, r2                  ; 50..58: day of week, LS1, LS2, 0 0 0 0
+        SHRI    r4, 8
+        SHLI    r4, 5                   ; at 9:5
+        JMP     t6
+g5c:    MOV     r4, r3                  ; call sign minute: ST1..ST6, 0 0 0
+        ANDI    r4, 63
+        SHLI    r4, 4                   ; at 9:4
+t6:     ORI     r4, 1                   ; the sentinel, then all up by six
+        SHLI    r4, 6
+first:  SHLI    r4, 1                   ; a group's first second is data
+        LDI     r6, ZRO
+        BNC     mfin
+        LDI     r6, ONE
+mfin:   WAITD   STEP                    ; 400
+        WAITD   STEP                    ; 600
+        WAITD   STEP                    ; 800
+        JMP     rise
+m59s:   LDI     r5, 7                   ; a starting P0: M next, r6 is MK
+        JMP     mfin
+
+; M (second 0): the first group, and whether this is a call-sign minute
+; (minute 15 or 45: bit 15 of r3).
+m0:     LDI     r5, 0
+        LDIH    r3, 0
+        MOV     r7, r0
+        SHLI    r7, 9
+        SHRI    r7, 9                   ; the minute, BCD
+        CMPI    r7, 0x15
+        BZ      m0c
+        SUBI    r7, 0x30                ; 0x45 becomes 0x15
+        CMPI    r7, 0x15
+        BNZ     m0g
+m0c:    LDIH    r3, 0x80
+m0g:    MOV     r4, r0                  ; 1..8: minute tens, 0, units
+        SHRI    r4, 4
+        SHLI    r4, 13                  ; tens at 15:13
+        MOV     r7, r0
+        ANDI    r7, 15
+        SHLI    r7, 1
+        ORI     r7, 1
+        SHLI    r7, 7                   ; units at 11:8, the sentinel at 7
+        OR      r4, r4, r7
+        JMP     first
+g1:     MOV     r4, r0                  ; 10..18: 0, 0, hour tens, 0, units
+        SHRI    r4, 12
+        ANDI    r4, 3
+        SHLI    r4, 12                  ; tens at 13:12
+        MOV     r7, r0
+        SHRI    r7, 8
+        JMP     gtail
+g2:     MOV     r4, r1                  ; 20..28: 0, 0, day hundreds, 0, tens
+        SHRI    r4, 8
+        ANDI    r4, 3
+        SHLI    r4, 12
+        MOV     r7, r1
+        SHRI    r7, 4
+gtail:  ANDI    r7, 15                  ; four bits at 10:7, the sentinel at 6
+        SHLI    r7, 1
+        ORI     r7, 1
+        SHLI    r7, 6
+        OR      r4, r4, r7
+        JMP     first
+g3:     MOV     r4, r1                  ; 30..38: day units, 0, 0, PA1, PA2, SU1
+        SHLI    r4, 12                  ; units at 15:12
+        LDI     r7, 1                   ; PA1 at 3, PA2 at 2, the sentinel at 0
+        MOV     r6, r0
+        SHRI    r6, 8
+        PAR     r6, r6                  ; C: an odd number of 1s in the hour
+        BNC     g3a
+        ORI     r7, 8                   ; PA1 makes it even
+g3a:    MOV     r6, r0
+        SHLI    r6, 9                   ; the minute alone
+        PAR     r6, r6
+        BNC     g3b
+        ORI     r7, 4                   ; PA2
+g3b:    SHLI    r7, 6
+        OR      r4, r4, r7
+        JMP     first
+
+; The call sign, from P4's 200 ms: 100 units of UNIT ticks from 40.0 s, "J"
+; "J" "Y", four more units off (the word gap), "J" "J" "Y"; each letter is 16
+; units with its gap, sent from bit 15. Then P5's rise at 49.0 s.
+morse:  WAITD   STEP                    ; 39.4 s
+        WAITD   STEP                    ; 39.6 s
+        WAITD   STEP                    ; 39.8 s
+        WAITD   LEAD                    ; 39.91 s: the first unit lands at 40.0
+        LDI     r6, 7                   ; seven items, counted down
+mitem:  LDI     r7, 16
+        MOV16   r4, MJ
+        CMPI    r6, 5
+        BZ      my
+        CMPI    r6, 1
+        BZ      my
+        CMPI    r6, 4
+        BNZ     mbit
+        LDI     r4, 0                   ; the word gap: four units off
+        LDI     r7, 4
+        JMP     mbit
+my:     MOV16   r4, MY
+mbit:   SHLI    r4, 1
+        BC      mon
+        SETP    JJY, LOW, D
+        JMP     mwait
+mon:    SETP    JJY, FULL, D
+mwait:  WAITD   UNIT                    ; the unit's edge lands here
+        DJNZ    r7, mbit
+        DJNZ    r6, mitem
+        LDI     r6, MK                  ; P5 next
+        SETP    JJY, FULL, D
+        WAITD   UNIT                    ; 49.0 s: P5's rise
+        JMP     sec
