@@ -1,0 +1,185 @@
+; dcs_tx.loom
+; DCS (Digital-Coded Squelch, CDCSS; Motorola's DPL) encoder: the 23-bit
+; Golay codeword of a code from the host, sent over and over as NRZ on OUT0
+; at 134.4 bit/s for a radio's modulator, the transmitter key on OUT1, and
+; the turn-off code when the host says stop.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): DCS is in no design document.
+; Hardware reused from other jobs: the CRC unit (SEMANTICS 6.9), built for
+; the USB CRC-5/CRC-16 and the CAN CRC, computes the 11 Golay check bits. A
+; Golay generator divides exactly as a CRC polynomial does, and
+; x^11+x^10+x^6+x^5+x^4+x^2+1 is an 11-bit "CRC" left-aligned in the 16-bit
+; register (CRC_POLY = 0x475 << 5 = 0x8EA0, CRC_INIT = 0): shift the 12
+; data bits through it with SHO (to no pin), highest power first, and
+; CRC[15:5] is the remainder. The deadline-latched pin write (SETP ... D,
+; SEMANTICS 6.10, built for WS2812) lands every bit edge on the exact clock
+; of its tick. What the firmware does that no hardware does: the codeword
+; layout, the endless LSB-first stream, the inverted codes, the change of
+; code on the fly, the turn-off code and the key line.
+;
+; Wire format (ETSI TS 103 236 V1.1.1, the one free document that defines
+; DCS; tools/protomodels/dcs.py cites it): a 23-bit frame at 134,4 bit/s
+; (4.2.1), sent continuously with no sync; bits 1-9 the code (bit 1 the
+; LSB of the three octal digits), bits 12..10 fixed at 100, bits 13-23 the
+; check bits of the (23,12) cyclic Golay code; bit 1 is sent first; NRZ, a
+; 1 high (4.2.3: a 1 is the positive shift). ETSI prints no generator;
+; x^11+x^10+x^6+x^5+x^4+x^2+1 reproduces all 83 codewords of its Table 2
+; (the model's tests check every one). An inverted code is the codeword
+; with every bit inverted. The rate must be within +-2 % (6.3.3).
+;
+; Turn-off code: in no document read. A 134.4 Hz square wave (a level
+; every half bit) for 24 cycles, 178.6 ms, the whole number of cycles
+; nearest the 180 ms a bench measurement of a Motorola-compatible board
+; reports; a wiki gives 136 Hz and 100 to 300 ms. Both figures unchecked.
+;
+; Baseband only: the program makes the NRZ level. The low-pass filter that
+; keeps the stream under 300 Hz (ETSI 5.7: less than 1 % of the power
+; above it) and the mixing with the voice are analog and out of scope.
+;
+; Tick (set by the host before RUN): an EIGHTH of a bit (TICK_INT is 16
+; bits and half a bit, 169 084.8 clocks at 45.45 MHz, does not fit):
+; 42271 + 51/256 at 45.45 MHz, 1.5e-7 fast. Every edge is `SETP TXD, v, D`
+; landed by a WAITD, so every bit is exactly 8 ticks, to the clock. The
+; schedule is proved for ticks of TICKMIN clocks or more (.tick below).
+;
+; Host words (FIFO space, thread 0):
+;   bit 15 = 0: send a code. Bits 8:0 the code (023 octal is 0x013), bit 9
+;     set for the inverted code. From idle: the key goes up on a tick and
+;     the first bit starts one bit time later. While sending: the new
+;     codeword starts at its bit 1 at the end of the current bit.
+;   bit 15 = 1: stop. The turn-off code starts at the end of the current
+;     bit; the key goes down at the end of its last half cycle and TXD
+;     stays low. A stop while idle is ignored.
+; The word is read during a bit time (a test, then a POP that cannot
+; stall), so the host may push at any pace. Nothing goes to OUTQ.
+;
+; Configuration: the word at `cfg` (data memory, loaded with the image; the
+; host may rewrite it before RUN): turn-off code cycles, 1 to 65535.
+; Reset value 24. Read at every stop.
+;
+; Golay cost: the CALL and `golay` to its RET take 34 slots for a normal
+; code and 38 for an inverted one (136 and 152 clocks at 4 clocks a slot),
+; 12 of them the SHOs that feed the CRC unit: a few microseconds, well
+; inside the bit time in which a new code is read.
+;
+; Registers: r0 the bits being sent (then the host word), r1 scratch, r2
+; halves of the codeword left (then turn-off cycles), r3 bits left in this
+; half, r4 r5 the codeword (bits 1-16, bits 17-23 in r5[6:0]).
+;
+; Size: 92 words, 0x000-0x05B (91 of code, the cfg word at 0x05B), inside
+; thread 0's quarter; with dcs_rx.loom (thread 1, 0x080-0x1AD) the two run
+; together. `--strict`: 10 deadline pairs, worst slack 40 clocks at the
+; 32-clock tick (a new code read in a bit time: the POP and the Golay
+; computation before the next bit is staged), no late staged edge, one
+; `.bounded` POP, guarded by a `WAITB INQ_NE, T` just before it that
+; completed with T = 0.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TXD = OUT0, TXEN = OUT1
+        .equ    TICKMIN = 32
+        .tick   TICKMIN                 ; the shortest eighth-bit tick the schedule is proved for
+        .equ    POLY = 0x475 << 5       ; the Golay generator without x^11, left-aligned
+
+start:  SETP    TXD, 0
+        SETP    TXEN, 0
+        .csr    BE_CFG, 0x202           ; DIR = 1 (MSB first), CRC_EN
+        .csr    BE_PINS, 13             ; SHO shifts to no pin: only the CRC sees the bits
+        .csr    CRC_POLY, POLY          ; CRC_INIT = 0
+idle:   POP     r0                      ; wait for a code
+        MOV     r1, r0
+        SHLI    r1, 1                   ; C = bit 15: a stop while idle
+        BC      idle
+        SETD    0                       ; anchor before the CALL: its RET is
+        CALL    golay                   ;   also checked as returning to cmd
+        SETP    TXEN, 1, D              ; key up on a tick
+        WAITD   8                       ; a bit time before the first bit
+
+; ------------------------------------------------------------ the air
+; In every bit time, with TD on that bit's start: look at INQ, then stage
+; the next bit. Bits 1-16 come from r4, bits 17-23 from r5, LSB first.
+word:   MOV     r0, r4
+        LDI     r3, 16
+        LDI     r2, 2
+half:   SHRI    r0, 1                   ; C = the next bit
+        BC      one
+        SETP    TXD, 0, D
+        JMP     sent
+one:    SETP    TXD, 1, D
+sent:   WAITD   8                       ; it starts on this deadline
+        WAITB   INQ_NE, T               ; TD is reached, so this is a test
+        BNT     cmd                     ; T = 0: a host word is waiting
+        DJNZ    r3, half
+        MOV     r0, r5                  ; bits 17-23
+        LDI     r3, 7
+        DJNZ    r2, half
+        JMP     word                    ; the codeword again, at once
+cmd:    .bounded "the WAITB just before completed with T = 0, so INQ[0] was not empty in that slot's X cycle; only this thread pops INQ[0] (SEMANTICS 6.7)"
+        POP     r0
+        MOV     r1, r0
+        SHLI    r1, 1                   ; C = bit 15: stop
+        BC      stop
+        CALL    golay                   ; a new code: its bit 1 next
+        JMP     word
+
+; ------------------------------------------------------------ turn-off code
+stop:   MOV16   r2, cfg
+        LD      r2, r2, 0               ; cycles of the 134.4 Hz square
+        SETP    TXD, 1, D
+        WAITD   8                       ; it starts at the end of this bit
+        JMP     tlo
+thi:    SETP    TXD, 1, D
+        WAITD   4                       ; a half cycle is half a bit
+tlo:    SETP    TXD, 0, D
+        WAITD   4
+        DJNZ    r2, thi
+        SETP    TXEN, 0, D
+        WAITD   4                       ; key down at the end of the last low half
+        JMP     idle
+
+; ------------------------------------------------------------ the codeword
+; r0 = the host word: r4 = bits 1-16, r5 = bits 17-23 (ETSI 4.2.1 layout,
+; bit 1 at bit 0), inverted if r0 bit 9. The CRC unit divides d(x) x^11 by
+; the generator: SR holds bits 12..1 at SR[15:4], SHO feeds SR[15] first
+; (DIR = 1), so bit 12 (x^11) goes in first; CRC[15:5] is then the
+; remainder, x^10 at bit 15, and check bit 13 + j is its x^j. Unrolled: a
+; SHO loop would be a loop with no anchor in the timed path.
+golay:  MOV     r4, r0
+        SHLI    r4, 7
+        SHRI    r4, 7                   ; bits 1-9: the code
+        MOV16   r1, 0x800
+        OR      r4, r4, r1              ; bits 12..10 = 100
+        MOV     r1, r4
+        SHLI    r1, 4
+        LDSR    r1
+        CRCI
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO                             ; 12 bits divided
+        STCRC   r5
+        SHRI    r5, 5                   ; check bits 13-23 in r5[10:0]
+        MOV     r1, r5
+        SHLI    r1, 12
+        OR      r4, r4, r1              ; bits 13-16
+        SHRI    r5, 4                   ; bits 17-23
+        MOV16   r1, 0x200
+        TEST    r0, r1
+        BZ      gd
+        NOT     r4, r4                  ; the inverted code: every bit
+        NOT     r5, r5
+        SHLI    r5, 9
+        SHRI    r5, 9
+gd:     RET
+
+; ------------------------------------------------------------ data
+cfg:    .word   24                      ; turn-off code cycles (header)
