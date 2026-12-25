@@ -150,3 +150,4 @@ q71	test_fw	test_fw_dcs	test_dcs_tx_codes_and_turn_off$
 q72	test_fw	test_fw_cltu	test_cltu_rx_single_errors$
 q73	test_fw	test_fw_jjy	test_jjy_gen_first_seconds$
 q74	test_fw	test_fw_smbus	test_smbus_byte_with_pec_and_a_bad_pec$
+q75	test_fw	test_fw_ble	test_ble_tx_published_packet$
