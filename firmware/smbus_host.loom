@@ -1,0 +1,216 @@
+; smbus_host.loom
+; An SMBus host (System Management Bus Specification 3.1): the bus master
+; that clocks every message, with the Packet Error Code generated and
+; checked by the CRC unit. The PC drives it through the host FIFO one bus
+; operation at a time (START, write a byte, read a byte, write the PEC,
+; check the PEC, STOP), so any SMBus protocol, ARP included, is a list of
+; operations; every operation answers with one word.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Hardware used: the CRC unit's
+; `smbus8` preset (docs/ISA.md, the SMBus PEC polynomial, put there for
+; SMBus): every bit on SDA enters the CRC, through SHO for the bits the host
+; sends and SHI for the bits it reads, so the PEC to send is the CRC
+; register and a received PEC is right when the CRC reads 0 after it; the
+; deadline register (WAITD, SETD) for the bit timing; the FIFOs for the
+; operations. No hardware and no shipped program does SMBus: the START,
+; repeated START and STOP sequences, the timing of Table 2 with clock
+; stretching, the PEC appended and checked are this firmware. Weaker than a
+; dedicated SMBus host controller: the ARP enumeration loop (which UDID
+; gets which address) runs on the PC, not here; the host does not time out
+; a device that holds SCL low (it waits; SMBus 4.2.2 lets a host abort
+; after tTIMEOUT,MIN); it is a single master (no arbitration with another
+; master).
+;
+; Pins: SCL = BIDIR0, SDA = BIDIR1, open drain (OD_MASK bits 0 and 1, read-
+; modify-write); the board has the pull-ups.
+;
+; Memory: 136 words from 0x000: 8 words spill into thread 1's quarter, so
+; thread 1 must not be started with this program; threads 2 and 3 are free.
+; It cannot share the memory with smbus_device.loom (that one takes three
+; quarters), so the tests run it against model devices.
+;
+; Timing: one tick is half an SCL period, the TICK word set by operation
+; 7 (default 228 clocks = 5.02 us at the signed-off 45.45 MHz: 99.7 kHz,
+; under fSMB,max 100 kHz; tLOW and tHIGH 5.02 us against Table 2's 4.7 and
+; 4.0 us minima; START hold, repeated-START and STOP set-up, and the bus
+; free time after a STOP are one tick each, against 4.0, 4.7, 4.0 and
+; 4.7 us). SDA changes right after SCL falls (tHD:DAT 0 is allowed). After
+; letting SCL go the host waits for the line to be high (a device may
+; stretch the clock) and times the high phase from there: it rewrites
+; TICK_INT with its own value, which restarts the tick grid at that edge
+; (SEMANTICS 4), so the high phase is one whole tick wherever the rise
+; fell on the grid; the START hold is timed the same way. The deadline
+; checker proves the schedule at 60 clocks a tick (.tick below), the
+; fastest the PC may set: 60 clocks = 1.32 us meets the 400 kHz class
+; (tLOW 1.3 us, tHIGH 0.6 us, set-up and hold 0.6 us, tBUF 1.3 us).
+;
+; Operations, one word each into INQ (op in bits 15:8), each answered by
+; one word in OUTQ:
+;     0x01xx  START (a repeated START if a message is open)   -> 0x0100
+;     0x02bb  write byte bb, then the device's ACK bit      -> 0x0201 ACK, 0x0200 NACK
+;     0x03 0a read a byte; a = 1: ACK it, 0: NACK it          -> 0x03bb
+;     0x04xx  STOP                                            -> 0x0400
+;     0x05xx  write the PEC (the CRC of the message so far)   -> as 0x02
+;     0x06xx  the CRC now (0 after a right PEC was read)      -> 0x06cc
+;     0x07tt  set the tick (half SCL period) to tt clocks, tt >= 60 -> 0x0700
+; Anything else answers 0xFFFF. The CRC starts at each START that is not a
+; repeated START (6.4.1.3: from the first START).
+;
+; Registers: r0 the word, r1 the op, r2 bit count, r3 the ACK choice,
+; r4 the tick, r5 scratch (r7 the .csr scratch).
+
+        .imem   512
+        .thread 0
+        .pins   SCL = BIDIR0, SDA = BIDIR1
+        .equ    HALF = 228              ; default tick: half an SCL period
+
+start:  CSRR    r5, OD_MASK
+        ORI     r5, 3
+        CSRW    OD_MASK, r5             ; SCL and SDA open drain
+        SETP    SCL, 1
+        SETP    SDA, 1
+        .csr    BE_CFG, 0x202           ; MSB first, CRC_EN
+        .csr    BE_PINS, (1 << 5) | 1   ; SHO and SHI on SDA (BIDIR1)
+        .csr    CRC_POLY, 0x0700        ; smbus8, left-aligned; CRC_INIT is 0
+        .csr    TICK_INT, HALF
+        LDI     r4, HALF                ; the tick, kept for the grid restarts
+        .tick   60                      ; prove the schedule at the fastest tick
+
+cmd:    POP     r0
+        MOV     r1, r0
+        SHRI    r1, 8
+        CMPI    r1, 2
+        BZ      op_write
+        CMPI    r1, 3
+        BZ      op_read
+        CMPI    r1, 1
+        BZ      op_start
+        CMPI    r1, 4
+        BZ      op_stop
+        CMPI    r1, 5
+        BZ      op_pec
+        CMPI    r1, 6
+        BZ      op_crc
+        CMPI    r1, 7
+        BZ      op_tick
+        LDI     r0, 0xFF
+        LDIH    r0, 0xFF
+        JMP     reply
+
+; START. From a free bus (SCL high) SDA falls at once (the STOP before it
+; already waited tBUF) and the CRC starts; inside a message (SCL low) SDA
+; goes up in the low phase, SCL rises, and after the set-up time SDA falls:
+; a repeated START, the CRC going on.
+op_start: SETD  1
+        JP      SCL, 1, st_free
+        SETP    SDA, 1
+        WAITD   0                       ; the low phase
+        SETP    SCL, 1
+        WAITP   SCL, 1                  ; (clock stretching)
+        CSRW    TICK_INT, r4            ; restart the tick grid here
+        SETD    1                       ; tSU:STA
+        WAITD   0
+        JMP     st_fall
+st_free: CRCI                           ; a new message: the PEC starts here
+st_fall: SETP   SDA, 0                  ; START
+        CSRW    TICK_INT, r4
+        SETD    1
+        WAITD   0                       ; tHD:STA
+        SETP    SCL, 0
+        LDI     r0, 0
+        LDIH    r0, 1
+        JMP     reply
+
+; Write a byte: eight bits through SHO (into the CRC too), then the ACK
+; bit with SDA let go. Entered with SCL low.
+op_pec: STCRC   r0
+        SHRI    r0, 8                   ; the PEC: the CRC of the message
+op_write: SHLI  r0, 8
+        LDSR    r0
+        LDI     r2, 8
+        SETD    1                       ; (the first low phase: 1 to 2 ticks)
+wb_bit: SHO                             ; SDA = the bit
+        WAITD   1                       ; the low phase
+        SETP    SCL, 1
+        WAITP   SCL, 1
+        CSRW    TICK_INT, r4            ; restart the tick grid here
+        SETD    1                       ; the high phase
+        WAITD   0
+        SETP    SCL, 0
+        DJNZ    r2, wb_bit
+        SETP    SDA, 1                  ; the device's ACK bit
+        WAITD   1
+        SETP    SCL, 1
+        WAITP   SCL, 1
+        CSRW    TICK_INT, r4            ; restart the tick grid here
+        SETD    1
+        LDI     r0, 1
+        JP      SDA, 0, wb_ack
+        LDI     r0, 0                   ; NACK
+wb_ack: LDIH    r0, 2
+        WAITD   0
+        SETP    SCL, 0
+        JMP     reply
+
+; Read a byte: SDA let go, eight bits sampled through SHI at the start of
+; each high phase (into SR and the CRC), then the ACK or
+; NACK the PC chose.
+op_read: MOV    r3, r0
+        LDI     r2, 8
+        SETD    1                       ; (the first low phase: 1 to 2 ticks)
+        SETP    SDA, 1
+rb_bit: WAITD   1
+        SETP    SCL, 1
+        WAITP   SCL, 1
+        CSRW    TICK_INT, r4            ; restart the tick grid here
+        SETD    1
+        SHI                             ; the bit
+        WAITD   0
+        SETP    SCL, 0
+        DJNZ    r2, rb_bit
+        SHRI    r3, 1                   ; C = ACK it
+        BC      rb_ack
+        SETP    SDA, 1                  ; NACK
+        JMP     rb_clk
+rb_ack: SETP    SDA, 0
+rb_clk: WAITD   1
+        SETP    SCL, 1
+        WAITP   SCL, 1
+        CSRW    TICK_INT, r4            ; restart the tick grid here
+        SETD    1
+        WAITD   0
+        SETP    SCL, 0
+        SETP    SDA, 1                  ; let go: the device sends next
+        STSR    r0
+        LDIH    r0, 3                   ; 0x03bb
+        JMP     reply
+
+; STOP: SDA low in the low phase, SCL up, then SDA up; then the bus-free
+; time before anything else.
+op_stop: SETD   1                       ; (the low phase: 1 to 2 ticks)
+        SETP    SDA, 0
+        WAITD   1
+        SETP    SCL, 1
+        WAITP   SCL, 1
+        CSRW    TICK_INT, r4            ; restart the tick grid here
+        SETD    1                       ; tSU:STO
+        WAITD   0
+        SETP    SDA, 1                  ; STOP
+        WAITD   1                       ; tBUF
+        LDI     r0, 0
+        LDIH    r0, 4
+        JMP     reply
+
+op_crc: STCRC   r0
+        SHRI    r0, 8
+        LDIH    r0, 6
+        JMP     reply
+
+op_tick: LDIH   r0, 0
+        MOV     r4, r0
+        CSRW    TICK_INT, r0            ; (restarts the tick grid)
+        LDI     r0, 0
+        LDIH    r0, 7
+reply:  PUSH    r0
+        JMP     cmd
