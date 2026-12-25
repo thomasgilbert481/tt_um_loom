@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 278 programs written after the hardware froze (277 for
+There are 282 programs written after the hardware froze (281 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 282 `.loom` files that are not design targets, which include
+the 286 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -113,9 +113,13 @@ and `navtex_rx` (NAVTEX, SITOR-B, at baseband) and `keeloq_tx` and
 written after those, on the same RTL, on 2026-12-25: `cltu_tx` and
 `cltu_rx` (the CCSDS telecommand CLTU), `jjy_gen` and `jjy_rx`
 (Japan's JJY time code at baseband) and `smbus_device` and
-`smbus_host` (SMBus with PEC, the clock-low timeout and ARP).
+`smbus_host` (SMBus with PEC, the clock-low timeout and ARP). Four more
+were written after those, on the same RTL, later on 2026-12-25:
+`ble_adv_tx` and `ble_adv_rx` (Bluetooth LE advertising at baseband)
+and `oqpsk_tx` and `oqpsk_rx` (the IEEE 802.15.4 O-QPSK PHY of the
+2450 MHz band).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 278.
+judge-style trial, which is not one of the 282.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -410,7 +414,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `jjy_rx` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at a scaled tick, real seconds on the model | about 9 min | 156 | c514350 |
 | `smbus_device` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at the 400 kHz class and a scaled timeout tick, the real 1 ms tick on the model | 20 min | 481 | e0198a3 |
 | `smbus_host` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at a 60-clock tick (the 400 kHz class) | 8 min | 136 | e0198a3 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 278, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `ble_adv_tx` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at the real 1 Mbit/s, a bit of 45 + 116/256 clocks | 6 min | 149 | 90563ab |
+| `ble_adv_rx` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at the real 1 Mbit/s, with the loopback | 7 min | 170 | 90563ab |
+| `oqpsk_tx` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at the real 2 Mchip/s | 9 min | 224 | df75141 |
+| `oqpsk_rx` | 2026-12-25 | not quoted (see below) | not quoted | not quoted; the RTL at Tc 212 clocks, about a tenth of the chip rate | 8 min | 200 | df75141 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 282, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -894,6 +902,19 @@ Programs written in later nights are added here as they are integrated.
   device twice to answer inside the 54 clocks the 400 kHz class leaves,
   and fixed the host's START hold (148 clocks against Table 2's 182)
   after its own timing check caught it.
+- Then Bluetooth LE advertising and the IEEE 802.15.4 O-QPSK PHY (two
+  agents, started together on 2026-12-25) took 6 and 7 minutes for
+  `ble_adv_tx` and `ble_adv_rx` and 9 and 8 minutes for `oqpsk_tx` and
+  `oqpsk_rx`, from the first line to green on both backends. Only these
+  durations are quoted for them, as for the six before. Each agent spent
+  its first minutes on the sources (the Bluetooth Core Specification
+  v5.4 Vol 6; IEEE Std 802.15.4-2006) and on a model. On the way, the
+  BLE agent's tests caught two bugs: the receiver's header mask
+  clobbered by its own whitening subroutine, and a first staged edge
+  that could land a tick early (fixed by anchoring with `SETD 2`). The
+  O-QPSK agent found that a receiver at the real chip rate is out of
+  reach in firmware (it would need a hardware correlator) and wrote it
+  at about a tenth of the rate.
 
 ## Three time measures
 
@@ -976,7 +997,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 278) and
+(ten of the 282) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -985,7 +1006,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY and SMBus rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE and O-QPSK rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -1029,8 +1050,9 @@ aceaf23, 7bbfc8c and 6c00669), the CAN FD, Qi and Wireless M-Bus
 rows (2026-12-24, commits 9482a72, 7253cfc and 1718132), the T5577,
 IEBus and SAME rows (2026-12-24, commits c3e24a7, 4d27bad and 2c91a2d),
 the DCS, NAVTEX and KeeLoq rows (2026-12-24, commits 9820228,
-2733c75 and 2c6de8a) and the CCSDS CLTU, JJY and SMBus rows
-(2026-12-25, commits 797276e, c514350 and e0198a3)
+2733c75 and 2c6de8a), the CCSDS CLTU, JJY and SMBus rows
+(2026-12-25, commits 797276e, c514350 and e0198a3) and the Bluetooth LE
+and O-QPSK rows (2026-12-25, commits 90563ab and df75141)
 were written on
 that RTL: `src/` at those commits
 is the same as at 033939f.

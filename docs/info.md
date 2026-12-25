@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-297 programs come with the design (the `.loom` files in `firmware/` at
-7200e06, with the HP-IL loop device and the LocalTalk, Maple bus,
+301 programs come with the design (the `.loom` files in `firmware/` at
+81f80e4, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
 PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
-KeeLoq, CCSDS CLTU, JJY and SMBus programs
+KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE and 802.15.4 O-QPSK programs
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-278 more were written after the hardware was complete: 277 for
+282 more were written after the hardware was complete: 281 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -155,6 +155,9 @@ side of the PS/2 host above). By date and RTL:
 - 6 more on 2026-12-25: a CCSDS telecommand CLTU sender and receiver,
   a JJY (Japan) time code generator and receiver at baseband, and an
   SMBus device and host.
+- 4 more later on 2026-12-25: a Bluetooth LE advertising transmitter
+  and receiver at baseband, and an IEEE 802.15.4 2.4 GHz O-QPSK
+  transmitter and receiver.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -168,8 +171,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 278. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 278 (the repository's
+the 282. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 282 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -517,7 +520,20 @@ serializer and with the receiver and still pass. Among the 278 (the repository's
   are reproduced bit for bit; the Morse unit of the call sign is the
   program's choice and unchecked; leap years right for 2000 to 2099
   only; no leap second inserted; one pin cannot tell the call sign's
-  "off" from the time code's "reduced"; the RTL runs a scaled tick).
+  "off" from the time code's "reduced"; the RTL runs a scaled tick),
+  Bluetooth Low Energy advertising, a transmitter and receiver of the
+  1 Mbit/s LE 1M bit stream (from the Core Specification v5.4 Vol 6,
+  whose sample packet the transmitter puts on the pin bit for bit; the
+  CRC unit is 16 bits wide, so the CRC-24 and the whitening are
+  computed in firmware before sending and after receiving, which rules
+  out the 150 us turnaround and so scan responses and connections;
+  non-connectable advertisements only; no GFSK radio), and the IEEE
+  802.15.4 O-QPSK PHY of the 2450 MHz band under Zigbee and Thread (from
+  IEEE Std 802.15.4-2006; the transmitter sends the I and Q chips at the
+  full 2 Mchip/s on three threads, the Q rail 23 clocks behind the I
+  rail against a half chip of 22.73 clocks; the receiver correlates in
+  firmware, so it runs at about a tenth of the chip rate, and it does
+  not check the FCS; no pulse shaping or RF).
 - Space: the CCSDS telecommand CLTU, sender and receiver (BCH(63,56)
   codewords with parity from the CRC unit, the randomizer, one error a
   codeword corrected; from CCSDS 231.0-B-4, whose tail drawing disagrees

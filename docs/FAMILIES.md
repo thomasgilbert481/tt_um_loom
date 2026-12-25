@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 297 programs: the 293 counted on this page, and
+`firmware/` holds 301 programs: the 297 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -49,8 +49,9 @@ program that needed a new idiom and what the later members reused.
   programs, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577,
   the IEBus node and two SAME
   programs on 2026-12-24, two DCS, two NAVTEX and two KeeLoq
-  programs late on 2026-12-24, and two CCSDS CLTU, two JJY and two
-  SMBus programs on 2026-12-25.
+  programs late on 2026-12-24, two CCSDS CLTU, two JJY and two
+  SMBus programs on 2026-12-25, and two Bluetooth LE advertising and
+  two IEEE 802.15.4 O-QPSK programs later on 2026-12-25.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -69,15 +70,15 @@ program that needed a new idiom and what the later members reused.
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 52 (2 / 50) | 29 (2 / 27) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 49 (1 / 48) | 26 (1 / 25) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 30 (0 / 30) | 18 (0 / 18) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F7 | Tone, FSK and PSK synthesis and detection | 34 (0 / 34) | 20 (0 / 20) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 16 (1 / 15) | 13 (1 / 12) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **293 (15 / 278)** | **162 (10 / 152)** | | |
+| | **Total** | **297 (15 / 282)** | **164 (10 / 154)** | | |
 
-In one line: **12 families, 162 protocols (152 of them post-hardware), 293
+In one line: **12 families, 164 protocols (154 of them post-hardware), 297
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -1103,6 +1104,8 @@ Loom has no oscillator, no DAC and no PWM unit.
 | NOAA Weather Radio SAME / EAS alert headers (AFSK at 520 5/6 bit/s) | `same_enc`, `same_dec` | 2026-12-24 |
 | DCS (Digital-Coded Squelch, Golay (23,12) at 134.4 bit/s), at baseband | `dcs_tx`, `dcs_rx` | 2026-12-24 |
 | NAVTEX, SITOR-B (CCIR 476 FEC, 100 Bd), at baseband | `navtex_tx`, `navtex_rx` | 2026-12-24 |
+| Bluetooth Low Energy advertising (LE 1M bit stream, ADV_NONCONN_IND), at baseband | `ble_adv_tx`, `ble_adv_rx` | 2026-12-25 |
+| IEEE 802.15.4 O-QPSK PHY, 2450 MHz band, I and Q chips at baseband | `oqpsk_tx`, `oqpsk_rx` | 2026-12-25 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -1225,6 +1228,35 @@ Loom has no oscillator, no DAC and no PWM unit.
   bit, under 0.5 % to spare on the fast side, and spills into threads 2
   and 3's quarters. The RTL ran scaled bit times (headers of
   `dcs_tx.loom` and `dcs_rx.loom`).
+- `ble_adv_tx` and `ble_adv_rx` (Bluetooth LE advertising at baseband,
+  2026-12-25) put the LE 1M bit stream on the pin for an external GFSK
+  transmitter and take it from a receiver's data slicer, so, like
+  `pocsag_tx`, they are here for their radio framing. New: a check that
+  fits no hardware. The CRC unit is 16 bits wide and the CRC is 24, and
+  no hardware knows whitening; at 1 Mbit/s a bit is 11 slots, too few
+  for either, so the transmitter builds the whitened packet and its CRC
+  in memory before sending, and the receiver stores the bits and checks
+  them after the packet. The cost is the 150 us turnaround: no scan
+  response or connection, which non-connectable advertising does not
+  need. Written from the Bluetooth Core Specification v5.4 Vol 6; the
+  published sample packet and whitening sequences are reproduced bit for
+  bit. ADV_NONCONN_IND only, baseband only; each program spills into
+  another thread's quarter (headers of `ble_adv_tx.loom` and
+  `ble_adv_rx.loom`).
+- `oqpsk_tx` and `oqpsk_rx` (IEEE 802.15.4 O-QPSK PHY, 2450 MHz band,
+  2026-12-25) are the same standard's other PHY beside `zb868_tx` and
+  `zb868_rx`, which spread each bit to 15 chips on one pin at 300
+  kchip/s. New: a 16-ary mapping (4 bits to one of 16 32-chip
+  sequences), two pins for the I and Q chips, and 2 Mchip/s. The
+  transmitter runs at the full rate on three threads, an I rail, a Q rail
+  and a framer; the Q rail's tick grid is restarted 23 clocks after the
+  I rail's, against a half-chip offset Tc of 22.73 clocks (0.27 clock
+  long). The receiver correlates each symbol against all 16 sequences in
+  firmware and so runs only at about a tenth of the chip rate (Tc = 212
+  clocks): the real rate would need a hardware correlator, which Loom
+  does not have. It does not check the FCS. Written from IEEE Std
+  802.15.4-2006; pulse shaping and RF are off chip (headers of
+  `oqpsk_tx.loom` and `oqpsk_rx.loom`).
 
 ## F8. Video and display scan timing
 
@@ -1904,4 +1936,14 @@ Written on 2026-12-25 on the RTL of the submission, 033939f (`src/`
 unchanged at 7200e06, which holds all six), under the same rules as the
 157, so they count: 278 post-hardware programs, 157 on fdd16ef's RTL,
 ten on 19a5513's and 111 on 033939f's. 297 files, 293 of them in exactly
+one row.
+
+Added 2026-12-25 at 90563ab and df75141 (four programs, two new
+protocols, in the count): `ble_adv_tx` and `ble_adv_rx` (F7: Bluetooth
+LE advertising at baseband) and `oqpsk_tx` and `oqpsk_rx` (F7: the IEEE
+802.15.4 O-QPSK PHY in the 2450 MHz band, I and Q chips at baseband).
+Written on 2026-12-25 on the RTL of the submission, 033939f (`src/`
+unchanged at 81f80e4, which holds all four), under the same rules as the
+157, so they count: 282 post-hardware programs, 157 on fdd16ef's RTL,
+ten on 19a5513's and 115 on 033939f's. 301 files, 297 of them in exactly
 one row.

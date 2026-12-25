@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 74 groups (q1 to q74), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed; q69 to q74 on 2026-12-25, 6 of 6 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 76 groups (q1 to q76), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed; q69 to q74 on 2026-12-25, 6 of 6 passed; q75 and q76 [pending: gate-level q75/q76] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -956,6 +956,13 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   cell-model files. q72 and q73 started at 06:05 UTC on 2026-12-25 and
   ended at 06:30 and 06:32; q74 ran from 06:20 to 06:45 UTC: **3 of 3
   passed, none failing.**
+  Two more groups were added for the four programs written after those:
+  q75 (the Bluetooth LE transmitter putting the Core Specification's
+  Part C 4.2.1 sample packet on the pin at the real 1 Mbit/s) and q76
+  (the IEEE 802.15.4 O-QPSK transmitter sending the 7.2.1.9 example
+  frame on both rails at the real 2 Mchip/s, the Q rail 23 clocks behind
+  the I rail), to run with the same netlist (SHA-256 9dcb8c94), SDF and
+  cell-model files: [pending: gate-level q75/q76].
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -1034,6 +1041,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q72 | CLTU receiver (`test_cltu_rx_single_errors`, a 232-clock bit) | 2.03 ms | 25 min |
 | q73 | JJY generator (`test_jjy_gen_first_seconds`, a 2-clock tick) | 2.23 ms | 27 min |
 | q74 | SMBus device (`test_smbus_byte_with_pec_and_a_bad_pec`, the 400 kHz class) | 2.83 ms | 24 min |
+| q75 | BLE transmitter (`test_ble_tx_published_packet`, the real 1 Mbit/s) | [pending: gate-level q75] | [pending: gate-level q75] |
+| q76 | O-QPSK transmitter (`test_oqpsk_tx_example_frame`, the real 2 Mchip/s) | [pending: gate-level q76] | [pending: gate-level q76] |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
@@ -1042,9 +1051,12 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   as on the RTL. With gate 7 and q47 to q74 that is 148 groups and 212
   scenario runs on the submitted netlist (210 distinct scenarios: q23 is
   a second run of one of gate 7's, and q55 ran twice, before and after
-  the USB PD timing fix), none failing. Of the 162 rows of the README's
-  post-hardware protocol table, every one has a scenario that passed on
-  the netlist.
+  the USB PD timing fix), none failing. With q75 and q76 the totals will
+  be 150 groups and 214 scenario runs (212 distinct): [pending:
+  gate-level q75/q76]. Of the 164 rows of the README's
+  post-hardware protocol table, every one but Bluetooth LE advertising
+  and IEEE 802.15.4 O-QPSK has a scenario that passed on
+  the netlist; those two are [pending: gate-level q75/q76].
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:

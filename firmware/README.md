@@ -214,6 +214,8 @@
 - [CCSDS telecommand CLTU, BCH(63,56) and the randomizer: cltu_tx.loom and cltu_rx.loom](#ccsds-telecommand-cltu-bch6356-and-the-randomizer-cltu_txloom-and-cltu_rxloom)
 - [JJY time code (Japan, 40 and 60 kHz) at baseband: jjy_gen.loom and jjy_rx.loom](#jjy-time-code-japan-40-and-60-khz-at-baseband-jjy_genloom-and-jjy_rxloom)
 - [SMBus 3.1 with PEC, timeout and ARP: smbus_device.loom and smbus_host.loom](#smbus-31-with-pec-timeout-and-arp-smbus_deviceloom-and-smbus_hostloom)
+- [Bluetooth Low Energy advertising at baseband: ble_adv_tx.loom and ble_adv_rx.loom](#bluetooth-low-energy-advertising-at-baseband-ble_adv_txloom-and-ble_adv_rxloom)
+- [IEEE 802.15.4 2450 MHz O-QPSK PHY: oqpsk_tx.loom and oqpsk_rx.loom](#ieee-802154-2450-mhz-o-qpsk-phy-oqpsk_txloom-and-oqpsk_rxloom)
 
 </details>
 
@@ -553,6 +555,10 @@ own from the bit rate it measures on every sync byte.
 | `jjy_rx.loom` | RX = IN0 (the JJY envelope, as a receiver module gives it) | 156: thread 2 from 0x100, running into thread 3's quarter, so thread 3 must not run; loads with `jjy_gen` | 1 ms, from the host (TICK_INT 45450 at 45.45 MHz; 2 in the RTL tests); proved down to 2 clocks | 64 clocks (6 pairs; no `.bounded`) | TICK_INT 2: a minute with a PA2 error rejected, then a call-sign minute reported (RTL and model); NICT's minutes, a PA1 error, resync after a lost second (model); real seconds at +-5 ms and +140 ms (model); from `jjy_gen` through a module stand-in 3 ms late with pulses 15 ms long (model) |
 | `smbus_device.loom` | SCL = BIDIR0 (read, never driven); SDA = BIDIR1 (thread 0) and BIDIR5 (thread 2); open drain | 481: 353 of code at 0x000-0x0E0 and 0x100-0x17F, data blocks at 0x180 and 0x1C0 (64 words each); threads 0 and 2 run the same code as two devices; threads 1 and 3 must not be started; it cannot load with `smbus_host` | 1 ms for the clock-low timeout, the TICK word of its data block (45450 clocks at 45.45 MHz; 32 clocks in the scaled RTL test) | no deadline pairs (no `WAITD`); worst answer 51 clocks after an SCL fall, against 54 at the 400 kHz class | 400 kHz class: a byte with PEC, then a bad PEC NACKed; two Loom devices arbitrating ARP on threads 0 and 2; the timeout on a scaled tick (RTL and model); every protocol at 100 and 400 kHz, ARP against a model device, the real 25 to 35 ms timeout window (model) |
 | `smbus_host.loom` | SCL = BIDIR0, SDA = BIDIR1, open drain | 136: thread 0, 0x000-0x087, 8 words into thread 1's quarter, so thread 1 must not run | half an SCL period, set by a host word (228 clocks by default, 99.7 kHz); proved down to 60 clocks | 56 clocks at the 60-clock tick (8 pairs) | tick 60 (the 400 kHz class), to a model device: Write Byte with PEC, a bad PEC NACKed, Read Byte with the device's PEC checked, Table 2 on the wire (RTL and model); two model devices enumerated by the PC's ARP loop at 100 kHz (model) |
+| `ble_adv_tx.loom` | DATA = OUT0 (the LE 1M bit stream, a 1 high, idle low), TXEN = OUT1 (high for exactly the packet's bits) | 149: thread 0, a JMP at 0x000, the packet buffer at 0x001-0x018, code 0x019-0x0AC (in thread 1's quarter: thread 1 must not run); loads with `ble_adv_rx` | 45 clocks per tick (one bit; 45 + 116/256 at 45.45 MHz, 31 ppm short of 1 us) | 9 clocks (9 pairs, no late staged edge) | Core v5.4 Vol 6 Part C 4.2.1's ADV_NONCONN_IND on channel 38, bit for bit on the pin (RTL and model); one advertisement on channels 37, 38 and 39 (RTL and model); 31 octets of AdvData, then none (model); refused commands (model) |
+| `ble_adv_rx.loom` | RXD = IN0 (the same stream) | 170: thread 2, code 0x100-0x1A9 (in thread 3's quarter: thread 3 must not run), the packet at 0x1C0-0x1D5, a count at 0x1DF | 45 clocks per tick (one bit) | 5 clocks (9 pairs) | Part C 4.2.1's packet (RTL and model); one flipped AdvA bit fails the CRC (RTL and model); `ble_adv_tx` on the same chip, channels 37, 38 and 39 (RTL and model); the longest packet at -100, +100, -1000 and +1500 ppm (model); a Length of 40 refused, the wrong channel's de-whitening fails, channel 40 refused (model) |
+| `oqpsk_tx.loom` | I = OUT0, Q = OUT1 (to an external O-QPSK modulator's I and Q chip inputs) | 224, three threads: I rail 0x000-0x02A (thread 0), framer 0x080-0x0E3 (thread 1), Q rail 0x180-0x1AB (thread 3), data 0x1D8-0x1FC (the rail table, a two-entry ring, the symbol count) in thread 3's quarter; thread 2 is free (loads with `oqpsk_rx`) | 2Tc, one chip on a rail, set by the host for threads 0 and 3: TICK_INT 45, TICK_FRAC 116 at 45.45 MHz (2.00006 Mchip/s, 31 ppm fast); proved down to 45 clocks | 9 clocks (16 pairs in each rail thread), every staged edge exact; one `.bounded` POP | 2 Mchip/s at 45.45 MHz: 7.2.1.9's example ACK, and a 15-octet frame then the ACK, chip for chip against the model, every I edge within a clock of the I grid, every Q edge 23 clocks after it (RTL and model); 127 octets, a refused length, a late octet (model); 50 MHz, tick 50 (model) |
+| `oqpsk_rx.loom` | I = IN0, Q = IN1 (hard chip decisions from a demodulator) | 200: code 0x100-0x17D (thread 2) and 0x1AC-0x1CD (thread 3's quarter, free when `oqpsk_tx` runs), table and variables 0x040-0x067 (thread 0's quarter, free when `oqpsk_tx` runs); thread 3 must not run another program | Tc / 2, from the host: TICK_INT 106 (Tc = 212 clocks, 214 kchip/s at 45.45 MHz, about a tenth of 2 Mchip/s); proved down to 106 clocks | 0 clocks at the 106-clock floor (3 pairs; 24 at 112); one `.bounded` PUSH | Tc 212 clocks: the example ACK with 3 wrong chips in every symbol after the first (RTL and model); 5 wrong chips a symbol, the Q rail 100 clocks early and late, the chip rate 40 ppm fast and slow, the transmitter wired to it at the same rate (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -21328,3 +21334,379 @@ data-valid time to check against; device and host cannot be loaded
 together; the host's ARP loop runs on the PC, and the host has no
 clock-low timeout; the device never stretches the clock; the RTL ran the
 timeout on a scaled tick.
+
+## Bluetooth Low Energy advertising at baseband: ble_adv_tx.loom and ble_adv_rx.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): Bluetooth is in no design
+document. A Bluetooth Low Energy advertiser broadcasts short packets on
+the three primary advertising channels, 37, 38 and 39. Below the radio,
+the LE 1M link layer is a 1 Mbit/s bit stream: an 8-bit preamble, the
+32-bit advertising access address, the PDU (a 16-bit header, the
+advertiser's address AdvA and up to 31 octets of AdvData) and a CRC-24,
+with the PDU and the CRC whitened by a 7-bit LFSR (linear feedback shift
+register) seeded from the channel index. `ble_adv_tx` builds and sends an
+ADV_NONCONN_IND packet (a non-connectable advertisement) from the host's
+channel, AdvA and AdvData; `ble_adv_rx` finds the access address in the
+stream, de-whitens, checks the CRC and reports the PDU. The two load
+together (threads 0 and 2).
+
+- **Source**, free and read for this work: the Bluetooth Core
+  Specification v5.4, Vol 6, in the SIG's HTML edition (bluetooth.com).
+  Every constant cites its section in `tools/protomodels/ble.py`: bit
+  order (Vol 6 Part B 1.2), channel indices (1.4.1, Table 1.3), the
+  preamble (2.1.1), the access address 0x8E89BED6 (2.1.2), the header
+  and PDU type (2.3, Figure 2.5, Table 2.3; ADV_NONCONN_IND in 2.3.1.3,
+  Figure 2.8), the CRC-24 x^24 + x^10 + x^9 + x^6 + x^4 + x^3 + x + 1
+  with preset 0x555555, sent from position 23 down (3.1.1, Figure 3.4),
+  the whitening x^7 + x^4 + 1 with position 0 a 1 and positions 1 to 6
+  the channel index, MSB first (3.2, Figure 3.5), and the symbol timing,
+  +-50 ppm and a zero-crossing error under 1/8 of a symbol (Vol 6 Part A
+  3.1). The CRC is the only field sent most significant bit first.
+- **Published check, reproduced bit for bit**: Vol 6 Part C (sample
+  data) 4.2.1 gives a complete ADV_NONCONN_IND packet (AdvA
+  0xC1A2A3A4A5A6, random, AdvData 01 02 03, channel 38) from the PDU bits
+  to the whitened packet, and 4.1 gives the first 64 whitening bits of
+  every channel. The model matches all of it bit for bit, and
+  `ble_adv_tx` puts the 152 bits of 4.2.1 on the pin exactly, on the RTL
+  and on the model. The RevEng CRC catalogue's CRC-24/BLE check value
+  (0xc25a56 over "123456789") is a second check of the CRC.
+- **Out of scope**: GFSK modulation and the radio (Part A 3.1). DATA
+  carries the bit stream at baseband, a 1 high, as the data input of a
+  transmitter that does the modulation would take it, with TXEN marking
+  the packet; RXD takes what a receiver's data slicer would give. No
+  document read for this work names a radio chip that takes such a
+  stream, so none is named here. Advertising events (the three channels
+  in turn, advInterval, advDelay) are the host's: one command is one
+  packet on the channel it names.
+
+**Why the CRC and the whitening are computed before sending.** `eth_tx`
+puts 10BASE-T on the pins through the Ethernet serializer, a hardware
+block built for it (D-036). `zb868_tx` and `zb868_rx` (IEEE 802.15.4,
+868 MHz) run at 300 kchip/s, 150 clocks a chip, and use the bit engine's
+16-bit CRC unit for the FCS: that CRC fits the hardware. Bluetooth LE is
+the first protocol here whose check fits no hardware: the CRC unit is 16
+bits wide (SEMANTICS 6.9), the CRC is 24 bits, and no hardware knows
+whitening. Its rate, 1 Mbit/s, leaves a thread 45.45 clocks, 11 slots, a
+bit. Figure 3.4's register held in two 16-bit registers costs 7 to 10
+slots a bit, and the whitening 4 to 6 more, so neither can run between
+the bits. Both programs therefore split the work in time:
+
+- `ble_adv_tx` builds the whitened packet in memory as the host's octets
+  arrive (CRC, then whitening, then a store, about 20 slots a bit), then
+  sends it with a loop of 5 slots a bit (9 at a 16-bit word boundary,
+  which loads the next word). The first bit goes out 57 to 64 us after
+  the host's last word (model, 45.45 MHz).
+- `ble_adv_rx` stores the bits as they come (3 slots a bit, 9 at a word
+  boundary), reads the Length from the de-whitened header inside the
+  first body bit, and decodes after the last bit: de-whitening, the PDU
+  octets to the host, and the PDU and the received CRC through the
+  register, which leaves it zero exactly when the CRC is right. The
+  status word comes 164 us (no AdvData) to 568 us (31 octets) after the
+  last bit (model).
+
+What that costs: a dedicated link-layer controller does both on the fly
+and can answer within the 150 us inter-frame space. These programs
+cannot, so a device that has to answer within 150 us (a SCAN_REQ, a
+CONNECT_IND) could not be built this way. Non-connectable advertising
+wants no answer, so it does not need that turnaround, and the full
+1 Mbit/s rate is met on the pin.
+
+### The transmitter: `ble_adv_tx`
+
+Thread 0, 149 words. The host pushes W0 = the channel index (0..39) |
+TxAdd << 6, W1 = n (0..31), the 6 AdvA octets (least significant first)
+and the n AdvData octets, one octet a word. The program writes the
+preamble (0xAA: its first bit, a 0, equals the access address's LSB)
+and the access address into the buffer, presets the CRC to 0x555555 and
+the whitening register from the channel, and puts every PDU octet
+(header 0x02 | TxAdd << 6, Length 6 + n, AdvA, AdvData) through the CRC,
+the whitening and the store; then the CRC's three octets (position 23
+first, through `REV`) through the whitening and the store. The buffer is
+filled from the top down, two octets a word, so the send loop walks it
+with one `DJNZ` on the address; when the octet count is odd a pad slot
+before the first octet keeps the words whole. Every bit edge is a staged
+`SETP ... D` that lands on its tick's exact clock; TXEN rises with the
+first preamble bit (DATA is already low for it) and falls at the end of
+the last CRC bit, and DATA returns to idle low 8 clocks later (one latch
+a thread). Reports: 8 + n after the last bit, 0xA000 for a refused
+command. Proved for one-bit ticks of 45 clocks and more; worst slack 9
+clocks, every staged edge exact.
+
+### The receiver: `ble_adv_rx`
+
+Thread 2, 170 words. The host pushes the channel index; the program
+listens for one packet. The first rising edge of the preamble restarts
+the tick grid (the UART start-bit trick of SEMANTICS 4) about half a bit
+on, so `SHI` samples IN0 near mid-bit, and the grid then runs free. SR
+is a sliding window: one compare a bit finds the access address's low
+half 0xBED6 within 40 bits of the edge, then the next 16 bits must be
+0x8E89, else it waits for the next edge. Host words: the PDU octets,
+header first, then 0x8000 | (2 + Length) for a right CRC, 0xC000 | (2 +
+Length) for a wrong one; 0xA000 | Length for a Length above 37 (not
+taken), 0xA000 | 0x40 for a channel above 39. Proved for one-bit ticks
+of 45 clocks and more; worst slack 5 clocks (the header's last bit,
+where the Length is read). Measured on the model with the longest packet
+(376 bits): a sender from -1000 to +1500 ppm is received (-1200 and
++2000 ppm fail; the sample point sits a little after mid-bit), against
+Part A 3.1's +-50 ppm a side.
+
+### Limits, stated plainly
+
+- Baseband only: no GFSK, no radio, no RSSI.
+- ADV_NONCONN_IND only on transmit; the receiver reports any advertising
+  PDU of Length 37 or less but checks nothing past the CRC.
+- No answer within the 150 us inter-frame space: the CRC and whitening
+  are computed before sending and after receiving, not on the fly.
+- One sync a packet and no timing tracking. A receiver armed in the
+  middle of a packet, or a false 16-bit match just before a real access
+  address, can miss that packet. A 32-bit correlator with per-edge
+  resync would not; it costs slots the 11-slot bit cannot spare next to
+  the store.
+- Memory: each program spills into the next thread's quarter, so threads
+  1 and 3 stay off when they run. The CRC and whitening subroutines are
+  in both programs, one copy in each quarter.
+
+### Tests: Bluetooth LE advertising
+
+Reference model: `tools/protomodels/ble.py`, written from the
+specification and itself checked against Part C 4.1 and 4.2.1 and the
+RevEng check value. Tests: `tools/tests/test_fw_ble.py`, 14 on the model
+(two checks of the model itself and 12 scenario runs), 5 of them on the
+RTL (124 s of Icarus, 10.05 ms simulated at the bench's 20 ns clock,
+about 503 k clocks; no divergence from the model):
+
+- `test_ble_tx_published_packet`: Part C 4.2.1's 152 bits on DATA, bit
+  for bit, TXEN high for exactly 152 bit times, every edge within one
+  clock of the tick grid; the host gets 11 (1,199,405 ns simulated).
+- `test_ble_tx_three_channels`: one advertisement on 37, 38 and 39
+  (AdvData of 7 and 6 octets); each packet's whitening is its channel's
+  sequence (1,992,365 ns).
+- `test_ble_rx_published_packet` and `test_ble_rx_corrupted_bit_fails_crc`:
+  Part C 4.2.1's packet into IN0; with one AdvA bit flipped the octet
+  comes back flipped and the status is 0xC000 | 11 (1,382,285 and
+  1,374,285 ns).
+- `test_ble_loopback_three_channels`: OUT0 wired to IN0, both programs on
+  one chip, a 17-octet PDU (Length 15) on each advertising channel
+  (4,105,165 ns).
+
+Model only: the longest AdvData (31 octets, 376 bits) and none (128
+bits); refused commands; the receiver at -100, +100, -1000 and +1500 ppm
+with the longest packet; a Length of 40, the wrong channel and channel
+40. The director's check after the merge: both programs assemble clean
+under `--strict`, 37 Python tests passed (with `test_counts` and
+`test_loomasm_firmware`), and the RTL 5 of 5.
+
+Pin timings against the specification: the bit period is the tick, 45 +
+116/256 = 45.453 clocks at 45.45 MHz, 31 ppm short of 1 us (Part A 3.1:
+better than +-50 ppm; at 50 MHz the tick is 50 exactly). Every DATA edge
+and TXEN's fall land within 0.58 clock (13 ns) of the ideal grid of that
+tick, measured on the model over the longest packet; Part A 3.1's
+zero-crossing limit is 1/8 of a symbol, 125 ns (5.7 clocks).
+
+- **Time to green** (from the agent's log): `ble_adv_tx` 6 minutes and
+  `ble_adv_rx` 7 minutes (with the loopback), each from its first line
+  to green on both the model and the RTL. Two bugs on the way, both caught by the
+  tests: the receiver's header mask was clobbered by its own whitening
+  subroutine (the loopback on channel 37 showed it), and the
+  transmitter's first staged edge could land a tick early, because
+  `SETD 1` lets the tick to that deadline fall between the staged write
+  and the `WAITD` (SEMANTICS 6.10 rule 1); it now anchors with `SETD 2`.
+- **PHY-GL-SDF candidate**: `test_ble_tx_published_packet` (1,199,405 ns
+  simulated on the RTL: the specification's sample packet on the pin).
+  Gate-level run: group q75 in `scripts/gl/sdf_groups.txt`:
+  [pending: gate-level q75/q76].
+
+Not done: no radio, GFSK modem or real Bluetooth device was used, and no
+over-the-air capture was decoded (the specification's sample data is the
+external check); no scan response, connection or 150 us turnaround;
+ADV_NONCONN_IND only on transmit; the receiver syncs once a packet and
+does not track timing; threads 1 and 3 must stay off.
+
+## IEEE 802.15.4 2450 MHz O-QPSK PHY: oqpsk_tx.loom and oqpsk_rx.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): no design document names the
+2.4 GHz band of IEEE 802.15.4 or O-QPSK. This is the physical layer
+(PHY) under Zigbee and Thread. Every 4 bits of a frame pick one of 16
+nearly orthogonal 32-chip sequences (Table 24 of the standard), and the
+chips go out at 2 Mchip/s as offset QPSK: the even chips on the
+in-phase rail (I), the odd chips on the quadrature rail (Q), Q half a
+chip behind I, each chip held for two chip periods (2Tc) on its rail.
+Loom works at baseband: the transmitter puts the I and Q chip streams on
+two pins, as the inputs of an external O-QPSK modulator would take them;
+the receiver takes the I and Q chips as hard decisions from an external
+demodulator.
+
+- **Source**: IEEE Std 802.15.4-2006, read through its text layer: 6.3
+  and Figure 16 (the PPDU), Table 19 (2400 MHz O-QPSK preamble: 4
+  octets, 8 symbols), Table 20 and Figure 17 (SFD 0xA7, 2 symbols),
+  6.5.1 (250 kb/s), 6.5.2.2 (low nibble first), 6.5.2.3 and Table 24
+  (the chips; symbol 0 is 11011001110000110101001000101110), 6.5.2.4 and
+  Figure 19 (even chips on I, odd on Q, Q delayed by Tc, nominally
+  2.0 Mchip/s), 6.5.2.5 (the half-sine over 2Tc), 6.5.2.6 (c0 first),
+  6.5.3.2 (62.5 ksymbol/s +-40 ppm), 7.2.1.9 (the FCS). The table was
+  also checked against the structure 6.5.2.3 states (symbol n is symbol
+  0 shifted by 4n chips; symbols 8 to 15 are 0 to 7 with the odd chips
+  inverted). An independent implementation, gr-ieee802-15-4
+  (`lib/packet_sink.cc`, `CHIP_MAPPING[]`), was read for the table, but
+  it holds the sequences in an MSK-equivalent 31-bit form for its MSK
+  demodulator, so it was not compared bit for bit. Every constant in the
+  programs and in `tools/protomodels/oqpsk.py` cites one of these
+  clauses.
+- **How it differs from the shipped 868 MHz PHY**: `zb868_tx` and
+  `zb868_rx` are the same standard's 868 MHz BPSK PHY: one chip stream,
+  each bit spread to a 15-chip sequence, at 300 kchip/s. Here a 16-ary
+  mapping (4 bits to one of 16 sequences), two output pins whose edges
+  are offset by half a chip, and a chip rate near seven times higher:
+  2 Mchip/s is 22.7 clocks a chip at 45.45 MHz. Both PHYs make the FCS
+  of 7.2.1.9 with the bit engine's CRC unit.
+- **Hardware reused**: the deadline-latched pin write (`SETP ... D`,
+  D-016, built for clock-exact edges such as WS2812's) puts every chip
+  edge on its tick's exact clock; the fractional tick (built for UART
+  baud rates) makes 2Tc = 45 + 116/256 clocks; the four threads, each
+  with its own tick generator (built to run four protocols side by
+  side); the shared flags (built for handshakes) and the data memory
+  (built for tables and device images) carry each symbol's chips from
+  the framer to the rail threads through a two-entry ring; the CRC unit
+  (built for USB and CAN) makes the FCS, as in `zb868_tx`. The receiver
+  uses the edge wait and tick restart (built for UART start bits) and
+  the pin group read (`IN` with `INGRP`, built for parallel buses),
+  which reads I and Q in the same clock.
+- **What the firmware does that no hardware does**: the PPDU framing
+  (preamble, SFD, PHR, the FCS appended), the nibble split, the 16-ary
+  symbol-to-chip mapping, the split of each sequence onto the rails, the
+  half-chip offset between the rails, and in the receiver the
+  correlation of each symbol against all 16 sequences, the SFD search
+  and the framing.
+
+**The transmitter runs at the full 2 Mchip/s, on three threads.** One
+thread cannot: a chip is under six of its slots, and it would have to
+stage an edge every chip while it also fetches a new symbol every 32
+chips. So three threads run one PHY. Thread 0 is the I rail and thread 3
+the Q rail, each with its own tick of 2Tc (45.45 clocks, 11 slots a
+chip); thread 1, the framer, takes the host's octets, runs the FCS
+through the CRC unit, looks up each symbol's chips and writes them a
+symbol ahead into the ring. Making a fixed half-chip offset between two
+threads' edges is new for Loom. Both rail threads rewrite TICK_FRAC with
+the value the host set, which restarts their tick grids (SEMANTICS 4),
+and thread 3 does it exactly 23 clocks after thread 0 (the slots between
+the two writes are counted in the code). A thread's slot comes every 4
+clocks and threads 0 and 3 are 3 clocks apart, so the two grids can be
+19, 23 or 27 clocks apart; 23 is the nearest to 6.5.2.4's Tc, 22.73
+clocks at 45.45 MHz. The offset is 0.27 clocks long, 1.2 per cent of a
+chip. The tests measure every Q edge exactly 23 clocks after the
+matching I grid point. At 50 MHz Tc is 25 clocks and the offset stays 23
+(2 clocks short, 8 per cent). The chip rate: TICK_FRAC 116 gives 2Tc =
+45.453 clocks, a chip rate 31 ppm fast; 6.5.3.2 allows +-40 ppm (117
+would be 55 ppm slow). At 50 MHz the tick is an exact 50.
+
+**A finding: the receiver runs at about a tenth of the chip rate,
+because Loom has no hardware correlator.** `oqpsk_rx` samples I and Q
+once a rail chip, 1.5 Tc after the I chip starts, and between samples
+tests one of the 16 sequences against the previous symbol (XOR, then a
+shift-and-mask count of the 32 differences), so a symbol's 16 tests run
+while the next symbol's 16 samples come in. That is about 65 slots a
+sample, and 106 when the symbol boundary adds the framing: the checker
+proves the loop for ticks of 106 clocks and more, so Tc = 212 clocks,
+214 kchip/s at 45.45 MHz. At 2 Mchip/s the 16 correlations of a symbol
+(512 chip comparisons) would have to fit in 727 clocks: that is a
+correlator in hardware, which Loom does not have. The receiver therefore
+cannot hear a real 2.4 GHz 802.15.4 radio; it works with a sender slowed
+to its rate, such as `oqpsk_tx` given the same chip time. A two-thread
+receiver (a sampler and a correlator) was not attempted.
+
+- A symbol is decided by the fewest chips different, so up to 5 wrong
+  chips a symbol always decode (any two sequences differ in 12 or more).
+- The receiver syncs on the frame's first I edge and does not track the
+  chip clock after it. Its half-chip margin covers a chip-rate error of
+  +-40 ppm over a 15-octet frame (tested) and a Q rail off its nominal
+  offset by 200 clocks early to 120 late (Tc is 212; measured on the
+  model in steps of 20 clocks: at 140 late the Q sample falls before the
+  Q chip starts). The transmitter's own 23-clock offset at this rate is
+  189 early, and the loopback passes.
+- **The receiver does not check the FCS**: it hands the PSDU octets to
+  the host and leaves the FCS to the MAC (7.2.1.9).
+
+**What the analog part of the PHY would add** (out of scope, said in
+both headers): the half-sine pulse shaping of 6.5.2.5 (each chip a
+half-sine over 2Tc on its rail, which with the offset makes the
+constant-envelope MSK-like signal), the quadrature mixing onto the
+2.4 GHz carrier, the power amplifier and the PSD mask of Table 25; on the
+receive side the low-noise amplifier, the down-conversion, the
+demodulator that turns the signal back into I and Q chip decisions, and
+the chip and symbol timing recovery a radio needs at -85 dBm (6.5.3.3).
+A pin carries a chip as a level; a radio needs all of the above.
+
+- **Host words, `oqpsk_tx`** (thread 1): L, the PSDU length in octets
+  with the FCS (2..127), then the L - 2 octets of the MHR and payload,
+  one a word; the program appends the FCS. One octet goes out every
+  32 us and `INQ` holds 4, so the host must keep up. `OUTQ`, one word a
+  frame after its last chip: L when the frame went out whole; 0x4000 | L
+  when an octet was late (a zero octet went out in its place and the FCS
+  is sent inverted, so no receiver accepts the frame); 0xA000 for a
+  length outside 2..127, refused, nothing sent.
+- **Host words, `oqpsk_rx`** (thread 2): each PSDU octet as it is
+  decided, then 0x8000 | W << 8 | L after the last, with W the most chips
+  any symbol of the frame had wrong. An octet that finds `OUTQ` full is
+  dropped.
+- **Words**: `oqpsk_tx` 224 (I rail 43, framer 100, Q rail 44, data 37);
+  `oqpsk_rx` 200 (code 126 + 34, data 40). Together 424 of 512; they
+  load together, `oqpsk_tx` in threads 0, 1 and 3 and `oqpsk_rx` in
+  thread 2, with no word in common. `oqpsk_rx` puts words in the
+  quarters of threads 0 and 3, so those threads must not run another
+  program with it.
+- **`--strict`**: `oqpsk_tx` 16 deadline pairs in each rail thread, worst
+  slack 9 clocks, every staged edge exact, one `.bounded` POP in the
+  framer; `oqpsk_rx` 3 pairs, worst slack 0 clocks at the 106-clock floor
+  (24 at 112), one `.bounded` PUSH.
+
+### Tests: IEEE 802.15.4 O-QPSK
+
+Reference model: `tools/protomodels/oqpsk.py`, written from the standard.
+Tests: `tools/tests/test_fw_oqpsk.py`, 14 scenarios on the model (13
+bodies, one run twice), 3 of them on the RTL (8.29 ms simulated, about
+377 k clocks; no divergence from the model). Clock 22 ns (45.45 MHz)
+unless named.
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_oqpsk_model_table_and_correlation` | model (pure) | Table 24's structure (6.5.2.3), symbol 0's sequence, the minimum distance 12, the preamble and SFD chips, 5 wrong chips a symbol decoded |
+| `test_oqpsk_tx_example_frame` | RTL and model | 7.2.1.9's example as a 5-octet PSDU: both rails chip for chip the model's PPDU, every I edge within 1 clock of the I grid of the program's tick, every Q edge 23 clocks after the I grid (Tc is 22.73), the chip rate within 40 ppm of 2 Mchip/s, the report L (1,680,205 ns simulated on the RTL) |
+| `test_oqpsk_tx_two_frames_back_to_back` | RTL and model | a 15-octet frame then the ACK, pushed while `INQ` fills: both chip for chip, both reports (2,280,205 ns) |
+| `test_oqpsk_tx_longest_frame` | model | 127 octets (266 symbols): the grid and the rate hold over the longest frame |
+| `test_oqpsk_tx_50mhz` | model | 50 MHz, tick 50: I edges exact, every Q offset 23 clocks (Tc is 25) |
+| `test_oqpsk_tx_refuses_bad_lengths` | model | lengths 1 and 128 refused (0xA000), lines low; a 2-octet PSDU sent |
+| `test_oqpsk_tx_late_octet_is_reported` | model | L = 10 with 3 octets: full length on the air, zeros, the FCS wrong, report 0x4000 \| 10 |
+| `test_oqpsk_rx_from_model_source` | RTL and model | Tc 212 clocks: the example frame with 3 wrong chips in every symbol after the first: five octets and the end word with W = 3 (4,326,925 ns) |
+| `test_oqpsk_rx_five_chip_errors` | model | 5 wrong chips a symbol in a 15-octet frame: every octet, W = 5 |
+| `test_oqpsk_rx_tolerates_q_offset_error[-100, 100]` | model | the Q rail 100 clocks early or late (0.47 Tc): tolerated |
+| `test_oqpsk_rx_chip_rate_error` | model | the source 40 ppm fast and slow (6.5.3.2) over a 15-octet frame |
+| `test_oqpsk_loopback_tx_to_rx` | model | `oqpsk_tx` at Tc 212 wired to `oqpsk_rx`: the 15-octet frame arrives whole |
+
+Pin timing against the specification, measured by the tests at 22 ns:
+every I edge lands on the program's 2Tc grid (45.453 clocks; within one
+clock of the ideal fractional grid); every Q edge lands 23 clocks after
+the matching I grid point, against 6.5.2.4's Tc = 22.73 clocks; the chip
+rate, fitted over each frame's I edges, is 31 ppm fast, inside
+6.5.3.2's +-40 ppm; no rail chip is shorter than 2Tc less 2 clocks. The
+director's check after the merge: both programs assemble clean under
+`--strict`, 36 Python tests passed (with `test_counts` and
+`test_loomasm_firmware`), and the RTL 3 of 3.
+
+- **Time to green** (from the agent's log): `oqpsk_tx` 9 minutes and
+  `oqpsk_rx` 8 minutes, each from its first line to green on both the
+  model and the RTL; the standard was read and the model written before
+  either.
+- **PHY-GL-SDF candidate**: `test_oqpsk_tx_example_frame` (1,680,205 ns
+  simulated on the RTL: both rails at the full 2 Mchip/s, the half-chip
+  offset between two threads' tick grids, and the deadline-latched edges
+  at 22.7-clock spacing). Gate-level run: group q76 in
+  `scripts/gl/sdf_groups.txt`: [pending: gate-level q75/q76].
+
+Not done: no modulator, radio or real 802.15.4 device was used and no
+over-the-air capture was decoded; the half-sine pulse shaping and the RF
+are out of scope; the receiver runs at about a tenth of the chip rate,
+does not track the chip clock and does not check the FCS; the
+independent chip table (gr-ieee802-15-4) is in another form and was not
+compared bit for bit.

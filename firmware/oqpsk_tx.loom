@@ -61,7 +61,7 @@
 ; clocks after thread 0 (the slots between the two writes are counted in
 ; the code), so every Q edge lands 23 clocks after the matching point of
 ; the I grid. 6.5.2.4 asks for Tc, 22.73 clocks at 22 ns: the offset is
-; 0.27 clocks (12 ns) long, 1.2 per cent of a chip. A thread's slot comes
+; 0.27 clocks (about 6 ns) long, 1.2 per cent of a chip. A thread's slot comes
 ; every 4 clocks, and threads 0 and 3 are 3 clocks apart, so 19, 23 and
 ; 27 clocks are the offsets this pair can make; 23 is the nearest. (At
 ; 50 MHz Tc is 25 clocks and the offset is still 23.)
