@@ -1,0 +1,559 @@
+; smbus_device.loom
+; An SMBus device (System Management Bus Specification 3.1) with Packet
+; Error Checking, the clock-low timeout and the Address Resolution Protocol.
+; One copy of the code serves two devices: thread 0 and thread 2 each run
+; it with their own data block (address, UDID, registers) and their own
+; SDA pin, so two Loom devices can arbitrate against each other in ARP.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The CRC unit's `smbus8`
+; preset (docs/ISA.md, the SMBus PEC polynomial x^8+x^2+x+1) was put in the
+; hardware with SMBus in mind, and this program uses it: every bit on SDA,
+; whoever drives it, enters the CRC through SHI at the SCL rise (bits the
+; device sends go in through SHO), so the PEC of a message is the CRC
+; register and a received PEC is right when the CRC reads 0 after it. The
+; rest is hardware built for other jobs: the per-thread pin groups (OUTGRP,
+; INGRP and BE_PINS, built for parallel buses and the bit engine) that let
+; one copy of the code drive a different SDA pin in each thread; the timed
+; wait (WAITP with T against a SETD deadline) for the timeout; LD and ST
+; (built for device emulation, the 24C02) for the data block. Loom ships an
+; I2C master and an I2C EEPROM slave; no hardware and no shipped program
+; does SMBus: the command protocols, the PEC appended, checked and NACKed,
+; the timeout reset and ARP (Get UDID with bitwise arbitration on SDA,
+; Assign Address with the UDID compare) are this firmware.
+;
+; Pins: SCL = BIDIR0, read by every device thread (a device never drives
+; SCL: it does not stretch the clock). SDA: the pin index in the data
+; block's SDAPIN word, open drain (OD_MASK bit set by read-modify-write:
+; start the two device threads one after the other). Image default: thread
+; 0 on BIDIR1, thread 2 on BIDIR5. The board ties the SDA pins of all
+; devices and the host into one wire with a pull-up.
+;
+; The device is a "Default Slave Address" device (section 6.6.2, Table 9):
+; its address valid (AV) flag is always set, it answers at DEFADDR from
+; reset, Reset Device returns it there, and Assign Address moves it. It is
+; "ARP-capable" (Table 11) for the general commands and the directed Get
+; UDID and Reset Device.
+;
+; Commands at the device's address (every one with or without a PEC; the
+; command code tells the protocol, section 6.4.1.3):
+;     0x00..0x0F  Write Byte / Read Byte of register R[c]
+;     0x10..0x1E  Write Word / Read Word of R[c-16] (low byte) and R[c-15]
+;     0x20        Block Write / Block Read of the 16-byte block buffer
+;     0x30        Process Call: answers the one's complement of the word
+; Any other command byte is NACKed. Commands at the SMBus Device Default
+; Address 0x61 (Table 10): 01 Prepare to ARP, 02 Reset Device, 03 Get UDID,
+; 04 Assign Address, odd 0x05..0xFD directed Get UDID, even directed Reset
+; Device; ARP packets need their PEC (6.6.3) and act only on a right one.
+;
+; PEC (6.4): a write is applied when its PEC is right (the PEC is ACKed),
+; or at the STOP when no PEC came; a wrong PEC is NACKed and the write is
+; dropped. A read sends the PEC when the host clocks a byte after the last
+; data byte. Weaker than a dedicated controller: a Block Write goes
+; straight into the block buffer, so one with a wrong PEC (or cut short)
+; leaves the buffer empty (count 0), never holding the bad bytes, but the
+; previous block is lost.
+;
+; Timeout (Table 2 note 3, 4.2.2): at every SCL fall inside a message the
+; device sets a deadline TMO ticks ahead; SCL still low when it is reached
+; makes the device let go of SDA and wait for a new START. The tick is the
+; TICK word of the data block (45450 clocks = 1.000 ms at the signed-off
+; 45.45 MHz), so the device resets 29 to 30 ms after the fall, inside
+; tTIMEOUT (25 to 35 ms). The RTL tests shorten the tick (stated there).
+;
+; Rate: the host owns SCL. Each answer to an SCL fall (an ACK, a data bit)
+; reaches the pad within about 13 slots of the fall; the 400 kHz class
+; (Table 2: tLOW 1.3 us, tSU:DAT 100 ns) leaves 54 clocks at 45.45 MHz.
+;
+; Memory: 353 code words, 0x000..0x0E0 (thread 0's quarter and most of
+; thread 1's) and 0x100..0x17F (thread 2's quarter, which starts with thread
+; 2's entry jump); data in thread 3's quarter: device A's block at 0x180,
+; device B's at 0x1C0. Threads 1 and 3 must not be started. The program
+; does not fit two quarters, so it cannot share the memory with
+; smbus_host.loom: a finding of the 512-word memory, not of the protocol.
+;
+; Registers: r0 byte, r1 bit count, r2 scratch, r3 the CRC at the start of
+; the byte being received (restored at a repeated START), r4 the data
+; block, r5 scratch, r6 bytes left before the PEC, r7 write pointer.
+
+        .imem   512
+        .pins   SCL = BIDIR0
+        .equ    DATA = 0x180            ; device A's block; device B's is +64
+        .equ    TMO = 30                ; timeout, ticks (1 ms each)
+        .equ    DEFAULT = 0x61          ; SMBus Device Default Address
+        .equ    ARP_PREP = 0x01         ; ARP commands (Table 10)
+        .equ    ARP_RESET = 0x02
+        .equ    ARP_UDID = 0x03
+        .equ    ARP_ASSIGN = 0x04
+        .equ    UCOUNT_V = 0x11         ; Get UDID / Assign Address count
+        ; data block offsets (words; a byte per word)
+        .equ    TICKW = 0               ; TICK_INT value
+        .equ    SDAPIN = 1              ; SDA pin index
+        .equ    DEFADDR = 2             ; default slave address
+        .equ    ADDR = 3                ; current slave address
+        .equ    AR = 4                  ; address resolved flag
+        .equ    CREG = 5                ; register index of the command
+        .equ    KIND = 6                ; the command's protocol (below)
+        .equ    PEND = 7                ; 1: a write waits for its STOP
+        .equ    UCOUNT = 8              ; 0x11, the Get UDID byte count
+        .equ    UDID = 9                ; 16 bytes, byte 15 first
+        .equ    ABYTE = 25              ; address byte sent by Get UDID
+        .equ    STG = 26                ; two staged data bytes
+        .equ    NEWADDR = 28            ; Assign Address's address byte
+        .equ    REGS = 30               ; R[0..15]
+        .equ    BLK = 46                ; block buffer: count, 16 bytes
+        ; KIND values
+        .equ    K_BYTE = 1
+        .equ    K_WORD = 2
+        .equ    K_BLOCK = 3
+        .equ    K_PCALL = 4
+        .equ    K_PREP = 5
+        .equ    K_RESET = 6
+        .equ    K_ASSIGN = 7
+        .equ    K_UDID = 8
+
+; ---------------------------------------------------------------------------
+; Set-up, per thread: the data block from TID, the tick, the SDA pin.
+; ---------------------------------------------------------------------------
+        .thread 0
+start:  CSRR    r4, TID
+        SHLI    r4, 5                   ; thread 0: 0, thread 2: 64
+        MOV16   r5, DATA
+        OR      r4, r4, r5              ; r4 = this device's data block
+        LD      r5, r4, TICKW
+        CSRW    TICK_INT, r5            ; run time: the checker has no WAITD here
+        LD      r6, r4, SDAPIN
+        MOV     r5, r6
+        SHLI    r5, 5
+        OR      r5, r5, r6
+        CSRW    BE_PINS, r5             ; SHO and SHI on SDA
+        MOV     r5, r6
+        ORI     r5, 32                  ; one pin wide
+        CSRW    OUTGRP, r5              ; OUT and IN on SDA
+        CSRW    INGRP, r5
+        LDI     r5, 1
+        SHL     r5, r5, r6
+        CSRR    r6, OD_MASK
+        OR      r6, r6, r5
+        CSRW    OD_MASK, r6             ; SDA open drain
+        .csr    BE_CFG, 0x202, r5       ; MSB first (DIR), CRC_EN
+        .csr    CRC_POLY, 0x0700, r5    ; smbus8, left-aligned; CRC_INIT is 0
+        LD      r5, r4, DEFADDR         ; a DSA device: AV set, at DEFADDR
+        ST      r5, r4, ADDR
+        LDI     r5, 0
+        ST      r5, r4, AR
+
+; Idle: wait for a START (SDA falling while SCL is high). SDA is read with
+; IN and SCL with JP, 4 clocks apart, so a fall of SDA is a START only if
+; SCL is still high after it (tHD:STA >= 0.6 us); otherwise the host
+; changed SDA after its own SCL fall (tHD:DAT may be 0).
+idle:   LDI     r5, 1
+        OUT     r5                      ; let go of SDA
+i_both: JP      SCL, 0, i_both          ; wait for SCL high ...
+        IN      r5
+        CMPI    r5, 0
+        BZ      i_both                  ; ... and SDA high
+i_high: JP      SCL, 0, i_both          ; SCL fell first: not a START
+        IN      r5
+        CMPI    r5, 0
+        BNZ     i_high
+        JP      SCL, 0, i_both          ; SCL low by now: data, not a START
+        CRCI                            ; a START: the PEC starts here
+        LDI     r5, 0
+        ST      r5, r4, KIND            ; no command yet
+        ST      r5, r4, PEND
+
+; The address byte, after a START or a repeated START (rbyte restores the
+; CRC for the latter). Preloaded so the ACK decision is short: r2 the
+; command kind (for a read), r6 the address << 1, r7 0x61 << 1.
+rstart: LD      r2, r4, KIND
+        LD      r6, r4, ADDR
+        SHLI    r6, 1
+        LDI     r7, DEFAULT << 1
+        WAITP   SCL, 0                  ; the START's hold time ends
+        CALL    rbyte
+        XOR     r5, r0, r6
+        SHRI    r5, 1                   ; Z: this device, C: a read
+        BZ      a_core
+        XOR     r5, r0, r7
+        SHRI    r5, 1                   ; Z: the Device Default Address
+        BNZ     idle                    ; neither: no ACK
+        BC      u_read
+        OUT     r1                      ; ACK (r1 is 0 after rbyte)
+        CALL    aclk
+        LD      r2, r4, AR
+        CALL    rbyte                   ; the ARP command
+; ARP (section 6.6.3): the command c in r0, r2 = AR, r6 = this device's
+; address << 1. Inline after the address so the ACK decision stays short.
+        CMPI    r0, 5
+        BC      d_chk                   ; 5 and up: a directed command
+        CMPI    r0, ARP_UDID
+        BZ      p_udid
+        OUT     r1                      ; 00 (reserved), 01, 02, 04
+        CALL    aclk
+        CMPI    r0, ARP_ASSIGN
+        BZ      j_asgn
+        LDI     r5, K_PREP
+        CMPI    r0, ARP_PREP
+        BZ      p_set
+        CMPI    r0, ARP_RESET
+        BNZ     idle                    ; 00 is reserved: nothing to do
+p_reset: LDI    r5, K_RESET
+p_set:  ST      r5, r4, KIND
+        LDI     r6, 0
+        JMP     w_data                  ; the PEC
+p_udid: CMPI    r2, 0
+        BNZ     idle                    ; AR set: this device does not answer
+        OUT     r1
+p_udid2: LDI    r5, K_UDID              ; (inside the ACK's clock)
+        ST      r5, r4, KIND
+        LD      r5, r4, ADDR            ; Data 17: the address, bit 0 set
+        SHLI    r5, 1
+        ORI     r5, 1
+        ST      r5, r4, ABYTE
+        CALL    aclk
+        LDI     r6, 0
+        JMP     w_data                  ; the repeated START comes next
+d_chk:  XOR     r5, r0, r6
+        SHRI    r5, 1                   ; Z: directed at this device, C: Get UDID
+        BNZ     idle                    ; at another device: no ACK
+        OUT     r1
+        BC      p_udid2                 ; odd: Get UDID, whatever AR is
+        CALL    aclk
+        JMP     p_reset                 ; even: Reset Device
+j_asgn: JMP     p_assign
+u_read: OUT     r1                      ; read at 0x61: ACK, then Get UDID's data
+        CMPI    r2, K_UDID
+        BNZ     u_none
+        MOV     r7, r4
+        ADDI    r7, UCOUNT              ; 0x11, UDID byte 15 .. 0, Data 17
+        LDI     r6, 18
+        JMP     r_go
+
+
+; ---------------------------------------------------------------------------
+; At the device's own address. Each ACK is decided within a few slots of
+; the SCL fall that ends the byte, and the bookkeeping waits until the ACK's
+; clock is over (the header's "Rate").
+; ---------------------------------------------------------------------------
+a_core: BC      c_read
+        OUT     r1                      ; ACK the address
+        CALL    aclk
+        CALL    rbyte                   ; the command c
+        CMPI    r0, 0x1F
+        BC      c_hi
+        OUT     r1                      ; ACK: a register command
+        MOV     r7, r4
+        ADDI    r7, STG                 ; writes are staged
+        LDI     r6, 1
+        LDI     r5, K_BYTE
+        CMPI    r0, 0x10
+        BNC     c_set                   ; c < 0x10: a byte register
+        SUBI    r0, 16                  ; a word: R[c-16], R[c-15]
+        LDI     r6, 2
+        LDI     r5, K_WORD
+c_set:  ST      r0, r4, CREG
+        ST      r5, r4, KIND
+        CALL    aclk                    ; (the 14 slots above fit in its clock)
+        JMP     w_data
+c_hi:   CMPI    r0, 0x20
+        BZ      c_block
+        CMPI    r0, 0x30
+        BNZ     idle                    ; no such command: no ACK
+        OUT     r1                      ; Process Call
+        CALL    aclk
+        LDI     r5, K_PCALL
+        ST      r5, r4, KIND
+        MOV     r7, r4
+        ADDI    r7, STG
+        LDI     r6, 2
+pc_loop: CALL   rbyte                   ; the word, kept complemented
+        NOT     r0, r0
+        CALL    ack_st
+        DJNZ    r6, pc_loop
+        JMP     w_data                  ; r6 = 0: a PEC, or the repeated START
+c_block: OUT    r1                      ; Block Write
+        CALL    aclk
+        LDI     r5, K_BLOCK
+        ST      r5, r4, KIND
+        MOV     r7, r4
+        ADDI    r7, BLK
+        CALL    rbyte                   ; the count
+        CMPI    r0, 17
+        BC      c_bad                   ; over 16 bytes: NACK
+        MOV     r6, r0
+        CALL    ack_st                  ; the count into BLK[0]
+        CMPI    r6, 0
+        BZ      w_data                  ; no data: the PEC is next
+        ; fall through: the data bytes
+
+; Data bytes into r7 until r6 reaches 0; the byte after that is the PEC.
+; A complete write with no PEC waits for the STOP (PEND).
+w_data: CALL    rbyte
+        CMPI    r6, 0
+        BZ      w_pec
+        CALL    ack_st
+        SUBI    r6, 1
+        BNZ     w_data
+        LDI     r5, 1
+        ST      r5, r4, PEND
+        JMP     w_data
+w_pec:  STCRC   r5
+        SHRI    r5, 8                   ; Z: the CRC over the PEC is 0
+        BNZ     w_bad
+        OUT     r1                      ; ACK the PEC
+        CALL    aclk
+        LDI     r5, 0
+        ST      r5, r4, PEND
+        CALL    commit
+        JMP     idle                    ; more bytes would get no ACK
+w_bad:  LDI     r5, 0                   ; a wrong PEC: NACK, drop the write
+        ST      r5, r4, PEND
+        LD      r6, r4, KIND
+        CMPI    r6, K_BLOCK
+        BNZ     idle_a
+c_bad:  MOV     r7, r4
+        ADDI    r7, BLK
+        LDI     r5, 0
+        ST      r5, r7, 0               ; a bad block leaves the buffer empty
+        JMP     idle
+
+; ---------------------------------------------------------------------------
+; Reads. The address byte with R/W = 1 came after a command and a repeated
+; START (r2 = that command's kind). The ACK stays on SDA through its clock
+; (aclkh) and the first data bit follows its fall; meanwhile r7 is pointed
+; at the bytes to send, r6 set to their number and r0 to the first.
+; ---------------------------------------------------------------------------
+c_read: CMPI    r2, 0
+        BZ      idle_a                    ; no command before it: no ACK
+        OUT     r1                      ; ACK
+        CMPI    r2, K_BYTE
+        BZ      r_byte
+        CMPI    r2, K_WORD
+        BZ      r_word
+        CMPI    r2, K_BLOCK
+        BNZ     r_pcall
+        MOV     r7, r4                  ; Block Read: the count, the bytes
+        ADDI    r7, BLK
+        LD      r6, r7, 0
+        ADDI    r6, 1
+        JMP     r_go
+r_pcall: MOV    r7, r4                  ; Process Call: the staged word
+        ADDI    r7, STG
+        LDI     r6, 2
+        JMP     r_go
+r_word: LDI     r6, 2
+        JMP     r_reg
+r_byte: LDI     r6, 1
+r_reg:  LD      r7, r4, CREG
+        ADD     r7, r7, r4
+        ADDI    r7, REGS
+        JMP     r_go
+r_go:   LD      r0, r7, 0
+        CALL    aclkh
+send:   CALL    tbyte                   ; returns at the 8th fall, SDA let go
+        SUBI    r6, 1
+        BNC     idle_a                    ; that was the PEC: the host stops
+        BZ      s_pec
+        ADDI    r7, 1
+        LD      r0, r7, 0               ; the next byte
+        JMP     s_ack
+s_pec:  STCRC   r0
+        SHRI    r0, 8                   ; the PEC: the CRC of all before it
+s_ack:  CALL    mack                    ; Z: the host ACKed
+        BZ      send
+        JMP     idle                    ; NACK: the read is over
+u_none: CALL    aclk                    ; no Get UDID pending: nothing to send
+idle_a: JMP     idle                    ; (in reach of the branches near it)
+
+; ---------------------------------------------------------------------------
+; Thread 2's quarter: its entry (device B runs the same code), Assign
+; Address, the subroutines.
+; ---------------------------------------------------------------------------
+        .thread 2
+        JMP     start
+idle_b: JMP     idle                    ; (in reach of the branches below)
+
+p_assign: LDI   r5, K_ASSIGN
+        ST      r5, r4, KIND
+        CALL    rbyte                   ; the count, 0x11
+        CMPI    r0, UCOUNT_V
+        BNZ     idle_b
+        OUT     r1
+        CALL    aclk
+        MOV     r7, r4
+        ADDI    r7, UDID
+        LDI     r6, 16
+as_loop: LD     r2, r7, 0               ; the UDID byte expected next
+        CALL    rbyte
+        CMP     r0, r2
+        BNZ     idle_b                    ; another device's UDID: NACK, wait
+        OUT     r1
+        CALL    aclk
+        ADDI    r7, 1
+        DJNZ    r6, as_loop
+        MOV     r7, r4
+        ADDI    r7, NEWADDR
+        CALL    rbyte                   ; the new address
+        CALL    ack_st
+        JMP     w_data                  ; r6 = 0: the PEC
+
+; ---------------------------------------------------------------------------
+; rbyte: receive a byte into r0, MSB first; every bit also enters the CRC
+; (SHI). Entered with SCL low and SDA let go; returns at the SCL fall after
+; the 8th bit with r1 = 0, which the callers use as the ACK level for OUT.
+; Only the first bit of a byte can be a repeated START or a STOP (they
+; come after an ACK), so only it is watched while SCL is high; the other
+; seven wait for the fall with WAITP. At every SCL fall a deadline TMO
+; ticks ahead is set: SCL still low then is the timeout (to idle, which
+; lets go of SDA). A START or STOP leaves through rs_seen or stop; the
+; return address left on the stack is simply overwritten later.
+; ---------------------------------------------------------------------------
+rbyte:  CSRR    r3, CRC                 ; the CRC before this byte
+        LDI     r0, 0
+        LDSR    r0
+        LDI     r1, 7
+        SETD    TMO
+        WAITP   SCL, 1, T
+        BT      idle_b                    ; SCL held low: timeout
+        SHI                             ; the first bit
+        IN      r0                      ; its level
+rb_hi:  JP      SCL, 0, rb_bits         ; SCL fell: an ordinary bit
+        IN      r5
+        CMP     r5, r0
+        BZ      rb_hi
+        JP      SCL, 0, rb_bits         ; SDA moved after SCL fell: data
+        CMPI    r5, 0
+        BNZ     stop                    ; SDA rose while SCL high: STOP
+rs_seen: CSRW   CRC, r3                 ; fell: repeated START; the PEC goes on
+        JMP     rstart
+rb_bits: SETD   TMO
+        WAITP   SCL, 1, T
+        BT      idle_b
+        SHI
+        WAITP   SCL, 0
+        DJNZ    r1, rb_bits
+        STSR    r0
+        RET
+
+; The 9th clock of a byte this device ACKed (SDA low): wait for it to end,
+; then let go of SDA (aclk) or keep it, a read's first bit coming (aclkh).
+aclk:   SETD    TMO
+        WAITP   SCL, 1, T
+        BT      idle_b
+        WAITP   SCL, 0
+        LDI     r5, 1
+        OUT     r5
+        RET
+aclkh:  SETD    TMO
+        WAITP   SCL, 1, T
+        BT      idle_b
+        WAITP   SCL, 0
+        RET
+
+; ack_st: ACK the byte in r0, store it at r7 (moved on), finish the clock.
+ack_st: OUT     r1
+        ST      r0, r7, 0
+        ADDI    r7, 1
+        JMP     aclk
+
+; mack: the host's ACK clock after a byte sent: Z = ACK.
+mack:   SETD    TMO
+        WAITP   SCL, 1, T
+        BT      idle_b
+        IN      r5
+        CMPI    r5, 0
+        WAITP   SCL, 0
+        RET
+
+; tbyte: send r0[7:0] MSB first through SHO (SDA let go for a 1; the bit
+; enters the CRC). A 1 sent that reads back 0 is a collision: this device
+; has lost the arbitration (ARP's Get UDID) and stops sending (to idle).
+; Returns at the 8th fall with SDA let go for the host's ACK.
+tbyte:  SHLI    r0, 8
+        LDSR    r0
+        LDI     r1, 8
+tb_bit: SHO
+        SHLI    r0, 1                   ; C = the bit just sent
+        SETD    TMO
+        WAITP   SCL, 1, T
+        BT      idle_b
+        BNC     tb_low
+        IN      r5
+        CMPI    r5, 0
+        BZ      idle_b                    ; sent 1, the line is 0: lost
+tb_low: WAITP   SCL, 0
+        DJNZ    r1, tb_bit
+        LDI     r5, 1
+        OUT     r5
+        RET
+
+; stop: a STOP inside a message. A write that is complete but had no PEC
+; is applied now (ARP commands never get here with PEND set).
+stop:   LD      r5, r4, PEND
+        CMPI    r5, 0
+        BZ      idle_b
+        CALL    commit
+        JMP     idle
+
+; commit: apply the write the command kind names.
+commit: LD      r5, r4, KIND
+        CMPI    r5, K_BYTE
+        BZ      cm_byte
+        CMPI    r5, K_WORD
+        BZ      cm_word
+        CMPI    r5, K_PREP
+        BZ      cm_prep
+        CMPI    r5, K_RESET
+        BZ      cm_reset
+        CMPI    r5, K_ASSIGN
+        BNZ     cm_ret                  ; Block Write, Process Call: in place
+        LD      r5, r4, NEWADDR         ; Assign Address: the UDID matched
+        SHRI    r5, 1                   ; (bit 0 is ignored, 6.6.3.5)
+        ST      r5, r4, ADDR
+        LDI     r5, 1
+        ST      r5, r4, AR
+cm_ret: RET
+cm_reset: LD    r5, r4, DEFADDR         ; back to the default address
+        ST      r5, r4, ADDR
+cm_prep: LDI    r5, 0                   ; AR cleared
+        ST      r5, r4, AR
+        RET
+cm_word: LD     r2, r4, CREG
+        ADD     r2, r2, r4
+        LD      r5, r4, STG + 1
+        ST      r5, r2, REGS + 1
+        JMP     cm_b2
+cm_byte: LD     r2, r4, CREG
+        ADD     r2, r2, r4
+cm_b2:  LD      r5, r4, STG
+        ST      r5, r2, REGS
+        RET
+
+; ---------------------------------------------------------------------------
+; The data blocks, in thread 3's quarter (offsets as the .equ list above).
+; The UDIDs are illustrative (as the specification's own examples in
+; 6.6.3.14 are): capabilities 0x81 (dynamic and volatile address, PEC
+; supported, Table 6), version 0x08 (UDID version 1, Table 7), vendor 0x1234,
+; device 0x4C4D, interface 0x0005 (SMBus 3.0, Table 8), no subsystem IDs
+; (6.6.1.4), vendor-specific ID 1 for device A and 0 for device B: they
+; differ only in the last bit, so Get UDID arbitrates to the end.
+; ---------------------------------------------------------------------------
+        .thread 3
+        .org    0x180
+dev_a:  .word   45450, 1, 0x30, 0x30, 0, 0, 0, 0        ; tick, SDA BIDIR1, 0x30
+        .word   0x11, 0x81, 0x08, 0x12, 0x34, 0x4C, 0x4D, 0x00
+        .word   0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        .word   0x01, 0, 0, 0, 0, 0, 0, 0                ; UDID byte 0; ABYTE..
+        .word   0, 0, 0, 0, 0, 0, 0, 0                   ; R[0..]
+        .word   0, 0, 0, 0, 0, 0, 0, 0                   ; .. R[15]
+        .word   0, 0, 0, 0, 0, 0, 0, 0                   ; BLK
+        .word   0, 0, 0, 0, 0, 0, 0, 0
+dev_b:  .word   45450, 5, 0x31, 0x31, 0, 0, 0, 0        ; tick, SDA BIDIR5, 0x31
+        .word   0x11, 0x81, 0x08, 0x12, 0x34, 0x4C, 0x4D, 0x00
+        .word   0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        .word   0x00, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0
