@@ -1,0 +1,236 @@
+; jjy_rx.loom
+; JJY time code receiver on IN0: reads the baseband envelope of NICT's
+; long-wave stations (a receiver module's output, high at full carrier),
+; classifies each second's pulse, finds the minute on the double marker (P0
+; at second 59, then M), checks PA1 and PA2, and reports each good minute's
+; time to the host.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names JJY.
+; It uses hardware built for other jobs: the edge wait (WAITE, built for
+; clock-following protocols) to find each second's rise, the deadline timer
+; (SETD, WAITD) to sample the pin at fixed times after it, PAR (built for
+; UART parity) for the even-parity check, and the output FIFO. Nothing in
+; Loom was built for a one-bit-a-second code. What the firmware does that no
+; hardware does: the width classes, the minute sync, the frame check (every
+; group between two markers the right length), the parity check, the BCD
+; fields and the call-sign minutes, whose Morse it steps over.
+;
+; Pin: JJY = IN0, high while the carrier is at full power. Each second's rise
+; starts it; the pin is read 100, 350 and 650 ms after the rise:
+;   low at 100 ms    no pulse (a glitch): the minute sync is dropped
+;   low at 350 ms    a marker (nominal 200 ms)
+;   low at 650 ms    a 1 (nominal 500 ms)
+;   high at 650 ms   a 0 (nominal 800 ms)
+; so a pulse is taken as a marker from 100 to 350 ms, a 1 from 350 to 650,
+; a 0 from 650 ms on (the thresholds are halfway between NICT's widths; the
+; next rise must come after the fall). NICT's +-5 ms is far inside these.
+;
+; Minute sync: two markers in a row are P0 and M; from M the program expects
+; P1..P5 and P0 at 9, 19, 29, 39, 49, 59 with 8 data seconds before P1 and 9
+; before each of the others. A group of the wrong length, a pulse it cannot
+; classify, or a data second where M should be drops the sync; the next two
+; markers in a row restore it.
+;
+; Call-sign minutes: when the minute just read is 15 or 45, the program does
+; not read seconds 40..48 (NICT keys the call sign there): after P4 it waits
+; to 48.95 s and takes the next rise as P5. That minute's year, day of week
+; and LS bits are not sent; the program reports the ones it last read.
+;
+; Host format (FIFO space, thread 2): four OUTQ words a minute, pushed at P0
+; (59.35 s) for the minute that began at the M before it, the time of that M
+; as NICT defines it, all in BCD, the same layout as jjy_gen's host words:
+;   word 0  bits 6:0 minute, bits 13:8 hour
+;   word 1  bits 11:0 day of year
+;   word 2  bits 7:0 year, bit 8 LS2, bit 9 LS1, bits 12:10 day of week
+;   word 3  bits 5:0 ST1..ST6 (a call-sign minute), bit 15 set in a
+;           call-sign minute
+; A minute that fails PA1 or PA2 is not reported (it is still used for the
+; sync). The host must read each report before the next one (OUTQ holds 4).
+; Nothing is read from INQ.
+;
+; Tick (set by the host before RUN): one tick is 1 ms, as for jjy_gen:
+; 45.45 MHz TICK_INT 45450; the RTL tests run TICK_INT 2. The deadline
+; schedule is proved for ticks of 2 clocks or more.
+;
+; Memory: 512-word build, thread 2's section from word 256, running past
+; its quarter into thread 3's: thread 3 must not be started with this image.
+; jjy_gen on thread 0 runs into thread 1's quarter, so the two run together
+; as threads 0 and 2 (words 0..250 and 256..411). Word counts: see the
+; firmware README.
+;
+; Wire format: NICT, jjy.nict.go.jp/jjy/trans/index-e.html and the figures
+; of timecode1-e.html and timecode2-e.html (read 2026-12-25); full citations
+; in tools/protomodels/jjy.py.
+;
+; Registers: r0 minute and hour; r1 day; r2 year, LS, day of week; r3 the
+; ST bits and the call-sign flag; r4 the sync state (0 no sync, 8 no sync and
+; the last second a marker, 1..6 the marker expected next: P1..P5, P0, 7 M
+; expected); r5 1 after a parity error in this minute; r6 the group being
+; read (a 1, the sentinel, then each bit shifted in at bit 0); r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 2
+        .pins   JIN = IN0
+        .tick   2                       ; the shortest tick the schedule is proved for
+
+start:  LDI     r4, 0                   ; no sync
+        LDI     r2, 0
+; A second: its rise, then the pin at 100, 350 and 650 ms.
+rxw:    WAITE   JIN, RISE
+        SETD    0                       ; TD: the rise, as seen
+        WAITD   100
+        JP      JIN, 1, rq1
+        JMP     lost                    ; low at 100 ms: no pulse
+rq1:    WAITD   250
+        JP      JIN, 1, rq2
+        JMP     mark                    ; low at 350 ms: a marker
+rq2:    WAITD   150
+        WAITD   150                     ; 650 ms
+        LDI     r7, 1
+        JP      JIN, 0, bit             ; low at 650 ms: a 1
+        LDI     r7, 0                   ; still high: a 0
+bit:    CMPI    r4, 0
+        BZ      rxw                     ; no sync: nothing to keep
+        CMPI    r4, 7
+        BC      lost                    ; 7 or 8: a data second where M belongs
+        SHLI    r6, 1
+        OR      r6, r6, r7
+        JMP     rxw
+lost:   LDI     r4, 0
+        JMP     rxw
+
+; A marker, 350 ms in.
+mark:   CMPI    r4, 0
+        BNZ     mk1
+        LDI     r4, 8                   ; the first of two
+        JMP     rxw
+mk1:    CMPI    r4, 7
+        BC      mstart                  ; 7 or 8: this one is M
+        MOV     r7, r6                  ; the group's length: the sentinel
+        SHRI    r7, 9                   ; at bit 9 (nine seconds) or, before
+        CMPI    r4, 1                   ; P1, at bit 8
+        BNZ     mk2
+        MOV     r7, r6
+        SHRI    r7, 8
+mk2:    CMPI    r7, 1
+        BNZ     mbad
+        CMPI    r4, 1
+        BZ      p1
+        CMPI    r4, 2
+        BZ      p2
+        CMPI    r4, 3
+        BZ      p3
+        CMPI    r4, 4
+        BZ      p4
+        CMPI    r4, 5
+        BZ      p5
+        JMP     p0
+mnext:  INC     r4
+        LDI     r6, 1
+        JMP     rxw
+mbad:   LDI     r4, 8                   ; this marker may be a P0
+        JMP     rxw
+mstart: LDI     r4, 1                   ; M: P1 next
+        LDI     r5, 0
+        LDI     r6, 1
+        JMP     rxw
+
+p1:     MOV     r0, r6                  ; 1..8: minute 40 20 10, 0, 8 4 2 1
+        SHRI    r0, 5
+        ANDI    r0, 7
+        SHLI    r0, 4
+        MOV     r7, r6
+        ANDI    r7, 15
+        OR      r0, r0, r7
+        JMP     mnext
+p2:     MOV     r7, r6                  ; 10..18: 0 0, hour 20 10, 0, 8 4 2 1
+        SHRI    r7, 5
+        ANDI    r7, 3
+        SHLI    r7, 4
+        MOV     r1, r6
+        ANDI    r1, 15
+        OR      r7, r7, r1
+        SWAP    r7, r7                  ; to 13:8
+        OR      r0, r0, r7
+        JMP     mnext
+p3:     MOV     r1, r6                  ; 20..28: 0 0, day 200 100, 0, 80..10
+        SHRI    r1, 5
+        ANDI    r1, 3
+        SHLI    r1, 8
+        MOV     r7, r6
+        ANDI    r7, 15
+        SHLI    r7, 4
+        OR      r1, r1, r7
+        JMP     mnext
+p4:     MOV     r7, r6                  ; 30..38: day 8 4 2 1, 0 0, PA1, PA2, SU1
+        SHRI    r7, 5
+        ANDI    r7, 15
+        OR      r1, r1, r7
+        MOV     r7, r0                  ; the hour and PA1 (bit 2) at bit 6:
+        SHRI    r7, 8                   ; an even number of 1s is good
+        MOV     r3, r6
+        ANDI    r3, 4
+        SHLI    r3, 4
+        OR      r7, r7, r3
+        PAR     r7, r7
+        BNC     pa2
+        LDI     r5, 1                   ; PA1 fails
+pa2:    MOV     r7, r0                  ; the minute at 15:9 and PA2 (bit 1)
+        SHLI    r7, 9                   ; at bit 8
+        MOV     r3, r6
+        ANDI    r3, 2
+        SHLI    r3, 7
+        OR      r7, r7, r3
+        PAR     r7, r7
+        BNC     pcall
+        LDI     r5, 1                   ; PA2 fails
+pcall:  LDI     r3, 0                   ; a call-sign minute (15 or 45)?
+        MOV     r7, r0
+        SHLI    r7, 9
+        SHRI    r7, 9
+        CMPI    r7, 0x15
+        BZ      pc1
+        SUBI    r7, 0x30                ; 0x45 becomes 0x15
+        CMPI    r7, 0x15
+        BNZ     mnext
+pc1:    LDIH    r3, 0x80
+        INC     r4                      ; P5 next, after a full group:
+        LDI     r6, 1                   ; seconds 40..48 are not read
+        SHLI    r6, 9
+        LDI     r7, 64                  ; 39.35 s + 64 * 150 ms = 48.95 s
+skip:   WAITD   150
+        DJNZ    r7, skip
+        JMP     rxw                     ; P5's rise at 49.0 s
+p5:     MOV     r7, r3                  ; 40..48: SU2, year 80..1
+        SHLI    r7, 1
+        BC      mnext                   ; a call-sign minute: no year
+        MOV     r7, r6
+        SHLI    r7, 8
+        SHRI    r7, 8
+        SHRI    r2, 8
+        SHLI    r2, 8
+        OR      r2, r2, r7
+        JMP     mnext
+p0:     MOV     r7, r3                  ; 50..58
+        SHLI    r7, 1
+        BNC     p0n
+        MOV     r7, r6                  ; a call-sign minute: ST1..ST6, 0 0 0
+        SHRI    r7, 3
+        ANDI    r7, 63
+        OR      r3, r3, r7
+        JMP     p0r
+p0n:    MOV     r7, r6                  ; day of week 4 2 1, LS1, LS2, 0 0 0 0
+        SHRI    r7, 4
+        ANDI    r7, 31
+        SWAP    r7, r7                  ; to 12:8
+        SHLI    r2, 8
+        SHRI    r2, 8
+        OR      r2, r2, r7
+p0r:    CMPI    r5, 0
+        BNZ     mnext                   ; a parity error: not reported
+        PUSH    r0
+        PUSH    r1
+        PUSH    r2
+        PUSH    r3
+        JMP     mnext
