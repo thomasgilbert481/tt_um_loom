@@ -1,0 +1,327 @@
+; canfd_rx.loom
+; A CAN FD receiver that acknowledges: one base-format data frame with
+; bit-rate switching (BRS) at a time, the dynamic stuff bits removed, a
+; bit-serial CRC-17 kept in software with the stuff bits in it, the fixed
+; stuff bits of the CRC field checked, the ACK slot driven dominant only when
+; the frame was good, and the frame reported to the host. Written on
+; 2026-12-25, after the hardware was complete (D-032), as a protocol Loom was
+; not designed for (D-035).
+;
+; The frame is Bosch "CAN with Flexible Data-Rate Specification" version 1.0
+; (2012), non-ISO CAN FD, as canfd_tx sends it: the CRC register starts at 0
+; and covers SOF to the end of the data field with the stuff bits included;
+; the CRC sequence carries a fixed stuff bit before every fourth CRC bit from
+; the first. ISO 11898-1:2015 was not read and is not received.
+;
+; Hardware used, and what it was built for: the bit engine of slice A
+; (SEMANTICS 6.9, 6.9.1), built for USB and classic CAN, here its CAN
+; destuffer (STUFF = 2): SHI drops each dynamic stuff bit, sets T on a stuff
+; error and counts only data bits in CNT, which marks the end of the
+; arbitration bits, of the header and of each data byte. IN reads the same
+; raw bit for the CRC. The data memory (6.11) holds the DLC table and the
+; received bytes. What the firmware does that no hardware does: the hard
+; synchronisation on SOF (a TICK_INT write restarts the tick grid, SEMANTICS
+; 4), the switch of the bit time at the sample point of BRS (Bosch section
+; 8), the CRC-17 with the stuff bits in it (the engine's CRC is 16 bits and
+; leaves stuff bits out), the DLC codes 9 to 15, the fixed stuff bits, the
+; CRC delimiter check and the ACK.
+;
+; The CRC step. The CRC bits themselves go through the same register as the
+; frame bits, so a good frame leaves it at zero (init 0, no final XOR). The
+; register is r1 = reg[16:1] and r5 = reg[0]: the polynomial's bit 0 is 1,
+; so reg[0] after a step is that step's feedback bit, and the 17-bit shift
+; is one ADD and one OR. Nine slots a bit.
+;
+; Rates. The host sets thread 0's tick to a quarter of the data bit; the
+; nominal bit is 8 ticks (R = 2, fixed by this program). Every deadline pair
+; is proved at a 21-clock tick (.tick below): data bit 84 clocks, 541 kbit/s
+; at 45.45 MHz, nominal 270 kbit/s. The longest gap is a byte's last bit
+; (21 slots: the CRC step, the byte store and the CNT reload). 500 kbit/s
+; with 250 kbit/s is TICK_INT 22, TICK_FRAC 186 (22.73 clocks).
+; Sample points: the SOF falling edge restarts the tick grid; every nominal
+; bit is read 5 ticks plus the edge and slot latency (about 10 clocks) after
+; its start, 68 % of the nominal bit on the model at both rates. The data
+; bits are read 4 ticks after BRS's sample point (Bosch 8: BRS lasts NSP +
+; DBT - DSP), so a data bit is read at the transmitter's data sample point
+; less 1 tick plus the same latency: 62 % with a DSP of 3 of 4 ticks (3 to 8
+; clocks of IN-to-SHI room remain at the end of the bit). No
+; resynchronisation (as can_loopback): the two clocks must agree closely;
+; the tolerance was not measured.
+;
+; Not done, said plainly: CRC-21. Frames of DLC 11 to 15 (20 to 64 bytes)
+; are received byte by byte but their CRC is not checked: status bit 5,
+; never acknowledged. Checking it needs CRC-17 and CRC-21 kept side by side
+; until the DLC is known, about 24 slots a bit here; not done in this first
+; receiver. Also not done: error frames, extended identifiers, frames
+; without BRS (BRS must be recessive), bit-rate resynchronisation, the
+; transmitter delay compensation.
+;
+; Pins: RX = IN0 (a transceiver's RXD, the bus), ACK = OUT0 (to its TXD,
+; 1 = recessive). Thread 0, 251 words: code 0x000..0x0EA spills into thread
+; 1's quarter, and the DLC table, the arbitration word and the buffer are in
+; thread 3's (0x180..0x1D5), so threads 1 and 3 must not run with it.
+;
+; Host words, OUTQ[0], per frame, after the ACK slot:
+;   status: bit 0 ACK sent, bit 1 fixed stuff error, bit 2 CRC delimiter
+;     dominant, bit 3 dynamic stuff error, bit 4 CRC mismatch, bit 5 CRC-21
+;     frame (not checked);
+;   {ID[10:0], r1, IDE, EDL, r0, BRS}; {ESI, DLC[3:0]}; then one word per
+;   data byte (the byte in 7:0).
+
+        .imem   512
+        .pins   ACK = OUT0, RX = IN0
+        .equ    CFG = (1 << 1) | (2 << 5)       ; MSB first, STUFF = CAN
+        .equ    TAB = 0x180                     ; DLC -> bytes, 16 words
+        .equ    V_ID = 16                       ; TAB + 16: the arbitration word
+        .equ    BUFO = 20                       ; TAB + 20: the data bytes
+        .equ    BUF = TAB + BUFO                ; 64 words, then 2 marker words
+        .equ    P17 = 0xB42D                    ; CRC_17 0x3685B >> 1
+
+        .thread 0
+        .tick   21
+        SETP    ACK, 1
+        .csr    BE_PINS, pin(RX) << 5
+        .csr    INGRP, (1 << 5) | pin(RX)      ; IN reads RX into bit 0
+frame:  MOV16   r4, TAB
+        MOV16   r3, P17
+        LDI     r1, 0                   ; the CRC register
+        LDI     r5, 0
+        LDI     r0, 17
+        CSRW    CNT, r0                 ; SOF .. BRS: 17 data bits
+        LDI     r0, CFG
+        CSRW    BE_CFG, r0              ; clears the destuffing state
+        LDI     r0, 0
+        CSRW    FLAGS, r0               ; T = 0
+        CSRR    r7, TICK_INT
+        WAITE   RX, FALL                ; SOF: hard synchronisation
+        CSRW    TICK_INT, r7            ; the tick grid restarts here
+        SETD    5                       ; SOF's sample point
+        WAITD   0
+        BRA     a1
+; Arbitration bits, nominal (8 ticks): ID, r1, IDE, EDL, r0 and BRS.
+al:     WAITD   8
+a1:     IN      r6
+        SHI
+        BZ      brs                     ; the 17th data bit: BRS
+        SHLI    r6, 15
+        MOV     r7, r6                  ; CRC step (9 slots)
+        XOR     r7, r7, r1
+        ADD     r1, r1, r1
+        OR      r1, r1, r5
+        ADD     r7, r7, r7
+        LDI     r5, 0
+        BNC     a2
+        LDI     r5, 1
+        XOR     r1, r1, r3
+a2:     BRA     al
+; BRS sampled: the rate switches here (Bosch section 8). The arbitration word
+; {ID, r1, IDE, EDL, r0, BRS} is the whole of SR.
+brs:    SHLI    r6, 15
+        MOV     r7, r6
+        XOR     r7, r7, r1
+        ADD     r1, r1, r1
+        OR      r1, r1, r5
+        ADD     r7, r7, r7
+        LDI     r5, 0
+        BNC     b2
+        LDI     r5, 1
+        XOR     r1, r1, r3
+b2:     STSR    r0
+        ST      r0, r4, V_ID
+        LDI     r7, 5
+        CSRW    CNT, r7                 ; ESI and DLC: 5 data bits
+        LDI     r2, 8
+; ESI and DLC, data bits (4 ticks). ESI is read 4 ticks after BRS's sample.
+hl:     WAITD   4
+        IN      r6
+        SHI
+        BZ      hdr                     ; d0
+        SHLI    r6, 15
+        MOV     r7, r6
+        XOR     r7, r7, r1
+        ADD     r1, r1, r1
+        OR      r1, r1, r5
+        ADD     r7, r7, r7
+        LDI     r5, 0
+        BNC     h2
+        LDI     r5, 1
+        XOR     r1, r1, r3
+h2:     BRA     hl
+hdr:    SHLI    r6, 15
+        MOV     r7, r6
+        XOR     r7, r7, r1
+        ADD     r1, r1, r1
+        OR      r1, r1, r5
+        ADD     r7, r7, r7
+        LDI     r5, 0
+        BNC     h3
+        LDI     r5, 1
+        XOR     r1, r1, r3
+h3:     STSR    r0
+        ANDI    r0, 15                  ; DLC
+        ADD     r7, r0, r4
+        LD      r0, r7, 0               ; its byte count (Bosch p12)
+        CSRW    CNT, r2                 ; 8 data bits a byte
+        ADDI    r4, BUFO                ; r4: the next byte's address
+; The first bit after the DLC: a data bit, or with DLC 0 the first fixed
+; stuff bit.
+        WAITD   4
+        IN      r7
+        SHI                             ; with DLC 0 this takes the fixed stuff
+        CMPI    r0, 0                   ; bit as a data bit (or drops it as a
+        BZ      fs1                     ; due stuff bit); the report undoes it
+        MOV     r6, r7
+        SHLI    r6, 15
+        MOV     r7, r6
+        XOR     r7, r7, r1
+        ADD     r1, r1, r1
+        OR      r1, r1, r5
+        ADD     r7, r7, r7
+        LDI     r5, 0
+        BNC     dl
+        LDI     r5, 1
+        XOR     r1, r1, r3
+; The data field: one raw bit a pass, the engine drops the stuff bits.
+dl:     WAITD   4
+        IN      r6
+        SHI
+        BZ      byte                    ; 8 data bits in
+d2:     SHLI    r6, 15
+        MOV     r7, r6
+        XOR     r7, r7, r1
+        ADD     r1, r1, r1
+        OR      r1, r1, r5
+        ADD     r7, r7, r7
+        LDI     r5, 0
+        BNC     d3
+        LDI     r5, 1
+        XOR     r1, r1, r3
+d3:     BRA     dl
+byte:   STSR    r7
+        ST      r7, r4, 0               ; the byte in 7:0
+        ADDI    r4, 1
+        CSRW    CNT, r2
+        DJNZ    r0, d2
+        SHLI    r6, 15                  ; the last data bit
+        MOV     r7, r6
+        XOR     r7, r7, r1
+        ADD     r1, r1, r1
+        OR      r1, r1, r5
+        ADD     r7, r7, r7
+        LDI     r5, 0
+        BNC     fsw
+        LDI     r5, 1
+        XOR     r1, r1, r3
+; The CRC field (Bosch 3.2.1 and 5). The first fixed stuff bit must be the
+; inverse of the last data-field bit (r6[15]); an error, and a CRC-21 frame,
+; flip the CRC register's bit 0, so the CRC can no longer come out zero.
+fsw:    WAITD   4
+        IN      r7
+fs1:    SHLI    r7, 15
+        XOR     r7, r7, r6
+        ADD     r7, r7, r7              ; C = they differ
+        BC      f1
+        SIG     1                       ; fixed stuff error
+        XORI    r5, 1
+f1:     LDI     r2, 4                   ; CRC bits to the next fixed stuff bit
+        LDI     r0, 17                  ; CRC_17 bits
+        MOV16   r7, BUF + 17
+        CMP     r4, r7
+        BNC     cb
+        XORI    r5, 1                   ; more than 16 bytes: CRC_21, not checked
+        SIG     5
+cb:     WAITD   4                       ; a CRC bit, into the same register
+        IN      r6
+        SHLI    r6, 15
+        MOV     r7, r6
+        XOR     r7, r7, r1
+        ADD     r1, r1, r1
+        OR      r1, r1, r5
+        ADD     r7, r7, r7
+        LDI     r5, 0
+        BNC     c1
+        LDI     r5, 1
+        XOR     r1, r1, r3
+c1:     DJNZ    r0, c2
+        BRA     done
+c2:     DJNZ    r2, cb
+        WAITD   4                       ; a fixed stuff bit after every fourth
+        IN      r7
+        SHLI    r7, 15
+        XOR     r7, r7, r6
+        ADD     r7, r7, r7
+        BC      f2
+        SIG     1
+        XORI    r5, 1
+f2:     STSR    r7
+        ST      r7, r4, 0               ; the last 16 data bits (DLC 0: ESI, DLC)
+        LDI     r2, 4
+        BRA     cb
+; c0 has been read. Good when the register is zero, no stuff error (T) and
+; the CRC delimiter recessive; then ACK, dominant for the 8-tick ACK slot,
+; which starts 4 + 8 - S ticks after c0's sample point, S being this
+; receiver's nominal sample point in ticks (5 plus the latency): c0's rest
+; and the delimiter of DSP + 8 - NSP ticks (Bosch section 8) seen through
+; the hard sync. WAITD 7 lands the ACK about 15 clocks after the slot starts.
+done:   OR      r7, r1, r5
+        LDI     r0, 0
+        NOP
+        NOP
+        NOP
+        IN      r2                      ; the CRC delimiter, 3.3 ticks or more after c0's sample
+        BT      nack
+        CMPI    r7, 0
+        BNZ     nack
+        CMPI    r2, 0
+        BZ      nack
+        LDI     r0, 1
+        WAITD   7
+        SETP    ACK, 0                  ; ACK slot
+        WAITD   8
+        SETP    ACK, 1
+        BRA     rep
+nack:   WAITD   7
+        WAITD   8
+; The report (untimed).
+rep:    CSRR    r6, SFLAGS
+        ANDI    r6, 34                  ; SIG 1 fixed stuff, SIG 5 CRC_21
+        OR      r0, r0, r6
+        CLR     1
+        CLR     5
+        BNT     p1
+        ORI     r0, 8
+p1:     CMPI    r2, 0
+        BNZ     p2
+        ORI     r0, 4
+p2:     CMPI    r7, 0
+        BZ      p3
+        ORI     r0, 16
+p3:     PUSH    r0
+        MOV16   r1, TAB
+        LD      r7, r1, V_ID
+        PUSH    r7
+        MOV16   r1, BUF
+        SUB     r2, r4, r1              ; bytes received
+        BZ      q0
+        LD      r7, r1, 0
+        SHRI    r7, 8                   ; ESI, DLC came before the first byte
+        BRA     q1
+q0:     LD      r7, r4, 0               ; DLC 0: d0 = 0, the fixed stuff bit 1;
+        SHRI    r7, 1                   ; bit 0 set: it was shifted in after
+        BC      q1                      ; ESI, DLC; clear: it was dropped
+        SHLI    r7, 1
+q1:     ANDI    r7, 31
+        PUSH    r7
+ql:     CMPI    r2, 0
+        BZ      qe
+        LD      r7, r1, 0
+        SHLI    r7, 8
+        SHRI    r7, 8
+        PUSH    r7
+        ADDI    r1, 1
+        SUBI    r2, 1
+        BRA     ql
+qe:     JMP     frame
+
+        .org    TAB                     ; DLC -> data bytes (Bosch p12)
+        .word   0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64
