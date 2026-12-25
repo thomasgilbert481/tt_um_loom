@@ -153,3 +153,4 @@ q74	test_fw	test_fw_smbus	test_smbus_byte_with_pec_and_a_bad_pec$
 q75	test_fw	test_fw_ble	test_ble_tx_published_packet$
 q76	test_fw	test_fw_oqpsk	test_oqpsk_tx_example_frame$
 q77	test_fw	test_fw_itm	test_itm_tx_packets_txmode_1$
+q78	test_fw	test_fw_canfd_rx	test_canfd_rx_eight_bytes_acked$
