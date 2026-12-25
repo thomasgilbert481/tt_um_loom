@@ -20992,8 +20992,9 @@ programs assemble clean under `--strict`, 35 Python tests passed (with
   both the model and the RTL.
 - **PHY-GL-SDF candidate**: `test_cltu_rx_single_errors` (2,034,125 ns
   simulated on the RTL: three single errors corrected and the tail
-  rejected). Gate-level run: group q72 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q72/q73/q74].
+  rejected). Gate-level run: group q72 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-25 (2.03 ms simulated,
+  1,446 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio, modulator or bit synchronizer was used and no real
 uplink capture was replayed (the Yamcs vectors are the external check);
@@ -21140,8 +21141,9 @@ director's check after the merge: both programs assemble clean under
   both the model and the RTL.
 - **PHY-GL-SDF candidate**: `test_jjy_gen_first_seconds` (2,229,505 ns
   simulated on the RTL: P0, M and seconds 1 to 19 of NICT's figure
-  minute). Gate-level run: group q73 in `scripts/gl/sdf_groups.txt`:
-  [pending: gate-level q72/q73/q74].
+  minute). Gate-level run: group q73 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-25 (2.23 ms simulated,
+  1,552 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio, receiver module or off-air capture was used; the
 Morse unit is the program's choice and unchecked; the calendar is right
@@ -21315,7 +21317,8 @@ programs assemble clean under `--strict`, 35 Python tests passed (with
   green on both the model and the RTL.
 - **PHY-GL-SDF candidate**: `test_smbus_byte_with_pec_and_a_bad_pec`
   (2,828,685 ns simulated on the RTL). Gate-level run: group q74 in
-  `scripts/gl/sdf_groups.txt`: [pending: gate-level q72/q73/q74].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-25 (2.83 ms simulated, 1,369 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no real SMBus device, host or PC chipset was used; the CRC
 part of SMBus was anticipated in the hardware, and only the protocol
