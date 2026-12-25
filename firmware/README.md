@@ -21874,7 +21874,8 @@ pass, and the RTL 5 of 5.
 - **PHY-GL-SDF candidate**: `test_itm_tx_packets_txmode_1` (1,139,085 ns
   simulated on the RTL: Manchester with a sync, writes of 1, 2 and 4
   bytes and an overflow, every edge on the grid). Gate-level run: group
-  q77 in `scripts/gl/sdf_groups.txt`: [pending: gate-level q77].
+  q77 in `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-25 (1.14 ms simulated, 598 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no Cortex-M chip, real TPIU or debug probe was used, and no
 capture from one was decoded; the bit rate is far below a fast TPIU's;
