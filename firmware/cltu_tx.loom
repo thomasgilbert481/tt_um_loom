@@ -1,0 +1,223 @@
+; cltu_tx.loom
+; A CCSDS telecommand sender, at the synchronization and channel coding
+; sublayer (CCSDS 231.0-B-4): the host's transfer frame goes out as a
+; Communications Link Transmission Unit, a start sequence, BCH(63,56)
+; codewords of seven frame octets and one octet of parity and filler, and
+; a tail sequence, the frame pseudo-randomized first if the host asks. The
+; line is synchronous NRZ-L: DATA and a bit clock CLK.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - the CRC unit (SEMANTICS 6.9), built for USB, CAN and CRC-8: here it is
+;     the BCH encoder. The code's generator g(x) = x^7 + x^6 + x^2 + 1 is a
+;     7-bit "CRC" with CRC_POLY 0x8A00 (0x45 left-aligned) and CRC_INIT 0,
+;     fed MSB first by every SHO; after a codeword's 56 information bits
+;     CRC[15:9] is the remainder of figure 3-2's register, x^6 term in bit
+;     15. The parity octet is then four instructions (STCRC, NOT, AND with
+;     0xFE00, LDSR): the complements in bits 15:9, the filler 0 in bit 8. No
+;     table and no per-bit firmware work;
+;   - the bit engine's SHO (6.9), built for the SPI, UART and USB shift
+;     paths: every bit of the line, MSB first (231.0 1.6.2), NRZ-L;
+;   - LD/ST (6.11), built for the EEPROM and USB programs: the frame buffer;
+;   - PAR (6.1), built for UART parity: the pseudo-randomizer's feedback.
+; What the firmware does that no hardware does: the bit clock, the
+; randomizer (a sequence register stepped once a bit), the codeword
+; framing and the fill, the start and tail sequences, and the acquisition
+; and idle sequences.
+;
+; Compared with the shipped coded protocols: ax25_tx.loom is HDLC framing
+; with a CRC check field over the whole frame, sent as NRZI with zero-bit
+; insertion; here there is no stuffing and no NRZI, and the CRC unit is
+; restarted every eight octets to make an error-correcting code's parity,
+; not a frame check. pocsag_rx.loom divides by a BCH(31,21) generator in
+; the same unit, on reception only; here the transmitter uses it as the
+; encoder, and the line also carries a randomizer and a clock.
+;
+; Standard: CCSDS 231.0-B-4, July 2021 (tools/protomodels/cltu.py gives
+; the sections): start sequence 0xEB90 (5.2.2.2); codewords of 56
+; information bits, the complements of P0..P6 and a filler 0 (3.2, 3.3);
+; fill octets 0x55, alternating ones and zeros starting with a zero
+; (3.4.2), added after randomization (3.4.3 allows either); tail sequence
+; C5C5 C5C5 C5C5 C579 (5.2.4.1, the note; the bit drawing there shows a
+; ninth octet, which contradicts the text's 64 bits); randomizer h(x) =
+; x^8 + x^6 + x^4 + x^3 + x^2 + x + 1 preset to all ones at the frame's
+; start, applied to the frame only (6.2, 6.3.1); acquisition and idle
+; sequences of alternating ones and zeros (7.2.2, 7.2.4). PLOP-2 (7.5):
+; the line never stops; at least one idle octet follows every CLTU.
+;
+; The line. CLK falls at the start of a bit and rises in its middle; DATA
+; changes one slot (4 clocks) after the fall and holds until the next
+; fall, so a receiver samples on the rising edge. The physical layer is
+; not in 231.0 (it points to CCSDS 401, not read); data and a bit clock is
+; what a bit synchronizer hands a decoder, whose reception logic starts
+; at "bit lock" (231.0 table 5-2, E1). This is Loom's choice.
+; Pins: DATA = OUT0, CLK = OUT1.
+;
+; Timing. The tick is half a bit: the host sets TICK_INT (TICK_FRAC 0) to
+; the clocks per half bit, so a bit is 2 * TICK_INT clocks. Proved for
+; a tick of 116 clocks or more (.tick); at 45.45 MHz that is up to 195.9
+; kbit/s (TICK_INT 116). Every edge is on the slot grid; with TICK_INT a
+; multiple of 4 every half bit is exactly TICK_INT clocks.
+;
+; Host words, INQ[0]:
+;   the command: bits 8:0 n, the frame octets, 1..256; bits 14:9 A, the
+;     acquisition octets sent after the frame is in (0..63; 231.0 7.2.2
+;     prefers at least 16); bit 15 R, randomize;
+;   then (n + 1) / 2 words of frame, the first octet in bits 7:0 (an odd
+;     last octet in 7:0, 15:8 ignored).
+; The line idles with the alternating sequence from RUN. A command is
+; taken between two idle octets; its words are taken one per octet while
+; idle octets go on, then come A octets of acquisition, the start
+; sequence, ceil(n / 7) codewords, the tail, and idle again. Nothing is
+; pushed to OUTQ. A slow host delays a CLTU but never breaks one.
+;
+; Memory (.imem 512): 126 words, thread 0's code at 0x000 to 0x07D. The
+; frame buffer is thread 3's quarter, 0x180 to 0x1FF (128 words, written
+; with ST before any LD reads them), so thread 3 must not be started
+; with this program.
+; cltu_rx.loom (158 words, 0x080 to 0x11D) runs beside it as thread 1;
+; then thread 2 must not be started either.
+;
+; Registers: r0 the command, then the frame octets still to send; r1 a
+; count (words to take, acquisition octets, octets of a codeword), then
+; the randomizer saved across a parity octet; r2 the buffer pointer (in
+; octets, 2 * 0x180 on); r3 the octet to send; r4 the randomizer's last 16
+; bits (the next 16 to apply, first in bit 15); r5 its taps (0 with R
+; clear: then r4 is 0 and the octets go out as they are); r6 scratch;
+; r7 the bit count in `byte`.
+
+        .imem   512
+        .pins   DATA = OUT0, CLK = OUT1
+        .equ    CFG = (1 << 1) | (1 << 9)       ; DIR MSB first, CRC_EN, ENC NRZ
+        .equ    POLY = 0x45 << 9                ; x^6 + x^2 + 1 of g(x), left-aligned
+        .equ    TXBUF = 0x180
+        .equ    ALT = 0x55                      ; 0101 0101: acquisition, idle (7.2)
+        .equ    FILL = 0x55                     ; 3.4.2
+        .equ    BTG0 = 0xFF39                   ; the sequence's first 16 bits (6.2)
+        .equ    BTG_8 = 0x1EFF                  ; the 8 bits before them, run backwards
+        .equ    TAPS = 0xFA                     ; a[k+8] from a[k..k+6] (6.2)
+
+        .thread 0
+        .tick   116                     ; the fastest half bit proved
+        SETP    CLK, 0
+        SETP    DATA, 0
+        .csr    BE_PINS, pin(DATA)      ; SHO drives DATA
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0
+        .csr    BE_CFG, CFG
+        LDI     r4, 0                   ; no randomizer until a frame
+        LDI     r5, 0
+        SETD    1
+
+; Idle: alternating octets; a command is taken between two of them.
+idle:   MOV16   r3, ALT << 8
+        LDSR    r3
+        CALL    byte
+        WAITB   INQ_NE, T               ; TD has passed: a test, not a wait
+        BT      idle
+        .bounded "guarded by the WAITB INQ_NE above, completed by condition; only thread 0 pops INQ[0]"
+        POP     r0                      ; the command
+        MOV     r1, r0
+        SHLI    r1, 7
+        SHRI    r1, 7                   ; n
+        ADDI    r1, 1
+        SHRI    r1, 1                   ; words to come: (n + 1) / 2
+        MOV16   r2, TXBUF
+take:   MOV16   r3, ALT << 8            ; idle octets while the words come
+        LDSR    r3
+        CALL    byte
+        WAITB   INQ_NE, T
+        BT      take
+        .bounded "guarded by the WAITB INQ_NE above, completed by condition; only thread 0 pops INQ[0]"
+        POP     r3
+        ST      r3, r2, 0
+        INC     r2
+        DJNZ    r1, take
+
+; Acquisition, A octets (7.2.2), then the start sequence (5.2.2.2).
+        MOV     r1, r0
+        SHLI    r1, 1
+        SHRI    r1, 10                  ; A; Z: none
+        BZ      sync
+acq:    MOV16   r3, ALT << 8
+        LDSR    r3
+        CALL    byte
+        DJNZ    r1, acq
+sync:   MOV16   r3, 0xEB00
+        LDSR    r3
+        CALL    byte
+        MOV16   r3, 0x9000
+        LDSR    r3
+        MOV16   r4, BTG_8                ; the octet below steps it to BTG0: the
+        LDI     r5, TAPS                ; frame starts on the all-ones preset (6.3.1)
+        SHLI    r0, 1                   ; C = R
+        BC      rnd
+        LDI     r4, 0                   ; R clear: the sequence is all zeros
+        LDI     r5, 0
+rnd:    SHLI    r0, 6
+        SHRI    r0, 7                   ; n
+        MOV16   r2, 2 * TXBUF           ; octet pointer
+        CALL    byte                    ; the start sequence's second octet
+
+; Codewords: seven octets of frame (or fill), then the parity octet.
+cw:     CRCI                            ; CRC_INIT 0: figure 3-2's register at zero
+        LDI     r1, 7
+cwb:    CMPI    r0, 0
+        BZ      fil
+        MOV     r6, r2
+        SHRI    r6, 1                   ; C = the word's second octet
+        LD      r3, r6, 0
+        BC      hi
+        SHLI    r3, 8                   ; the first octet is bits 7:0
+hi:     SHRI    r3, 8
+        SHLI    r3, 8
+        MOV     r6, r4                  ; the next eight bits of the sequence
+        SHRI    r6, 8
+        SHLI    r6, 8
+        XOR     r3, r3, r6
+        INC     r2
+        DEC     r0
+        JMP     snd
+fil:    MOV16   r3, FILL << 8           ; fill, not randomized (3.4.3)
+snd:    LDSR    r3
+        CALL    byte
+        DJNZ    r1, cwb
+        STCRC   r3                      ; the remainder, x^6 term in bit 15
+        NOT     r3, r3                  ; complemented (3.2.2)
+        MOV16   r6, 0xFE00
+        AND     r3, r3, r6              ; and the filler bit 0 (3.2.3)
+        LDSR    r3
+        MOV     r1, r4                  ; the sequence covers the frame only:
+        CALL    byte                    ; it does not step over the parity
+        MOV     r4, r1
+        CMPI    r0, 0
+        BNZ     cw
+
+; The tail (5.2.4.1), then idle (at least one octet, 7.5.2).
+        LDI     r1, 7
+tl:     MOV16   r3, 0xC500
+        LDSR    r3
+        CALL    byte
+        DJNZ    r1, tl
+        MOV16   r3, 0x7900
+        LDSR    r3
+        CALL    byte
+        JMP     idle
+
+; One octet, SR[15:8], MSB first. The clock falls on the first tick and
+; DATA follows one slot later; it rises on the second. The randomizer
+; steps once a bit: r6 = parity of the taps over a[k..k+6], shifted in.
+byte:   LDI     r7, 8
+bl:     WAITD   1
+        SETP    CLK, 0
+        SHO                             ; the bit, and the CRC unit's step
+        AND     r6, r4, r5
+        SHLI    r4, 1
+        PAR     r6, r6                  ; C = a[k+8]
+        BNC     bk
+        ORI     r4, 1
+bk:     WAITD   1
+        SETP    CLK, 1                  ; the receiver samples here
+        DJNZ    r7, bl
+        RET
