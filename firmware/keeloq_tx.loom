@@ -1,0 +1,242 @@
+; keeloq_tx.loom
+;
+; KeeLoq code-hopping remote (the scheme of the Microchip HCS301 encoder in
+; many garage-door and car key fobs) at baseband: OUT0 keys the data pin
+; of an OOK transmitter module, high = carrier on. The host loads the
+; remote once (crypt key, serial number, discrimination value, counter);
+; at each button press it gives the buttons, and the program increments
+; the counter, encrypts it on the chip with the KeeLoq block cipher and
+; sends the 66-bit code word, repeated while the button is held.
+;
+; Written on 2026-12-24, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; KeeLoq. The bit engine's encoders (SEMANTICS 6.9.1) send bit cells of
+; equal halves; a KeeLoq bit is a 1:2 or 2:1 pulse width of 3 TE, so they
+; are not used. The hardware used is the deadline-latched pin write (`SETP
+; pin, v, D`, SEMANTICS 6.10, D-016), built so that WS2812 pulses land on
+; the exact clock, the tick divider (SEMANTICS 4), built for UART rates and
+; here set to TE, data memory (`LD`/`ST`, 6.11), built for EEPROM
+; emulation and here holding the key, the counter and the code word, and
+; the host FIFO. What the firmware does that no hardware does: the whole
+; cipher (528 rounds of a 32-bit NLFSR with a 64-bit key, in 16-bit
+; registers, the NLF table read by a shift), the counter, the code word's
+; layout, the preamble, the header, the pulse widths and the guard time.
+; That is the difference from Somfy RTS (somfy_tx.loom), also a rolling
+; code: there the host keeps the code and the firmware only checksums and
+; XOR-chains it; here the key is loaded once into the chip's data memory
+; and the firmware computes the hopping code itself. The cipher takes 33 groups
+; of 16 rounds, 33 slots a round, 35 when s31 is set (the NLF table's
+; upper half), 7 a group: 17,655 to 18,711 slots, 70,620 to 74,844 clocks
+; (1.55 to 1.65 ms at 45.45 MHz; 18,183 slots on average, 1.60 ms),
+; between the press and the first preamble pulse. A real HCS301 also
+; computes before it sends; the data sheet gives no figure for its delay.
+;
+; Pin: TX = OUT0, push-pull, idle low (no carrier).
+;
+; Host commands (FIFO space, thread 0):
+;   configure, nine words: 0x8000; the key, bits 15:0, 31:16, 47:32,
+;     63:48; the serial number's bits 15:0, then 27:16 in bits 11:0; the
+;     configuration word's bits 11:0 (DISC in 9:0, OVR in 11:10, data sheet
+;     Table 3-2); the stored counter (the next press sends it plus one).
+;   press, one word (bit 15 = 0): bits 14:8 the code words to send while
+;     the button is held (0 is taken as 1), bit 4 VLOW, bits 3:0 the
+;     button nibble, S2 S1 S0 S3 from bit 3 down (data sheet Figure 4-2).
+;   Nothing is pushed to OUTQ. The next command is taken after the last
+;   code word's guard time.
+;
+; Code word (Microchip HCS301 data sheet DS21143B; the reference is
+; tools/protomodels/keeloq.py, which cites it by figure and table and
+; checks the cipher against published test vectors): 66 bits LSb first:
+; the hopping code (the counter in 15:0, the configuration word's bits
+; 11:0 in 27:16, the buttons in 31:28, encrypted), the serial number
+; (28 bits), the buttons (S3 S0 S1 S2), VLOW, RPT (0 in the first word, 1
+; in the repeats: one counter step a press). On the wire, in TE: a
+; preamble of 12 pulses, 1 TE high and 1 TE low (23 TE); a header of
+; 10 TE low; each bit 3 TE, a 0 2 TE high and 1 TE low, a 1 1 TE high and
+; 2 TE low; then the guard time, 39 TE low, after the last bit's period.
+; 270 TE a word (data sheet Table 8-4).
+;
+; Tick (set by the host before RUN): one tick is TE.
+;   45.45 MHz (22 ns): TE 400 us (data sheet Table 3-3, BSL 00): TICK_INT
+;     18181, TICK_FRAC 209: 18181.816 clocks (ideal 18181.818), 400.0 us.
+;   RTL tests: TICK_INT 128 (2.8 us), stated in the test module.
+; Every edge is `SETP TX, v, D` and the WAITD that lands it, on the exact
+; clock edge of its tick: the schedule is proved for ticks of 64 clocks
+; or more (.tick).
+;
+; Registers, sending: r0 code words left; r1 the frame word's address; r2
+; bits left in it; r3 the word, shifted; r4 frame words left; r5, r7
+; scratch. Encrypting: r0, r1 the block, bits 15:0 and 31:16; r2 the key
+; word, shifted; r3 rounds left in the group; r4 groups left; r5 the NLF
+; index; r6 the NLF table half, then the new bit; r7 scratch.
+;
+; Words: see the test module's count; data words at 0x001..0x00E, after
+; the jump at the thread's entry.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0
+        .tick   64                      ; the shortest tick the schedule is proved for
+        .equ    LEAD  = 2               ; ticks from the cipher's end to P1
+        .equ    F0    = 1               ; the frame: hop 15:0, hop 31:16, serial 15:0,
+        .equ    F4    = 5               ;   serial 27:16 | buttons, VLOW | RPT << 1
+        .equ    KEY   = 6               ; the key, 4 words from bits 15:0
+        .equ    SERL  = 10              ; serial 15:0
+        .equ    SERH  = 11              ; serial 27:16
+        .equ    CONF  = 12              ; DISC, OVR
+        .equ    CNT   = 13              ; the counter last sent
+        .equ    NW    = 14              ; code words of this press
+        .equ    PRE   = 12              ; preamble pulses
+        .equ    HDR   = 10              ; header, TE
+        .equ    GUARD = 39              ; guard time, TE
+
+        JMP     start
+        .word   0, 0, 0, 0, 0           ; F0..F4
+        .word   0, 0, 0, 0              ; KEY
+        .word   0, 0, 0, 0, 0           ; SERL, SERH, CONF, CNT, NW
+
+start:  SETP    TX, 0                   ; no carrier
+
+idle:   POP     r0
+        MOV     r1, r0
+        SHLI    r1, 1                   ; C = bit 15
+        BNC     press
+        LDI     r1, KEY                 ; configure: eight words to KEY..CNT
+        LDI     r2, 8
+cfg:    POP     r0
+        ST      r0, r1, 0
+        ADDI    r1, 1
+        DJNZ    r2, cfg
+        JMP     idle
+
+; A press: the frame's fixed words, the counter, the block.
+press:  LDI     r7, 0
+        MOV     r1, r0
+        SHRI    r1, 8                   ; code words
+        BNZ     pw
+        LDI     r1, 1
+pw:     ST      r1, r7, NW
+        MOV     r1, r0
+        SHRI    r1, 4
+        ANDI    r1, 1
+        ST      r1, r7, F4              ; VLOW, RPT 0
+        ANDI    r0, 15
+        SHLI    r0, 12                  ; the buttons in 15:12
+        LD      r1, r7, SERL
+        ST      r1, r7, F0 + 2
+        LD      r1, r7, SERH
+        OR      r1, r1, r0
+        ST      r1, r7, F0 + 3
+        LD      r1, r7, CONF
+        OR      r1, r1, r0              ; block 31:16: buttons, OVR, DISC
+        LD      r0, r7, CNT
+        ADDI    r0, 1
+        ST      r0, r7, CNT             ; block 15:0: the counter, one step a press
+
+; Encrypt r1:r0, 528 rounds in 33 groups of 16; group g takes key word
+; g mod 4 (bits 16g .. 16g+15 mod 64), shifted right a bit a round. The new
+; bit is NLF(s31, s26, s20, s9, s1) ^ s16 ^ s0 ^ the key bit, into bit 31.
+        LDI     r4, 33
+grp:    NEG     r7, r4
+        ADDI    r7, 1
+        ANDI    r7, 3                   ; (33 - groups left) mod 4
+        LD      r2, r7, KEY
+        LDI     r3, 16
+rnd:    MOV     r5, r0
+        SHRI    r5, 1
+        ANDI    r5, 1                   ; s1
+        MOV     r6, r0
+        SHRI    r6, 8
+        ANDI    r6, 2                   ; s9
+        OR      r5, r5, r6
+        MOV     r6, r1
+        SHRI    r6, 2
+        ANDI    r6, 4                   ; s20
+        OR      r5, r5, r6
+        MOV     r6, r1
+        SHRI    r6, 7
+        ANDI    r6, 8                   ; s26
+        OR      r5, r5, r6
+        MOV     r7, r1
+        SHLI    r7, 1                   ; C = s31: the table's upper half
+        MOV16   r6, 0x742E              ; NLF 15:0 (LDI, LDIH keep C)
+        BNC     nlf
+        MOV16   r6, 0x3A5C              ; NLF 31:16
+nlf:    SHR     r6, r6, r5              ; bit 0 the NLF output
+        XOR     r6, r6, r0              ; ^ s0
+        XOR     r6, r6, r1              ; ^ s16
+        XOR     r6, r6, r2              ; ^ the key bit
+        SHLI    r6, 15                  ; the new bit, alone in bit 15
+        SHRI    r0, 1
+        MOV     r7, r1
+        SHLI    r7, 15
+        OR      r0, r0, r7              ; s16 into bit 15
+        SHRI    r1, 1
+        OR      r1, r1, r6              ; the new bit into s31
+        SHRI    r2, 1                   ; the next key bit
+        DJNZ    r3, rnd
+        DJNZ    r4, grp
+        LDI     r7, 0
+        ST      r0, r7, F0
+        ST      r1, r7, F0 + 1          ; the hopping code
+        LD      r0, r7, NW
+
+; The code words, from P1's rise; each ends with its guard time.
+        SETD    0                       ; re-anchor after the POP and the cipher
+        SETP    TX, 1, D
+        WAITD   LEAD                    ; P1 rises
+word:   LDI     r2, PRE
+pre:    SETP    TX, 0, D
+        WAITD   1                       ; a preamble pulse falls
+        DJNZ    r2, prise
+        SETP    TX, 1, D
+        WAITD   HDR                     ; after the header, bit 0 rises
+        LDI     r1, F0
+        LDI     r4, 5
+        LD      r3, r1, 0
+        LDI     r2, 16
+        JMP     bit
+prise:  SETP    TX, 1, D
+        WAITD   1                       ; the next preamble pulse rises
+        JMP     pre
+
+; One bit, LSb first from r3; at the top its rise has landed. The next
+; frame word is loaded on the way in (load), with no jump on that path.
+load:   ADDI    r1, 1
+        LD      r3, r1, 0
+        LDI     r2, 16
+        CMPI    r4, 1
+        BNZ     bit
+        LDI     r2, 2                   ; F4: VLOW, RPT
+bit:    SHRI    r3, 1                   ; C = the bit
+        BNC     zero
+        SETP    TX, 0, D
+        WAITD   1                       ; a 1 falls after 1 TE
+        CALL    rise
+        WAITD   2
+        JMP     next
+zero:   SETP    TX, 0, D
+        WAITD   2                       ; a 0 falls after 2 TE
+        CALL    rise
+        WAITD   1
+next:   DJNZ    r2, bit
+        DJNZ    r4, load
+        LDI     r7, 0                   ; 66 bits out, the line low
+        LD      r5, r7, F4
+        ORI     r5, 2
+        ST      r5, r7, F4              ; RPT in the repeats
+        DJNZ    r0, more
+        WAITD   GUARD                   ; the last guard time
+        JMP     idle
+more:   SETP    TX, 1, D
+        WAITD   GUARD                   ; the next word's P1 rises
+        JMP     word
+
+; Stage the rise that starts the next bit, unless this is bit 65.
+rise:   SETP    TX, 1, D
+        CMPI    r4, 1
+        BNZ     rret
+        CMPI    r2, 1
+        BNZ     rret
+        SETP    TX, 0, D                ; replaces the staged rise
+rret:   RET
