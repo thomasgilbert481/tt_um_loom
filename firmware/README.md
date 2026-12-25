@@ -19668,7 +19668,8 @@ and the RTL 4 of 4.
   03:43, about 15 minutes from the first line to green on both backends.
 - **PHY-GL-SDF candidate**: `test_canfd_rx_eight_bytes_acked` (1,686,445
   ns simulated on the RTL). Gate-level run: group q78 in
-  `scripts/gl/sdf_groups.txt`, [pending: gate-level q78].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-25 (1.69 ms simulated, 728 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no real CAN FD transceiver or controller was used; the data
 rate is at most 541 kbit/s, not the real 2 Mbit/s; CRC-21 frames are not

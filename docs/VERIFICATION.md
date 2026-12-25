@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 78 groups (q1 to q78), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed; q69 to q77 on 2026-12-25, 9 of 9 passed; q78 [pending: gate-level q78] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 78 groups (q1 to q78), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed; q69 to q78 on 2026-12-25, 10 of 10 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -973,7 +973,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   One more group was added for the program written after that: q78 (the
   CAN FD receiver acknowledging an eight-byte frame at the proved
   21-clock tick; 1,686,445 ns simulated on the RTL), to run with the same
-  netlist, SDF and cell-model files: [pending: gate-level q78].
+  netlist, SDF and cell-model files. It ran from 08:53 to 09:06 UTC on
+  2026-12-25: **passed.**
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -1055,19 +1056,18 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q75 | BLE transmitter (`test_ble_tx_published_packet`, the real 1 Mbit/s) | 1.20 ms | 15 min |
 | q76 | O-QPSK transmitter (`test_oqpsk_tx_example_frame`, the real 2 Mchip/s) | 1.68 ms | 18 min |
 | q77 | ITM trace source (`test_itm_tx_packets_txmode_1`, Manchester SWO at TICK_INT 40) | 1.14 ms | 11 min |
-| q78 | CAN FD receiver (`test_canfd_rx_eight_bytes_acked`, the proved 21-clock tick) | [pending: gate-level q78] | [pending: gate-level q78] |
+| q78 | CAN FD receiver (`test_canfd_rx_eight_bytes_acked`, the proved 21-clock tick) | 1.69 ms | 13 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
   Nexa, ARINC 717, C64 tape, FDX-B, Game Boy Printer, DYNAMIXEL and
   PT2262 scenarios run their scaled bit times, ticks, fields or clocks,
-  as on the RTL. With gate 7 and q47 to q77 that is 151 groups and 215
-  scenario runs on the submitted netlist (213 distinct scenarios: q23 is
+  as on the RTL. With gate 7 and q47 to q78 that is 152 groups and 216
+  scenario runs on the submitted netlist (214 distinct scenarios: q23 is
   a second run of one of gate 7's, and q55 ran twice, before and after
   the USB PD timing fix), none failing. Of the 165 rows of the README's
   post-hardware protocol table, every one has a scenario that passed on
-  the netlist. With q78 the totals will be 152 groups and 216 scenario
-  runs (214 distinct): [pending: gate-level q78].
+  the netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:
