@@ -1,0 +1,259 @@
+; oqpsk_rx.loom
+; IEEE 802.15.4 2450 MHz O-QPSK PHY receiver, at baseband and at a tenth
+; of the real chip rate: the I chips on IN0 and the Q chips on IN1 (as
+; oqpsk_tx.loom sends them, Q a half chip behind I), each symbol's 32
+; chips correlated against all 16 sequences of Table 24 and decided by
+; the fewest chips different, the SFD found, the PHR's length read, the
+; PSDU octets to the host.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - the edge wait (WAITE, 6.4) and the tick restart (SEMANTICS 4), built
+;     for UART start bits: the frame's first I edge sets the sample grid;
+;   - the pin group read (IN with INGRP, 6.3), built for parallel buses:
+;     one IN reads I and Q in the same clock;
+;   - the data memory (6.11), built for tables: Table 24 split onto the
+;     rails, and the previous symbol's chips.
+; What the firmware does that no hardware does: everything else. Each
+; sample tick also tests one of the 16 sequences against the symbol
+; before (XOR, then a shift-and-mask bit count of the 32 differences),
+; so the 16 candidates of a symbol are tested while the next symbol's 16
+; samples come in; then the symbol, the SFD search and the framing.
+;
+; The rate, and why: a rail chip (2Tc) is 4 ticks, the thread samples
+; once a rail chip and tests one candidate between samples, about 65
+; slots, and 106 when a symbol boundary adds the framing. The checker
+; proves the loop for ticks of 106 clocks and more: Tc = 212 clocks,
+; 214 kchip/s at 22 ns, 236 kchip/s at 50 MHz, about a tenth of the
+; standard's 2 Mchip/s (6.5.2.4). A receiver at the real rate would need
+; the 16 correlations (512 chip comparisons) in 727 clocks a symbol:
+; that is a correlator in hardware, which Loom does not have.
+;
+; Sampling: the thread waits for a rising edge on IN0 after both lines are
+; low (c0 of the first preamble symbol is a 1 on I), restarts its tick
+; grid there, and samples I and Q together 1.5 Tc after the start of each
+; I chip: three quarters into the I chip and a quarter into the Q chip,
+; which starts Tc later (6.5.2.4). A Q rail late or early by up to about
+; Tc/2 against its nominal offset is still sampled inside its chip; the
+; tests measure the window. There is no chip-clock tracking: the grid
+; runs free from the first edge, so the chip rate must match the tick to
+; within the drift the half-chip margin allows over a frame.
+;
+; Framing: symbols before the SFD are skipped; 7 then 10 (0xA7, low nibble
+; first, Figure 17) is the SFD; up to 12 symbols are searched, then the
+; receiver waits for the next frame. The PHR's 7-bit length L follows,
+; then L octets. A symbol is decided by the fewest chips different, so up
+; to 5 wrong chips a symbol always decode right (any two sequences differ
+; in 12 or more chips). The FCS is not checked (that is the MAC's, 7.2.1.9).
+;
+; Out of scope: the RF, the O-QPSK demodulator and the half-sine matched
+; filter. IN0 and IN1 take the I and Q chips as hard decisions at
+; baseband, a chip 1 high; a real radio's demodulator makes them.
+;
+; Tick (set by the host before RUN): Tc / 2, 106 clocks or more (212 or
+; more a chip). The tests run TICK_INT 106, at 22 ns and at 50 MHz.
+;
+; Host words (FIFO space, thread 2), OUTQ: each PSDU octet as it is
+; decided (bits 7:0), then 0x8000 | W << 8 | L after the last, with W the
+; most chips any symbol of the frame had wrong, from the first preamble
+; symbol to the last PSDU symbol (0..16, 5 bits). An octet
+; that finds OUTQ full is dropped (the host sees fewer than L octets).
+;
+; Memory (512-word image, .imem 512), 200 words: code 0x100-0x17D (thread
+; 2's quarter) and 0x1AC-0x1CD (the frame start and the end word, free
+; words of thread 3's quarter: oqpsk_tx's Q rail uses 0x180-0x1AB and
+; 0x1D8-0x1FC), the rail table and variables 0x040-0x067 (free words of
+; thread 0's quarter: oqpsk_tx uses 0x000-0x02A there). Runs alongside
+; oqpsk_tx (threads 0, 1, 3); thread 3 must not run any other program.
+; --strict: 3 deadline pairs, worst slack 0 clocks at the 106-clock floor
+; (24 at 112), one .bounded PUSH guarded by a WAITB OUTQ_NF, T.
+
+        .imem   512
+        .equ    RXT = 0x040             ; 16 I words, 16 Q words, bit-reversed
+        .equ    VARS = 0x060            ; PREVI, PREVQ, STATE, NIB, LEFT, WORST, LEN, HUNT
+        .equ    PREVI = 0
+        .equ    PREVQ = 1
+        .equ    STATE = 2               ; 0 hunt, 1 had 7, 2/4 low nibble, 3 PHR high, 5 octet high
+        .equ    NIB = 3
+        .equ    LEFT = 4
+        .equ    WORST = 5
+        .equ    LEN = 6
+        .equ    HUNT = 7
+
+; Registers in the loop: r0, r1 this symbol's I and Q chips (the first
+; ends in bit 15), r2 the sample and candidate number (0..15), r3 the best
+; candidate so far as distance << 4 | symbol, r4..r7 scratch.
+
+        .thread 2
+        .pins   RXI = IN0, RXQ = IN1
+        .tick   106                     ; the shortest tick (Tc / 2) proved
+rstart: JMP     rnew
+rtop:   WAITD   4                       ; one rail chip (2Tc) on
+rbody:  IN      r7                      ; I and Q in the same clock
+        ADD     r0, r0, r0
+        MOV     r6, r7
+        ANDI    r6, 1
+        ADD     r0, r0, r6
+        ADD     r1, r1, r1
+        SHRI    r7, 1
+        ADD     r1, r1, r7
+        MOV16   r6, RXT                 ; candidate r2 against the symbol before
+        ADD     r6, r6, r2
+        LD      r4, r6, 0
+        LD      r5, r6, 16
+        MOV16   r6, VARS
+        LD      r7, r6, PREVI
+        XOR     r4, r4, r7              ; the I chips that differ
+        LD      r7, r6, PREVQ
+        XOR     r5, r5, r7              ; the Q chips that differ
+        MOV16   r7, 0x5555              ; count them: 2-bit sums
+        MOV     r6, r4
+        SHRI    r6, 1
+        AND     r6, r6, r7
+        SUB     r4, r4, r6
+        MOV     r6, r5
+        SHRI    r6, 1
+        AND     r6, r6, r7
+        SUB     r5, r5, r6
+        MOV16   r7, 0x3333              ; 4-bit sums
+        MOV     r6, r4
+        SHRI    r6, 2
+        AND     r6, r6, r7
+        AND     r4, r4, r7
+        ADD     r4, r4, r6
+        MOV     r6, r5
+        SHRI    r6, 2
+        AND     r6, r6, r7
+        AND     r5, r5, r7
+        ADD     r5, r5, r6
+        ADD     r4, r4, r5              ; both rails: 4-bit sums up to 8
+        MOV16   r7, 0x0F0F              ; 8-bit sums, up to 16
+        MOV     r6, r4
+        SHRI    r6, 4
+        AND     r6, r6, r7
+        AND     r4, r4, r7
+        ADD     r4, r4, r6
+        MOV     r6, r4
+        SHRI    r6, 8
+        ADD     r4, r4, r6
+        ANDI    r4, 63                  ; the distance, 0..32
+        SHLI    r4, 4
+        OR      r4, r4, r2
+        CMP     r4, r3
+        BC      rkeep
+        MOV     r3, r4                  ; nearer (the lower symbol on a tie)
+rkeep:  ADDI    r2, 1
+        ANDI    r2, 15
+        BNZ     rtop
+
+; A symbol's 16 samples are in, and the symbol before is decided.
+rbound: MOV16   r6, VARS
+        ST      r0, r6, PREVI           ; the next 16 ticks test these
+        ST      r1, r6, PREVQ
+        MOV     r7, r3
+        ANDI    r7, 15                  ; the symbol before
+        SHRI    r3, 4                   ; its distance
+        LD      r4, r6, WORST
+        CMP     r3, r4
+        BNC     rw
+        ST      r3, r6, WORST
+rw:     LDI     r3, 0
+        NOT     r3, r3
+        LD      r4, r6, STATE
+        CMPI    r4, 2
+        BC      rdata
+        TEST    r4, r4
+        BZ      rs0
+        CMPI    r7, 10                  ; had 7: 10 completes the SFD
+        BNZ     rs0
+        LDI     r4, 2
+        ST      r4, r6, STATE
+        JMP     rtop
+rs0:    CMPI    r7, 7                   ; the SFD's low nibble
+        BNZ     rhunt
+        LDI     r4, 1
+        ST      r4, r6, STATE
+        JMP     rtop
+rhunt:  LDI     r4, 0
+        ST      r4, r6, STATE
+        LD      r4, r6, HUNT
+        SUBI    r4, 1
+        ST      r4, r6, HUNT
+        BNZ     rtop
+        JMP     rnew                    ; no SFD in 12 symbols: the next frame
+rdata:  MOV     r5, r4
+        ANDI    r5, 1
+        BNZ     rhigh
+        ST      r7, r6, NIB             ; a low nibble (6.5.2.2)
+        ADDI    r4, 1
+        ST      r4, r6, STATE
+        JMP     rtop
+rhigh:  SHLI    r7, 4
+        LD      r5, r6, NIB
+        OR      r7, r7, r5              ; the octet
+        CMPI    r4, 3
+        BNZ     roct
+        SHLI    r7, 9                   ; the PHR: 7 bits of length
+        SHRI    r7, 9
+        ST      r7, r6, LEN
+        ST      r7, r6, LEFT
+        LDI     r4, 4
+        ST      r4, r6, STATE
+        TEST    r7, r7
+        BNZ     rtop
+        JMP     rend
+roct:   WAITB   OUTQ_NF, T              ; a test: the last sample's deadline is past
+        BT      rfull
+        .bounded "the WAITB above completed with T = 0, so OUTQ had room in that X cycle; only this thread pushes it (SEMANTICS 6.7)"
+        PUSH    r7
+rfull:  LDI     r5, 4
+        ST      r5, r6, STATE
+        LD      r4, r6, LEFT
+        SUBI    r4, 1
+        ST      r4, r6, LEFT
+        BNZ     rtop
+        JMP     rend                    ; the last octet
+
+; Spilled into free words of thread 3's quarter (oqpsk_tx's Q rail uses
+; 0x180-0x1AB and 0x1D8-0x1FC there): the frame start and the end word.
+        .org    0x1AC
+rnew:   .csr    INGRP, 2 << 5 | pin(RXI) ; IN: bit 0 = I, bit 1 = Q
+        MOV16   r6, VARS
+        MOV16   r7, 0xA917              ; PREV = symbol 0: the first symbol
+        ST      r7, r6, PREVI           ;  decided is a preamble zero
+        MOV16   r7, 0xD9C2
+        ST      r7, r6, PREVQ
+        LDI     r7, 0
+        ST      r7, r6, STATE
+        ST      r7, r6, WORST
+        LDI     r7, 12
+        ST      r7, r6, HUNT
+        LDI     r2, 0
+        LDI     r3, 0
+        NOT     r3, r3                  ; best: none yet
+        WAITP   RXI, 0
+        WAITE   RXI, RISE               ; c0 of the first preamble symbol
+        CSRR    r7, TICK_FRAC
+        CSRW    TICK_FRAC, r7           ; the grid restarts at the edge
+        SETD    0
+        WAITD   3                       ; 1.5 Tc: the first sample
+        JMP     rbody
+rend:   LD      r4, r6, WORST
+        SHLI    r4, 8
+        LD      r5, r6, LEN
+        OR      r4, r4, r5
+        MOV16   r5, 0x8000
+        OR      r4, r4, r5
+        PUSH    r4                      ; the frame's end word
+        JMP     rnew
+
+
+; Table 24 on the rails, bit-reversed (the loop shifts each chip in at bit
+; 0, so a symbol's first chip ends in bit 15): I words, then Q words.
+        .org    RXT
+        .word   0xA917, 0xEA45, 0x7A91, 0x5EA4, 0x17A9, 0x45EA, 0x917A, 0xA45E ; I 0..7
+        .word   0xA917, 0xEA45, 0x7A91, 0x5EA4, 0x17A9, 0x45EA, 0x917A, 0xA45E ; I 8..15
+        .word   0xD9C2, 0xB670, 0x2D9C, 0x0B67, 0xC2D9, 0x70B6, 0x9C2D, 0x670B ; Q 0..7
+        .word   0x263D, 0x498F, 0xD263, 0xF498, 0x3D26, 0x8F49, 0x63D2, 0x98F4 ; Q 8..15
+        .word   0, 0, 0, 0, 0, 0, 0, 0          ; VARS

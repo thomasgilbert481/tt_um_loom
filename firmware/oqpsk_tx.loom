@@ -1,0 +1,315 @@
+; oqpsk_tx.loom
+; IEEE 802.15.4 2450 MHz O-QPSK PHY transmitter, at baseband: frames from
+; the host go out as the I and Q chip streams of 6.5.2, 2 Mchip/s in all,
+; every 4-bit symbol spread to one of the 16 32-chip sequences of Table 24,
+; the even chips on I = OUT0 and the odd chips on Q = OUT1, Q delayed by
+; Tc. This is the PHY Zigbee and Thread use. The transmit side of
+; oqpsk_rx.loom: wire OUT0 to IN0 and OUT1 to IN1, and give both the
+; receiver's chip time (it runs at about a tenth of 2 Mchip/s).
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): no design document names
+; 802.15.4 at 2.4 GHz or O-QPSK. The hardware it uses, and what that
+; hardware was built for:
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10, D-016),
+;     built for clock-exact edges of any period (WS2812, the NEC carrier):
+;     every chip edge lands on its tick's exact clock;
+;   - the fractional tick (SEMANTICS 4), built for UART baud rates: one
+;     chip on a rail (2Tc) is one tick, 45 + 116/256 clocks at 22 ns;
+;   - four hardware threads with a tick generator each (SEMANTICS 2, 4),
+;     built to run four protocols side by side: here three threads run one
+;     PHY, and the Q rail's tick grid is started 23 clocks after the I
+;     rail's, which is how the half-chip offset of 6.5.2.4 is made;
+;   - the shared flags (6.5), built for thread handshakes, and the data
+;     memory (6.11), built for tables and device images: the chip table and
+;     a two-entry ring that carries each symbol's chips to the rail threads;
+;   - the bit engine's CRC unit (6.9), built for USB and CAN: with
+;     CRC_POLY 0x1021 and CRC_INIT 0 it is the FCS of 7.2.1.9 (SHO shifts
+;     each octet through it LSB first onto pin index 31, which is no pin);
+;   - INQ for the frames, OUTQ for the reports.
+; What the firmware does that no hardware does: the PPDU framing (preamble,
+; SFD, PHR, the FCS appended), the nibble split of 6.5.2.2, the 16-ary
+; symbol-to-chip mapping, the split of each symbol's chips onto two rails
+; and the half-chip offset between them.
+;
+; Why three threads: at 2 Mchip/s a chip is 22.7 clocks, under six slots
+; of one thread, and one thread would have to stage an edge every chip
+; while it also fetches a new symbol every 32 chips. Each rail thread has
+; 2Tc (45.45 clocks, 11 slots) a chip; the framer (thread 1) does the
+; slow work, a symbol ahead.
+;
+; Out of scope: the half-sine pulse shaping (6.5.2.5), the carrier and the
+; RF. OUT0 and OUT1 carry the I and Q chips at baseband, a chip 1 high and
+; a chip 0 low, each chip held for 2Tc, as the inputs of an external
+; O-QPSK modulator would take them: a real radio shapes each rail with a
+; half-sine over 2Tc and mixes I and Q onto quadrature carriers. Both
+; lines idle low between frames.
+;
+; Standard: IEEE Std 802.15.4-2006; tools/protomodels/oqpsk.py gives the
+; clauses. Preamble 4 octets of zeros (8 symbols, Table 19), SFD 0xA7
+; (Figure 17), PHR = the PSDU length (7 bits) and a reserved 0, the PSDU;
+; each octet low nibble first (6.5.2.2), each sequence c0 first (6.5.2.6).
+;
+; Ticks (set by the host before RUN, the same for threads 0 and 3; thread
+; 1 has no deadline): one tick is 2Tc, one chip on a rail. At 22 ns
+; (45.45 MHz) TICK_INT 45, TICK_FRAC 116: 45.453 clocks, 2Tc of a chip
+; rate of 2.00006 Mchip/s, 31 ppm fast (6.5.3.2 allows +-40 ppm; TICK_FRAC
+; 117 would be 55 ppm slow). At 50 MHz
+; TICK_INT 50, TICK_FRAC 0 (exact). Proved for ticks of 45 clocks and more.
+; The rail threads rewrite TICK_FRAC with the value the host set, which
+; restarts their tick grids (SEMANTICS 4): thread 3 does it exactly 23
+; clocks after thread 0 (the slots between the two writes are counted in
+; the code), so every Q edge lands 23 clocks after the matching point of
+; the I grid. 6.5.2.4 asks for Tc, 22.73 clocks at 22 ns: the offset is
+; 0.27 clocks (12 ns) long, 1.2 per cent of a chip. A thread's slot comes
+; every 4 clocks, and threads 0 and 3 are 3 clocks apart, so 19, 23 and
+; 27 clocks are the offsets this pair can make; 23 is the nearest. (At
+; 50 MHz Tc is 25 clocks and the offset is still 23.)
+;
+; Host words (FIFO space, thread 1):
+;   INQ: L, the PSDU length in octets with the FCS (2..127), then the L - 2
+;     octets of the MHR and payload, one a word (bits 7:0). The program
+;     appends the FCS. Octets must keep up: one goes out every 32 us, the
+;     framer takes each about one octet before it goes on the air, and INQ
+;     holds 4.
+;   OUTQ, one word a frame, after its last chip: L when the frame went out
+;     whole; 0x4000 | L when an octet was late (a zero octet went out in its
+;     place and the FCS is sent inverted, so no receiver accepts the frame;
+;     the length on the air is still L; reset thread 1 before the next
+;     frame, as the late octets are still to come); 0xA000 for a length
+;     outside 2..127, refused, nothing sent (send no octets after it).
+;
+; Memory (512-word image, .imem 512), 224 words: thread 0 (I rail) 0x000-0x02A,
+; thread 1 (framer) 0x080-0x0E3, thread 3 (Q rail) 0x180-0x1AB, data
+; 0x1D8-0x1FC (the table, the ring, the symbol count) in thread 3's
+; quarter. Thread 2's quarter is free (oqpsk_rx runs there).
+; Shared flags 0..3 (F_GO, F_Q, F_FEED, F_DONE).
+;
+; --strict and --staged-edges: 16 deadline pairs in each rail thread, worst
+; slack 9 clocks (every staged edge has the 5 an exact edge needs), one
+; .bounded POP in the framer guarded by a WAITB INQ_NE, T.
+
+        .imem   512
+        .equ    TBL = 0x1D8             ; 16 I words, then 16 Q words (Table 24)
+        .equ    RING = 0x1F8            ; I words at RING, RING+1; Q at RING+2, +3
+        .equ    NSYM = 0x1FC            ; symbols in this frame: 2 (6 + L)
+        .equ    F_GO = 0                ; framer -> I: ring primed
+        .equ    F_Q = 1                 ; I -> Q: start
+        .equ    F_FEED = 2              ; I -> framer: one ring entry taken
+        .equ    F_DONE = 3              ; I -> framer: last chip sent
+        .equ    SFD = 0xA7              ; Figure 17
+        .equ    POLY = 0x1021           ; x^16 + x^12 + x^5 + 1 (7.2.1.9)
+
+; ---------------------------------------------------------------- I rail
+; Registers: r0 this symbol's I chips (bit 0 next), r1 chips left after
+; the first, r2 scratch, r3 symbols left, r4 the ring address of the next
+; entry, r5 the next symbol's chips, r6 TICK_FRAC as the host set it.
+
+        .thread 0
+        .pins   PI = OUT0
+        .tick   45                      ; the shortest tick (2Tc) proved
+istart: SETP    PI, 0
+        CSRR    r6, TICK_FRAC
+iidle:  WAITS   F_GO                    ; the framer has primed the ring
+        SIG     F_Q                     ; X cycle x: thread 3's WAITS ends at x + 3
+        MOV16   r2, NSYM
+        LD      r3, r2, 0
+        MOV16   r4, RING
+        LD      r0, r4, 0               ; symbol 0
+        XORI    r4, 1
+        LDI     r1, 15
+        CSRW    TICK_FRAC, r6           ; X cycle x + 44: the I grid starts
+        SETD    2
+isym:   SHRI    r0, 1                   ; C = the next I chip (c0, c2, ...)
+        BC      i1
+        SETP    PI, 0, D
+        WAITD   1
+        LD      r5, r4, 0               ; the next symbol, from the ring
+        XORI    r4, 1
+        SIG     F_FEED                  ; the framer may refill the other entry
+        JMP     ichip
+i1:     SETP    PI, 1, D
+        WAITD   1
+        LD      r5, r4, 0
+        XORI    r4, 1
+        SIG     F_FEED
+ichip:  SHRI    r0, 1
+        BC      ione
+        SETP    PI, 0, D
+        WAITD   1
+        DJNZ    r1, ichip
+        JMP     inext
+ione:   SETP    PI, 1, D
+        WAITD   1
+        DJNZ    r1, ichip
+inext:  MOV     r0, r5
+        LDI     r1, 15
+        DJNZ    r3, isym
+        SETP    PI, 0, D                ; low at the end of the last I chip
+        WAITD   1
+        SIG     F_DONE
+        JMP     iidle
+
+; ---------------------------------------------------------------- Q rail
+; The I rail's code on OUT1 with the ring's Q words, its grid started 23
+; clocks later: its WAITS ends 3 clocks after the I rail's SIG, and five
+; NOPs (20 clocks) make the two TICK_FRAC writes 23 clocks apart.
+
+        .thread 3
+        .pins   PQ = OUT1
+        .tick   45
+qstart: SETP    PQ, 0
+        CSRR    r6, TICK_FRAC
+qidle:  WAITS   F_Q
+        MOV16   r2, NSYM
+        LD      r3, r2, 0
+        MOV16   r4, RING + 2
+        LD      r0, r4, 0
+        XORI    r4, 1
+        LDI     r1, 15
+        NOP                             ; five slots: 3 + 20 = 23 clocks
+        NOP
+        NOP
+        NOP
+        NOP
+        CSRW    TICK_FRAC, r6           ; X cycle x + 67: the Q grid starts
+        SETD    2
+qsym:   SHRI    r0, 1                   ; C = the next Q chip (c1, c3, ...)
+        BC      q1
+        SETP    PQ, 0, D
+        WAITD   1
+        LD      r5, r4, 0
+        XORI    r4, 1
+        JMP     qchip
+q1:     SETP    PQ, 1, D
+        WAITD   1
+        LD      r5, r4, 0
+        XORI    r4, 1
+qchip:  SHRI    r0, 1
+        BC      qone
+        SETP    PQ, 0, D
+        WAITD   1
+        DJNZ    r1, qchip
+        JMP     qnext
+qone:   SETP    PQ, 1, D
+        WAITD   1
+        DJNZ    r1, qchip
+qnext:  MOV     r0, r5
+        LDI     r1, 15
+        DJNZ    r3, qsym
+        SETP    PQ, 0, D                ; low at the end of the last Q chip
+        WAITD   1
+        JMP     qidle
+
+; Table 24 split onto the rails: word s holds symbol s's chips c0, c2, ...,
+; c30 (I) or c1, c3, ..., c31 (Q), the first in bit 0.
+        .org    TBL
+        .word   0xE895, 0xA257, 0x895E, 0x257A, 0x95E8, 0x57A2, 0x5E89, 0x7A25 ; I 0..7
+        .word   0xE895, 0xA257, 0x895E, 0x257A, 0x95E8, 0x57A2, 0x5E89, 0x7A25 ; I 8..15
+        .word   0x439B, 0x0E6D, 0x39B4, 0xE6D0, 0x9B43, 0x6D0E, 0xB439, 0xD0E6 ; Q 0..7
+        .word   0xBC64, 0xF192, 0xC64B, 0x192F, 0x64BC, 0x92F1, 0x4BC6, 0x2F19 ; Q 8..15
+        .word   0, 0, 0, 0                  ; RING: I, I, Q, Q
+        .word   0                           ; NSYM
+
+; ---------------------------------------------------------------- framer
+; Registers: r0, r1 scratch, r2 the ring entry to write (0 or 1), r3
+; octets left, r4 L (bit 14 set after a late octet), r5 the octet, r6
+; entries still to prime before F_GO, r7 the symbol, then scratch.
+
+        .thread 1
+fstart: .csr    BE_PINS, 31             ; SHO to pin index 31: no pin (6.3)
+        .csr    CRC_POLY, POLY          ; CRC_INIT stays 0 (7.2.1.9, Figure 43)
+        .csr    BE_CFG, 1 << 9          ; CRC_EN, LSB first
+fidle:  POP     r4                      ; L: waits for the host
+        MOV     r7, r4
+        SUBI    r7, 2
+        CMPI    r7, 63                  ; L - 2 in 0..125?  (two compares:
+        BNC     fok                     ;  imm6 reaches 63)
+        SUBI    r7, 63
+        CMPI    r7, 63
+        BNC     fok
+        MOV16   r5, 0xA000
+        PUSH    r5                      ; refused
+        JMP     fidle
+fok:    MOV     r0, r4                  ; symbols: 2 (4 + 1 + 1 + L)
+        ADDI    r0, 6
+        SHLI    r0, 1
+        MOV16   r1, NSYM
+        ST      r0, r1, 0
+        CLR     F_FEED
+        LDI     r2, 0
+        LDI     r6, 2                   ; prime two entries, then F_GO
+        LDI     r3, 4                   ; preamble: four octets of zeros
+fpre:   LDI     r5, 0
+        CALL    foct
+        DJNZ    r3, fpre
+        LDI     r5, SFD
+        CALL    foct
+        MOV     r5, r4                  ; PHR: length, reserved bit 0
+        CALL    foct
+        CRCI                            ; the FCS covers the PSDU only
+        MOV     r3, r4
+        SUBI    r3, 2
+        BZ      ffcs
+fdat:   SETD    0                       ; a test, not a wait:
+        WAITB   INQ_NE, T               ;  T = 1 if INQ is empty now
+        BT      flate
+        .bounded "the WAITB above completed with T = 0, so INQ held a word in that X cycle; only this thread pops it (SEMANTICS 6.7)"
+        POP     r5
+        LDSR    r5                      ; the octet through the CRC, LSB first
+        LDI     r0, 8
+        CSRW    CNT, r0
+fcrc:   SHO
+        BNZ     fcrc
+        JMP     fsend
+flate:  LDI     r5, 0                   ; late: a zero octet, not in the CRC
+        MOV16   r0, 0x4000
+        OR      r4, r4, r0
+fsend:  CALL    foct
+        DJNZ    r3, fdat
+ffcs:   STCRC   r5                      ; r0..r15 = CRC[15..0]
+        REV     r5, r5                  ; r0 to bit 0: sent first
+        MOV16   r0, 0x4000
+        TEST    r4, r0
+        BZ      fgood
+        NOT     r5, r5                  ; a late octet: the FCS inverted
+fgood:  MOV     r3, r5
+        CALL    foct                    ; r0..r7
+        MOV     r5, r3
+        SWAP    r5, r5
+        CALL    foct                    ; r8..r15
+        WAITS   F_DONE                  ; the I rail's last chip is out
+        CLR     F_FEED                  ; its last two signals had no work
+        PUSH    r4
+        JMP     fidle
+
+; One octet in r5 (bits 7:0): two symbols, low nibble first (6.5.2.2).
+foct:   MOV     r7, r5
+        ANDI    r7, 15
+        CALL    fsym
+        MOV     r7, r5
+        SHRI    r7, 4
+        ANDI    r7, 15
+        JMP     fsym                    ; fsym returns to foct's caller
+
+; Symbol r7 into ring entry r2: its I and Q words. After priming, each
+; entry waits for the I rail's signal that it has taken the entry before,
+; so the entry written is one both rails finished a symbol ago.
+fsym:   TEST    r6, r6
+        BNZ     fput
+        WAITS   F_FEED
+fput:   MOV16   r1, TBL
+        ADD     r1, r1, r7
+        LD      r0, r1, 0               ; I chips
+        LD      r1, r1, 16              ; Q chips
+        MOV16   r7, RING
+        ADD     r7, r7, r2
+        ST      r0, r7, 0
+        ST      r1, r7, 2
+        XORI    r2, 1
+        TEST    r6, r6
+        BZ      fret
+        SUBI    r6, 1
+        BNZ     fret
+        SIG     F_GO                    ; entries 0 and 1 are in
+fret:   RET
