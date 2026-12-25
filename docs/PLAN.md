@@ -1791,3 +1791,27 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   (docs/reviews/d037-q-results.txt). Counts at a1005e8: 285 programs,
   266 written after the hardware, 156 protocols. The chip was not
   touched.
+- 2026-12-24/25 (night): nine more protocols Loom was not designed for,
+  in four batches, 18 programs, and a receiver for CAN FD: KeeLoq
+  rolling codes (the 528-round cipher computed on the chip, encoder and
+  receiver with the counter window), NAVTEX (SITOR-B time diversity),
+  DCS squelch codes (Golay(23,12) with a 23-rotation search), JJY,
+  SMBus (PEC, clock-low timeout and ARP with UDID arbitration between
+  two Loom devices), CCSDS telecommand CLTUs (BCH(63,56) single-error
+  correction), Bluetooth LE advertising at 1 Mbit/s, the 2.4 GHz
+  IEEE 802.15.4 O-QPSK PHY (the transmitter at the full 2 Mchip/s on
+  three threads), Arm ITM trace on SWO, and a one-thread CAN FD
+  receiver. Each cites the documents it was written from and reproduces
+  their published examples where they exist (the Bluetooth sample
+  packet, NICT's JJY minutes, all 83 DCS codewords of ETSI TS 103 236,
+  the Yamcs CLTU vectors). Where a program falls short the write-up
+  says so with numbers: the O-QPSK receiver runs at 214 kchip/s (no
+  hardware correlator); the CAN FD receiver reaches 541 kbit/s data, not
+  2 Mbit/s, and does not check CRC-21 (a full-rate three-thread design
+  came to about 910 words of the 512 by count and was not finished).
+  Gate level on the submitted netlist: q69 to q78, one scenario each, 10
+  of 10 passed, so with gate 7 there are 152 groups and 216 scenario runs
+  and every one of the 165 protocol rows has a passing gate-level
+  scenario (docs/reviews/d037-q-results.txt). Counts at f98f923: 304
+  programs, 285 written after the hardware, 165 protocols. The chip was
+  not touched.
