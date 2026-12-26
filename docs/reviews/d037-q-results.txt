@@ -1,4 +1,4 @@
-# PHY-GL-SDF groups q1 to q86: the programs added after gate 7 of D-037, on the submitted netlist,
+# PHY-GL-SDF groups q1 to q88: the programs added after gate 7 of D-037, on the submitted netlist,
 # typical-corner cell delays, with the build PDK's cell models
 #
 # Run with scripts/gl/sdf_groups.sh on a local machine (WSL on a Windows laptop, Icarus Verilog and
@@ -52,6 +52,8 @@
 #   q84:        alone, started 2026-12-26 07:21:53 UTC, ended 2026-12-26 07:39:43 UTC.
 #   q85, q86:   overlapping, q85 started 2026-12-26 07:35:05 UTC, ended 08:03:53 UTC; q86 started
 #               07:45:19 UTC, ended 08:14:51 UTC.
+#   q87:        alone, started 2026-12-26 08:47:22 UTC, ended 2026-12-26 09:03:16 UTC.
+#   q88:        alone, started 2026-12-26 09:04:02 UTC, ended 2026-12-26 09:24:10 UTC.
 # The run logs do not record the commit of the test bench. The working tree moved from 77be7cf to
 # 444ef07 while the runs went on (the group lines q34 to q37 not yet committed); between those two
 # commits no test module, model or program that q1 to q32 load changed. q38 to q46 ran on
@@ -69,7 +71,7 @@
 # 7200e06, q75 in c4da92d, q76 in 81f80e4,
 # q77 in ce8b0f2, q78 in f98f923, q79 in 16de4fb, q80 in 2ab9874,
 # q81 in ade5625, q82 in 453a43a, q83 in 0b9b0b1, q84 in 4ead126,
-# q85 in e07be6c, q86 in e697a55).
+# q85 in e07be6c, q86 in e697a55, q87 in 0d73d71, q88 in 3640b32).
 # Each group's scenario is the one named in scripts/gl/sdf_groups.txt, and each group's log names the same scenario.
 # Netlist SHA-256 9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143
 #   (the packaged netlist of Hazel build 2790134, the submission; equal to verilog/tt_um_loom.nl.v
@@ -192,6 +194,8 @@ q83   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2326  real_s 1035.85 
 q84   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1525  real_s 1014.32  exit 0  2026-12-26  test_ibus_sensor_answers_a_discover
 q85   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3189  real_s 1672.04  exit 0  2026-12-26  test_insteon_tx_first_packet_at_the_crossing
 q86   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2990  real_s 1706.61  exit 0  2026-12-26  test_acars_loopback_short
+q87   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1783  real_s 906.88  exit 0  2026-12-26  test_tpms_tx_and_rx_together
+q88   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2606  real_s 1167.71  exit 0  2026-12-26  test_daikin_rx_bad_sum_short_frames
 
 # Earlier runs, other cell-model files (2026-12-18 and 2026-12-19). Superseded by the runs above;
 # kept so nothing is lost.

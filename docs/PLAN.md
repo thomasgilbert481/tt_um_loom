@@ -1815,8 +1815,8 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   scenario (docs/reviews/d037-q-results.txt). Counts at f98f923: 304
   programs, 285 written after the hardware, 165 protocols. The chip was
   not touched.
-- 2026-12-25/26 (night): eight more protocols Loom was not designed for,
-  in three batches, 16 programs: AIS (the ship identification burst, ITU-R
+- 2026-12-25/26 (night): ten more protocols Loom was not designed for,
+  in four batches, 20 programs: AIS (the ship identification burst, ITU-R
   M.1371-6, on the NRZI encoder and CRC unit, in a 256-bit slot), SSR
   Mode A/C (a transponder that times the P1 to P3 interrogation, honours
   P2 suppression and answers after 3 us, and a reply decoder), VHF
@@ -1829,20 +1829,25 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   made on the chip, each packet placed 800 us before a measured mains
   zero crossing, and a receiver) and ACARS (aircraft datalink: the
   phase-continuous MSK turns out to be biphase mark, so neither side
-  needs a phase accumulator). Each cites the documents it was written
+  needs a phase accumulator), a Toyota tyre-pressure sensor and its
+  receiver (differential Manchester and CRC-8, from rtl_433's
+  reverse-engineering) and a Daikin air-conditioner IR remote (the whole
+  35-byte state in three frames with sums, and a receiver). Each cites the documents it was written
   from and reproduces published examples where they exist (pyais's
   position report for AIS, two captured telegrams from the ebusd wiki
   for eBUS, IBusBM's servo frame and ArduPilot's sensor packets for
-  i-BUS). Where a document could not be read it says so: Mode A/C's
+  i-BUS, two rtl_433_tests recordings for the TPMS sensor, two
+  IRremoteESP8266 sender outputs for Daikin). Where a document could not be read it says so: Mode A/C's
   windows come from a transponder installation manual, not ICAO Annex
   10 or RTCA DO-181; ACARS was written without ARINC 618; INSTEON's CRC
   comes from a published reverse-engineering and is unchecked on
   powerline. Where a program falls short the write-up says so:
   AIS has no UTC slot sync; DSC is VHF only and fills all 512 words
   with its decoder; eBUS dropped the lock counter and stop-bit checks to
-  fit two masters. Gate level on the submitted netlist: q79 to q86, one
-  scenario each, 8 of 8 passed, so with gate 7 there are 160 groups and
-  224 scenario runs and every one of the 173 protocol rows has a passing
-  gate-level scenario (docs/reviews/d037-q-results.txt). Counts at
-  05c166c: 320 programs, 301 written after the hardware, 173 protocols.
+  fit two masters. Gate level on the submitted netlist: q79 to q88, one
+  scenario each, 10 of 10 passed, so with gate 7 there are 162 groups
+  and 226 scenario runs and every one of the 175 protocol rows has a
+  passing gate-level scenario (docs/reviews/d037-q-results.txt). Counts
+  at 92343e5: 324 programs, 305 written after the hardware, 175
+  protocols.
   The chip was not touched.

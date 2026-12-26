@@ -23503,7 +23503,8 @@ beside the NEC, RC-5/RC-6, SIRC and LEGO Power Functions infrared pairs.
 - **Gate-level (PHY-GL-SDF)**: `test_daikin_rx_bad_sum_short_frames`,
   2,606,785 ns (2.61 ms) simulated on the RTL: two two-byte frames, the
   first with a bad sum, at a receiver tick of 48 clocks. Gate-level run:
-  group q88 in `scripts/gl/sdf_groups.txt`, [pending: gate-level q88].
+  group q88 in `scripts/gl/sdf_groups.txt`, passed on the submitted
+  netlist on 2026-12-26 (1,168 s; `docs/reviews/d037-q-results.txt`).
 - **Director's check** after the merge: both programs assemble clean
   under `--strict` (121 and 86 words), 35 Python tests passed, the three
   import checks pass, and the RTL 2 of 2 (125 s).
