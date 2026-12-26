@@ -1,0 +1,118 @@
+; modeac_rx.loom
+;
+; SSR Mode A/C reply decoder at baseband. IN1 is the logic output of a
+; 1090 MHz detector, high while a pulse is on the air. The program finds
+; F1, reads the 1.45 us slots behind it, checks F2 at 20.3 us and the two
+; empty slots after it, reads SPI at 24.65 us, puts the code pulses back
+; into the octal order ABCD and gives the host one word per reply.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035), as the partner of
+; modeac_xpdr.loom. Nothing in Loom was built for secondary radar. The
+; program uses the fractional tick divider (built for UART baud rates) to
+; make 1.45 us exactly twelve ticks, the tick restart on a `CSRW TICK_INT`
+; (built so a UART receiver locks to its start bit) to put the grid on F1,
+; a `CSRW TD` one tick back so every slot is sampled 11 ticks after the
+; previous one's grid point, and data memory (`LD`, SEMANTICS 6.11, built
+; for EEPROM emulation) for the bit-order table. What the firmware does
+; that no hardware does: the framing check, the reordering from the pulse
+; order C1 A1 C2 A2 C4 A4 X B1 D1 B2 D2 B4 D4 to ABCD and the report. It
+; does not decode the Gillham altitude: the report carries the code, and
+; the host (here the reference model, after dump1090) turns it into feet;
+; a reply does not say whether it answers Mode A or Mode C, so a receiver
+; cannot know which reading applies (dump1090 tries the altitude reading
+; on any reply without SPI). A dedicated decoder (dump1090) correlates
+; several samples per pulse and checks the amplitude of every pulse; this
+; one takes one sample per slot and does not untangle overlapping
+; (garbled) replies.
+;
+; Pin: RX = IN1, high = pulse. Idle low.
+;
+; Signal (tools/protomodels/modeac.py cites every figure; sources there):
+; pulses 0.45 +-0.10 us, slots of 1.45 us from F1, each pulse within
+; +-0.10 us of its slot; F1 at 0, code at 1..13 (X at 7), F2 at 14, SPI at
+; 17 (24.65 us); dump1090 treats 15 and 16 as quiet positions.
+;
+; Report (OUTQ[1]), one word per reply that has F2, dropped if OUTQ is
+; full: bit 15 SPI; bit 13 a pulse in position 15 or 16; bit 12 X; bits
+; 11:0 the code as ABCD (bits 11:9 A4 A2 A1, 8:6 B, 5:3 C, 2:0 D), the
+; layout of the transponder's host word. Pulses with no F2 give no report.
+;
+; Timing. One tick is 1.45 us / 12: at 45.45 MHz TICK_INT 5, TICK_FRAC 126
+; (5.492 clocks), set by the host before RUN; the schedule is proved for
+; ticks of 5 clocks or more (.tick). Measured on the golden model at
+; 0.025 us steps, moving every pulse after F1 together: 0.45 us pulses
+; are read from 0.20 us early to 0.15 us late, 0.35 us pulses from 0.10
+; early to 0.15 late, 0.55 us pulses from 0.20 early to 0.15 late (the
+; requirement is +-0.10 us, widths 0.35 to 0.55). The program decodes for
+; about 10 us after the SPI slot (counted from the instructions: 13 passes
+; of up to 8 slots); a reply that starts then is missed.
+;
+; Registers: r0 the samples, r1 the report, r2 counts, r3 the table
+; pointer, r4 and r5 scratch, r6 SPI, r7 TICK_INT.
+;
+; Size: 64 words on thread 1, 0x080..0x0BF: 51 of code (0x080..0x0B2) and
+; the 13-word bit-order table at 0x0B3. With modeac_xpdr.loom on thread 0
+; the two take 186 of 512 words; threads 2 and 3 are free.
+; `--strict`: 3 deadline pairs, worst slack 36 clocks at the 5-clock
+; tick, one `.bounded` FIFO access, no diagnostic.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   RX = IN1
+        .tick   5                       ; 1.45 us / 12 at 45.45 MHz is 5.49 clocks
+
+start:  NOP                             ; PREV_PINS is fresh before the first WAITE
+hunt:   CSRR    r7, TICK_INT            ; the host's tick, to restart the grid
+        WAITP   RX, 0                   ; idle first
+        WAITE   RX, RISE                ; F1?
+        CSRW    TICK_INT, r7            ; restart the grid on the rise
+        SETD    0
+        CSRR    r0, TD
+        SUBI    r0, 1
+        CSRW    TD, r0                  ; one tick back: each sample 11 ticks on
+        LDI     r0, 0
+        LDI     r2, 16                  ; positions 1..16
+samp:   WAITD   12                      ; one slot of 1.45 us
+        JP      RX, 1, one              ; the sample, first after the wait
+        SHLI    r0, 1
+        DJNZ    r2, samp
+        JMP     spi
+one:    SHLI    r0, 1
+        ORI     r0, 1
+        DJNZ    r2, samp
+spi:
+        LDI     r6, 0
+        WAITD   12                      ; position 17: SPI
+        JP      RX, 0, nospi
+        LDI     r6, 1
+nospi:  LDI     r3, table
+        LDI     r2, 13
+        LDI     r1, 0
+perm:   LD      r4, r3, 0               ; the host bit of this position
+        ADDI    r3, 1
+        SHLI    r0, 1                   ; C = the position's pulse
+        BNC     skip
+        LDI     r5, 1
+        SHL     r5, r5, r4
+        OR      r1, r1, r5
+skip:   DJNZ    r2, perm
+        SHLI    r0, 1                   ; C = F2 (position 14)
+        BNC     hunt                    ; no F2: not a reply
+        CMPI    r0, 0                   ; positions 15 and 16 must be empty
+        BZ      quiet
+        MOV16   r5, 0x2000
+        OR      r1, r1, r5
+quiet:  CMPI    r6, 0
+        BZ      rep
+        MOV16   r5, 0x8000
+        OR      r1, r1, r5
+rep:    SETD    0
+        WAITB   OUTQ_NF, T              ; a test: TD is reached
+        BT      hunt                    ; OUTQ full: the report is dropped
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ[1]"
+        PUSH    r1
+        JMP     hunt
+
+; positions 1..13: C1 A1 C2 A2 C4 A4 X B1 D1 B2 D2 B4 D4 as report bits
+table:  .word   3, 9, 4, 10, 5, 11, 12, 6, 0, 7, 1, 8, 2

@@ -1,0 +1,203 @@
+; modeac_xpdr.loom
+;
+; SSR Mode A/C transponder at baseband. IN0 is the logic output of a
+; 1030 MHz detector, high while an interrogation pulse is on the air; OUT2
+; keys a 1090 MHz modulator, high = pulse. The program times P1 to P3,
+; answers a Mode A interrogation (8 us) with the identity code and a Mode C
+; interrogation (21 us) with the altitude code, stays silent for a side
+; lobe (P2), and reports to the host what it answered.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; secondary radar. The program uses the deadline-latched pin write
+; (`SETP ... D`, SEMANTICS 6.10, built so UART and SPI edges land on the
+; exact tick) for every reply edge, the fractional tick divider (built for
+; UART baud rates) to make 1.45 us exactly six ticks, the tick restart on a
+; `CSRW TICK_INT` (built so a UART receiver locks to its start bit) to put
+; the grid on P1 and again on P3, conditional waits with a deadline
+; timeout (`WAITP ... T` against `TD` written by `CSRW TD`) as the P3
+; acceptance windows, and data memory (`LD`, `ST`, SEMANTICS 6.11, built
+; for EEPROM emulation) for the bit-order table and the host's words. What
+; the firmware does that no hardware does: the P1 and P2 checks, the P1 to
+; P3 windows, the 35 us suppression, the reordering of the code into the
+; reply's pulse order (C1 A1 C2 A2 C4 A4 X B1 D1 B2 D2 B4 D4) and the
+; reply itself. A dedicated transponder compares P2's amplitude with P1's;
+; a logic level cannot carry amplitude, so this program reads a pulse at
+; the P2 position as "P2 at least as strong as P1": the detector's side-
+; lobe comparator, referenced to P1, must pass only such a P2 (a weaker P2
+; is no pulse at all). That reading is the program's choice.
+;
+; Pins: RX = IN0 (interrogation, high = pulse), TX = OUT2 (reply, high =
+; pulse). Idle low.
+;
+; Signal (tools/protomodels/modeac.py cites every figure; sources there:
+; the Honeywell KT 76C installation manual Table 1-1, Wikipedia's ATCRBS
+; article, which quotes TSO C74c, and dump1090; ICAO Annex 10 and RTCA
+; DO-181 were not read): P1, P2, P3 0.8 us; P2 2.0 us after P1; P3 8.0 us
+; (Mode A) or 21 us (Mode C) after P1, answered within +-0.2 us and not at
+; 1.0 us or more off; suppression 35 +-10 us. Reply 3.0 +-0.5 us after
+; P3's leading edge, jitter +-0.10 us; pulses 0.45 +-0.10 us in 1.45 us
+; slots, F1 at 0, code at 1..13, F2 at 14 (20.3 us), SPI at 17 (24.65 us),
+; each within +-0.10 us; SPI only in Mode A replies.
+;
+; Host words (INQ[0], any time; taken between interrogations, within
+; 62 us when no interrogation comes): bits 11:0 the code as four octal
+; digits ABCD (squawk 7500 = 0o7500; bits 11:9 A4 A2 A1, 8:6 B, 5:3 C, 2:0
+; D), bit 12 the X pulse (normally 0), bit 14 = 1 a Mode C word (its code
+; is the Gillham altitude; the host encodes it), bit 15 SPI (Mode A words
+; only; ignored and cleared in a Mode C word). Until the host gives a
+; word, both replies are framing pulses only (no encoder fitted).
+;
+; Report (OUTQ[0]), one word per event, dropped if OUTQ is full: after a
+; reply, the host word it carried (bit 14 tells the mode); after a
+; suppression, 0x2000. A wrongly spaced interrogation is not reported.
+;
+; Timing. One tick is 1.45 us / 6: at 45.45 MHz TICK_INT 10, TICK_FRAC 252
+; (10.984 clocks), set by the host before RUN; the schedule is proved for
+; ticks of 10 clocks or more (.tick). The grid restarts about 15 clocks after
+; P1's rise; P1 is checked high 0.57 us and low 1.30 us after its rise, P2
+; sampled at 2.26 us; P3's windows are absolute deadlines. Measured on the
+; golden model (0.05 us steps): Mode A answered for P3 7.55 to 8.45 us
+; after P1, Mode C 20.40 to 21.55 us (required: +-0.2 answered, +-1.0 not).
+; Measured on the pins over 11 phases of the interrogation: F1 2.93 to
+; 2.99 us after P3's rise (3.0 +-0.5; spread 0.07 us against +-0.10),
+; every pulse 0.484 us (0.45 +-0.10; two ticks), every position within
+; -0.004..+0.016 us of its slot (+-0.10). P3's width is not checked (only
+; its rise is timed); the P1 and P3 widths of 0.7 to 0.9 us are accepted.
+; An interrogation whose P1 rises in the 5 slots (20 clocks) between hunt passes, once
+; every 62 us of quiet, is missed (under 1 %; the requirement is 90 %
+; replies).
+;
+; Registers: r4 and r5 the Mode A and Mode C pulse words (positions 1..16,
+; position 1 in bit 15; F2 is bit 2); r7 TICK_INT; r0..r3, r6 scratch.
+;
+; Size: 122 words on thread 0, 0x000..0x079: 107 of code (0x000..0x06A),
+; the 13-word bit-order table at 0x06B and the two host words at 0x078
+; (Mode A) and 0x079 (Mode C). Threads 1 to 3 are free.
+; `--strict`: 17 deadline pairs, worst slack 7 clocks at the 10-clock
+; tick, three `.bounded` FIFO accesses, no diagnostic.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0, TX = OUT2
+        .tick   10                      ; 1.45 us / 6 at 45.45 MHz is 10.98 clocks
+
+start:  SETP    TX, 0
+        LDI     r4, 4                   ; Mode A reply: framing pulses only (F2 = bit 2)
+        LDI     r5, 4                   ; Mode C reply: framing pulses only
+
+; ------------------------------------------------------------ the hunt
+hunt:   CSRR    r7, TICK_INT            ; the host's tick, to restart the grid
+        SETD    0
+        WAITB   INQ_NE, T               ; a test, not a wait: TD is reached
+        BNT     newcode
+        SETD    255                     ; look at INQ again after 62 us
+        WAITE   RX, RISE, T             ; P1?
+        BT      hunt
+        CSRW    TICK_INT, r7            ; restart the grid on P1's rise
+        SETD    0
+        WAITD   1                       ; P1 + 0.57 us: P1 still high
+        JP      RX, 0, hunt
+        WAITD   3                       ; P1 + 1.30 us: P1 over
+        JP      RX, 1, hunt
+        WAITD   4                       ; P1 + 2.26 us: inside a P2 at 2.0 +-0.15
+        JP      RX, 0, nop2
+        JMP     supp                    ; P2 as strong as P1: side lobe
+nop2:   CSRR    r0, TD                  ; 8; the windows below are absolute
+        ADDI    r0, 22
+        CSRW    TD, r0                  ; quiet to P1 + 7.5 us
+        WAITP   RX, 1, T
+        BNT     hunt                    ; a pulse there: no interrogation
+        ADDI    r0, 4
+        CSRW    TD, r0                  ; Mode A window, to P1 + 8.5 us
+        WAITP   RX, 1, T
+        BNT     gota
+        ADDI    r0, 49
+        CSRW    TD, r0                  ; quiet to P1 + 20.3 us
+        WAITP   RX, 1, T
+        BNT     hunt
+        ADDI    r0, 5
+        CSRW    TD, r0                  ; Mode C window, to P1 + 21.5 us
+        WAITP   RX, 1, T
+        BT      hunt                    ; no P3
+        CSRW    TICK_INT, r7            ; Mode C P3: restart the grid on it
+        SETD    0
+        MOV     r0, r5
+        LDI     r6, 1
+        JMP     reply
+gota:   CSRW    TICK_INT, r7            ; Mode A P3: the same two slots after it
+        SETD    0
+        MOV     r0, r4
+        LDI     r6, 0
+reply:  LDI     r3, aword
+        ADD     r3, r3, r6              ; aword or cword
+        LD      r1, r3, 0               ; the host's word: the report
+        MOV     r3, r1
+        SHRI    r3, 15                  ; SPI (a Mode C word has bit 15 clear)
+        SETP    TX, 1, D
+        WAITD   11                      ; F1 at tick 11, 3.0 us after P3
+        SETP    TX, 0, D
+        WAITD   2
+        LDI     r2, 16                  ; positions 1..16
+pos:    SHLI    r0, 1
+        BNC     zero
+        SETP    TX, 1, D
+        WAITD   4
+        SETP    TX, 0, D
+        WAITD   2
+        DJNZ    r2, pos
+        JMP     spi
+zero:   WAITD   6
+        DJNZ    r2, pos
+spi:    CMPI    r3, 0
+        BZ      rep
+        SETP    TX, 1, D
+        WAITD   4                       ; position 17
+        SETP    TX, 0, D
+        WAITD   2
+rep:    WAITB   OUTQ_NF, T              ; a test: TD is reached
+        BT      hunt                    ; OUTQ full: the report is dropped
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ"
+        PUSH    r1
+        JMP     hunt
+
+supp:   MOV16   r1, 0x2000              ; report: suppressed
+        WAITB   OUTQ_NF, T
+        BT      sup2
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ"
+        PUSH    r1
+sup2:   WAITD   135                     ; 35 us after P1, then hunt
+        JMP     hunt
+
+; ------------------------------------------------------------ a new code
+newcode:
+        .bounded "guarded by the WAITB above; only this thread pops INQ"
+        POP     r0
+        LDI     r3, table
+        LDI     r2, 13
+        LDI     r1, 0
+perm:   LD      r6, r3, 0               ; the host bit for this position
+        SHR     r7, r0, r6
+        ANDI    r7, 1
+        SHLI    r1, 1
+        OR      r1, r1, r7
+        ADDI    r3, 1
+        DJNZ    r2, perm
+        SHLI    r1, 3
+        ORI     r1, 4                   ; F2 at 14; 15 and 16 empty
+        MOV16   r6, 0x4000
+        TEST    r0, r6
+        BNZ     isc
+        ST      r0, r3, 0               ; r3 = aword
+        MOV     r4, r1
+        JMP     hunt
+isc:    SHLI    r0, 1
+        SHRI    r0, 1                   ; no SPI in Mode C
+        ST      r0, r3, 1
+        MOV     r5, r1
+        JMP     hunt
+
+; positions 1..13: C1 A1 C2 A2 C4 A4 X B1 D1 B2 D2 B4 D4 as host bits
+table:  .word   3, 9, 4, 10, 5, 11, 12, 6, 0, 7, 1, 8, 2
+aword:  .word   0x0000                  ; last Mode A word (follows the table)
+cword:  .word   0x4000                  ; last Mode C word
