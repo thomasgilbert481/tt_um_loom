@@ -1,0 +1,253 @@
+; acars_tx.loom
+; An ACARS block transmitter at baseband: the VHF air-ground datalink
+; airliners use for short text messages. The host gives a block's fields;
+; the program sends the pre-key, the bit and character sync, the block
+; with odd parity on every character, its block check sequence (BCS) and
+; the DEL suffix, as the 2400 bit/s MSK signal (1200 and 2400 Hz, phase
+; continuous) in square-wave form, for an external low-pass filter and
+; the AM transmitter's audio input.
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - the deadline-latched pin write (SETP pin, v, D; SEMANTICS 6.10,
+;     D-016), built so WS2812 pulses land on the exact clock: every edge of
+;     the tone lands on the exact clock edge of its half-bit tick;
+;   - the fractional tick (SEMANTICS 4), built for UART baud rates: the
+;     half-bit of 1/4800 s is 9468.75 clocks at 45.45 MHz, TICK_INT 9468,
+;     TICK_FRAC 192, exact;
+;   - the bit engine's shift register and CRC unit (6.9), built for USB, CAN
+;     and CRC-8: the bits leave SR one a bit onto LINE, LSB first, and the
+;     CRC unit (CRC_POLY 0x1021, CRC_INIT 0) computes the BCS on the way;
+;   - the PIN_OUT view of the OUT pins (pin indices 16..21, SEMANTICS 3),
+;     built so a program can read back what it drives: the program reads
+;     LINE before and after each bit to choose the tone, and TX to toggle it;
+;   - the data memory (LD/ST, 6.11), built for device emulation: the block,
+;     with its parity bits, two characters a word.
+; What the firmware does that no hardware does: the MSK modulator itself
+; (the tone chosen by comparing each bit with the one before), odd parity
+; (PAR gives the count's parity), the ACARS block layout, the BCS's bit
+; order, and the keying.
+;
+; The signal. With the phase continuous, a 1200 Hz symbol is half a cycle
+; and a 2400 Hz symbol a whole cycle of one bit (1/2400 s), so the phase
+; moves by a multiple of pi in every bit and every bit boundary is a zero
+; crossing; a 2400 Hz bit has one more in its middle. ACARS's NRZI sends
+; 2400 Hz for a bit equal to the one before and 1200 Hz for a change (the
+; receiver starts from 1). So the square wave toggles at the start of
+; every bit and again in the middle of a bit equal to the one before:
+; biphase mark of "same as before". The phase continuity is then exact by
+; construction: no edge is ever moved or dropped at a tone change. A
+; low-pass filter turns the square wave into the tones; its third
+; harmonics (3600 and 7200 Hz) are the filter's job, as for bell202_mod.
+;
+; Sources (tools/protomodels/acars.py gives what each says). ARINC 618
+; itself is not free and was not read. Read on 2026-12-26: the Wavecom
+; decoder online help, "ACARS" page (the block layout: pre-key of 16
+; characters of binary ones, "+" "*", SYN SYN, SOH, mode 1, address 7,
+; technical acknowledgement 1, label 2, block identifier 1, STX or ETX if
+; no text, text up to 220 characters, ETX or ETB, BCS 16 bits, DEL; 2400
+; bit/s NRZI MSK, centre 1800 Hz, shift 1200 Hz; odd parity in bit 8; LSB
+; first; no parity on the pre-key and the BCS); Stanford EE179 Lab 8 (the
+; tones as half and whole sines joined without discontinuities, the NRZI
+; rule, odd parity, LSB first, 13 symbols of 1200 Hz after the pre-key);
+; acarsdec's acars.c and syndrom.h (the BCS: CRC-16/KERMIT over mode to
+; ETX or ETB, parity bits included, then the two BCS bytes, low byte first,
+; leaving 0; the byte after the BCS is ignored).
+;
+; Pins: TX = OUT0, the MSK square wave, low until the first block;
+; LINE = OUT1, the data bits (NRZ, a scope's view of the bit stream; it
+; must stay an OUT pin, read back through PIN_OUT); KEY = OUT2, high while
+; a block is on the air (push-to-talk for the transmitter): it rises two
+; to three half-bits before the first edge (SETD 2, then the first WAITD 1)
+; and falls one slot after the edge that ends the DEL.
+;
+; Host words (FIFO space, thread 0), after RUN:
+;   1. TICK_INT of the half-bit (9468 at 45.45 MHz, 10416 at 50 MHz);
+;   2. TICK_FRAC of the half-bit (192 at 45.45 MHz, 171 at 50 MHz);
+; then for each block:
+;   3. the command: bits 7:0 n, the text characters, 0..220; bit 8 set for
+;      ETB (more blocks follow), clear for ETX;
+;   4..9. the 12 header characters, two a word, the first in bits 7:0:
+;      mode, address (7), technical acknowledgement, label (2), block id;
+;   then (n + 1) / 2 words of text, the first character in bits 7:0.
+; Characters are 7-bit ASCII (bit 7 of each byte is ignored); the program
+; sets the odd parity bit. With n = 0 the block has no text and ETX takes
+; STX's place. Nothing is pushed to OUTQ. The words are taken before the
+; block is keyed, so a slow host delays a block but never breaks it.
+;
+; Readings taken on the open points (2026-12-26): the pre-key is sent as
+; 16 bytes of 0xFF (128 ones), the reading of "binary ones"; the time from
+; keying to the first bit is the program's choice (about three half-bits: the
+; real key-up delay belongs to the radio); the field contents (mode,
+; address padding, labels) are the host's; DEL is sent with its parity
+; (0x7F already has odd parity).
+;
+; Timing. Every edge is SETP TX, v, D and the WAITD 1 that lands it, on the
+; exact clock edge of its tick (SEMANTICS 6.10 rule 1): with TICK_FRAC the
+; half-bit ticks dither by one clock (20 ns against 208 us), never drift.
+; The schedule is proved for a half-bit of 96 clocks or more (the
+; listing gives the slack of every pair; no .bounded).
+;
+; Memory (.imem 512): code at 0x000 in thread 0's quarter; the fixed
+; prefix (pre-key, + *, SYN SYN, SOH) is 11 words of data at 0x100 to
+; 0x10A and the block buffer follows at 0x10B, up to 0x17F for 220 text
+; characters: thread 2's quarter. acars_rx.loom fits beside it on thread
+; 1. Do not start threads 2 or 3 with it.
+;
+; Registers, filling: r0 the host word, r1 a count, r2 the buffer pointer,
+; r3 0x80 (the parity bit), r4 the bytes stored, r5 a low byte waiting for
+; its partner (0 for none: a byte with odd parity is never 0), r6 the
+; command, r7 scratch. Sending: r0 the word being sent, r2 the next word,
+; r3 the CNT reload (16), r4 the bits left in this part, r6 the block's
+; bits, r7 the parts to come (prefix, block, BCS, DEL).
+
+        .imem   512
+        .pins   TX = OUT0, LINE = OUT1, KEY = OUT2
+        .equ    CFG = 1 << 9            ; NRZ, LSB first, CRC_EN
+        .equ    POLY = 0x1021           ; the BCS: x^16 + x^12 + x^5 + 1
+        .equ    LINEIDX = 17            ; OUT1 in the pin index space
+        .equ    PRE = 0x100             ; the fixed prefix, 11 words
+        .equ    BUF = PRE + 11          ; the block, two bytes a word
+        .equ    PREBITS = 168           ; 21 bytes: the last word holds SOH alone
+        .equ    STX = 0x02
+        .equ    ETX = 0x03
+        .equ    ETB = 0x17
+
+        .thread 0
+        .tick   96                      ; the shortest half-bit proved (header)
+        SETP    TX, 0                   ; low until the first block
+        SETP    KEY, 0
+        .csr    BE_PINS, LINEIDX        ; SHO writes LINE
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0
+        .csr    BE_CFG, CFG
+        POP     r7                      ; 1. TICK_INT of the half-bit
+        CSRW    TICK_INT, r7
+        POP     r7                      ; 2. TICK_FRAC
+        CSRW    TICK_FRAC, r7
+
+; A block: its words into the buffer, parity set, two bytes a word.
+blk:    POP     r6                      ; the command
+        MOV16   r2, BUF
+        LDI     r3, 0x80
+        LDI     r4, 0
+        LDI     r5, 0
+        LDI     r1, 6
+hdr:    POP     r0                      ; two header characters
+        CALL    put
+        SHRI    r0, 8
+        CALL    put
+        DJNZ    r1, hdr
+        MOV     r1, r6
+        SHLI    r1, 8
+        SHRI    r1, 8                   ; n
+        LDI     r0, ETX                 ; no text: ETX in STX's place
+        BZ      last
+        LDI     r0, STX
+        CALL    put
+txt:    POP     r0                      ; two text characters
+        CALL    put
+        DEC     r1
+        BZ      tend                    ; n odd: the high byte is padding
+        SHRI    r0, 8
+        CALL    put
+        DJNZ    r1, txt
+tend:   LDI     r0, ETX
+        MOV     r7, r6
+        SHRI    r7, 9                   ; C = bit 8 of the command
+        BNC     last
+        LDI     r0, ETB
+last:   CALL    put
+        TEST    r5, r5
+        BZ      go
+        ST      r5, r2, 0               ; a last low byte, alone
+
+; Key up and send: the prefix, the block, the BCS, DEL.
+go:     MOV     r6, r4
+        SHLI    r6, 3                   ; the block's bits
+        LDI     r3, 16
+        MOV16   r2, PRE
+        MOV16   r4, PREBITS
+        LDI     r7, 4                   ; parts: prefix, block, BCS, DEL
+        SETP    LINE, 1                 ; the bit before the first is a 1
+        SETP    KEY, 1
+        SETD    2                       ; re-anchor after the POPs
+wl:     LD      r0, r2, 0               ; the next word
+        INC     r2
+        LDSR    r0
+        CSRW    CNT, r3
+bit:    JP      TX, 1, bf               ; every bit starts with an edge
+        SETP    TX, 1, D
+        JMP     bw
+bf:     SETP    TX, 0, D
+bw:     WAITD   1                       ; the start of the bit: the edge lands
+        JP      LINE, 1, w1             ; LINE: the bit before
+        SHO                             ; LINE: this bit; Z = the word is out
+        JP      LINE, 1, mid            ; 0 then 1: 1200 Hz, no middle edge
+        JMP     same
+w1:     SHO
+        JP      LINE, 0, mid            ; 1 then 0: 1200 Hz
+same:   JP      TX, 1, mf               ; equal bits: 2400 Hz, an edge mid-bit
+        SETP    TX, 1, D
+        JMP     mid
+mf:     SETP    TX, 0, D
+mid:    WAITD   1                       ; the middle of the bit
+        DJNZ    r4, more
+        DEC     r7                      ; this part is out
+        BZ      fin
+        CMPI    r7, 1
+        BZ      del
+        CMPI    r7, 2
+        BZ      bcs
+        CRCI                            ; the prefix is out: the BCS starts
+        MOV     r4, r6                  ; at mode, the next word's low byte
+        JMP     wl
+more:   BNZ     bit                     ; Z from the SHO: bits left in SR
+        JMP     wl
+bcs:    STCRC   r0                      ; CRC-16/KERMIT is the register
+        REV     r0, r0                  ; reversed: low byte first, LSB first
+        LDSR    r0
+        CSRW    CNT, r3
+        LDI     r4, 16
+        JMP     bit
+del:    LDI     r0, 0x7F                ; DEL (odd parity as it stands)
+        LDSR    r0
+        CSRW    CNT, r3
+        LDI     r4, 8
+        JMP     bit
+fin:    JP      TX, 1, ff               ; the edge that ends the last bit
+        SETP    TX, 1, D
+        JMP     fw
+ff:     SETP    TX, 0, D
+fw:     WAITD   1
+        SETP    KEY, 0                  ; key down
+        JMP     blk
+
+; put: the character in r0[6:0], with odd parity, into the buffer.
+put:    MOV     r7, r0
+        SHLI    r7, 9
+        SHRI    r7, 9                   ; 7 bits
+        PAR     r7, r7                  ; C = an odd number of ones
+        BC      pp
+        OR      r7, r7, r3              ; even: the parity bit makes it odd
+pp:     INC     r4
+        TEST    r5, r5
+        BNZ     phi
+        MOV     r5, r7                  ; the low byte waits
+        RET
+phi:    SWAP    r7, r7
+        OR      r7, r7, r5
+        ST      r7, r2, 0
+        INC     r2
+        LDI     r5, 0
+        RET
+
+; The fixed prefix, sent LSB first from word 0: 16 bytes of ones (the
+; pre-key), then "+" 0xAB and "*" 0x2A, SYN SYN 0x16 and SOH 0x01, each
+; with its odd parity bit. 21 bytes: SOH is alone in the last word, whose
+; high byte is never sent (the prefix part ends after 168 bits and the
+; block starts from the next word).
+        .org    PRE
+        .word   0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF
+        .word   0x2AAB, 0x1616, 0x0001

@@ -1,0 +1,212 @@
+; acars_rx.loom
+; An ACARS block receiver at baseband: from the 2400 bit/s MSK tone, hard
+; limited to a square wave (a comparator on the receiver's audio, or
+; acars_tx.loom's TX pin), it decodes the bits by edge spacing, finds the
+; character sync, checks every character's odd parity and the block check
+; sequence (BCS), and reports each character and the block's status to the
+; host through OUTQ[1].
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - the level waits with a timeout (WAITP ..., T, SEMANTICS 6.4) and the
+;     NOW tick counter (SEMANTICS 4), built for the I2C and SPI pins and
+;     the deadline timebase: every edge of the tone is time-stamped, and a
+;     silence of a bit and a half ends a block;
+;   - the CRC unit (6.9), built for USB, CAN and CRC-8: the bits are fed to
+;     it through SR and SHO with BE_PINS.out = 31, an index no write
+;     reaches (SEMANTICS 6.3), so the unit is a pure CRC-16 engine here
+;     (CRC_POLY 0x1021, CRC_INIT 0) and the BCS check is one STCRC;
+;   - PAR (odd parity in one instruction) and REV (the bit order), built
+;     for the parity and LSB-first serial protocols.
+; What the firmware does that no hardware does: the MSK decision itself
+; (a whole bit between two edges is 1200 Hz, two half bits 2400 Hz),
+; ACARS's NRZI (1200 Hz flips the bit, 2400 Hz repeats it), the polarity
+; from the pre-key, the sync search, the block's framing and the reports.
+;
+; Which input. The program reads the tone, not a demodulator's data: the
+; sign of the phase-continuous MSK wave has an edge at every bit boundary
+; and one more in the middle of a 2400 Hz bit (tools/protomodels/acars.py
+; derives it), so edge spacing alone tells the tones apart, and a
+; comparator is the whole analogue front end. It is weaker than a coherent
+; demodulator (acarsdec's): it decides on zero crossings, so noise that
+; moves a crossing by a quarter of a bit, or adds one, costs a bit; the
+; BCS then rejects the block. It has no tracking of the bit rate: the
+; window is fixed by the host's nominal (below).
+;
+; Sources: as acars_tx.loom (ARINC 618 itself was not read): the Wavecom
+; decoder help "ACARS" page, Stanford EE179 Lab 8, and acarsdec's acars.c
+; and syndrom.h, whose receiver this one follows: two SYN, then SOH, then
+; every byte up to and including ETX or ETB, then the two BCS bytes; the
+; BCS (CRC-16/KERMIT) over mode to ETX/ETB, parity bits included, and the
+; BCS bytes leaves 0; a byte with an even number of ones is a parity
+; error; the byte after the BCS (DEL) is not checked.
+;
+; Pins: RX = IN0, the limited tone, either polarity.
+;
+; Host words (FIFO space, thread 1), after RUN:
+;   1. TICK_INT of the measuring unit, in clocks;
+;   2. TICK_FRAC of the unit;
+;   3. T, the nominal bit (1/2400 s) in units, 16 to 10,000. With a unit of
+;      1/64 bit, at 45.45 MHz: 295, 230, 64.
+;
+; Decoding. Every edge is time-stamped by a WAITP for the level the line
+; must go to next and a read of NOW. An interval of 3T/4 or more is a whole
+; bit (1200 Hz: the bit flips); less is a half, and two halves are a bit of
+; 2400 Hz (the bit repeats). A half followed by a whole is a lone half (the
+; receiver started in the middle of a 2400 Hz bit): it is dropped and the
+; whole bit counts, which aligns the bit grid at the first 1200 Hz bit.
+; No edge for 3T/2 is a silence. So a bit is read right while each half
+; of a 2400 Hz bit is under 3T/4 and a 1200 Hz bit is between 3T/4 and
+; 3T/2: the transmitter's rate may be off by up to a third, far beyond a
+; crystal's.
+;
+; Framing. The bits enter a 16-bit window. The polarity: 16 equal bits
+; while hunting are taken as the pre-key's ones (an inverted line gives
+; zeros there, and the program flips its bit to 1). The sync: the window
+; holding SYN SYN; then the next byte must be SOH, else the hunt goes on.
+; From mode on every bit also goes into the CRC; each byte is reported
+; until ETX or ETB (seven bits compared, so a parity error does not hide
+; the end), then the two BCS bytes go into the CRC and the end word is
+; reported. A silence inside a block reports an end word with bit 13 set.
+;
+; Reports (FIFO space read, thread 1): for each byte from mode to the
+; ETX or ETB, one word: bits 7:0 the byte as received (bit 7 its parity
+; bit), bit 8 set if its parity is wrong; then the end word: bit 15 set,
+; bit 14 set if the BCS is wrong, bit 13 set if the signal stopped before
+; the BCS, bits 7:0 the number of parity errors. The host must keep up (a
+; character takes 3.3 ms; OUTQ holds four words and a PUSH into a full
+; OUTQ stalls the receiver, which then mistimes the next edge).
+;
+; Timing. No WAITD, so no deadline pair. The longest stretch from an
+; edge's time-stamp to the WAITP for the next edge is a character's end
+; (about 30 slots, 120 clocks), so every edge is stamped in its own slot
+; while a half-bit is 128 clocks or more (9468.75 at 45.45 MHz). The tests
+; run a half-bit of 256 clocks on the RTL, and one loopback at 128.
+;
+; Memory (.imem 512): thread 1's quarter, 0x080 onwards, no data memory.
+; It runs beside acars_tx.loom (thread 0, with its prefix and buffer in
+; thread 2's quarter); the loopback test runs the two together with TX
+; wired to RX on the board.
+;
+; Registers: r0 the window of the last 16 bits, the newest in bit 0; r1
+; the bits still to read; r2 NOW at the last edge; r3 3T/2 (the silence,
+; and twice the whole-bit threshold 3T/4); r4 the block's status (0 while
+; hunting, then 0x8000 plus the parity errors); r5 the current bit; r6 the
+; line's level; r7 the interval, the byte, scratch.
+
+        .imem   512
+        .pins   RX = IN0
+        .equ    CFG = 1 << 9            ; CRC_EN (NRZ, LSB first)
+        .equ    POLY = 0x1021
+        .equ    NOPIN = 31              ; a pin index no write reaches
+        .equ    SYN2 = 0x6868           ; SYN SYN in the window (bit-reversed)
+        .equ    SOH = 0x01
+        .equ    ETX = 0x03
+        .equ    ETB = 0x17
+
+        .thread 1
+        .tick   8                       ; no WAITD: nothing to prove (header)
+        POP     r7                      ; 1. TICK_INT of the unit
+        CSRW    TICK_INT, r7
+        POP     r7                      ; 2. TICK_FRAC
+        CSRW    TICK_FRAC, r7
+        POP     r3                      ; 3. T, the nominal bit
+        MOV     r7, r3
+        SHRI    r7, 1
+        ADD     r3, r3, r7              ; 3T/2
+        .csr    BE_PINS, NOPIN          ; SHO feeds the CRC and writes no pin
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0
+        .csr    BE_CFG, CFG
+        LDI     r0, 0
+        LDI     r4, 0
+        LDI     r5, 1
+
+; A silence (and the start): the level as it is, the time from now, and
+; an end word if a block was being read.
+gap:    LDI     r6, 0
+        JP      RX, 0, g0
+        LDI     r6, 1
+g0:     CSRR    r2, NOW
+        TEST    r4, r4
+        BZ      hunt
+        MOV16   r7, 0x2000              ; the signal stopped inside the block
+        OR      r4, r4, r7
+        PUSH    r4
+
+; The hunt: bit by bit until the window holds SYN SYN, then SOH.
+hunt:   LDI     r4, 0
+hl:     LDI     r1, 1
+        CALL    bits
+        TEST    r0, r0
+        BNZ     hs
+        LDI     r5, 1                   ; 16 zeros: the pre-key, inverted
+        NOT     r0, r0
+hs:     MOV16   r7, SYN2
+        CMP     r0, r7
+        BNZ     hl
+        LDI     r1, 8
+        CALL    bits
+        CMPI    r7, SOH
+        BNZ     hl
+        CRCI                            ; the BCS starts at mode
+        MOV16   r4, 0x8000
+
+; The block: a byte at a time, reported, up to ETX or ETB.
+chr:    LDI     r1, 8
+        CALL    bits                    ; r7 = the byte, first bit in bit 0
+        PAR     r7, r7                  ; C = odd: the parity is right
+        BC      cok
+        INC     r4                      ; a parity error
+        LDIH    r7, 1                   ; bit 8 says so
+cok:    PUSH    r7
+        SHLI    r7, 9
+        SHRI    r7, 9                   ; the 7-bit character
+        CMPI    r7, ETX
+        BZ      eob
+        CMPI    r7, ETB
+        BNZ     chr
+eob:    LDI     r1, 16
+        CALL    bits                    ; the BCS, into the CRC
+        STCRC   r7
+        CMPI    r7, 0                   ; KERMIT leaves 0 after its own BCS
+        BZ      bok
+        MOV16   r7, 0x4000
+        OR      r4, r4, r7
+bok:    PUSH    r4
+        JMP     hunt
+
+; bits: read r1 bits into the window and the CRC; r7 = the last 8, the
+; first received in bit 0.
+bits:   CALL    edge
+        BC      bflip                   ; a whole bit: 1200 Hz
+        CALL    edge
+        BC      bflip                   ; a lone half, then a whole bit
+        JMP     bput                    ; two halves: 2400 Hz, the same bit
+bflip:  XORI    r5, 1
+bput:   SHLI    r0, 1
+        OR      r0, r0, r5
+        LDSR    r5
+        SHO                             ; the CRC takes the bit
+        DJNZ    r1, bits
+        REV     r7, r0
+        SHRI    r7, 8
+        RET
+
+; edge: wait for the line to go to the other level, at most 3T/2 after
+; the last edge; r7 = the interval, C = (interval >= 3T/4): a whole bit.
+edge:   ADD     r7, r2, r3
+        CSRW    TD, r7                  ; the silence deadline
+        XORI    r6, 1
+        BZ      e0
+        WAITP   RX, 1, T
+        JMP     e1
+e0:     WAITP   RX, 0, T
+e1:     BT      gap
+        CSRR    r7, NOW
+        SUB     r7, r7, r2
+        ADD     r2, r2, r7              ; r2 = now
+        ADD     r7, r7, r7
+        CMP     r7, r3                  ; C: 2 x interval >= 3T/2
+        RET
