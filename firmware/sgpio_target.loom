@@ -1,0 +1,208 @@
+; sgpio_target.loom
+; An SGPIO target (SFF-8485 Rev 0.7, Serial GPIO Bus): the drive backplane
+; end. It latches SLoad and SDataOut at each SClock fall, finds the start of
+; a bit stream as 7.3 says (SLoad 0 for 5 or more bits, then 1), keeps the
+; whole stream's SDataOut bits and the L0..L3 vendor bits, lights six LED
+; pins (drives 0 and 1) at each stream end, and returns its own SDataIn bits
+; (IDn.0..2, 7.5), changed after each SClock rise. A 64 ms reset (7.1:
+; SClock, SLoad and SDataOut all 1) turns every indicator off.
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Hardware used: the OUT group
+; (six LED pins in one write), the open-drain mode (OD_MASK, built for
+; I2C) on SDataIn, the level waits with the deadline timeout (WAITP ... T,
+; the reset watch), the data memory (the SDataIn table and the stream
+; words), the FIFOs. No hardware does SGPIO: the stream sync, the bit
+; packing, the vendor bits and the reset rule are this firmware. Weaker
+; than a dedicated target: a stream is kept up to 48 bits (16 drives; the
+; length reads 48 for a longer one) and only drives 0 and 1 have LED pins
+; (the PC reads the rest); a reset is all three lines at 1 when a 64 ms
+; watch on SClock ends, not a check of every clock in between.
+;
+; Pins: SClock = BIDIR0, SLoad = BIDIR1, SDataOut = BIDIR2 (inputs),
+; SDataIn = BIDIR3 (open drain, OD_MASK bit 3 by read-modify-write: start
+; it after any other thread that sets OD_MASK). LEDs OUT0..OUT5 = OD0.0,
+; OD0.1, OD0.2, OD1.0, OD1.1, OD1.2 (activity, locate, error of drives 0, 1;
+; 1 = on).
+;
+; Timing: while SClock is low (and while the bus is idle after a reset) the
+; program serves at most one host word a pass and looks at SClock between
+; passes, so SDataIn for bit k is set within about 30 slots (2.6 us) of the
+; rise that starts it: stable from well before the 200 ns set-up of Table 5
+; to the next rise, after the 4 400 ns hold. While SClock is high it only
+; waits for the fall. Host words are therefore not served while SClock is
+; held high and the 64 ms watch runs.
+; The 64 ms watch is 255 ticks of the TICKW word (11454 clocks: 254 whole
+; ticks are 64.006 ms at 45.45 MHz) from the last SClock fall.
+;
+; Memory: code 0x180..0x1FA (thread 3's quarter); data 0x0C0..0x0FA (the
+; end of thread 1's quarter: thread 1 must not be started; sgpio_init.loom
+; ends at 0x0AF, so the two load together).
+;   0x0C0 + k  SDataIn bit k of a stream (bit 0 of the word), k = 0..47:
+;              bit k = 3 x drive + n is IDdrive.n; 0 drives the line low
+;   0x0F0 TICKW  clocks per tick of the reset watch (11454)
+;   0x0F1 LEN    bits in the last whole stream (0 after a reset)
+;   0x0F2 LSH    its L3..L0 (L0 in bit 0)
+;   0x0F3..0x0F5 its SDataOut bits, 16 a word, bit 0 of 0x0F3 = OD0.0
+;   0x0F8..0x0FA the stream being received
+; Host words into INQ:
+;   0x0C00 | k << 4 | v   (k = 0..47) set SDataIn bit k to v    (no answer)
+;   0x0F00 | i << 4       (i = 1..5) -> the word at 0x0F0 + i (LEN, LSH,
+;                         the three SDataOut words)
+; Anything else is ignored.
+;
+; Registers: r0 scratch (1 at a stream's last bit), r1 0x0C0 + k (0 before
+; the first stream start), r2 SLoad zeros in a row, r3 the word of SDataOut
+; bits being packed, r4 its bit mask, r5 its address, r6 L, r7 scratch.
+
+        .imem   512
+        .thread 3
+        .pins   SCLK = BIDIR0, SLOAD = BIDIR1, SDO = BIDIR2, SDI = BIDIR3
+        .equ    IDTAB = 0x0C0
+        .equ    IDEND = 0x0F0           ; IDTAB + 48
+        .equ    TDATA = 0x0F0           ; TICKW; LEN, LSH, SH words follow
+        .equ    TICKW = 0
+        .equ    LEN = 1
+        .equ    LSH = 2
+        .equ    SH = 3
+        .equ    LIVE = 0x0F8
+
+start:  CSRR    r5, OD_MASK
+        ORI     r5, 1 << pin(SDI)
+        CSRW    OD_MASK, r5             ; SDataIn open drain
+        .csr    OUTGRP, (6 << 5) | pin(OUT0)    ; the six LED pins
+        LDI     r7, TDATA
+        LD      r5, r7, TICKW
+        CSRW    TICK_INT, r5            ; the reset watch's tick
+        SETP    SDI, 1
+        LDI     r1, 0                   ; no stream start seen yet
+        LDI     r2, 0
+
+; ---- SClock low: serve the host while waiting for the rise; at the rise,
+; SDataIn for this bit.
+rise:   JP      SCLK, 1, r_go
+        CALL    host
+        JMP     rise
+r_go:   CMPI    r1, 0
+        BZ      r_rel                   ; not in sync: released
+        LDI     r7, IDEND
+        CMP     r1, r7
+        BC      r_rel                   ; past 16 drives: released (7.5)
+        LD      r7, r1, 0
+        ANDI    r7, 1
+        BZ      r_low
+r_rel:  SETP    SDI, 1
+        JMP     fall
+r_low:  SETP    SDI, 0
+        JMP     fall
+
+; At most one host word (TD is free while SClock is low or the bus idle).
+host:   SETD    0
+        WAITB   INQ_NE, T               ; a test: TD is NOW
+        BT      h_ret
+        .bounded "guarded by the WAITB INQ_NE above; only this thread pops INQ"
+        POP     r0
+        MOV     r7, r0
+        SHRI    r7, 8
+        CMPI    r7, 15
+        BZ      h_read
+        CMPI    r7, 12
+        BNC     h_ret                   ; below 0x0C00: ignored
+        CMPI    r7, 16
+        BC      h_ret                   ; above 0x0FFF: ignored
+        MOV     r7, r0
+        SHRI    r7, 4                   ; 0x0C0 + k
+        ANDI    r0, 1
+        ST      r0, r7, 0
+        RET
+h_read: MOV     r7, r0
+        SHRI    r7, 4                   ; 0x0F0 + i
+        LD      r0, r7, 0
+        WAITB   OUTQ_NF, T
+        BT      h_ret                   ; (OUTQ full: no answer)
+        .bounded "guarded by the WAITB OUTQ_NF above; only this thread pushes OUTQ"
+        PUSH    r0
+h_ret:  RET
+
+; ---- SClock fall: latch SLoad and SDataOut; watch for the 64 ms reset.
+fall:   SETD    255
+        WAITP   SCLK, 0, T
+        BT      tmo
+        LDI     r0, 0
+        JP      SLOAD, 1, f_one
+        INC     r2                      ; SLoad 0
+        JMP     f_dat
+f_one:  CMPI    r2, 5
+        LDI     r2, 0
+        BNC     f_l
+        LDI     r0, 1                   ; 1 after 5 zeros: the last bit
+        JMP     f_dat
+f_l:    CMPI    r4, 16
+        BC      f_dat
+        OR      r6, r6, r4              ; L0..L3 (bits 0..3 of a stream)
+f_dat:  JP      SDO, 0, f_adv
+        OR      r3, r3, r4
+f_adv:  CMPI    r1, 0
+        BNZ     f_in
+        CMPI    r0, 1
+        BZ      newstr                  ; the first stream start
+        JMP     rise
+f_in:   LDI     r7, IDEND
+        CMP     r1, r7
+        BC      f_end                   ; past 48 bits: not kept
+        INC     r1
+        SHLI    r4, 1
+        BNZ     f_end
+        ST      r3, r5, 0               ; a whole word of 16 bits
+        INC     r5
+        LDI     r4, 1
+        LDI     r3, 0
+f_end:  CMPI    r0, 1
+        BNZ     rise
+        ST      r3, r5, 0               ; the stream's last word
+        LDI     r7, TDATA
+        LD      r0, r7, LIVE - TDATA
+        ST      r0, r7, SH
+        LD      r0, r7, LIVE - TDATA + 1
+        ST      r0, r7, SH + 1
+        LD      r0, r7, LIVE - TDATA + 2
+        ST      r0, r7, SH + 2
+        LDI     r5, IDTAB
+        SUB     r0, r1, r5
+        ST      r0, r7, LEN
+        ST      r6, r7, LSH
+        LD      r0, r7, SH
+        OUT     r0                      ; drives 0 and 1
+newstr: LDI     r1, IDTAB
+        LDI     r3, 0
+        LDI     r4, 1
+        LDI     r5, LIVE
+        LDI     r6, 0
+        JMP     rise
+
+; The watch ended with no fall: a reset if SLoad and SDataOut are 1 too.
+t_fall: JMP     fall
+tmo:    JP      SCLK, 0, t_fall         ; SClock low: present, not exchanging
+        JP      SLOAD, 0, t_fall
+        JP      SDO, 0, t_fall
+        LDI     r0, 0
+        OUT     r0                      ; every LED off (7.1)
+        LDI     r7, TDATA
+        ST      r0, r7, LEN
+        ST      r0, r7, SH
+        ST      r0, r7, SH + 1
+        ST      r0, r7, SH + 2
+        SETP    SDI, 1
+        LDI     r1, 0
+        LDI     r2, 0
+idle:   JP      SCLK, 1, i_srv
+        JMP     rise                    ; the bus is back (unsynced)
+i_srv:  CALL    host
+        JMP     idle
+
+; ---- data (the end of thread 1's quarter)
+        .org    IDTAB
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   11454, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
