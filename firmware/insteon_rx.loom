@@ -1,0 +1,152 @@
+; insteon_rx.loom - INSTEON powerline receiver from a demodulator's bit output (thread 2)
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035).
+;
+; Hardware used: the edge-wait WAITE (built for generic pin waits) to
+; find each packet by the rise of its first sync bit, and SETD/WAITD on
+; the tick divider to sample each bit in its middle. No bit-engine
+; feature is used. What firmware does that no hardware does: it tells a
+; Start Packet (sync 10101010, start code 1001) from a Body Packet (sync
+; 10, 1001), reassembles the message bytes across packets (12 data bits
+; in the first, 18 in each other), reads the flags byte to know whether
+; the message is Standard (10 bytes, 5 packets) or Extended (24 bytes, 11
+; packets), skips the four ignored bits, and checks the CRC.
+;
+; Pins: RX = IN2, a BPSK demodulator's bit output: 0 with no carrier, then
+; the packet's bits, a one for the phase of the first sync bit (the paper
+; says the sense is arbitrary as long as it is consistent).
+;
+; Sources: the same as insteon_tx.loom ("INSTEON: The Details",
+; Smarthome Technology, 2005-08-11, p.15-20 and p.30-34; the CRC function
+; from Peter Shipley's insteonrf notes, reverse-engineered from RF and
+; unchecked on the powerline).
+;
+; The zero crossing is not used: every packet starts with a rise (its
+; first sync bit is a one after silence), so the receiver locks to each
+; packet on its own and does not need to predict the crossing, which
+; also makes it indifferent to 50 or 60 Hz. What it does not do: it does
+; not check that packets fall on consecutive crossings, and a packet that
+; is lost in the middle of a message is caught only by the CRC or by a
+; Body Packet whose sync or start code is wrong.
+;
+; Tick: an eighth of a bit (a bit is 10 carrier cycles, 75.96 us). At
+; 45.45 MHz that is 431.54 clocks: TICK_INT 431, TICK_FRAC 139, written by
+; the host before RUN. The first sample is 4 ticks after the rise (the
+; middle of bit 1, up to one tick early), then one every 8. Proved at a
+; .tick of 20 clocks.
+;
+; Host interface (OUTQ): each message byte as one word (0x00bb), the CRC
+; byte included, then a status word: 0x8000 | (computed CRC xor received
+; CRC) in the low byte, so 0x8000 means the CRC matched; bit 8 set if a
+; byte was lost because OUTQ was full. A packet whose sync or start code
+; is wrong gives 0x8200 | the bytes taken so far, and the rest of that
+; packet is sampled out. A Body Packet outside a message is ignored.
+; INQ is not used.
+;
+; Words: 94, at 0x100..0x15D (thread 2's quarter), so it runs with
+; insteon_tx (threads 0 and 1).
+;
+        .imem   512
+        .pins   RX = IN2
+
+        .thread 2
+        .tick   20
+start:  LDI     r5, 0                   ; not in a message
+        LDI     r6, 0                   ; bytes taken
+pkt:    MOV     r0, r2                  ; keep a byte cut by the packet edge
+        WAITE   RX, RISE                ; a packet's first sync bit
+        SETD    4                       ; middle of bit 1, in eighths of a bit
+        LDI     r2, 1                   ; bit 1 is the rise itself
+        LDI     r7, 5
+h1:     CALL    gb
+        DJNZ    r7, h1
+        LDI     r4, 18                  ; bits left if it is bad
+        CMPI    r2, 0x29                ; 10 1001: a Body Packet
+        BZ      body
+        CMPI    r2, 0x2A                ; 101010: a Start Packet so far
+        BNZ     bad
+        LDI     r2, 0
+        LDI     r7, 6
+h2:     CALL    gb
+        DJNZ    r7, h2
+        LDI     r4, 12
+        CMPI    r2, 0x29                ; 10 1001
+        BNZ     bad
+        LDI     r5, 10                  ; bytes in a Standard message
+        LDI     r6, 0                   ; bytes taken
+        LDI     r1, 0                   ; CRC
+        LDI     r3, 8                   ; bits to the next byte
+        LDI     r4, 12                  ; data bits in a Start Packet
+        JMP     dat
+body:   TEST    r5, r5
+        BZ      pkt                     ; not in a message: ignore it
+        MOV     r2, r0
+        LDI     r4, 18                  ; data bits in a Body Packet
+dat:    CALL    gb
+        DEC     r3
+        BNZ     dnext
+        LDI     r3, 8
+        TEST    r5, r5
+        BZ      dnext                   ; after the CRC: the ignored bits
+        SHLI    r2, 8
+        SHRI    r2, 8                   ; the byte
+        INC     r6
+        DEC     r5
+        BZ      crcend
+        XOR     r1, r1, r2              ; CRC: r ^= b
+        MOV     r7, r1
+        SHLI    r7, 1
+        XOR     r7, r7, r1
+        ANDI    r7, 15
+        SHLI    r7, 4
+        XOR     r1, r1, r7              ; r ^= ((r ^ r << 1) & 15) << 4
+        CMPI    r6, 7                   ; byte 7 is the flags byte
+        BNZ     dpush
+        MOV     r7, r2
+        SHRI    r7, 5                   ; C = bit 4, Extended
+        BNC     dpush
+        ADDI    r5, 14                  ; 24 bytes
+dpush:  WAITB   OUTQ_NF, T
+        BT      lost
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ[2]"
+        PUSH    r2
+dnext:  DJNZ    r4, dat
+        JMP     pkt
+lost:   MOV16   r7, 0x100               ; a byte was lost: status bit 8
+        OR      r1, r1, r7
+        JMP     dnext
+
+crcend: XOR     r1, r1, r2              ; 0 if the CRC byte matches
+        WAITB   OUTQ_NF, T
+        BT      lost2
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ[2]"
+        PUSH    r2
+        JMP     stat
+lost2:  MOV16   r7, 0x100
+        OR      r1, r1, r7
+stat:   MOV16   r7, 0x8000
+        OR      r1, r1, r7
+        WAITB   OUTQ_NF, T
+        BT      dnext                   ; no room: the status is lost too
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ[2]"
+        PUSH    r1
+        LDI     r6, 0
+        JMP     dnext                   ; sample out the rest of the packet
+
+bad:    MOV16   r1, 0x8200              ; sync or start code wrong
+        OR      r1, r1, r6
+        LDI     r5, 0
+        LDI     r6, 0
+        WAITB   OUTQ_NF, T
+        BT      dat
+        .bounded "guarded by the WAITB above; only this thread pushes OUTQ[2]"
+        PUSH    r1
+        JMP     dat                     ; sample out the rest of the packet
+
+; one bit: wait to the middle of the next bit, shift the line into r2
+gb:     WAITD   8
+        SHLI    r2, 1
+        JP      RX, 0, gb1
+        ORI     r2, 1
+gb1:    RET

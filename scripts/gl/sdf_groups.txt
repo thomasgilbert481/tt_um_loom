@@ -160,3 +160,4 @@ q81	test_fw	test_fw_dsc	test_dsc_tx_first_bits_n_3$
 q82	test_fw	test_fw_sgpio	test_sgpio_init_four_drives_bit_for_bit$
 q83	test_fw	test_fw_ebus	test_ebus_master_broadcast_short$
 q84	test_fw	test_fw_ibus	test_ibus_sensor_answers_a_discover$
+q85	test_fw	test_fw_insteon	test_insteon_tx_first_packet_at_the_crossing$
