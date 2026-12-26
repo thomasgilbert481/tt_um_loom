@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-320 programs come with the design (the `.loom` files in `firmware/` at
-05c166c, with the HP-IL loop device and the LocalTalk, Maple bus,
+324 programs come with the design (the `.loom` files in `firmware/` at
+92343e5, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
 PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
-KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON and ACARS programs and the CAN FD receiver
+KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON, ACARS, Toyota TPMS and Daikin infrared programs and the CAN FD receiver
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-301 more were written after the hardware was complete: 300 for
+305 more were written after the hardware was complete: 304 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -174,6 +174,10 @@ side of the PS/2 host above). By date and RTL:
   sensor (the serial link of FlySky radio-control receivers), an
   INSTEON powerline transmitter and receiver, and an ACARS (the
   airliners' VHF text datalink) transmitter and receiver at baseband.
+- 4 more after them on 2026-12-26: a Toyota tyre-pressure sensor and
+  its receiver at baseband (the radio sensor in each tyre that reports
+  its pressure), and a Daikin air-conditioner infrared sender and
+  receiver (the 35-byte DAIKIN message of ARC433 remotes).
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -187,8 +191,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 301. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 301 (the repository's
+the 305. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 305 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -309,7 +313,19 @@ serializer and with the receiver and still pass. Among the 301 (the repository's
   and updating the ICMP checksum by RFC 1624; frames up to 288 bytes
   with the FCS, the ICMP request checksum not verified, no ARP cache,
   replies need link pulses on, no captured frame replayed).
-- Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR.
+- Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR, and the Daikin
+  air-conditioner remote, which sends the unit's whole 35-byte state
+  (a five-bit leader and three frames with sum bytes) at every press:
+  a sender that keeps the state in data memory, takes the host's byte
+  and bit-field edits and adds the sums while sending, and a receiver
+  that checks each frame's sum (Daikin publishes no specification:
+  written from IRremoteESP8266's `ir_Daikin.h` and unit tests, with
+  ToniA's arduino-heatpumpir as the second source; the two differ by up
+  to 20 % in their times and ToniA sends no leader; the `SendDataOnly`
+  test state has wrong sums, so it checks timing only; duty 1/3, not
+  the source's 50 %; no glitch filter in the receiver; never tried on a
+  real unit; the RTL runs scaled ticks, the model also whole messages
+  at the real tick).
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, CRSF,
   FrSky S.Port telemetry, NMRA DCC, CPPM, a LocoNet node (the
   model-railway bus: CSMA/CD with every bit read back, a break and a
@@ -484,7 +500,18 @@ serializer and with the receiver and still pass. Among the 301 (the repository's
   a wake-up pulse, and the sender follows a real sensor's capture, which
   the receiver decodes nibble for nibble; one message length only; no
   glitch filter; the RTL runs a tick 173.4 times faster, the model also
-  one copy at the real 1024 bit/s), and a WWVB time code generator,
+  one copy at the real 1024 bit/s), a Toyota tyre-pressure sensor
+  (Pacific Industrial PMV-C210) and its receiver at the data pins of
+  FSK modules, a 72-bit frame in differential Manchester at 10 kbit/s,
+  which the bit engine's Manchester coder cannot make (no maker
+  document: reverse-engineered by the rtl_433 authors, `tpms_toyota.c`
+  and issue 706; two recordings reproduced bit for bit and not copied
+  into the repository; the CRC-8, polynomial 0x07 and initial value
+  0x80, is not a named catalogue CRC; the sources disagree on the
+  half-bit, 52 us, 50 us, and 49.5 to 51 us measured; the decoder's
+  header gives three trailer bits, the recordings one; the enable lead
+  is the program's choice; the RTL runs a scaled half, the model also
+  the real rate), and a WWVB time code generator,
   the baseband code of NIST's 60 kHz time signal (one bit a second as
   0.2, 0.5 or 0.8 s reduced-power pulses, markers at seconds 0, 9, 19,
   29, 39, 49 and 59; the bit table is from Wikipedia, unchecked against

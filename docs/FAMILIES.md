@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 320 programs: the 316 counted on this page, and
+`firmware/` holds 324 programs: the 320 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -55,8 +55,9 @@ program that needed a new idiom and what the later members reused.
   ITM trace (SWO) programs after them on 2026-12-25, the CAN FD
   receiver after those on 2026-12-25, two AIS, two SSR Mode A/C and
   two VHF DSC programs late on 2026-12-25, two SGPIO and two eBUS
-  programs on 2026-12-26, and two FlySky i-BUS, two INSTEON and two
-  ACARS programs later on 2026-12-26.
+  programs on 2026-12-26, two FlySky i-BUS, two INSTEON and two
+  ACARS programs later on 2026-12-26, and two Toyota TPMS and two
+  Daikin infrared programs after them on 2026-12-26.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -73,17 +74,17 @@ program that needed a new idiom and what the later members reused.
 | F2 | Synchronous serial with a separate clock line | 36 (4 / 32) | 21 (3 / 18) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 56 (2 / 54) | 31 (2 / 29) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 51 (1 / 50) | 27 (1 / 26) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 58 (2 / 56) | 32 (2 / 30) | `hdlc_loopback` | 2026-10-27 |
+| F6 | Pulse width, pulse distance and pulse position | 53 (1 / 52) | 28 (1 / 27) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 40 (0 / 40) | 23 (0 / 23) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 19 (1 / 18) | 14 (1 / 13) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **316 (15 / 301)** | **173 (10 / 163)** | | |
+| | **Total** | **320 (15 / 305)** | **175 (10 / 165)** | | |
 
-In one line: **12 families, 173 protocols (163 of them post-hardware), 316
+In one line: **12 families, 175 protocols (165 of them post-hardware), 320
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -643,6 +644,7 @@ on transitions.
 | T5577 (ATA5577C) rewritable 125 kHz RFID tag (downlink by field gaps, Manchester answer), at baseband | `t5577_writer`, `t5577_tag` | 2026-12-24 |
 | Arm ITM trace on SWO (Manchester or NRZ; the probe takes Manchester) | `itm_swo_tx`, `itm_swo_rx` | 2026-12-25 |
 | AIS, the ship Automatic Identification System (HDLC with NRZI at 9,600 bit/s in TDMA slots), at baseband | `ais_tx`, `ais_rx` | 2026-12-25 |
+| Toyota tyre-pressure sensor (Pacific Industrial PMV-C210; differential Manchester at 10 kbit/s with a CRC-8), at baseband | `tpms_tx`, `tpms_rx` | 2026-12-26 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -755,6 +757,30 @@ on transitions.
   a real sensor's capture), and the receiver has no glitch filter and
   takes one message length (headers of `oregon_tx.loom` and
   `oregon_rx.loom`).
+- `tpms_tx` and `tpms_rx` (the Toyota tyre-pressure sensor made by
+  Pacific Industrial, PMV-C210, at baseband, 2026-12-26) sit beside the
+  Oregon Scientific pair, another sensor radio link at the data pin of
+  a radio module: a 72-bit frame (a 32-bit id, pressure, temperature,
+  state bits, the pressure again inverted and a CRC-8 with polynomial
+  0x07 and initial value 0x80) in differential Manchester at 10 kbit/s
+  after a 14-half preamble. New: differential Manchester. The bit
+  engine's Manchester encoder and decoder set each half from the bit
+  alone, but in differential Manchester the bit is in where the edges
+  are and the levels follow the whole history, so the engine cannot do
+  it. `tpms_tx` lands every edge with the deadline-latched write and
+  keeps the line level in no register: its bit loop exists in two
+  copies, one per level, and a 1 moves it to the other. `tpms_rx` times
+  edges with an any-edge wait with a timeout and `NOW`. There is no
+  maker document: the format was reverse-engineered by the rtl_433
+  authors (`tpms_toyota.c`, issue 706). Two recordings from
+  rtl_433_tests are reproduced bit for bit (they are not copied into the
+  repository). The CRC is not a named catalogue CRC. The sources
+  disagree on the half-bit (52 us, 50 us, and 49.5 to 51 us measured in
+  the recordings); the sender uses 50 us and the receiver takes about
+  44 to 56 us. The decoder's header speaks of three trailer bits, the
+  recordings show one, and one is sent. The enable lead of one half
+  before the first half is the program's choice. The receiver has no
+  glitch filter (headers of `tpms_tx.loom` and `tpms_rx.loom`).
 - `hpil_device` (HP-IL, the Hewlett-Packard Interface Loop, 2026-12-19)
   is one device in the loop. Each bit carries its own timing: a 1 is a
   positive pulse then a negative one, a 0 the reverse, about 1 us each,
@@ -982,6 +1008,7 @@ places edges on exact ticks.
 | KeeLoq code-hopping remote and receiver (HCS301 code word, OOK), at baseband | `keeloq_tx`, `keeloq_rx` | 2026-12-24 |
 | JJY time code (Japan, NICT, 40 and 60 kHz), at baseband | `jjy_gen`, `jjy_rx` | 2026-12-25 |
 | SSR Mode A/C transponder and reply decoder (1030 MHz interrogation pulses, 1090 MHz reply pulse positions), at baseband | `modeac_xpdr`, `modeac_rx` | 2026-12-25 |
+| Daikin air-conditioner infrared (DAIKIN, the 35-byte message of ARC433 remotes; pulse distance on a 38 kHz carrier) | `daikin_tx`, `daikin_rx` | 2026-12-26 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -1193,6 +1220,26 @@ places edges on exact ticks.
   "off" from the time code's "reduced"; both programs spill into another
   thread's quarter. The RTL ran a scaled tick, real seconds only on the
   model (headers of `jjy_gen.loom` and `jjy_rx.loom`).
+- `daikin_tx` and `daikin_rx` (the DAIKIN message of Daikin's ARC433
+  air-conditioner remotes, 2026-12-26) sit beside the NEC, RC-5/RC-6,
+  SIRC and LEGO Power Functions infrared pairs and use `ir_nec_tx`'s
+  carrier. New: an air-conditioner remote sends the unit's whole state
+  every time, 35 bytes in a five-bit leader and three frames of 8, 8
+  and 19 bytes, each ending in a sum byte. `daikin_tx` keeps the state
+  in data memory (`LD`/`ST`, built for device emulation), lets the host
+  edit a byte or a bit field, and adds the sums while the frame goes
+  out; `daikin_rx` decodes each frame with timed waits and checks its
+  sum. Daikin publishes no specification: the times and the test
+  vectors come from IRremoteESP8266 (`ir_Daikin.h` and its unit tests),
+  with ToniA's arduino-heatpumpir as the second source. The two differ
+  by up to 20 % in their times and ToniA sends no leader; the
+  transmitter follows IRremoteESP8266 and the receiver accepts both.
+  IRremoteESP8266's `SendDataOnly` test state has wrong sums in frames
+  2 and 3, so it checks only the timing. The duty is 1/3, not the
+  source's 50 %, as `ir_nec_tx` explains. The receiver has no glitch
+  filter (`ir_nec_rx` has one) and reports each frame on its own. No
+  real Daikin unit was tried (headers of `daikin_tx.loom` and
+  `daikin_rx.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -2213,3 +2260,13 @@ at 05c166c, which holds all six), under the same rules as the 157, so
 they count: 301 post-hardware programs, 157 on fdd16ef's RTL, ten on
 19a5513's and 134 on 033939f's. 320 files, 316 of them in exactly one
 row.
+
+Added 2026-12-26 at b38bca8 and ade48e3 (four programs, two new
+protocols, in the count): `tpms_tx` and `tpms_rx` (F5: a Toyota
+tyre-pressure sensor and its receiver at baseband) and `daikin_tx` and
+`daikin_rx` (F6: a Daikin air-conditioner infrared sender and
+receiver). Written on 2026-12-26 on the RTL of the submission, 033939f
+(`src/` unchanged at 92343e5, which holds all four), under the same
+rules as the 157, so they count: 305 post-hardware programs, 157 on
+fdd16ef's RTL, ten on 19a5513's and 138 on 033939f's. 324 files, 320 of
+them in exactly one row.

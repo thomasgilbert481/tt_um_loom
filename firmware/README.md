@@ -226,6 +226,8 @@
 - [FlySky i-BUS servo receiver and sensor: ibus_servo_rx.loom and ibus_sensor.loom](#flysky-i-bus-servo-receiver-and-sensor-ibus_servo_rxloom-and-ibus_sensorloom)
 - [INSTEON powerline at the zero crossing: insteon_tx.loom and insteon_rx.loom](#insteon-powerline-at-the-zero-crossing-insteon_txloom-and-insteon_rxloom)
 - [ACARS, the aircraft VHF datalink, at baseband: acars_tx.loom and acars_rx.loom](#acars-the-aircraft-vhf-datalink-at-baseband-acars_txloom-and-acars_rxloom)
+- [Toyota tyre-pressure sensor (PMV-C210): tpms_tx.loom and tpms_rx.loom](#toyota-tyre-pressure-sensor-pmv-c210-tpms_txloom-and-tpms_rxloom)
+- [Daikin air-conditioner infrared: daikin_tx.loom and daikin_rx.loom](#daikin-air-conditioner-infrared-daikin_txloom-and-daikin_rxloom)
 
 </details>
 
@@ -588,6 +590,10 @@ own from the bit rate it measures on every sync byte.
 | `insteon_rx.loom` | RX = IN2 (a BPSK demodulator's bit output) | 94: thread 2, 0x100-0x15D | an eighth of a bit, from the host (TICK_INT 431, TICK_FRAC 139 at 45.45 MHz: 431.54 clocks); proved at 20 clocks | 16 clocks (2 pairs; 4 `.bounded` PUSHes, each guarded by `WAITB OUTQ_NF, T`) | a CRC error (RTL and model); a Standard message from `insteon_tx` through a reference demodulator, edge for edge (RTL and model); a Standard and an Extended message, a bad start code, the real bit time, the loopback with an Extended then a Standard message at 50 Hz (model) |
 | `acars_tx.loom` | TX = OUT0 (the MSK square wave), LINE = OUT1 (the data bits), KEY = OUT2 (push-to-talk, high while a block is on the air) | 139: 128 of code, thread 0, 0x000-0x07F (all of thread 0's quarter); the 11-word prefix at 0x100 and the block buffer from 0x10B to at most 0x17F (thread 2's quarter), so threads 2 and 3 must not run | half a bit, from the host (TICK_INT 9468, TICK_FRAC 192 at 45.45 MHz: 9468.75 clocks, exact); proved for a half-bit of 96 clocks or more | 20 clocks (4 pairs); no `.bounded` | a scaled half-bit of 256 clocks: a block with text bit for bit, every edge on the half-bit grid, the block check good by acarsdec's check (RTL and model); a block with no text, 41 text characters with ETB (model); the real rate at 45.45 MHz, every edge within one clock of the 1/4800 s grid, no drift (model); into `acars_rx` at a half-bit of 128 clocks, the gate-level candidate (RTL and model) |
 | `acars_rx.loom` | RX = IN0 (the hard-limited tone, either polarity) | 100: thread 1, 0x080-0x0E3 | a unit of 1/64 bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz, T = 64 units) | no deadline pairs (edges time-stamped with `WAITP ..., T` and `NOW`); no `.bounded` | a parity error and a block-check error (RTL and model); a model block, and a block from `acars_tx` with text (model; each passed once on the RTL); the signal lost inside a block, senders 10 % slow and fast, the real rate (model) |
+| `tpms_tx.loom` | TX = OUT0 (to an FSK transmitter module's data input; 1 = the upper tone), EN = OUT1 (its enable) | 100: thread 0, 0x000-0x063 | one 50 us half, from the host (TICK_INT 2272, TICK_FRAC 186 at 45.45 MHz, -0.3 ppm); proved down to 64 clocks | 16 clocks (13 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real tick: the second recorded sensor's burst, every run in real microseconds (model); a scaled tick of 64 clocks: the first recorded sensor's fields sent as the recorded 160 halves bit for bit, EN framing the burst (RTL and model); into the receiver on thread 1 at a 128-clock half (RTL and model) |
+| `tpms_rx.loom` | RX = IN1 (from an FSK receiver module's data output; 1 = the upper tone) | 112: thread 1, 0x080-0x0EF (fits beside the sender) | an eighth of a half (TICK_INT 284, TICK_FRAC 23 at 45.45 MHz, -3.8 ppm); RTL at 16 clocks (a 128-clock half) | no WAITD, so no deadline pair; no `.bounded` | tick 16: a burst recorded from a real sensor (rtl_433_tests) decoded to rtl_433's fields, a CRC error (RTL and model); both recorded bursts at the real tick, a failed pressure check, a burst cut off after 40 bits, a coding violation, halves of 44, 48, 52 and 55 us decoded, 42 and 58 us refused (model) |
+| `daikin_tx.loom` | LED = OUT0 (push-pull, high = LED on, through a transistor) | 121: thread 0, 0x000-0x078 (86 code, 35 data: the 35-byte state, one byte a word, loaded with IRremoteESP8266's default state) | a third of a carrier period, from the host (TICK_INT 398, TICK_FRAC 175 at 45.45 MHz: 398.68 clocks, 38,000.06 Hz); proved down to 16 clocks | 8 clocks at the 16-clock floor (13 pairs; every staged edge exact) | a whole message frame for frame at the real tick with field edits to IRremoteESP8266's MessageConstuction state (model); the leader and frame 1 into `daikin_rx` through a receiver-module model, scaled (16-clock tick; RTL and model); the whole RealExample message into `daikin_rx`, scaled (model) |
+| `daikin_rx.loom` | RX = IN0 (a TSOP-style receiver module's output, idle high) | 86: thread 0, 0x000-0x055 | one carrier period, from the host (TICK_INT 1196, TICK_FRAC 13 at 45.45 MHz: 1196.05 clocks); no `WAITD` (timed `WAITP` against `SETD`) | none (no deadline pair) | two short frames, one with a bad sum, the gate-level candidate (RTL and model); the loopback from `daikin_tx` (RTL and model); the same short frames at the real tick, ToniA's times, every time 30 % short or long, noise and a pulse out of its window (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -23216,3 +23222,300 @@ Not done: no radio, AM modulator or recorded ACARS frame was used;
 ARINC 618 was not read; the BCS is not checked against a captured
 frame; the receiver is not a weak-signal decoder; multi-block messages
 are the host's.
+
+## Toyota tyre-pressure sensor (PMV-C210): tpms_tx.loom and tpms_rx.loom
+
+Written on 2026-12-26, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Every car sold in the US since
+2008 has a radio sensor in each tyre that reports its pressure and
+temperature; the formats are each maker's own and unpublished. This pair
+does the one Toyota fits from Pacific Industrial (PMV-C210, 433.92 MHz FSK,
+seen on an Auris/Corolla and a RAV4): a 72-bit frame (a 32-bit id, a state
+bit, the pressure in quarter PSI offset by 7 PSI, the temperature offset by
+40 C, a 7-bit state, the pressure again inverted, and a CRC-8 with
+polynomial 0x07 and initial value 0x80) in differential Manchester at
+10 kbit/s after a 14-half preamble, about 8 ms a burst.
+
+**Why this format.** rtl_433 decodes dozens of TPMS formats; the Toyota
+decoder (`src/devices/tpms_toyota.c`) states the preamble, the coding, the
+field layout and the CRC in its header, and its fields determine every bit
+of the frame, so a recording's decoded output can be rebuilt bit for bit
+(Renault's decoder, for example, does not print 16 of its bits). The test
+corpus has recordings of four of these sensors with rtl_433's output.
+
+**Sources.** There is no maker document: the format is reverse-engineered,
+by Christian W. Zuckschwerdt and the contributors of rtl_433 issue 706
+(2018). The reference model `tools/protomodels/tpms.py` cites by file and
+line: rtl_433's `src/devices/tpms_toyota.c` (header, decoder, timing),
+`src/bitbuffer.c` (the differential Manchester decoder: a change of level at
+every bit start, a 1 with no change at mid-bit, a 0 with one) and
+`src/bit_util.c` (`crc8`); issue 706 (10 kbit/s, 8 ms bursts, one about
+every 90 s when parked, "It's DMC not MC"); and two recordings from
+rtl_433_tests `tests/Toyota_TPMS/02` (id f0d5aee3, 34.25 PSI, 29 C; id
+f0d68194, 33.25 PSI, 23 C). The model FM-demodulates neither: the two
+bursts were demodulated once (phase difference of the 250 k samples/s IQ
+recording) and are held in the model as their 160 half-bit levels, the
+recordings themselves are not in the repository. The model's port of
+rtl_433's decoder reads both to rtl_433's printed fields, and the frames
+the model builds from those fields are the recorded halves exactly,
+including the CRC bytes 0x88 and 0xB2. The CRC is not a named CRC (the
+RevEng catalogue's CRC-8s with polynomial 0x07 start at 0x00 or 0xFF); the
+model's `crc8` is checked with init 0 against CRC-8/SMBUS's check value
+0xF4 and with init 0x80 against the two recordings.
+
+**Hardware used.** Nothing in Loom was built for tyre sensors or for
+differential Manchester. The bit engine's Manchester encoder and decoder
+(SEMANTICS 6.9.1) set each half from the bit alone; in differential
+Manchester the bit is in where the edges are and the levels follow the
+whole history. NRZI of a doubled bit stream would give the code, but `SHO`
+has no deadline-latched form. So:
+
+- **tpms_tx** lands every edge with the deadline-latched pin write
+  (`SETP pin, v, D` then `WAITD 1`, SEMANTICS 6.10, built for WS2812's
+  clock-exact pulses) at a fractional tick (TICK_FRAC, built for UART
+  rates). It keeps the line level in no register: the bit loop exists in
+  two copies, one per level the line is at, and a 1 moves it to the other.
+- **tpms_rx** times edges with an any-edge wait with a timeout
+  (`WAITE RX, ANY, T`, built for the I2C and SPI slaves' clock lines) and a
+  read of `NOW` (the deadline timebase); whether a mid-bit edge is due is
+  again kept by code position.
+
+What the firmware does that no hardware does: the field packing and
+unpacking, the inverted pressure and its check, the CRC-8 (computed bit by
+bit, two bytes per 16-bit step; the receiver checks it by its zero residue
+over the nine bytes), the preamble and its search, the differential
+Manchester code both ways and the trailing bit.
+
+### tpms_tx.loom: the sensor
+
+Thread 0, TX = OUT0 and EN = OUT1, both idle low. The host queues four
+words a burst: the id's high and low halves; the raw pressure P in bits
+15:8 and the raw temperature T in bits 7:0 (PSI = P / 4 - 7, deg C =
+T - 40); the status as rtl_433 prints it (bit 7 the state bit, bits 6:0
+the 7-bit state). The program packs bytes 4 to 7, computes the CRC over
+bytes 0 to 7 and sends: EN up, one half later the preamble's halves 0101
+0101 0011 11, then 73 bits MSB first (the frame and a trailing 1), each two
+halves of 50 us, then the line low and, a half later, EN down. Every edge
+is on its tick to the clock; EN is high for 162 halves. The trailing 1 is
+what both recordings show after the frame before the carrier stops (the
+decoder's header speaks of "3 bits trailer", which the recordings do not
+show, and the decoder does not read it). The EN lead of one half is the
+program's choice, not from a source. One command is one burst: the
+sensor's schedule (about 90 s apart when parked, and a quick series on
+deflation, per issue 706) is the host's. Nothing is reported.
+
+### tpms_rx.loom: the car's side
+
+Thread 1, RX = IN1. The program hunts for the preamble's run of four high
+halves (a high run of 28 to 35 ticks of 6.25 us) and takes its falling
+edge as the first bit's start; the halves before that run are not checked
+(rtl_433 matches the eleven before it). From a bit's start, an interval of
+12 to 19 ticks to the next edge is a 1; one of 4 to 11 is the first half of
+a 0, whose second interval must be 4 to 11 too. Each wait for an edge times
+out 24 ticks (three halves) after the last edge. Every 16 bits the word
+received is shifted into a register; after 72 bits it checks the CRC over
+all nine bytes (zero for a good frame), unpacks the fields and reports five
+words: a flags word (bit 14 the CRC failed, bit 13 the pressure check
+failed, bits 7:0 the CRC byte), then the id's two halves, P << 8 | T and
+the status, the same four words tpms_tx takes. A timeout, an interval out
+of its window, or a whole bit after a first half before the 72nd bit is
+reported as one word, bit 15 set, with the number of bits received; a bit
+is known at the edge that ends it, so a 1 whose end has no edge is not
+counted. The preamble's window takes halves of about 44 to 56 us (0.875 to
+1.12 of 50 us, give or take a tick of stamping), the frame's windows 0.75
+to 1.19: tested on the model, 44, 48, 52 (rtl_433's figure) and 55 us
+decode, 42 and 58 us give no report.
+
+### Limits
+
+- The half-bit is not settled by the sources: rtl_433's decoder gives 52
+  us ("12-13 samples @250k", 48 to 52 us), issue 706 10 kbit/s (50 us),
+  and the two recordings measure 49.5 to 51 us. The sender uses 50 us; the
+  receiver takes about 44 to 56 us. Unchecked against any maker figure.
+- The trailing bit is the recordings' one bit, not the decoder header's
+  "3 bits"; neither decoder nor receiver reads it.
+- What the state bit and the 7-bit state mean is not known (rtl_433 prints
+  them as one "status" number); the programs carry them as the host gives
+  them and as they arrive.
+- The receiver checks only the last of the preamble's runs, and has no
+  glitch filter: a spike inside a window breaks the burst (a broken
+  report), and a spike that fits a window is caught by the CRC.
+- The receiver must re-arm its edge wait before the next edge: its longest
+  stretch from an edge to the next wait is 25 slots (100 clocks), so a half
+  must be over about 100 clocks; the real half is 2273 clocks at 45.45 MHz,
+  the RTL's scaled half 128.
+- The receiver blocks on a full OUTQ (four words, a report is five): the
+  host must read a report's first word before the next burst (issue 706
+  reports "30 rapid transmissions" on deflation without their spacing).
+- The RTL ran scaled ticks (the sender's half 64 clocks, 35.5 times faster;
+  128 clocks with the receiver); the real rate ran on the model only.
+- The carrier, the FSK modulation (issue 706: 30 kHz deviation) and the
+  antenna are the modules'; Loom sees only baseband. Which tone is a 1 is
+  the modules' wiring; the recordings' polarity is the one used here.
+
+`--strict`: `tpms_tx` 100 words, 13 deadline pairs at the .tick of 64
+clocks, worst slack 16 clocks, none unbounded or infeasible, no `.bounded`,
+no late staged edge, no diagnostic; `tpms_rx` 112 words, no WAITD and so no
+deadline pair, nothing unbounded, no diagnostic. Together they take 212 of
+the 512 words (threads 0 and 1), leaving threads 2 and 3 free.
+
+Tests: `tools/tests/test_fw_tpms.py`, 17 bodies; 4 run on the RTL
+(the recorded frame sent, the recorded burst received, a CRC error, sender
+into receiver), 71 s in all; the rest on the model or the assembler only, each with its
+reason. Gate-level (PHY-GL-SDF) candidates named by the agent:
+`test_tpms_tx_sends_the_recorded_frame` (864,525 ns simulated) for the
+sender and `test_tpms_rx_decodes_the_recorded_burst` (1,174,605 ns) for
+the receiver. The director chose `test_tpms_tx_and_rx_together`
+instead (both programs, the sender on thread 0 into the receiver on
+thread 1 at a half of 128 clocks; 1,783,565 ns simulated on the RTL).
+Gate-level run: group q87 in `scripts/gl/sdf_groups.txt`, passed on the
+submitted netlist on 2026-12-26 (1.78 ms simulated, 907 s, 08:47 to
+09:03 UTC).
+
+The director's check after the merge: both programs assemble clean
+under `--strict` (100 and 112 words), 40 Python tests passed (the
+module's 17 with the count and build checks), the three import checks
+pass, and the RTL 4 of 4 (74 s).
+
+Time from first line to green on both backends: tpms_tx 5 minutes
+(03:25 to 03:30 ET), tpms_rx 7 minutes (03:32 to 03:39 ET), 2026-12-26;
+the model and the two recordings' demodulation took 8 minutes before that.
+
+Not done: no sensor, radio module or car was used; the two recordings
+were demodulated once and are held as half-bit levels, not replayed as
+radio; the half-bit is unchecked against any maker figure; the meaning
+of the state bits is not known; the RTL ran scaled halves only.
+
+## Daikin air-conditioner infrared: daikin_tx.loom and daikin_rx.loom
+
+Written on 2026-12-26, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). A TV remote sends a key code;
+an air-conditioner remote sends the unit's whole state (power, mode,
+temperature, fan, swing, timers, clock) every time a button is pressed, in
+one long message with checksums. The DAIKIN message of Daikin's ARC433
+remotes is 35 bytes: a leader of five 0 bits, then three frames of 8, 8
+and 19 bytes, each with a header mark and space and a sum byte, 29.4 ms
+apart, at 38 kHz with pulse-distance coding, about 441 ms in all.
+`daikin_tx` keeps the state in data memory, lets the host edit it by byte
+or by bit field, and sends it with the sums; `daikin_rx` decodes a
+receiver module's output frame by frame and checks each sum. They sit
+beside the NEC, RC-5/RC-6, SIRC and LEGO Power Functions infrared pairs.
+
+- **Source**: Daikin publishes no specification. Every constant comes
+  from IRremoteESP8266 (crankyoldgit, master, read on 2026-12-26):
+  `src/ir_Daikin.h` lines 155-180 (header mark 3650 us, header space
+  1623, bit mark 428, 0 space 428, 1 space 1280, gap 29000, five leader
+  bits, sections of 8 and 8 bytes, sum bytes 7 and 15, a 35 % receive
+  tolerance), `src/IRremoteESP8266.h` line 1218 (35 bytes),
+  `src/ir_Daikin.cpp` lines 67-110 (`sendDaikin`: the leader, then each
+  section with header, bytes least significant bit first, a footer mark
+  and a space of 428 + 29000 us, 38 kHz) and lines 132-185 (the sums and
+  the default state). It is cross-checked with ToniA's arduino-heatpumpir
+  (`DaikinHeatpumpIR.h` lines 11-16, `DaikinHeatpumpIR.cpp` lines 89-145,
+  `IRSender.cpp`): the same three frames, bit order and sum, but times up
+  to 20 % different (3360 / 1760 / 360 / 1370 / 520 us, 32.3 ms gaps) and
+  no five-bit leader. The DAIKIN model was chosen over the 19-byte
+  DAIKIN2/DAIKIN216 kinds because it is the one both sources implement
+  and the one IRremoteESP8266 has a real-remote capture for.
+- **Test vectors**: IRremoteESP8266's `test/ir_Daikin_test.cpp`. The
+  reference model reproduces `TestDaikinClass.MessageConstuction`'s
+  expected sender output pulse for pulse (lines 751-791), and the tests
+  use that state and `TestDecodeDaikin.RealExample`'s (a real remote's
+  capture, lines 804-808). `TestSendDaikin.SendDataOnly`'s state has
+  wrong sums in frames 2 and 3 (0x20 and 0xE3 where the sums are 0x02 and
+  0xE1): `sendDaikin` sends what it is given, so that vector checks only
+  the sender's timing, which the model also reproduces.
+- **Hardware reused**: `daikin_tx` makes the carrier as `ir_nec_tx` does,
+  with the deadline-latched `SETP ... D` (D-016, built for exact edges
+  such as WS2812) on a fractional tick of a third of a carrier period
+  (built for UART rates), and keeps the state in the data memory
+  (`LD`/`ST`, D-027, built for device emulation such as a 24C02).
+  `daikin_rx` uses the timed waits (`WAITP ... T` against `SETD`, built
+  for PS/2 and I2C timeouts). No bit-engine feature is used: a
+  pulse-distance code has no shift-register shape, and the sums are plain
+  byte additions, not a CRC the engine could compute.
+- **What the firmware does that no hardware does**: the carrier and the
+  envelope; the five-bit leader; the three frames with their headers,
+  footers and gaps; the sums, added while the frame goes out (each byte is
+  loaded and summed in the space after the previous bit's mark, and the
+  frame's last byte is replaced by its sum); the host's byte and bit-field
+  edits (a field write is `state[i] = (state[i] & ~m) | (v & m)`, so a host
+  changes the temperature without knowing the other bits); on the
+  receiving side, the decoding, the frame boundaries and the sum check.
+- **Host words** (`daikin_tx`, thread 0 INQ): `0x8000` sends the state
+  once; `00iiiiii vvvvvvvv` writes byte i; `01iiiiii mmmmmmmm` followed by
+  a value word writes the bits of mask m; an index of 35 or more is
+  ignored. The image starts with IRremoteESP8266's default state
+  (`stateReset`), sums included. Nothing comes back.
+- **Reports** (`daikin_rx`, OUTQ): a word per whole byte (bits 7:0), a
+  word with any bits left over (right-aligned), then a status word: bit
+  15, bit 14 H (a header mark opened the frame), bits 12:8 the whole
+  bytes, bit 4 E (a pulse out of its window ended the frame), bit 3 OK
+  (header, two or more whole bytes, nothing left over, no E, the last
+  byte the sum of the others), bits 2:0 the bits left over. A whole
+  message gives 0x0000 0x8005 for the leader, then 8, 8 and 19 bytes
+  followed by 0xC808, 0xC808 and 0xD308. Each frame is checked on its
+  own; the receiver does not hold the whole message.
+- **Timing, measured on the pin** (`daikin_tx`, in ticks of 8.772 us; a
+  burst of n cycles lasts 3n - 2 ticks; nominal values are
+  IRremoteESP8266's):
+
+  | Item | Program | Nominal | Error |
+  |---|---|---|---|
+  | bit and footer mark | 17 cycles, 49 ticks, 429.8 us | 428 us | +0.4 % |
+  | header mark | 139 cycles, 415 ticks, 3640.4 us | 3650 us | -0.3 % |
+  | 0 space | 49 ticks, 429.8 us | 428 us | +0.4 % |
+  | 1 space | 146 ticks, 1280.7 us | 1280 us | +0.1 % |
+  | header space | 185 ticks, 1622.8 us | 1623 us | -0.0 % |
+  | gap (footer to next mark) | 3355 ticks, 29429.8 us | 29428 us | +0.0 % |
+  | carrier | 3 ticks, 38,000.06 Hz at 45.45 MHz | 38 kHz | +1.6 ppm |
+
+  The tests hold every mark and space to 0.5 % of nominal, the carrier
+  to 1 % in every burst and the duty to 1/3 within 0.01; at the real
+  tick every high time is 398 or 399 clocks (the exact tick edge). The
+  duty is 1/3 where IRremoteESP8266 sends 50 %: receiver modules filter
+  the fundamental (87 % of a square wave's at two thirds of the LED
+  current), as `ir_nec_tx` explains.
+- **Receiver windows** (`daikin_rx`, in ticks of one carrier period,
+  26.32 us): bit mark 5-27, header mark 85-192, header space 35-88, 0
+  space 5-29, 1 space 30-72, longer the end of the frame. They cover
+  IRremoteESP8266's 35 % plus 5 carrier periods for the receiver module;
+  the 0/1 split at 30 ticks is the program's choice. Tested: ToniA's
+  times, every time 30 % short and 30 % long, a module stretching every
+  mark by 4 periods with jitter.
+- **Time scale of the tests**: at 45.45 MHz a whole message is about
+  20 M clocks, so the RTL runs the programs with integer ticks of 16
+  (transmitter) and 48 (receiver) clocks: the same waveform in ticks,
+  24.9 times faster. The RTL scenarios send the leader and frame 1 through
+  both programs, and two short frames into the receiver. Whole messages
+  and the real ticks run on the model: the transmitter sends a whole
+  message at 45.45 MHz frame for frame, and the scaled loopback carries
+  the whole RealExample message.
+- **Words**: `daikin_tx` 121 of thread 0's 128 (86 code, 35 state);
+  `daikin_rx` 86. Moved to thread 1, `daikin_rx` runs beside `daikin_tx`
+  (the loopback tests do this).
+- **Weaker than a dedicated part**: the receiver has no glitch filter
+  (`ir_nec_rx` has one), so a glitch longer than a slot inside a frame
+  ends it with E; the sums catch a corrupted frame that survives. The
+  receiver reports each frame on its own and leaves it to the host to
+  join the three into a state. The transmitter's duty is 1/3, not
+  IRremoteESP8266's 50 %; no real Daikin unit was tried.
+- **Gate-level (PHY-GL-SDF)**: `test_daikin_rx_bad_sum_short_frames`,
+  2,606,785 ns (2.61 ms) simulated on the RTL: two two-byte frames, the
+  first with a bad sum, at a receiver tick of 48 clocks. Gate-level run:
+  group q88 in `scripts/gl/sdf_groups.txt`, [pending: gate-level q88].
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (121 and 86 words), 35 Python tests passed, the three
+  import checks pass, and the RTL 2 of 2 (125 s).
+- **Written**: 2026-12-26, `daikin_tx` from its first line to green on
+  both backends in about 14 minutes (03:25 to 03:39 ET), `daikin_rx`
+  (first line about 03:27) green on both at 03:39, about 12 minutes; the
+  whole pair, sources read, model and tests included, in about 35 minutes
+  (03:16 to 03:51).
+
+Not done: no Daikin unit, remote or receiver module was used; the
+RealExample state comes from a real remote's capture, but it was sent
+by `daikin_tx` through a model of the receiver module, not received
+from the air; the receiver does not join the three frames into a
+state; the RTL ran scaled ticks (the leader and frame 1 through both
+programs, and two short frames), whole messages only on the model.

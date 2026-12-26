@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 301 programs written after the hardware froze (300 for
+There are 305 programs written after the hardware froze (304 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 305 `.loom` files that are not design targets, which include
+the 309 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -132,9 +132,12 @@ the drive-backplane LED bus of SFF-8485) and `ebus_master` and
 later on 2026-12-26, on the same RTL: `ibus_servo_rx` and `ibus_sensor`
 (a FlySky i-BUS servo receiver and sensor), `insteon_tx` and
 `insteon_rx` (INSTEON powerline) and `acars_tx` and `acars_rx` (ACARS,
-the aircraft VHF datalink, at baseband).
+the aircraft VHF datalink, at baseband). Four more were written after
+them on 2026-12-26, on the same RTL: `tpms_tx` and `tpms_rx` (a Toyota
+tyre-pressure sensor and its receiver at baseband) and `daikin_tx` and
+`daikin_rx` (Daikin air-conditioner infrared).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 301.
+judge-style trial, which is not one of the 305.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -452,7 +455,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `insteon_rx` | 2026-12-26 | 02:07 | 02:09 | 02:16 (model 02:12); the RTL on a scaled bit, the real bit time on the model | 9 min | 94 | 5bd1255 |
 | `acars_tx` | 2026-12-26 | about 01:55 | 01:56 | 02:05 (model 01:58); the RTL on a scaled half-bit, the real rate on the model | about 10 min | 128 code + 11 data | 563efe0 |
 | `acars_rx` | 2026-12-26 | about 02:02 | 02:04 | 02:18 (model 02:04); the RTL on a scaled half-bit, the real rate on the model | about 16 min | 100 | 563efe0 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 301, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `tpms_tx` | 2026-12-26 | 03:25 | 03:26 | 03:30 (model 03:27); the RTL on a scaled half-bit, the real rate on the model | 5 min | 100 | b38bca8 |
+| `tpms_rx` | 2026-12-26 | 03:32 | 03:33 | 03:39 (model 03:36); the RTL on a scaled half-bit, the real rate on the model | 7 min | 112 | b38bca8 |
+| `daikin_tx` | 2026-12-26 | about 03:25 | about 03:27 | 03:39 (model about 03:36); the RTL on a scaled tick, the real tick on the model | about 14 min | 86 code + 35 data | ade48e3 |
+| `daikin_rx` | 2026-12-26 | about 03:27 | about 03:28 | 03:39; the RTL on a scaled tick, the real tick on the model | about 12 min | 86 | ade48e3 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 305, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -1010,6 +1017,17 @@ Programs written in later nights are added here as they are integrated.
   INSTEON paper names its CRC only as a 7-bit shift register, so the
   function came from a published RF reverse-engineering, unchecked on
   powerline.
+- Then the Toyota TPMS sensor and the Daikin infrared remote (two agents
+  at once, after them on 2026-12-26). TPMS took 5 minutes for `tpms_tx`
+  and 7 for `tpms_rx`; Daikin about 14 for `daikin_tx` and about 12 for
+  `daikin_rx`. On the way the TPMS agent found that the bit engine's
+  Manchester encoder cannot make differential Manchester, so the sender
+  keeps the line level in code position, with two copies of its bit
+  loop, and that the decoder's header speaks of three trailer bits where
+  both recordings show one. The Daikin agent found that its two sources
+  differ by up to 20 % in their times and that one sends no leader, and
+  that one of IRremoteESP8266's test states has wrong sums, so it checks
+  only the timing.
 
 ## Three time measures
 
@@ -1092,7 +1110,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 301) and
+(ten of the 305) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -1101,7 +1119,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, O-QPSK, ITM trace, CAN FD receiver, AIS, Mode A/C, DSC, SGPIO, eBUS, i-BUS, INSTEON and ACARS rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, O-QPSK, ITM trace, CAN FD receiver, AIS, Mode A/C, DSC, SGPIO, eBUS, i-BUS, INSTEON, ACARS, TPMS and Daikin rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -1151,9 +1169,10 @@ and O-QPSK rows (2026-12-25, commits 90563ab and df75141), the ITM
 trace rows (2026-12-25, commit d2b02db), the CAN FD receiver row
 (2026-12-25, commit de56742), the AIS, Mode A/C and DSC rows
 (2026-12-25, commits 8150977, 7754597 and a2f8c92), the SGPIO and
-eBUS rows (2026-12-26, commits 5af4b9c and 87a982c) and the i-BUS,
+eBUS rows (2026-12-26, commits 5af4b9c and 87a982c), the i-BUS,
 INSTEON and ACARS rows (2026-12-26, commits ddec299, 5bd1255 and
-563efe0)
+563efe0) and the TPMS and Daikin rows (2026-12-26, commits b38bca8
+and ade48e3)
 were written on
 that RTL: `src/` at those commits
 is the same as at 033939f.
