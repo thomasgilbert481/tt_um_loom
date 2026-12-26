@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-314 programs come with the design (the `.loom` files in `firmware/` at
-26196c9, with the HP-IL loop device and the LocalTalk, Maple bus,
+320 programs come with the design (the `.loom` files in `firmware/` at
+05c166c, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
 PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
-KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO and eBUS programs and the CAN FD receiver
+KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON and ACARS programs and the CAN FD receiver
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-295 more were written after the hardware was complete: 294 for
+301 more were written after the hardware was complete: 300 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -170,6 +170,10 @@ side of the PS/2 host above). By date and RTL:
 - 4 more on 2026-12-26: an SGPIO initiator and target (the bus on
   which a storage controller drives a drive backplane's LEDs), and an
   eBUS master and slave (the bus of European heating systems).
+- 6 more later on 2026-12-26: a FlySky i-BUS servo receiver and
+  sensor (the serial link of FlySky radio-control receivers), an
+  INSTEON powerline transmitter and receiver, and an ACARS (the
+  airliners' VHF text datalink) transmitter and receiver at baseband.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -183,8 +187,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 295. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 295 (the repository's
+the 301. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 301 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -277,7 +281,20 @@ serializer and with the receiver and still pass. Among the 295 (the repository's
   programs do not watch the bus while loading or reporting and resync
   after ten idle bit times; who sends SYN after a failed telegram is not
   specified; threads 1 and 3 must not run; the RTL runs 384 clocks a
-  bit, the model also 2400 bit/s).
+  bit, the model also 2400 bit/s), and INSTEON, the home-automation
+  powerline signal, a transmitter that makes the 131.65 kHz
+  phase-shift-keyed carrier itself, with its gradual phase reversals,
+  and sends each 24-bit packet 800 us before a mains zero crossing, and
+  a receiver of a demodulator's bits that checks the CRC (from
+  "INSTEON: The Details", 2005, by page; the CRC from Peter Shipley's
+  published reverse-engineering of INSTEON RF packets, unchecked on
+  powerline, and no capture was found; the paper gives no 50 Hz figure,
+  and 50 Hz works because the transmitter measures the half-cycle,
+  once, in whole ticks, so packet k lands within k + 1 ticks, 14 us at
+  the eleventh; the receiver locks on each packet's sync, not the
+  crossing, and does not check consecutive crossings; thread 1 must not
+  run with the transmitter; the RTL runs a scaled line, the model also
+  the real 60 and 50 Hz).
 - Networks: a PJON node on its SoftwareBitBang one-wire multi-master
   bus (PJDL mode 1, CRC8 packets with the synchronous acknowledgement;
   no random back-off, so two Loom nodes ready together collide; one node
@@ -321,7 +338,18 @@ serializer and with the receiver and still pass. Among the 295 (the repository's
   under 40 the answer can be late; the fastest proved rate is 378
   kbit/s, so 1 Mbit/s is out of reach; how servos share a broadcast PING
   and whether a bad CRC is answered are the program's choices; the two
-  do not load together; the RTL runs a scaled bit).
+  do not load together; the RTL runs a scaled bit), and FlySky i-BUS, a
+  receiver of the servo stream (32-byte frames of 14 channels at 115200
+  baud, the table published only for a good frame, lost frames counted)
+  and two sensors on the half-duplex sensor wire that answer discover,
+  type and value polls about 100 us after the poll (there is no formal
+  standard: written from Betaflight, IBusBM and ArduPilot, file by file,
+  with IBusBM's captured servo frame and ArduPilot's four worked sensor
+  packets reproduced; the 7 ms period, the 100 us answer delay and the
+  frame gap are unchecked; a low stop bit stalls reception; the sensor
+  answers the host's base address and the next, not the next free one;
+  no servo transmitter; the RTL runs the real rate with servo frames
+  0.6 ms apart).
 - Consumer and retro computers: HDMI-CEC, Apple Desktop Bus, the N64 and
   GameCube controller bus, a PS/2 device (the keyboard side, both
   directions), the Atari 8-bit SIO bus (a peripheral and the
@@ -662,7 +690,20 @@ serializer and with the receiver and still pass. Among the 295 (the repository's
   pulse at P2 is read as "P2 at least as strong as P1", the detector's
   job; P3's width is not checked; Gillham altitude is decoded in the
   model, and the receiver reports the raw 12 bits; a Mode S
-  interrogation's suppression of the transponder is not tested).
+  interrogation's suppression of the transponder is not tested), and
+  ACARS, the VHF datalink airliners use for short text messages, a
+  block transmitter and receiver of its 2400 bit/s MSK (the square wave
+  of phase-continuous MSK turns out to be biphase mark of "this bit
+  equals the one before", so the transmitter places edges on a
+  half-bit tick and needs no phase accumulator, and the receiver reads
+  the hard-limited tone by edge spacing; ARINC 618 is not free and was
+  not read: written from the Wavecom decoder's ACARS page, Stanford
+  EE179 Lab 8, acarsdec's `acars.c` and `syndrom.h` and the RevEng CRC
+  catalogue; no captured frame with its raw block-check bytes was found;
+  a zero-crossing receiver, not a weak-signal decoder; the link layer
+  above one block is the host's; threads 2 and 3 must not run with the
+  transmitter; the RTL runs a scaled half-bit, the model also the real
+  rate).
 - Coin and note acceptors: ccTalk, host and device, on one
   open-collector line (from secondary sources: the specification itself
   was not read; the RTL runs a scaled bit time, the model 9600 baud).

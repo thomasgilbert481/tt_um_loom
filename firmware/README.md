@@ -223,6 +223,9 @@
 - [VHF Digital Selective Calling (ITU-R M.493) at baseband: dsc_tx.loom and dsc_rx.loom](#vhf-digital-selective-calling-itu-r-m493-at-baseband-dsc_txloom-and-dsc_rxloom)
 - [SGPIO (SFF-8485) drive-backplane LED bus: sgpio_init.loom and sgpio_target.loom](#sgpio-sff-8485-drive-backplane-led-bus-sgpio_initloom-and-sgpio_targetloom)
 - [eBUS, the heating-system bus: ebus_master.loom and ebus_slave.loom](#ebus-the-heating-system-bus-ebus_masterloom-and-ebus_slaveloom)
+- [FlySky i-BUS servo receiver and sensor: ibus_servo_rx.loom and ibus_sensor.loom](#flysky-i-bus-servo-receiver-and-sensor-ibus_servo_rxloom-and-ibus_sensorloom)
+- [INSTEON powerline at the zero crossing: insteon_tx.loom and insteon_rx.loom](#insteon-powerline-at-the-zero-crossing-insteon_txloom-and-insteon_rxloom)
+- [ACARS, the aircraft VHF datalink, at baseband: acars_tx.loom and acars_rx.loom](#acars-the-aircraft-vhf-datalink-at-baseband-acars_txloom-and-acars_rxloom)
 
 </details>
 
@@ -579,6 +582,12 @@ own from the bit rate it measures on every sync byte.
 | `sgpio_target.loom` | SClock, SLoad, SDataOut = BIDIR0..2 (inputs), SDataIn = BIDIR3 (open drain), LEDs OUT0..OUT5 (activity, locate, error of drives 0 and 1) | 182: 123 of code, thread 3, 0x180-0x1FA; 59 of data at 0x0C0-0x0FA (the end of thread 1's quarter, so thread 1 must not run) | none: it follows SClock; the 64 ms reset watch counts ticks of 11,454 clocks (a data word) | no deadline pairs (timed waits from `SETD` only; 2 `.bounded`) | against a model initiator at the real bit rate: stream words, LEDs, SDataIn (RTL and model); the 64 ms reset, with SClock parked low keeping the LEDs and all lines released turning them off (RTL and model, the watch scaled on the RTL); from `sgpio_init` (RTL and model) |
 | `ebus_master.loom` | TX = OUT0 (level into an eBUS transceiver, 1 released), RX = IN0 (the bus level) | 250 at thread 0 (228 code, 22 data), 0x000-0x0F9; 256 at thread 2, 0x100-0x1FF (six `MOV16` of the buffer take two words there). It spills into the next thread's quarter: thread 1 (or 3) must not be started with it | a sixth of a bit, from the host (TICK_INT 3156, TICK_FRAC 64: 2400 bit/s at 45.45 MHz); proved down to 64 clocks | 64 clocks at the floor, tick 64 (19 pairs; one `.bounded`, the guarded POP of a header; no staged edge late) | a telegram captured on a real bus (ebusd wiki) sent to a model slave, every symbol equal to the capture, CRCs included, then the master's SYN (RTL and model, and at 2400 bit/s with the address 4306.1 us after the SYN on the model); A9h/AAh expanded both ways with a spoiled answer NACKed and repeated (RTL and model); two Loom masters on threads 0 and 2 arbitrating, 10h beating 31h, both captured telegrams exact (RTL and model); a master part NACKed once (REP) and twice (NACKED) (model); a one-byte broadcast right after the first SYN, the gate-level candidate (RTL and model); the master as the SYN generator, AUTO-SYN after 84 bit times of HIGH (model) |
 | `ebus_slave.loom` | TX = OUT0, RX = IN0, as the master | 242 at thread 0 (203 code, 39 data), 0x000-0x0F1; 248 at thread 2, 0x100-0x1F7. Spills like the master; runs on thread 2 next to the master on thread 0 | as the master; proved down to 64 clocks | 32 clocks at the floor, tick 64 (15 pairs; one `.bounded`, the guarded POP of an answer; no staged edge late) | the Loom master asking the Loom slave, A9h/AAh in both parts, both hosts' reports and every symbol checked (RTL and model); a model master's spoiled master part NACKed, repeated and answered, a telegram to another address left alone (RTL and model); a broadcast taken without ACK (model); senders 1.2 % fast and slow at 1,536 clocks a bit (model) |
+| `ibus_servo_rx.loom` | RX = IN0 (the receiver's i-BUS servo output, idle high) | 158: 127 of code, thread 0, 0x000-0x07E; tables 31 words at 0x160-0x17E (top of thread 2's quarter, in the image; thread 2 may run a program of up to 96 words) | half a bit from the host (197 + 73/256 clocks at 45.45 MHz); proved down to 16 clocks | 13 clocks at the 16-clock floor (4 pairs); no `.bounded` | 115200 baud at 45.45 MHz: IBusBM's captured frame taken slot for slot and a bad checksum rejected (RTL and model); lost frames at a 7 ms period, a bad length, command, short frame, sensor packet and low stop bit, a frame already under way at start, senders +-2 % at a 7 ms period, with `ibus_sensor` on thread 1 (model) |
+| `ibus_sensor.loom` | IB = BIDIR0 (the sensor wire; push-pull while answering, released by `OEP` otherwise; idles high through a pull-up) | 131: 124 of code, thread 1, 0x080-0x0FB; table 7 words at 0x1F8-0x1FE (top of thread 3's quarter, in the image; thread 3 may run a program of up to 120 words). Fits with `ibus_servo_rx` | half a bit from the host (197 + 73/256 clocks at 45.45 MHz); proved down to 48 clocks | 12 clocks at the 48-clock floor (11 pairs); no `.bounded` | 115200 baud at 45.45 MHz: ArduPilot's worked discover, type and value packets byte for byte, a 4-byte value, no answer for an empty address, every edge and the answer delay measured, and one discover alone, the gate-level candidate (RTL and model); bad checksum, address 0, other addresses, an absent sensor, an unknown command, another sensor's answer, a junk byte before a poll, value updates, a polling receiver +-2 % (model) |
+| `insteon_tx.loom` | ZC = IN0 (a zero-crossing square wave, every edge a crossing), TX = OUT0 (the 131.65 kHz carrier as a logic-level square wave, for a line driver and coupler) | 180: thread 0, 0x000-0x0B3 (thread 0's quarter and 52 words of thread 1's, so thread 1 must not run); 15 of them data (a 13-word message buffer and two variables) | a sixth of a carrier period, from the host (TICK_INT 57, TICK_FRAC 138 at 45.45 MHz: 57.539 clocks); proved down to 17 clocks | 7 clocks at the 17-clock floor (20 pairs; every staged edge exact) | the real tick on real 60 and 50 Hz lines (model); a scaled line (an 18-clock tick, a 1600-tick half-cycle, the packet kept at 1440 ticks and the 632-tick lead) on the RTL and the model: the first packet at the crossing, the gate-level candidate (RTL and model); a Standard message bit for bit, an Extended then a Standard message 13 crossings apart, two Standard messages 6 apart, 50 Hz scaled (model); into `insteon_rx` (RTL and model) |
+| `insteon_rx.loom` | RX = IN2 (a BPSK demodulator's bit output) | 94: thread 2, 0x100-0x15D | an eighth of a bit, from the host (TICK_INT 431, TICK_FRAC 139 at 45.45 MHz: 431.54 clocks); proved at 20 clocks | 16 clocks (2 pairs; 4 `.bounded` PUSHes, each guarded by `WAITB OUTQ_NF, T`) | a CRC error (RTL and model); a Standard message from `insteon_tx` through a reference demodulator, edge for edge (RTL and model); a Standard and an Extended message, a bad start code, the real bit time, the loopback with an Extended then a Standard message at 50 Hz (model) |
+| `acars_tx.loom` | TX = OUT0 (the MSK square wave), LINE = OUT1 (the data bits), KEY = OUT2 (push-to-talk, high while a block is on the air) | 139: 128 of code, thread 0, 0x000-0x07F (all of thread 0's quarter); the 11-word prefix at 0x100 and the block buffer from 0x10B to at most 0x17F (thread 2's quarter), so threads 2 and 3 must not run | half a bit, from the host (TICK_INT 9468, TICK_FRAC 192 at 45.45 MHz: 9468.75 clocks, exact); proved for a half-bit of 96 clocks or more | 20 clocks (4 pairs); no `.bounded` | a scaled half-bit of 256 clocks: a block with text bit for bit, every edge on the half-bit grid, the block check good by acarsdec's check (RTL and model); a block with no text, 41 text characters with ETB (model); the real rate at 45.45 MHz, every edge within one clock of the 1/4800 s grid, no drift (model); into `acars_rx` at a half-bit of 128 clocks, the gate-level candidate (RTL and model) |
+| `acars_rx.loom` | RX = IN0 (the hard-limited tone, either polarity) | 100: thread 1, 0x080-0x0E3 | a unit of 1/64 bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz, T = 64 units) | no deadline pairs (edges time-stamped with `WAITP ..., T` and `NOW`); no `.bounded` | a parity error and a block-check error (RTL and model); a model block, and a block from `acars_tx` with text (model; each passed once on the RTL); the signal lost inside a block, senders 10 % slow and fast, the real rate (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -22756,3 +22765,452 @@ Not done: no real eBUS, transceiver or heating appliance was used; the
 application layer was not read; the lock counter is not kept; stop bits
 are not checked; the programs take senders 1.2 % off rate only at
 256-clock ticks or slower, not at the 64-clock floor.
+
+## FlySky i-BUS servo receiver and sensor: ibus_servo_rx.loom and ibus_sensor.loom
+
+Written on 2026-12-26, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). i-BUS is the serial link of
+FlySky radio-control receivers (FS-iA6B, FS-iA10B and their kin). It
+has two ports. The servo port streams the 14 channel values to a flight
+controller: 32-byte frames (length 0x20, command 0x40, 14 slots of 16
+bits low byte first, a checksum) at 115200 baud 8N1, not inverted,
+about every 7 ms. The sensor port is one half-duplex wire on which the
+receiver polls telemetry sensors by address with 4-byte packets (0x04,
+a command in the high nibble: 0x8 discover, 0x9 type, 0xA value, the
+address in the low nibble, a checksum), and the sensor at that address
+answers on the same wire. Both use the same checksum, 0xFFFF minus the
+sum of the bytes before it, sent low byte first. `ibus_servo_rx`
+receives the servo stream into a channel table; `ibus_sensor` is two
+sensors on the sensor wire, with types and values the host sets. They
+sit beside the other RC links (S.BUS, CRSF, FrSky S.Port, SRXL2); what
+is new is i-BUS's frame and checksum and the sensor bus's
+discover/type/value cycle with 2- or 4-byte values.
+
+- **Sources**: there is no FlySky standard. `tools/protomodels/ibus.py`
+  names every figure's file and line in open implementations read on
+  2026-12-26: Betaflight `src/main/rx/ibus.c` (115200 baud, 14 slots,
+  the 500 us frame gap, channels 15 to 18 in the high nibbles),
+  `src/main/telemetry/ibus_shared.c` and `.h` (commands, checksum,
+  answer layouts, sensor types) and `src/main/telemetry/ibus.c` (4-byte
+  polls, the sliding window); the IBusBM Arduino library (a captured
+  servo frame `20 40 DB 05 ... DA F3`, the sensor's answers after a
+  100 us delay); ArduPilot `AP_RCProtocol_IBUS.cpp` (a frame is good
+  only with `20 40`, a 2 ms gap) and `AP_IBus_Telem.cpp` (address 0 and
+  addresses past the last sensor are not answered; worked packets
+  `04 81 7A FF`, `04 91 6A FF` answered `06 91 03 02 63 FF`, `04 A1 5A
+  FF` answered `06 A1 D4 30 54 FE`). The model reproduces the captured
+  frame and the four worked packets, and the tests replay them byte for
+  byte. The sensor wire's electrical side (idle high through a pull-up,
+  one side driving at a time) is from the libraries' wiring notes, not
+  a FlySky document.
+- **Unchecked**: the frame period (about 7 ms is a comment in IBusBM
+  and ArduPilot, not a measurement); the gap a receiver needs
+  (Betaflight 500 us, ArduPilot 2 ms; the program uses Betaflight's);
+  and the answer window: no source says how soon a sensor must answer.
+  The program's 100 us is IBusBM's delay; Betaflight answers from a
+  1 ms task, so receivers evidently wait longer.
+- **Hardware reused**: the M2 core (pins, the deadline register, timed
+  `WAITP` for the frame gap and the lost-frame timeout, the FIFOs); the
+  bit engine's manual mode (`SHI`/`SHO`, built for the synchronous
+  serial programs; here the UART's data bits); `OEP` for the sensor's
+  turn-around; the tick restart on a `TICK_INT` write (built for
+  receivers that lock to a start bit; here every byte heard); and
+  `LD`/`ST` (built so device emulators can keep a register file; here
+  the channel table, its staging copy, the counters and the sensor
+  table).
+- **What the firmware does that no hardware does**: the 8N1 framing,
+  frame sync on the 500 us gap, the header check, the 16-bit checksum,
+  the slot table published only for good frames, the lost-frame timer,
+  the 4-byte poll window, the answers and the 100 us turn-around.
+
+**`ibus_servo_rx`** (thread 0). The tick restarts on every start edge,
+so each bit is sampled 6 to 16 clocks after its middle. A timeout 500
+us after a stop bit is a gap, and the next byte is a frame's first; the
+receiver starts out of sync and takes nothing before its first gap. A
+frame is good with 32 bytes, high stop bits, 0x20, 0x40 and a matching
+checksum. Slots go into a staging table as they arrive and are copied
+to the published table only for a good frame. The whole 16-bit slot is
+kept. Each frame gives a status word: bit 15 a bad frame with the
+reasons in bits 14:10 (stop bit low, length, command, checksum, short),
+else bit 14 a lost frame, else a good one, and bits 7:0 that kind's
+count mod 256; full 16-bit counters sit in data memory. A lost frame is
+7 ms with no start bit, and again every 7 ms of silence. A sensor
+packet on a shared port is reported bad and changes nothing.
+
+**`ibus_sensor`** (thread 1). Two sensors at the host's BASE address
+and BASE + 1 (1 to 14), each with a type (0 for none) and a 2- or
+4-byte value; updates come through INQ[1], three words at a time. Every
+byte heard enters a 4-byte window, as in Betaflight; a window that
+starts 0x04 with a good checksum, one of the two addresses with a type
+and a known command is a poll. The answer starts 24 half-bits after the
+middle of the poll's last stop bit, 11.5 bits (99.8 us) after its end;
+the program drives the wire high, sends the answer on its own bit grid
+and releases the wire at the end of the last stop bit.
+
+**Timing, measured** on the model at 45.45 MHz (394.57 clocks a bit,
+the half-bit tick 197 + 73/256 clocks), on `ibus_sensor`'s RTL-scenario
+answers: every answer edge within -2.6 to +1.2 clocks of the bit grid
+from its first start edge (the tests allow 4); mean bit 394.53 to
+394.57 clocks, 115,200 to 115,211 baud against 115,200; answer delay
+4554 to 4557 clocks after the poll's stop bit, 100.2 us, 11.55 bits
+(the tests check that window on both backends). `ibus_servo_rx` takes
+frames from senders 2 % fast and slow.
+
+**Limits, said plainly.**
+
+- A low stop bit (a break) stalls reception until the line is high
+  again.
+- The sensor answers BASE and BASE + 1 only, the host's base address
+  and the next; a FlySky sensor instead takes the next free address
+  during discovery, and Betaflight takes the first address it hears.
+- Another sensor's answer bytes can in principle form a valid poll for
+  one of our addresses; Betaflight's window has the same weakness.
+- There is no servo transmitter: only the receiving side of the servo
+  port was written.
+- Two bounds are not deadline pairs and are argued in the headers: from
+  a stop-bit sample to the next `WAITP` is at most 28 slots in
+  `ibus_servo_rx` and 37 in `ibus_sensor`, inside the 197-clock half
+  bit before the next start edge.
+
+- **Words**: `ibus_servo_rx` 127 of code at 0x000-0x07E and 31 table
+  words at 0x160-0x17E; `ibus_sensor` 124 of code at 0x080-0x0FB and 7
+  table words at 0x1F8-0x1FE. They load from one image and run at once;
+  threads 2 and 3 stay free for programs of up to 96 and 120 words.
+- **`--strict`**: `ibus_servo_rx` 4 deadline pairs, worst slack 13
+  clocks at the 16-clock floor; `ibus_sensor` 11 pairs, worst slack 12
+  clocks at the 48-clock floor; no `.bounded`, no diagnostic.
+
+### Tests: i-BUS
+
+Tests: `tools/tests/test_fw_ibus.py`, 12 bodies, 14 scenarios on the
+model, 3 of them on the RTL at the real 115200 baud (reference model
+`tools/protomodels/ibus.py`). The RTL's servo frames are 0.6 ms apart
+(the program needs a 0.5 ms gap) to keep the run short; the lost-frame
+scenario (7 ms period) runs on the model only.
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_ibus_rx_takes_the_captured_frame_and_rejects_a_bad_checksum` | RTL and model | IBusBM's captured frame slot for slot, then a bad checksum rejected (8,147,385 ns simulated on the RTL) |
+| `test_ibus_rx_flags_lost_frames` | model | a lost frame at each 7 ms of silence |
+| `test_ibus_rx_rejects_bad_headers_short_frames_and_stop_bits` | model | a bad length, command, short frame and low stop bit |
+| `test_ibus_rx_reports_a_poll_and_a_low_stop_bit` | model | a sensor packet on the servo line reported bad, and a low stop bit |
+| `test_ibus_rx_ignores_a_frame_it_did_not_see_begin` | model | a frame already under way at start |
+| `test_ibus_rx_at_a_7ms_period_with_a_rate_error[-0.02, 0.02]` | model | senders 2 % slow and fast at a 7 ms period |
+| `test_ibus_sensor_answers_discover_type_and_value` | RTL and model | ArduPilot's worked packets byte for byte, a 4-byte value, no answer for an empty address, every edge and the answer delay (4,921,565 ns simulated on the RTL) |
+| `test_ibus_sensor_answers_a_discover` | RTL and model | one discover alone (1,525,845 ns simulated on the RTL) |
+| `test_ibus_sensor_ignores_what_is_not_its_poll` | model | bad checksum, address 0, other addresses, an absent sensor, an unknown command, another sensor's answer, a junk byte |
+| `test_ibus_sensor_takes_an_update_between_polls` | model | value updates through INQ |
+| `test_ibus_sensor_follows_a_receiver_off_rate[-0.02, 0.02]` | model | a receiver 2 % slow and fast |
+| `test_ibus_servo_and_sensor_together` | model | both programs at once on threads 0 and 1 |
+
+RTL and model agreed on every scenario. The director's check after the
+merge: both programs assemble clean under `--strict`, 37 Python tests
+passed, the three import checks pass, and the RTL 3 of 3.
+
+- **Time to green** (from the agent's log): `ibus_servo_rx` about 7
+  minutes and `ibus_sensor` about 9 minutes, each from its first line
+  to green on both the model and the RTL. Both first drafts spilled
+  past their 128-word quarter (140 and 131 words) and were cut to fit.
+- **PHY-GL-SDF candidate**: `test_ibus_sensor_answers_a_discover`
+  (1,525,845 ns simulated). Gate-level run: group q84 in
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-26 (1.53 ms simulated, 1,014 s;
+  `docs/reviews/d037-q-results.txt`).
+
+Not done: no FlySky receiver or sensor was used; no servo transmitter
+was written; the 7 ms period, the answer window and the frame gap are
+unchecked; the sensor does not take the next free address.
+
+## INSTEON powerline at the zero crossing: insteon_tx.loom and insteon_rx.loom
+
+Written on 2026-12-26, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). INSTEON home-automation
+devices signal over the mains wiring with a 131.65 kHz carrier, binary
+phase-shift keyed (BPSK), 10 carrier cycles a bit. Each zero crossing
+of the mains carries one 24-bit packet, which starts 800 us before the
+crossing and ends 1023 us after it. A message is 10 bytes (Standard:
+From Address, To Address, Flags, Cmd 1, Cmd 2, CRC) in 5 packets, or 24
+bytes (Extended: 14 bytes of User Data before the CRC) in 11. The first
+packet starts with sync 10101010 and start code 1001 and carries 12
+data bits; every other packet starts with sync 10 and 1001 and carries
+18. `insteon_tx` makes the carrier and places the packets;
+`insteon_rx` reads a demodulator's bits and checks the CRC. They sit
+beside the X10 pair, the other powerline programs.
+
+- **Source**: "INSTEON: The Details", Smarthome Technology,
+  2005-08-11, the free SmartLabs white paper, by printed page: p.15-18
+  the fields and flags, p.20 the CRC, p.30-31 the packets, p.32-34 the
+  carrier, the BPSK and the packet timing, p.35-36 the message
+  timeslots (6 crossings Standard, 13 Extended). The paper describes
+  60 Hz only and gives no 50 Hz figure.
+- **The CRC**: the paper names it only as a 7-bit linear-feedback shift
+  register with taps at the two most-significant bits, over the 9 or 23
+  bytes from the From Address. The function the programs use comes from
+  Peter Shipley's published reverse-engineering of INSTEON RF packets
+  (github.com/evilpete/insteonrf, `Doc/pkt_format.txt`):
+  `r ^= b; r ^= ((r ^ (r << 1)) & 15) << 4`, starting from 0. Its worked
+  RF example (CRC 5F) checks. Using it in the powerline byte order is a
+  reading that no powerline capture was found to check.
+- **Hardware reused**: `insteon_tx` makes the carrier with the
+  deadline-latched `SETP ... D` (D-016, built for exact edges such as
+  WS2812) on a fractional tick of a sixth of a carrier period; it uses
+  the edge wait `WAITE` on the zero-crossing input, `NOW` and a
+  run-time `TD` (`CSRW TD`) to place each packet on an absolute tick,
+  and the data memory (`LD`/`ST`, D-027) for the message. `insteon_rx`
+  uses `WAITE` and `SETD`/`WAITD` sampling. No bit-engine feature is
+  used: a phase-shift-keyed carrier has no shift-register shape.
+- **What the firmware does that no hardware does**: `insteon_tx`
+  measures the mains half-cycle and starts every packet 632 ticks
+  (800 us) before a crossing it has not seen yet (packet k at a
+  crossing read with `NOW`, plus k + 1 half-cycles, minus the lead);
+  splits the message into packets with their sync bits and start codes
+  and computes the CRC; makes each phase reversal gradual, as the paper
+  describes (1.5 carrier cycles at 1.5 times the frequency); and keeps
+  the timeslot (the next message 6 crossings after a Standard message,
+  13 after an Extended one). `insteon_rx` finds each packet by the rise
+  of its first sync bit, samples every bit in its middle at eighths of a
+  bit, tells a Start Packet from a Body Packet, reassembles the bytes,
+  reads the flags for the message's length and checks the CRC.
+
+**Program choices, said as choices.** The output is the carrier, as a
+logic-level square wave for a line driver and coupler, not baseband
+bits for an external modem; the gradual phase change is part of the
+INSTEON signal, and only the carrier shows it. Message bits run on
+across packets (data bits 0 to 11 in the first packet, then 18 a
+packet); the paper does not give the mapping. The gradual phase change
+fills the first carrier period of the new bit; the paper does not say
+where it sits. 50 Hz works because the transmitter measures the
+half-cycle; the paper gives no 50 Hz figure. The receiver does not use
+the zero crossing: every packet begins with a rise, so it locks to each
+packet on its own.
+
+**Timing, measured.** At the real tick on real 60 and 50 Hz lines
+(model): the carrier is 131.65 kHz within 0.1 % (every steady period
+exactly 6 ticks); each packet is 1823 us within 1 us; the first packet
+starts 800 us before its crossing within one tick (798.2 us measured at
+60 Hz) and ends 1023 us after it within the same window. On the RTL
+and the model, scaled (an 18-clock tick and a 1600-tick half-cycle,
+the packet kept at its real 1440 ticks and 632-tick lead): every
+carrier edge lands on its tick, exact to the clock against the
+reference waveform, gradual phase changes included, and every packet
+starts within one tick of 632 ticks before its crossing.
+
+**Limits, said plainly.**
+
+- `insteon_tx` measures the half-cycle once, in whole ticks, so packet
+  k lands within k + 1 ticks of its place: 1.27 us a tick, up to 14 us
+  at the eleventh packet of an Extended message. The paper gives no
+  tolerance. The mains is assumed steady after start.
+- The square-wave carrier needs an external filter and coupler.
+- `insteon_rx` needs an external demodulator. It locks on each packet's
+  sync, not on the crossing, and does not check that packets fall on
+  consecutive crossings, so a packet lost mid-message is caught only by
+  the CRC or by a bad sync or start code.
+- Neither program does INSTEON's hop retransmission or
+  acknowledgements: those are a device's job above the link.
+
+- **Host words**: `insteon_tx` takes 5 words (Standard) or 12
+  (Extended), two bytes a word, high byte first, From Address first;
+  the last word's low byte is a placeholder that the program replaces
+  with the CRC; when the message is sent it answers `packets << 8 |
+  CRC`. `insteon_rx` reports each byte as a word, the CRC byte
+  included, then a status word: `0x8000 | (computed CRC xor received
+  CRC)`, so `0x8000` means the CRC matched; bit 8 set if a byte was lost
+  to a full OUTQ; `0x8200 | bytes so far` for a wrong sync or start
+  code.
+- **Words**: `insteon_tx` 180 at 0x000-0x0B3, thread 0's quarter and 52
+  words of thread 1's, 15 of them data (a 13-word message buffer and two
+  variables): thread 1 must not run with it. `insteon_rx` 94 at
+  0x100-0x15D, in thread 2's quarter. The two run together.
+- **`--strict`**: `insteon_tx` 20 deadline pairs proved at a 17-clock
+  tick, worst slack 7 clocks, every staged edge exact; `insteon_rx` 2
+  pairs proved at a 20-clock tick, worst slack 16 clocks, its four
+  `PUSH`es each guarded by `WAITB OUTQ_NF, T` and declared `.bounded`;
+  no diagnostic for either.
+
+### Tests: INSTEON
+
+Tests: `tools/tests/test_fw_insteon.py`, 16 scenarios on the model, 3
+of them on the RTL at the scaled line (reference model
+`tools/protomodels/insteon.py`).
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_insteon_tx_assembles_strict_with_no_diagnostic`, `test_insteon_rx_assembles_strict_with_no_diagnostic` | assembler | both clean under `--strict` |
+| `test_insteon_tx_first_packet_at_the_crossing` | RTL and model | the first packet against its crossing, every carrier edge on its tick (3,189,965 ns simulated on the RTL) |
+| `test_insteon_tx_standard_message_bit_for_bit` | model | a Standard message's five packets bit for bit |
+| `test_insteon_tx_extended_then_standard_keep_the_timeslot` | model | an Extended then a Standard message, 13 crossings apart |
+| `test_insteon_tx_two_standard_messages_six_crossings_apart` | model | two Standard messages, 6 crossings apart |
+| `test_insteon_tx_at_50_hz_scaled` | model | the scaled line at 50 Hz |
+| `test_insteon_tx_real_rate[60, 50]` | model | the real tick on real 60 and 50 Hz lines |
+| `test_insteon_rx_standard_message` | model | a Standard message |
+| `test_insteon_rx_reports_a_crc_error` | RTL and model | a CRC error reported in the status word |
+| `test_insteon_rx_extended_message` | model | an Extended message |
+| `test_insteon_rx_rejects_a_bad_start_code` | model | a bad start code |
+| `test_insteon_tx_and_rx_together` | RTL and model | a Standard message from `insteon_tx` through a reference demodulator to `insteon_rx`, edge for edge |
+| `test_insteon_tx_and_rx_together_extended_then_standard` | model | the loopback with an Extended then a Standard message at 50 Hz |
+| `test_insteon_rx_real_rate` | model | the real bit time at 60 Hz |
+
+The three RTL scenarios took 12.58 ms simulated together. RTL and
+model agreed on every scenario. The director's check after the merge:
+both programs assemble clean under `--strict`, 39 Python tests passed,
+the three import checks pass, and the RTL 3 of 3.
+
+- **Time to green** (from the agent's log): `insteon_tx` 18 minutes
+  and `insteon_rx` 9 minutes, each from its first line to green on
+  both the model and the RTL.
+- **PHY-GL-SDF candidate**: `test_insteon_tx_first_packet_at_the_crossing`
+  (3,189,965 ns simulated on the RTL). Gate-level run: group q85 in
+  `scripts/gl/sdf_groups.txt`, [pending: gate-level q85].
+
+Not done: no INSTEON device, modem, coupler or powerline capture was
+used; the CRC is unchecked on powerline; 50 Hz rests on the measured
+half-cycle, not on a published figure; no hop retransmission or
+acknowledgement.
+
+## ACARS, the aircraft VHF datalink, at baseband: acars_tx.loom and acars_rx.loom
+
+Written on 2026-12-26, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). ACARS is how airliners send
+short text messages (position reports, out/off/on/in times, free text)
+to the ground: blocks of 7-bit characters with odd parity and a 16-bit
+block check sequence (BCS), sent as 2400 bit/s MSK (1200 and 2400 Hz
+audio tones, phase continuous) on an AM carrier in the 118 to 137 MHz
+band. `acars_tx` makes that audio and `acars_rx` reads it, both at
+baseband; the radio, the AM modulator and the filter are external. They
+sit beside the AFSK programs (`bell202_mod`) and the maritime radio
+codes (NAVTEX, DSC).
+
+- **The finding: no oscillator is needed.** With the phase continuous,
+  a 1200 Hz bit is half a cycle and a 2400 Hz bit a whole cycle of one
+  bit period, so every bit boundary is a zero crossing and a 2400 Hz
+  bit has one more in its middle. ACARS's NRZI sends 2400 Hz when a bit
+  equals the one before and 1200 Hz when it changes. The square wave of
+  the MSK signal is therefore biphase mark of "this bit equals the one
+  before": an edge at the start of every bit and one in the middle of a
+  repeated bit. The transmitter needs no phase accumulator, and the
+  phase continuity is exact by construction. The receiver tells the
+  tones apart by edge spacing alone. (Derived in
+  `tools/protomodels/acars.py`; the 13 symbols of 1200 Hz after the
+  pre-key that the Stanford description gives follow from it, and the
+  model asserts that.)
+- **Sources**: ARINC 618 is not free and was not read. Read on
+  2026-12-26: the Wavecom decoder online help "ACARS" page (block
+  layout, 2400 Bd, centre 1800 Hz, shift 1200 Hz, odd parity, LSB
+  first, no parity on the pre-key and the BCS); Stanford EE179 Lab 8
+  (the tones as half and whole sines joined without discontinuities,
+  the NRZI rule, odd parity, LSB first, 13 symbols of 1200 Hz after the
+  pre-key); acarsdec `acars.c` and `syndrom.h` (the receiver's framing
+  and the BCS: CRC-16/KERMIT over mode to ETX/ETB with the parity bits,
+  the two BCS bytes leaving 0); the RevEng CRC catalogue
+  (CRC-16/KERMIT, check 0x2189). No captured over-the-air frame with
+  its raw BCS bytes was found, so the BCS is checked against acarsdec's
+  algorithm and the catalogue, not against a recording.
+- **Hardware reused**: the deadline-latched `SETP TX, v, D` (D-016,
+  built for WS2812) puts every edge on the exact clock edge of its
+  half-bit tick; the fractional tick (built for UART baud rates) makes
+  the half-bit exact, 9468.75 clocks at 45.45 MHz; the bit engine's
+  shift register puts each bit on LINE, LSB first, and its CRC unit
+  (CRC_POLY 0x1021, CRC_INIT 0, built for USB and CAN) computes the BCS
+  on the way, the BCS being the unit's register bit-reversed (`REV`),
+  sent low byte first; the PIN_OUT view lets the transmitter read LINE
+  before and after each bit to choose the tone; `PAR` gives odd parity
+  in one instruction. The receiver time-stamps edges with
+  `WAITP ..., T` and `NOW` (built for the I2C and SPI pins and the
+  deadline timebase) and feeds the CRC unit through `SHO` with
+  `BE_PINS.out = 31`, an index no write reaches, so the BCS check is one
+  `STCRC` against 0.
+- **What the firmware does that no hardware does**: the MSK modulator,
+  the parity, the block layout, the keying, the MSK decision by edge
+  spacing, ACARS's NRZI, the polarity from the pre-key, the sync search
+  and the reports.
+
+**`acars_tx`** (thread 0). The host gives the half-bit tick, then for
+each block a command (text length, ETX or ETB), the 12 header
+characters (mode, address, technical acknowledgement, label, block id)
+and the text. The program packs the block into the data memory, raises
+KEY and sends the pre-key (16 bytes of ones), "+" "*", SYN SYN, SOH,
+the block, the BCS and DEL. KEY rises two to three half-bits before the
+first edge, the program's choice; a real radio's key-up delay belongs
+to the radio.
+
+**`acars_rx`** (thread 1). It reads the tone through a comparator, not
+a demodulator's data output. An interval of 3T/4 or more is a 1200 Hz
+bit (the bit flips), two shorter ones a 2400 Hz bit (the bit repeats),
+and no edge for 3T/2 is a silence. Sixteen equal bits while hunting are
+taken as the pre-key's ones, which fixes the polarity; then SYN SYN,
+then SOH. Each byte from mode to ETX or ETB is reported (bit 8 flags a
+parity error), then an end word (bit 15; bit 14 BCS wrong; bit 13 the
+signal stopped inside the block; bits 7:0 the parity errors). A bit is
+read right while the sender's rate is within about a third of the
+nominal; tested at plus and minus 10 %.
+
+**Timing against the specification** (the bit 1/2400 s, the tones 1200
+and 2400 Hz). At 45.45 MHz (TICK_INT 9468, TICK_FRAC 192) the measured
+edges are within one clock (22 ns) of the ideal grid of 1/4800 s
+(208.33 us), the spacings are exactly one half-bit or one bit, the
+levels alternate (no phase jump), and the frame never drifts. On the
+scaled RTL runs every edge is exactly on the 256-clock grid.
+
+**Limits, said plainly.**
+
+- The receiver decides on zero crossings of the limited audio: it is
+  not a weak-signal decoder like acarsdec's coherent MSK demodulator,
+  and noise that moves a crossing by a quarter of a bit costs a bit
+  (the BCS then rejects the block). It does not track the bit rate.
+- The transmitter's output is a square wave: the third harmonics (3600
+  and 7200 Hz) are left to the external low-pass filter.
+- The link layer above one block (acknowledgements, retransmission,
+  block sequencing of multi-block messages) is the host's; the
+  transmitter sends one block per command with the suffix the host
+  chooses.
+- `acars_tx` fills thread 0's quarter and keeps its block in thread 2's:
+  threads 2 and 3 must not run with it.
+
+- **Words**: `acars_tx` 128 of code at 0x000-0x07F (all of thread 0's
+  quarter), the 11-word prefix at 0x100 and the block buffer from 0x10B
+  to at most 0x17F (220 text characters); `acars_rx` 100 at
+  0x080-0x0E3. The two run together, 239 words.
+- **`--strict`**: `acars_tx` 4 deadline pairs, worst slack 20 clocks,
+  no `.bounded`, proved for a half-bit of 96 clocks or more;
+  `acars_rx` has no `WAITD`, so no pairs; no diagnostic for either.
+
+### Tests: ACARS
+
+Tests: `tools/tests/test_fw_acars.py`, 12 scenarios on the model, 3 of
+them on the RTL (reference model `tools/protomodels/acars.py`). The RTL
+and most model scenarios run a scaled half-bit of 256 clocks; one model
+scenario per program runs the real 45.45 MHz rate. Expected values come
+from the model and SEMANTICS 6.10 (a staged edge lands on its tick's
+exact clock edge), never from a run.
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_acars_tx_block` | RTL and model | a block with text bit for bit off the half-bit grid; spacings only a half-bit or a bit, levels alternating; 13 symbols of 1200 Hz after the pre-key; the BCS good by acarsdec's check; KEY over the block (4,661,965 ns simulated on the RTL) |
+| `test_acars_tx_tones_and_phase` | model | the same on a block with no text |
+| `test_acars_tx_etb_odd_text` | model | 41 text characters, ETB, parity set and clear |
+| `test_acars_tx_real_rate` | model | 45.45 MHz: every edge within one clock of the 1/4800 s grid, no drift |
+| `test_acars_rx_reads_model` | model (passed once on the RTL, 4,452,365 ns; model only for the RTL budget) | a model block: every character and the good end word |
+| `test_acars_rx_parity_and_bcs_errors` | RTL and model | a parity bit flipped with the BCS sent over it, then a data bit flipped after the BCS; the polarity rule (7,483,405 ns simulated on the RTL) |
+| `test_acars_loopback` | model (passed once on the RTL, 5,265,805 ns; model only for the RTL budget) | `acars_tx` on thread 0 wired to `acars_rx` on thread 1: a block with text sent and received whole |
+| `test_acars_loopback_short` | RTL and model | the same with no text at a half-bit of 128 clocks (2,990,605 ns simulated on the RTL) |
+| `test_acars_rx_signal_lost` | model | the signal stops inside the text: the characters so far and end word 0xA000 |
+| `test_acars_rx_rate_offset[0.9, 1.1]` | model | a sender 10 % slow and 10 % fast |
+| `test_acars_rx_real_rate` | model | 45.45 MHz, a unit of 1/64 bit |
+
+RTL and model agreed on every scenario. The director's check after the
+merge: both programs assemble clean under `--strict`, 35 Python tests
+passed, the three import checks pass, and the RTL 3 of 3.
+
+- **Time to green** (from the agent's log): `acars_tx` about 10
+  minutes and `acars_rx` about 16 minutes (most of it the RTL run),
+  each from its first line to green on both the model and the RTL.
+- **PHY-GL-SDF candidate**: `test_acars_loopback_short` (both
+  programs, a 296-bit block at a half-bit of 128 clocks; 2,990,605 ns
+  simulated on the RTL). Gate-level run: group q86 in
+  `scripts/gl/sdf_groups.txt`, [pending: gate-level q86].
+
+Not done: no radio, AM modulator or recorded ACARS frame was used;
+ARINC 618 was not read; the BCS is not checked against a captured
+frame; the receiver is not a weak-signal decoder; multi-block messages
+are the host's.

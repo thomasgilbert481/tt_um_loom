@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 314 programs: the 310 counted on this page, and
+`firmware/` holds 320 programs: the 316 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -54,8 +54,9 @@ program that needed a new idiom and what the later members reused.
   two IEEE 802.15.4 O-QPSK programs later on 2026-12-25, and two Arm
   ITM trace (SWO) programs after them on 2026-12-25, the CAN FD
   receiver after those on 2026-12-25, two AIS, two SSR Mode A/C and
-  two VHF DSC programs late on 2026-12-25, and two SGPIO and two eBUS
-  programs on 2026-12-26.
+  two VHF DSC programs late on 2026-12-25, two SGPIO and two eBUS
+  programs on 2026-12-26, and two FlySky i-BUS, two INSTEON and two
+  ACARS programs later on 2026-12-26.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -68,21 +69,21 @@ program that needed a new idiom and what the later members reused.
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 51 (4 / 47) | 26 (1 / 25) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 53 (4 / 49) | 27 (1 / 26) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 36 (4 / 32) | 21 (3 / 18) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 56 (2 / 54) | 31 (2 / 29) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 51 (1 / 50) | 27 (1 / 26) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 36 (0 / 36) | 21 (0 / 21) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F7 | Tone, FSK and PSK synthesis and detection | 40 (0 / 40) | 23 (0 / 23) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 19 (1 / 18) | 14 (1 / 13) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **310 (15 / 295)** | **170 (10 / 160)** | | |
+| | **Total** | **316 (15 / 301)** | **173 (10 / 163)** | | |
 
-In one line: **12 families, 170 protocols (160 of them post-hardware), 310
+In one line: **12 families, 173 protocols (163 of them post-hardware), 316
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -121,6 +122,7 @@ receiver times every bit from that edge. No clock line.
 | FlexRay frame coding at 2.5 Mbit/s (a byte start sequence before every byte) | `flexray_tx`, `flexray_rx` | 2026-12-23 |
 | Spektrum SRXL2, half duplex (8N1 at 115200 baud on one wire, addressed packets under a CRC-16) | `srxl2_device`, `srxl2_master` | 2026-12-23 |
 | ROBOTIS DYNAMIXEL Protocol 2.0 (8N1 on one half-duplex wire, a four-byte header, byte stuffing, CRC-16/UMTS) | `dxl_servo`, `dxl_master` | 2026-12-24 |
+| FlySky i-BUS (115200 baud 8N1): the servo stream and the half-duplex sensor bus | `ibus_servo_rx`, `ibus_sensor` | 2026-12-26 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -267,6 +269,28 @@ receiver times every bit from that edge. No clock line.
   share a broadcast PING and whether a bad CRC is answered are the
   program's choices, the e-Manual being silent. The two do not fit one
   image together (headers of `dxl_servo.loom` and `dxl_master.loom`).
+- `ibus_servo_rx` and `ibus_sensor` (FlySky i-BUS, the serial link of
+  FlySky radio-control receivers, 2026-12-26) are 8N1 characters at
+  115200 baud and sit beside `sbus_rx`, `crsf_rx` and the FrSky S.Port
+  pair, the other RC links here. The servo port streams 32-byte frames
+  (14 channel slots of 16 bits and a checksum, 0xFFFF minus the sum of
+  the bytes before it); frames are found by the 500 us gap before them,
+  and the slot table is published only for a good frame, so the host
+  never reads half of one. The sensor port is one half-duplex wire on
+  which the receiver polls sensors by address with 4-byte discover, type
+  and value packets; `ibus_sensor` is two sensors that answer about
+  100 us after the poll, with `OEP` turning the wire round. There is no
+  formal standard: written from Betaflight, the IBusBM library and
+  ArduPilot, file by file. IBusBM's captured servo frame and ArduPilot's
+  four worked sensor packets are reproduced byte for byte. Unchecked:
+  the 7 ms frame period, the 100 us answer delay (IBusBM's delay; no
+  source gives a deadline) and the frame gap (Betaflight's 500 us,
+  ArduPilot's 2 ms). A low stop bit stalls reception until the line is
+  high again. The sensor answers the host's base address and the next
+  one, not the next free address as a FlySky sensor does. The RTL ran
+  the real rate with servo frames 0.6 ms apart; there is no servo
+  transmitter. The two load and run together on threads 0 and 1
+  (headers of `ibus_servo_rx.loom` and `ibus_sensor.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -1199,6 +1223,8 @@ Loom has no oscillator, no DAC and no PWM unit.
 | Bluetooth Low Energy advertising (LE 1M bit stream, ADV_NONCONN_IND), at baseband | `ble_adv_tx`, `ble_adv_rx` | 2026-12-25 |
 | IEEE 802.15.4 O-QPSK PHY, 2450 MHz band, I and Q chips at baseband | `oqpsk_tx`, `oqpsk_rx` | 2026-12-25 |
 | VHF Digital Selective Calling (ITU-R M.493, 1,200 bit/s AFSK at 1,300/2,100 Hz), at baseband | `dsc_tx`, `dsc_rx` | 2026-12-25 |
+| INSTEON powerline (131.65 kHz BPSK, one 24-bit packet at each mains zero crossing) | `insteon_tx`, `insteon_rx` | 2026-12-26 |
+| ACARS, the aircraft VHF datalink (2400 bit/s MSK at 1200/2400 Hz), at baseband | `acars_tx`, `acars_rx` | 2026-12-26 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -1325,6 +1351,46 @@ Loom has no oscillator, no DAC and no PWM unit.
   two-copies rule is left to the host; the receiver decodes a sender
   0.5 % off rate on the model; it takes hard bits from a demodulator
   (headers of `dsc_tx.loom` and `dsc_rx.loom`).
+- `acars_tx` and `acars_rx` (ACARS, the VHF datalink airliners use for
+  short text messages, at baseband, 2026-12-26) sit beside the AFSK
+  programs and the maritime radio codes: 7-bit characters with odd
+  parity in blocks behind a pre-key and sync, sent as 2400 bit/s MSK
+  with 1200 and 2400 Hz tones. New: no oscillator at all. With the phase
+  continuous, a 1200 Hz bit is half a cycle and a 2400 Hz bit a whole
+  one, so every bit boundary is a zero crossing and the square wave of
+  the MSK signal is biphase mark of "this bit equals the one before":
+  an edge at every bit start and one more in the middle of a repeated
+  bit. `acars_tx` places each edge with the deadline-latched write and
+  needs no phase accumulator; `acars_rx` reads the hard-limited tone by
+  the spacing of its edges. The block check is CRC-16/KERMIT on the CRC
+  unit (built for USB and CAN), bit-reversed with `REV`. ARINC 618 is
+  not free and was not read: written from the Wavecom decoder's ACARS
+  page, Stanford EE179 Lab 8, acarsdec's `acars.c` and `syndrom.h` and
+  the RevEng CRC catalogue. No captured frame with its raw block-check
+  bytes was found, so the check is tested against acarsdec's algorithm
+  and the catalogue, not a recording. The receiver decides on zero
+  crossings and is not a weak-signal decoder; the link layer above one
+  block is the host's; threads 2 and 3 must not run with `acars_tx`
+  (headers of `acars_tx.loom` and `acars_rx.loom`).
+- `insteon_tx` and `insteon_rx` (INSTEON, the home-automation powerline
+  signal, 2026-12-26) sit beside `x10_tx` and `x10_rx`: a carrier on the
+  mains placed against its zero crossings. New against X10: the carrier
+  is 131.65 kHz and phase-shift keyed, 10 cycles a bit, and each crossing
+  carries a 24-bit packet that starts 800 us before it. `insteon_tx`
+  makes the carrier with the deadline-latched write on a tick of a sixth
+  of a carrier period, with the gradual phase reversals the paper
+  describes; it measures the mains half-cycle and places each packet on
+  an absolute tick from a crossing read with `NOW`. `insteon_rx` takes a
+  BPSK demodulator's bit output. Written from "INSTEON: The Details"
+  (2005); the CRC function comes from Peter Shipley's published
+  reverse-engineering of INSTEON RF packets, unchecked on powerline, and
+  no capture was found. The paper gives no 50 Hz figure; 50 Hz works
+  because the transmitter measures the half-cycle. The half-cycle is
+  measured once in whole ticks, so packet k lands within k + 1 ticks,
+  14 us at the eleventh. The receiver locks on each packet's sync, not
+  on the crossing, and does not check that packets fall on consecutive
+  crossings. Thread 1 must not run with `insteon_tx` (headers of
+  `insteon_tx.loom` and `insteon_rx.loom`).
 - `dcs_tx` and `dcs_rx` (DCS, the digital squelch of FM two-way radios,
   at baseband, 2026-12-24) are closest to `pocsag_tx` and `pocsag_rx`:
   NRZ under a cyclic code whose generator divides on the CRC unit (built
@@ -2136,3 +2202,14 @@ submission, 033939f (`src/` unchanged at 26196c9, which holds all
 four), under the same rules as the 157, so they count: 295
 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 128
 on 033939f's. 314 files, 310 of them in exactly one row.
+
+Added 2026-12-26 at ddec299, 5bd1255 and 563efe0 (six programs, three
+new protocols, in the count): `ibus_servo_rx` and `ibus_sensor` (F1: a
+FlySky i-BUS servo receiver and sensor), `insteon_tx` and `insteon_rx`
+(F7: an INSTEON powerline transmitter and receiver) and `acars_tx` and
+`acars_rx` (F7: an ACARS transmitter and receiver at baseband). Written
+on 2026-12-26 on the RTL of the submission, 033939f (`src/` unchanged
+at 05c166c, which holds all six), under the same rules as the 157, so
+they count: 301 post-hardware programs, 157 on fdd16ef's RTL, ten on
+19a5513's and 134 on 033939f's. 320 files, 316 of them in exactly one
+row.
