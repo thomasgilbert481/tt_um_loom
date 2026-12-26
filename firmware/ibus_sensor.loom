@@ -1,0 +1,246 @@
+; ibus_sensor.loom
+; Two FlySky i-BUS telemetry sensors on the receiver's sensor port: the
+; single half-duplex wire on which a FlySky receiver polls its sensors by
+; address. The program answers discover, type and value polls for two
+; consecutive addresses with the types and values the host sets.
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): i-BUS is in no design
+; document. It uses the M2 core (pins, deadlines, FIFOs), the bit engine's
+; manual mode (SHI and SHO, SEMANTICS 6.9, built for the synchronous
+; serial programs), OEP for the direction turn-around, the tick divider's
+; restart on a TICK_INT write (SEMANTICS 4) to lock its bit grid to every
+; start edge, and LD/ST (6.11) for the sensor table. No hardware knows
+; i-BUS or even a UART: the 8N1 framing, the poll recognition, the
+; 16-bit checksum, the answers and the turn-around are firmware.
+;
+; i-BUS has no public formal standard; tools/protomodels/ibus.py cites
+; the open sources (Betaflight telemetry/ibus.c and ibus_shared.c, the
+; IBusBM Arduino library, ArduPilot AP_IBus_Telem.cpp) by file and line.
+; The line is UART 8N1 at 115200 baud, not inverted (idle high). The
+; receiver polls with 4 bytes: 0x04, the command in the high nibble and
+; the address in the low one, and a checksum, 0xFFFF minus the sum of the
+; bytes before it, low byte first. The sensor at that address answers:
+;     discover 0x8n   04, 0x8n, checksum
+;     type     0x9n   06, 0x9n, type, length (2 or 4), checksum
+;     value    0xAn   4 + length, 0xAn, the value low byte first, checksum
+; An address with no sensor gets no answer, which is how the receiver
+; learns where the sensors end (AP_IBus_Telem.cpp lines 406-410).
+;
+; Pin: IB = BIDIR0, the wire itself (3.3 V logic; a 5 V receiver needs a
+; level shifter). It idles high through a pull-up (the receiver's, or one
+; on the board); the program drives it push-pull while answering (PIN_OE
+; set by OEP, PIN_OUT high) and releases it otherwise.
+;
+; Host. Before RUN the host writes the table in data memory (the top of
+; thread 3's quarter, IMEM space):
+;     0x1F8 +4i   sensor i (0, 1): the type in 7:0 (0: no sensor, never
+;                 answered), the value's length in bytes, 2 or 4, in 15:8
+;     0x1F9 +4i   the value, bits 15:0
+;     0x1FA +4i   the value, bits 31:16 (sent only when the length is 4)
+;     0x1FB       BASE, the first sensor's address, 1 .. 14 (the second
+;                 is BASE + 1; address 0 is never answered); 1 at load
+; Updates while it runs go through INQ[1], three words pushed in one host
+; transaction: the sensor (0 or 1), the value's bits 15:0, bits 31:16.
+; They are taken after a byte heard on the wire that cannot end a poll
+; (the window below does not start with 0x04), so an update pushed
+; before a poll's first byte is in its answer. OUTQ is not used.
+; Which addresses are ours is the host's choice: a FlySky sensor takes
+; the next free address as the receiver discovers it, and Betaflight
+; takes the first address it hears as its base; this program does
+; neither and answers BASE and BASE + 1 only.
+;
+; Polls. Every byte heard is shifted into a 4-byte window (as Betaflight
+; telemetry/ibus.c lines 116-119 does); the window is a poll when it
+; starts with 0x04, its checksum is right, its address is BASE or BASE +
+; 1 with a type that is not 0, and its command is 0x8, 0x9 or 0xA. The
+; window is cleared after every answer. A byte with a low stop bit is
+; dropped and the line waited for high.
+;
+; Rate: the host sets TICK_INT/TICK_FRAC to half a bit before RUN: at the
+; signed-off 45.45 MHz, 115200 baud is 394.57 clocks a bit, a half-bit of
+; 197 + 73/256 clocks. The tick restarts on every start edge heard (6 to
+; 12 clocks after it); bits are sampled 6 to 16 clocks after their
+; middles. Between a byte's stop-bit sample and the WAITP that finds the
+; next start bit, half a bit later, the longest path is 37 slots (148
+; clocks), within the 197 - 16 clocks there are (met for half-bits of 168
+; clocks or more); not a deadline pair, so argued here.
+;
+; The answer. Its start edge comes 24 half-bits after the middle of the
+; poll's last stop bit: 99.8 us after the end of that stop bit, the 100
+; us IBusBM's sensor waits (no source gives a window; the receiver's poll
+; period, about 7 ms, is the outer bound). The bytes go back to back on
+; the same half-bit grid and the wire is released at the end of the last
+; stop bit.
+;
+; Weaker than a FlySky sensor: none known on the wire. The 4-byte window
+; can, as Betaflight's can, take another sensor's answer bytes for a poll
+; when they happen to form one; only a window starting 0x04 with a good
+; checksum and one of our addresses is answered.
+;
+; Memory: 124 words, 0x080 .. 0x0FB in thread 1's quarter, and the table
+; above, 0x1F8 .. 0x1FE (thread 3 can still run a program of up to 120
+; words). It runs with ibus_servo_rx (thread 0, tables at 0x160 ..
+; 0x17E): the two fit together.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .tick   48                      ; the shortest tick the pairs are proved for
+        .pins   IB = BIDIR0
+        .equ    TAB = 0x1F8             ; sensor 0's entry; BASE is TAB + 3
+        .equ    DELAY = 22              ; half-bits before the answer's first byte's WAITD 2
+
+; Registers: r0 the byte heard (or sent), r1 r2 r3 the three bytes heard
+; before it, oldest first (r1 is the answer's checksum while answering),
+; r4 BASE (the polled sensor's entry while answering), r5 TAB, r6 the
+; half-bit tick (TICK_INT), r7 scratch.
+start:  .csr    BE_PINS, pin(IB) | pin(IB) << 5
+        SETP    IB, 1                   ; high whenever PIN_OE is set
+        OEP     IB, 0                   ; released: listen
+        CSRR    r6, TICK_INT            ; the host's half-bit
+        MOV16   r5, TAB
+clear:  LD      r4, r5, 3               ; BASE
+        LDI     r1, 0                   ; an empty window
+        LDI     r2, 0
+        LDI     r3, 0
+
+; A byte into the window r1 r2 r3 r0. 37 slots at most from the stop-bit
+; sample to the next WAITP (header).
+rxloop: CALL    rxb
+        CMPI    r1, 4
+        BNZ     shift                   ; cannot end a poll
+        MOV     r7, r0
+        SHLI    r7, 8
+        OR      r7, r7, r3              ; the checksum received
+        ADD     r7, r7, r1
+        ADD     r7, r7, r2
+        INC     r7                      ; 0 when bytes + checksum = 0xFFFF
+        BNZ     shift2
+        MOV     r7, r2                  ; a good packet: is it ours?
+        ANDI    r7, 15
+        SUB     r7, r7, r4              ; the sensor, 0 or 1
+        CMPI    r7, 2
+        BC      clear                   ; not one of our addresses
+        SHLI    r7, 2
+        ADD     r4, r7, r5              ; the sensor's entry
+        LD      r3, r4, 0               ; type and length
+        MOV     r7, r3
+        SHLI    r7, 8
+        BZ      clear                   ; type 0: no sensor here
+        MOV     r7, r2
+        SHRI    r7, 4
+        SUBI    r7, 8                   ; 0 discover, 1 type, 2 value
+        CMPI    r7, 3
+        BC      clear                   ; not a command we answer
+
+; ------------------------------------------------------------ the answer
+; From the middle of the poll's last stop bit: the first start edge 24
+; half-bits on (the WAITD below and the one in tx), the bytes back to
+; back, the wire released at the end of the last stop bit. r1 counts the
+; checksum down from 0xFFFF.
+        WAITD   DELAY
+        OEP     IB, 1                   ; drive: high, the idle level
+        MOV16   r1, 0xFFFF
+        CMPI    r7, 1
+        BZ      typ
+        BC      val
+        LDI     r0, 4                   ; discover: 04, 0x8n
+        CALL    sb
+        MOV     r0, r2
+        CALL    sb
+        JMP     cks
+typ:    LDI     r0, 6                   ; type: 06, 0x9n, type, length
+        CALL    sb
+        MOV     r0, r2
+        CALL    sb
+        MOV     r2, r3
+        CALL    sw
+        JMP     cks
+val:    MOV     r0, r3                  ; value: 4 + length, 0xAn, the value
+        SHRI    r0, 8
+        ADDI    r0, 4
+        CALL    sb
+        MOV     r0, r2
+        CALL    sb
+        LD      r2, r4, 1               ; bits 15:0
+        CALL    sw
+        SHRI    r3, 10                  ; 1 for a length of 4, 0 for 2
+        BZ      cks
+        LD      r2, r4, 2               ; bits 31:16
+        CALL    sw
+cks:    MOV     r2, r1                  ; the checksum, low byte first
+        CALL    sw
+        WAITD   2                       ; the end of the last stop bit
+        OEP     IB, 0                   ; released
+        JMP     clear
+
+; Not a poll: shift the window; after a byte that cannot end a poll, take
+; an update if the host pushed one (TD, the stop-bit sample, is reached:
+; the WAITB is a test).
+shift:  MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r0
+        WAITB   INQ_NE, T
+        BT      rxloop
+        POP     r0                      ; the sensor, 0 or 1
+        SHLI    r0, 2
+        ADD     r0, r0, r5
+        POP     r7                      ; the same host transaction pushed these two
+        ST      r7, r0, 1
+        POP     r7
+        ST      r7, r0, 2
+        JMP     rxloop
+shift2: MOV     r1, r2                  ; a bad checksum: no update here (time)
+        MOV     r2, r3
+        MOV     r3, r0
+        JMP     rxloop
+
+; ------------------------------------------------------------ subroutines
+; sw: send r2 as two bytes, low first; sb: send the byte in r0 7:0 and
+; take it off r1. tx: one 8N1 byte from r7 7:0 on the half-bit grid, its
+; start edge two ticks after the last deadline. SR holds {stop 1, the
+; byte, start 0}. r0, r7 clobbered.
+sw:     MOV     r0, r2
+        CALL    sb
+        SWAP    r0, r2
+sb:     SHLI    r0, 8
+        SHRI    r0, 8                   ; the byte alone
+        SUB     r1, r1, r0
+        MOV     r7, r0
+tx:     LDIH    r7, 1                   ; bit 8: the stop bit
+        SHLI    r7, 1                   ; bit 0: the start bit
+        LDSR    r7
+        LDI     r7, 10
+        CSRW    CNT, r7
+txb:    WAITD   2
+        SHO
+        BNZ     txb                     ; Z after the stop bit
+        RET
+
+; rxb: the next byte on the wire into r0 7:0. The tick restarts on the
+; start edge, the start bit is checked at its middle and each bit sampled
+; at its middle; returns at the middle of the stop bit. A byte with a low
+; stop bit is dropped: the line is waited for high and the next byte read.
+rxb:    WAITP   IB, 0                   ; a start bit: the wire goes low
+        CSRW    TICK_INT, r6            ; the tick restarts on the edge
+        SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      IB, 1, rxb              ; high again: a glitch
+        LDI     r0, 8
+        CSRW    CNT, r0
+rbit:   WAITD   2
+        SHI
+        BNZ     rbit
+        WAITD   2                       ; the middle of the stop bit
+        STSR    r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        JP      IB, 1, rok              ; a good stop bit is high
+        WAITP   IB, 1
+        JMP     rxb
+rok:    RET
+
+; The table: no sensors until the host writes it (header).
+        .org    TAB
+        .word   0, 0, 0                 ; sensor 0: type and length, value
+        .word   1                       ; BASE
+        .word   0, 0, 0                 ; sensor 1

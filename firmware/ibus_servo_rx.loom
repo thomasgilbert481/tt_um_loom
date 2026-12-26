@@ -1,0 +1,268 @@
+; ibus_servo_rx.loom
+; A FlySky i-BUS servo-stream receiver: the serial line a FlySky radio
+; receiver (FS-iA6B and its kin) sends to a flight controller. Frames come
+; in on IN0; their 14 channel slots go into a table in data memory, a
+; status word per frame goes to the host through OUTQ[0], and a period
+; with no frame at all is reported as a lost frame.
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): i-BUS is in no design
+; document. It uses the M2 core (pins, deadlines, timed WAITPs for the
+; inter-frame gap and the lost-frame timeout, a FIFO for the status
+; words), the bit engine's manual mode (SHI, SEMANTICS 6.9, built for the
+; synchronous serial programs), the tick divider's restart on a TICK_INT
+; write (SEMANTICS 4) to lock the bit grid to every start edge, and LD/ST
+; (6.11, built so device emulators can keep a register file). No hardware
+; knows i-BUS or even a UART: the 8N1 framing, frame sync on the gap, the
+; header check, the 16-bit checksum, the channel table, the counters and
+; the lost-frame timer are firmware.
+;
+; i-BUS has no public formal standard; tools/protomodels/ibus.py cites
+; the open sources (Betaflight rx/ibus.c and telemetry/ibus_shared.c,
+; the IBusBM Arduino library, ArduPilot AP_RCProtocol_IBUS.cpp) by file
+; and line. The line is UART 8N1 at 115200 baud, not inverted (idle high,
+; a start bit low). A frame is 32 bytes: the length 0x20, the command
+; 0x40, 14 slots of 16 bits low byte first, and a checksum, 0xFFFF minus
+; the sum of the first 30 bytes, low byte first. A channel is the low 12
+; bits of its slot; newer receivers put channels 15 to 18 in the slots'
+; high nibbles (Betaflight rx/ibus.c lines 162-165) and ArduPilot reads a
+; failsafe from two of them: the table keeps the whole 16-bit slot, so
+; the host can read any of that. Frames come about every 7 ms (a comment
+; in two libraries; unchecked).
+;
+; Rate: the host sets TICK_INT/TICK_FRAC to half a bit before RUN: at the
+; signed-off 45.45 MHz, 115200 baud is 394.57 clocks a bit, a half-bit of
+; 197 + 73/256 clocks. The program reads TICK_INT once and writes it back
+; on every start edge, which restarts the tick there (6 to 12 clocks
+; after the edge: the synchroniser, the WAITP and the CSRW); each bit is
+; then sampled 6 to 16 clocks after its middle. The deadline pairs are
+; proved for ticks of 16 clocks or more (.tick below). One more bound is
+; not a deadline pair and is argued here: after a byte's stop-bit sample
+; the longest path back to the WAITP that finds the next start bit is 28
+; slots (112 clocks; the frame decision after byte 31 is longer, but no
+; byte of the frame follows it), which must end before the next start
+; edge half a bit later: met for half-bits of 131 clocks or more (112,
+; the sample's lateness of up to 15 and one slot), 197 at 115200 baud.
+;
+; Frame sync. After each byte's stop bit TD is set to the end of that bit
+; plus GAPB bit times and the next start bit is waited for with a timeout
+; there. A timeout is a gap: the frame, if any, has ended and the next
+; byte is a frame's first. GAPB = 58 bits, 500 us, Betaflight's
+; IBUS_FRAME_GAP (ArduPilot uses 2 ms; a frame of 32 bytes takes 2.78 ms,
+; so a 7 ms period leaves about 4.2 ms between frames). The receiver
+; starts out of sync and takes no frame until it has seen a gap, so
+; starting it in the middle of a frame cannot misframe the bytes.
+;
+; A frame is the bytes between two gaps. It is good when it has 32 bytes,
+; every stop bit was high, the first is 0x20, the second 0x40 and the
+; checksum matches. Slots go into the staging table STG as their high
+; bytes arrive; right after the 32nd byte a good frame has STG copied into
+; CH, GOOD + 1 and a status word; a bad one BAD + 1 and a status word with
+; the reasons. Bytes after the 32nd, before the next gap, are ignored.
+; A 4-byte sensor packet on the line (a receiver whose servo and sensor
+; ports are shared) is reported bad (length, command, short) and changes
+; nothing.
+;
+; Lost frames. After a gap, if no start bit comes within 7 ms of the last
+; byte's stop bit (one period with no frame), LOST + 1 and a status word,
+; then again every 7 ms of silence: one word per missing frame. A
+; receiver that has lost its radio link and stops sending shows up as a
+; run of these. (A receiver that keeps sending failsafe values is not
+; seen as lost: those are good frames.)
+;
+; Status (OUTQ[0]), one word per event, if OUTQ has room (else the word
+; is dropped; the counters keep everything). Bits 7:0 are the event's
+; counter mod 256, bits 9:8 are 0:
+;     a good frame  bits 15:14 = 00, GOOD
+;     a lost frame  bits 15:14 = 01, LOST
+;     a bad frame   bit 15 = 1, BAD, bits 14:10 why: bit 10 a stop bit
+;                   low, 11 the length byte not 0x20, 12 the command not
+;                   0x40, 13 the checksum wrong, 14 a gap before the 32nd
+;                   byte (a short frame; it is decided at the gap)
+; A glitch on an idle line makes no word.
+;
+; Data memory (the top of thread 2's quarter; the host reads it through
+; IMEM space):
+;     0x160 .. 0x16D  STG, the frame being received (slots 1 .. 14)
+;     0x16E .. 0x17B  CH, the last good frame's slots, 16 bits, 0 at load
+;     0x17C  GOOD     good frames                  (16-bit counters,
+;     0x17D  BAD      frames rejected               0 at load)
+;     0x17E  LOST     7 ms periods with no frame
+; Thread 2 can still run a program of up to 96 words (0x100 .. 0x15F).
+;
+; Pins: RX = IN0, from the receiver's i-BUS servo output (3.3 V logic).
+;
+; Weaker than a dedicated UART: a stop bit held low (a break) stops the
+; reception until the line returns high, and the frame is then reported
+; bad. Nothing else at this rate: a byte is 3,946 clocks and the thread
+; uses at most 28 slots of the 986 it gets per byte.
+;
+; BE_CFG is left at its reset value, 0: NRZ, LSB first, not inverted.
+;
+; Memory: 127 words, 0x000 .. 0x07E in thread 0's quarter, and the
+; tables above.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   RX = IN0
+        .equ    GAPB = 58               ; bit times of idle that end a frame (500 us)
+        .equ    GAPT = 2 * GAPB + 1     ; half-bit ticks from the middle of a stop bit
+        .equ    PERT = 1613             ; half-bit ticks in 7 ms (115200 baud)
+        .equ    LOSTT = PERT - GAPT     ; from the gap's timeout to 7 ms after the byte
+        .equ    STG = 0x160             ; data memory (header)
+        .equ    CH = STG + 14
+        .equ    CNTS = CH + 14          ; GOOD, BAD, LOST
+        .equ    DONE = 32               ; r1 after the 32nd byte
+        .equ    DISC = 33               ; r1 while out of sync, before the first gap
+        .equ    SERR = 0x01             ; r2, the reasons a frame is bad
+        .equ    LENE = 0x02
+        .equ    CMDE = 0x04
+        .equ    CKSE = 0x08
+        .equ    SHORT = 0x10
+
+; Registers: r0 the byte, r1 its position in the frame (0 .. 31, DONE,
+; DISC), r2 the reasons, r3 a slot's low byte (and the received
+; checksum), r4 scratch and pointers, r5 the running checksum (0xFFFF
+; minus the bytes so far), r6 the half-bit tick (TICK_INT), r7 scratch.
+        .thread 0
+        .tick   16                      ; the shortest tick the pairs are proved for
+start:  .csr    BE_PINS, pin(RX) << 5   ; SHI reads RX
+        CSRR    r6, TICK_INT            ; the host's half-bit
+        LDI     r1, DISC                ; out of sync until a gap
+        LDI     r2, 0
+        SETD    0                       ; the gap timer runs from here
+        JMP     gapw
+
+; ------------------------------------------------------------- a byte
+glitch: JMP     gapw                    ; no byte; the gap timer restarts
+char:   CSRW    TICK_INT, r6            ; the tick restarts on the start edge
+        SETD    0
+        WAITD   1                       ; the middle of the start bit
+        JP      RX, 1, glitch           ; high again: not a start bit
+        LDI     r0, 8
+        CSRW    CNT, r0
+bit:    WAITD   2                       ; the middle of the next bit
+        SHI
+        BNZ     bit                     ; Z after the eighth
+        WAITD   2                       ; the middle of the stop bit
+        STSR    r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        JP      RX, 1, proc             ; a good stop bit is high
+        ORI     r2, SERR
+        WAITP   RX, 1                   ; wait out a break
+        SETD    0
+
+; The byte at position r1. 28 slots at most from the stop-bit sample to
+; the WAITP in gapw (header).
+proc:   CMPI    r1, DONE
+        BC      gapw                    ; decided, or out of sync: until a gap
+        CMPI    r1, 30
+        BC      cks                     ; the checksum's two bytes
+        SUB     r5, r5, r0              ; 0xFFFF minus the bytes so far
+        CMPI    r1, 2
+        BNC     head                    ; the length and the command
+        MOV     r7, r1
+        ANDI    r7, 1
+        BNZ     hi
+        MOV     r3, r0                  ; byte 2 + 2k: a slot's low byte
+        JMP     next
+hi:     SHLI    r0, 8                   ; byte 3 + 2k: its high byte
+        OR      r3, r3, r0
+        MOV     r7, r1
+        SHRI    r7, 1                   ; k + 1
+        MOV16   r4, STG - 1
+        ADD     r7, r7, r4
+        ST      r3, r7, 0               ; STG + k
+next:   INC     r1
+gapw:   MOV16   r4, GAPT
+        CSRR    r7, TD
+        ADD     r7, r7, r4
+        CSRW    TD, r7                  ; the stop bit's end + GAPB bits
+        WAITP   RX, 0, T                ; the next start bit, or a gap
+        BNT     char                    ; a byte in time
+        CMPI    r1, DONE                ; a gap
+        BC      sync                    ; decided, or out of sync
+        TEST    r1, r1
+        BZ      sync                    ; no byte since the last gap (a glitch)
+        ORI     r2, SHORT
+        CALL    bad
+sync:   LDI     r1, 0                   ; the next byte is a frame's first
+        LDI     r2, 0
+        MOV16   r5, 0xFFFF
+        MOV16   r4, LOSTT
+lostw:  CSRR    r7, TD
+        ADD     r7, r7, r4
+        CSRW    TD, r7                  ; 7 ms after the last stop bit, then every 7 ms
+        WAITP   RX, 0, T
+        BNT     char                    ; a frame starts
+        LDIH    r2, 0x40                ; lost: kind 01 (r2 was 0)
+        LDI     r4, 2                   ; LOST
+        CALL    evt
+        LDI     r2, 0
+        MOV16   r4, PERT
+        JMP     lostw
+
+head:   TEST    r1, r1
+        BNZ     cmd
+        CMPI    r0, 0x20                ; byte 0: the length
+        BZ      next
+        ORI     r2, LENE
+        JMP     next
+cmd:    LDI     r7, 0x40                ; byte 1: the command
+        CMP     r0, r7
+        BZ      next
+        ORI     r2, CMDE
+        JMP     next
+cks:    CMPI    r1, 31
+        BZ      ck1
+        MOV     r3, r0                  ; byte 30: the checksum's low byte
+        JMP     next
+ck1:    SHLI    r0, 8                   ; byte 31: its high byte
+        OR      r3, r3, r0
+        CMP     r3, r5
+        BZ      ckok
+        ORI     r2, CKSE
+ckok:   INC     r1                      ; DONE: bytes until the gap are ignored
+
+; ------------------------------------------------------------ the frame
+; Right after the 32nd byte's stop-bit sample; TD is that sample's
+; deadline and is reached, so the WAITBs below are tests, and gapw times
+; the gap from TD, so the slots spent here (under 100) do not move it.
+        TEST    r2, r2
+        BNZ     pbad
+        MOV16   r4, STG
+        LDI     r7, 14
+copy:   LD      r0, r4, 0
+        ST      r0, r4, 14              ; CH = STG + 14
+        INC     r4
+        DJNZ    r7, copy
+        LDI     r4, 0                   ; GOOD (r2 is 0: kind 00)
+        CALL    evt
+        JMP     gapw
+pbad:   CALL    bad
+        JMP     gapw
+
+; bad: bit 15 and the reasons in 14:10; evt: counter CNTS + r4 plus 1,
+; and the word r2 with the count mod 256 in 7:0 to OUTQ if it has room.
+; Called with TD reached (after the 32nd byte, at a gap, at the lost
+; timeout), so the WAITB is a test: T = 1 only if OUTQ is full.
+bad:    ORI     r2, 0x20
+        SHLI    r2, 10                  ; bit 15 and the reasons in 14:10
+        LDI     r4, 1                   ; BAD
+evt:    MOV16   r7, CNTS
+        ADD     r4, r4, r7
+        LD      r7, r4, 0
+        INC     r7
+        ST      r7, r4, 0
+        SHLI    r7, 8
+        SHRI    r7, 8                   ; the count mod 256
+        OR      r2, r2, r7
+        WAITB   OUTQ_NF, T
+        BT      eret                    ; full: the word is dropped
+        PUSH    r2                      ; cannot stall: OUTQ had room
+eret:   RET
+
+; The tables, zero at load.
+        .org    STG
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0        ; STG
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0        ; CH
+        .word   0, 0, 0                                         ; GOOD, BAD, LOST
