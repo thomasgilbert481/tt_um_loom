@@ -1,4 +1,4 @@
-# PHY-GL-SDF groups q1 to q78: the programs added after gate 7 of D-037, on the submitted netlist,
+# PHY-GL-SDF groups q1 to q81: the programs added after gate 7 of D-037, on the submitted netlist,
 # typical-corner cell delays, with the build PDK's cell models
 #
 # Run with scripts/gl/sdf_groups.sh on a local machine (WSL on a Windows laptop, Icarus Verilog and
@@ -44,6 +44,9 @@
 #   q76:        alone, started 2026-12-25 07:12:39 UTC, ended 2026-12-25 07:30:16 UTC.
 #   q77:        alone, started 2026-12-25 07:47:11 UTC, ended 2026-12-25 07:57:50 UTC.
 #   q78:        alone, started 2026-12-25 08:53:14 UTC, ended 2026-12-25 09:06:02 UTC.
+#   q79, q80:   together, q79 started 2026-12-26 04:52:19 UTC, ended 05:25:08 UTC; q80 started
+#               04:52:40 UTC, ended 05:07:55 UTC.
+#   q81:        alone, started 2026-12-26 05:30:41 UTC, ended 2026-12-26 05:57:24 UTC.
 # The run logs do not record the commit of the test bench. The working tree moved from 77be7cf to
 # 444ef07 while the runs went on (the group lines q34 to q37 not yet committed); between those two
 # commits no test module, model or program that q1 to q32 load changed. q38 to q46 ran on
@@ -59,7 +62,8 @@
 # q66 in c3e24a7, q67 in 4d27bad, q68 in a1005e8). q69 to q71 ran on 2026-12-25 with the same
 # netlist, SDF and cell models (group lines q69 to q71 in 3bbfdfc, q72 and q73 in e22e99d, q74 in
 # 7200e06, q75 in c4da92d, q76 in 81f80e4,
-# q77 in ce8b0f2, q78 in f98f923).
+# q77 in ce8b0f2, q78 in f98f923, q79 in 16de4fb, q80 in 2ab9874,
+# q81 in ade5625).
 # Each group's scenario is the one named in scripts/gl/sdf_groups.txt, and each group's log names the same scenario.
 # Netlist SHA-256 9dcb8c94884aa6ece782e19956611ace421701b74577315a5b0ab71a7062d143
 #   (the packaged netlist of Hazel build 2790134, the submission; equal to verilog/tt_um_loom.nl.v
@@ -174,6 +178,9 @@ q75   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1199  real_s 838.08  
 q76   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1680  real_s 1001.10  exit 0  2026-12-25  test_oqpsk_tx_example_frame
 q77   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1139  real_s 597.82  exit 0  2026-12-25  test_itm_tx_packets_txmode_1
 q78   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1686  real_s 728.38  exit 0  2026-12-25  test_canfd_rx_eight_bytes_acked
+q79   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2931  real_s 1916.51  exit 0  2026-12-26  test_ais_loopback_vector
+q80   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 839  real_s 849.29  exit 0  2026-12-26  test_modeac_xpdr_answers_mode_a_with_spi
+q81   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2472  real_s 1549.73  exit 0  2026-12-26  test_dsc_tx_first_bits_n_3
 
 # Earlier runs, other cell-model files (2026-12-18 and 2026-12-19). Superseded by the runs above;
 # kept so nothing is lost.

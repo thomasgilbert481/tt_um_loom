@@ -22419,8 +22419,9 @@ and the RTL 6 of 6.
   first line to green on both the model and the RTL.
 - **PHY-GL-SDF candidate**: `test_dsc_tx_first_bits[3]`, listed for the
   RTL as `test_dsc_tx_first_bits_n_3` (2,472,705 ns simulated).
-  Gate-level run: group q81 in `scripts/gl/sdf_groups.txt`: [pending:
-  gate-level q81].
+  Gate-level run: group q81 in `scripts/gl/sdf_groups.txt`, passed on
+  the submitted netlist on 2026-12-26 (2.47 ms simulated, 1,550 s;
+  `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio, modem or recorded DSC call was used; MF/HF DSC was
 not written; the receiver does not demodulate the tone or repair a

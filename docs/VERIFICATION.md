@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 81 groups (q1 to q81), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed; q69 to q78 on 2026-12-25, 10 of 10 passed; q79 and q80 on 2026-12-26, 2 of 2 passed; q81 [pending: gate-level q81] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 81 groups (q1 to q81), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed; q69 to q78 on 2026-12-25, 10 of 10 passed; q79 to q81 on 2026-12-26, 3 of 3 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -985,7 +985,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   against the KT 76C windows; 839,145 ns simulated) ran from 04:52:40
   to 05:07:55 UTC: **passed**; q81 (the DSC transmitter's load and
   first three bits at its proved 101-clock tick; 2,472,705 ns simulated
-  on the RTL): [pending: gate-level q81].
+  on the RTL) ran from 05:30:41 to 05:57:24 UTC: **passed**.
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -1070,21 +1070,19 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q78 | CAN FD receiver (`test_canfd_rx_eight_bytes_acked`, the proved 21-clock tick) | 1.69 ms | 13 min |
 | q79 | AIS transmitter and receiver (`test_ais_loopback_vector`, the scaled 200-clock bit) | 2.93 ms | 32 min |
 | q80 | Mode A/C transponder (`test_modeac_xpdr_answers_mode_a_with_spi`, the real rate) | 0.84 ms | 14 min |
-| q81 | DSC transmitter (`test_dsc_tx_first_bits_n_3`, the proved 101-clock tick) | [pending: gate-level q81] | [pending: gate-level q81] |
+| q81 | DSC transmitter (`test_dsc_tx_first_bits_n_3`, the proved 101-clock tick) | 2.47 ms | 26 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
   Nexa, ARINC 717, C64 tape, FDX-B, Game Boy Printer, DYNAMIXEL and
   PT2262 scenarios run their scaled bit times, ticks, fields or clocks,
   as on the RTL, and so does AIS (q79). With
-  gate 7 and q47 to q80 that is 154 groups and 218
-  scenario runs on the submitted netlist (216 distinct scenarios: q23 is
+  gate 7 and q47 to q81 that is 155 groups and 219
+  scenario runs on the submitted netlist (217 distinct scenarios: q23 is
   a second run of one of gate 7's, and q55 ran twice, before and after
-  the USB PD timing fix), none failing. With q81 the totals will be 155
-  groups and 219 scenario runs (217 distinct): [pending: gate-level
-  q81]. Of the 168 rows of the README's post-hardware protocol table,
-  every one but VHF DSC has a scenario that passed on the netlist; VHF
-  DSC is [pending: gate-level q81].
+  the USB PD timing fix), none failing. Of the 168 rows of the README's
+  post-hardware protocol table, every one has a scenario that passed on
+  the netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:
