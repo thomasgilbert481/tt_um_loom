@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 310 programs: the 306 counted on this page, and
+`firmware/` holds 314 programs: the 310 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -53,8 +53,9 @@ program that needed a new idiom and what the later members reused.
   SMBus programs on 2026-12-25, two Bluetooth LE advertising and
   two IEEE 802.15.4 O-QPSK programs later on 2026-12-25, and two Arm
   ITM trace (SWO) programs after them on 2026-12-25, the CAN FD
-  receiver after those on 2026-12-25, and two AIS, two SSR Mode A/C and
-  two VHF DSC programs late on 2026-12-25.
+  receiver after those on 2026-12-25, two AIS, two SSR Mode A/C and
+  two VHF DSC programs late on 2026-12-25, and two SGPIO and two eBUS
+  programs on 2026-12-26.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -68,7 +69,7 @@ program that needed a new idiom and what the later members reused.
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 51 (4 / 47) | 26 (1 / 25) | `lin_master`, `lin_slave` | 2026-10-25 |
-| F2 | Synchronous serial with a separate clock line | 34 (4 / 30) | 20 (3 / 17) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F2 | Synchronous serial with a separate clock line | 36 (4 / 32) | 21 (3 / 18) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 56 (2 / 54) | 31 (2 / 29) | `hdlc_loopback` | 2026-10-27 |
@@ -77,11 +78,11 @@ program that needed a new idiom and what the later members reused.
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
-| F11 | Shared bus with arbitration, collision or token | 17 (1 / 16) | 13 (1 / 12) | `knx_device` | 2026-11-05 |
+| F11 | Shared bus with arbitration, collision or token | 19 (1 / 18) | 14 (1 / 13) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **306 (15 / 291)** | **168 (10 / 158)** | | |
+| | **Total** | **310 (15 / 295)** | **170 (10 / 160)** | | |
 
-In one line: **12 families, 168 protocols (158 of them post-hardware), 306
+In one line: **12 families, 170 protocols (160 of them post-hardware), 310
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -294,6 +295,7 @@ recovers timing.
 | Quad-SPI NOR flash (JEDEC ID, quad enable, Fast Read Quad Output) | `qspi_flash` | 2026-12-23 |
 | AVR Tiny Programming Interface (TPI: UART-like frames on one data wire, clocked by the host) | `tpi_host`, `tpi_target` | 2026-12-24 |
 | CCSDS telecommand CLTU (BCH(63,56) codewords on a bit-clocked line) | `cltu_tx`, `cltu_rx` | 2026-12-25 |
+| SGPIO (SFF-8485), the drive-backplane LED bus: initiator and target | `sgpio_init`, `sgpio_target` | 2026-12-26 |
 
 - **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
 - **Idiom it needed first:** a data line that changes direction inside
@@ -413,6 +415,30 @@ recovers timing.
   programs follow the text. Only single-error-correcting mode is in the
   firmware, and the sender holds one frame of at most 256 octets
   (headers of `cltu_tx.loom` and `cltu_rx.loom`).
+- `sgpio_init` and `sgpio_target` (SGPIO, SFF-8485, the four-wire bus on
+  which a SAS/SATA controller drives a drive backplane's activity, locate
+  and error LEDs and reads bits such as drive presence back, 2026-12-26)
+  are a clocked shift register, like the SPI programs and the SNES pad
+  pair: SClock from the initiator, SDataOut and SDataIn three bits a
+  drive, SLoad marking a stream's last bit and then carrying the vendor
+  bits L0..L3. The lines change on the SClock rise and are latched on the
+  fall (7.2, Table 5 note b; the work order had the edges the other way
+  round, and the document was followed). The initiator points the OUT
+  group (built to set a parallel bus in one write) at three open-drain
+  pins (`OD_MASK`, built for I2C), so SClock rises in the same write
+  that changes SLoad and SDataOut, at 99.7 kHz with every Table 5
+  minimum met. New: the target finds a stream's start as 7.3 says (five
+  or more SLoad zeros, then a one), and the initiator makes the LED
+  patterns itself: two blink generators and the activity stretch on a
+  1/64 s time base. Written from SFF-8485 Rev 0.7, with intel/ledmon's
+  `smp.c` as a cross-check; SFF-8489 was not read. Table 16's blink rate
+  is read as the period, as ledmon does; Table 27's 100b is taken as
+  enable and 101b as off. MAXIMUM ACTIVITY ON, FORCE and STRETCH
+  ACTIVITY OFF and the general-purpose mode of 8.3 are not implemented;
+  the target keeps streams up to 48 bits and has LED pins for drives 0
+  and 1 only; an answer that finds OUTQ full is dropped; `sgpio_init`
+  spills into thread 1's quarter, so threads 1 and 2 must not run with
+  the pair (headers of `sgpio_init.loom` and `sgpio_target.loom`).
 
 ## F3. Open-drain two-wire clocked bus
 
@@ -1471,6 +1497,7 @@ waits for a token.
 | Apple LocalTalk (LLAP, FM-0 at 230.4 kbit/s, CSMA/CA) | `ltalk_node`, `ltalk_send` | 2026-12-21 |
 | CAN FD with bit-rate switching (Bosch CAN FD 1.0 frame), a transmitter, and a receiver at up to 541 kbit/s data | `canfd_tx`, `canfd_rx` | 2026-12-24 (the receiver 2026-12-25) |
 | NEC IEBus as Toyota's AVC-LAN runs it (mode 1, a 39 us bit) | `iebus_node` | 2026-12-24 |
+| eBUS, the heating-system bus (2400 bit/s UART characters, arbitration on the address byte after SYN) | `ebus_master`, `ebus_slave` | 2026-12-26 |
 
 - **First post-hardware:** `knx_device` (2026-11-05).
 - **Idiom it needed first:** arbitration with no bit engine. KNX's 0 is a
@@ -1603,6 +1630,32 @@ waits for a token.
   arbitration, no resend of a NAKed byte, slave writes only, at most 32
   data bytes, one sample a bit. The RTL ran a scaled bit, the real 39 us
   only on the model (header of `iebus_node.loom`).
+- `ebus_master` and `ebus_slave` (eBUS, the two-wire bus of European
+  heating systems, 2026-12-26) are UART characters at 2400 bit/s on a bus
+  whose LOW is dominant, sent on the deadline grid as `j1708_node` sends
+  them, and sit beside it and `loconet_node`, the other UART-based
+  multi-master buses here. New against them: arbitration on one byte at
+  a fixed moment, the address sent 4305.6 us after a SYN character's
+  start edge (the specification's tightest window is 4300 to 4314.38 us),
+  each 1 read back at its middle and the bus let go at the first 0 that
+  comes back, as a CAN node does; byte expansion so that AAh (SYN) never
+  appears inside a telegram; ACK and NACK with one repetition; and a
+  CRC-8 that is byte-wise and MSB first while the characters go LSB
+  first. The programs run the CRC unit (built for the bit-serial CRCs of
+  USB, CAN and SMBus) as a byte divider, which gives ebusd's step
+  crc = T[crc] ^ symbol, checked against ebusd's test vector and the
+  captures. Written from the eBUS Specification V1.3.1, read from a
+  public mirror; the application-layer document was not found and is not
+  needed. Two telegrams captured on a real bus, from the ebusd wiki, are
+  reproduced symbol for symbol, and two Loom masters on threads 0 and 2
+  arbitrate (10h beats 31h). Cuts made to fit two masters in 512 words:
+  no lock counter, the host states the telegram type, any answer but ACK
+  is a NACK, stop bits are not checked. The programs do not watch the
+  bus while loading a telegram or reporting and resync after ten idle
+  bit times; who sends SYN after a failed telegram is not specified, so
+  AUTO-SYN ends it. Threads 1 and 3 must not run. The RTL ran 384
+  clocks a bit, the real 2400 bit/s on the model (headers of
+  `ebus_master.loom` and `ebus_slave.loom`).
 
 ## F12. Two-thread bridges and live reprogramming
 
@@ -2074,3 +2127,12 @@ at baseband). Written on 2026-12-25 on the RTL of the submission,
 same rules as the 157, so they count: 291 post-hardware programs, 157 on
 fdd16ef's RTL, ten on 19a5513's and 124 on 033939f's. 310 files, 306 of
 them in exactly one row.
+
+Added 2026-12-26 at 5af4b9c and 87a982c (four programs, two new
+protocols, in the count): `sgpio_init` and `sgpio_target` (F2: an SGPIO
+initiator and target, SFF-8485) and `ebus_master` and `ebus_slave`
+(F11: an eBUS master and slave). Written on 2026-12-26 on the RTL of the
+submission, 033939f (`src/` unchanged at 26196c9, which holds all
+four), under the same rules as the 157, so they count: 295
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 128
+on 033939f's. 314 files, 310 of them in exactly one row.

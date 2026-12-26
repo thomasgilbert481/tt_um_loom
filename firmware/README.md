@@ -221,6 +221,8 @@
 - [AIS, the ship Automatic Identification System, at baseband: ais_tx.loom and ais_rx.loom](#ais-the-ship-automatic-identification-system-at-baseband-ais_txloom-and-ais_rxloom)
 - [SSR Mode A/C transponder and reply decoder at baseband: modeac_xpdr.loom and modeac_rx.loom](#ssr-mode-ac-transponder-and-reply-decoder-at-baseband-modeac_xpdrloom-and-modeac_rxloom)
 - [VHF Digital Selective Calling (ITU-R M.493) at baseband: dsc_tx.loom and dsc_rx.loom](#vhf-digital-selective-calling-itu-r-m493-at-baseband-dsc_txloom-and-dsc_rxloom)
+- [SGPIO (SFF-8485) drive-backplane LED bus: sgpio_init.loom and sgpio_target.loom](#sgpio-sff-8485-drive-backplane-led-bus-sgpio_initloom-and-sgpio_targetloom)
+- [eBUS, the heating-system bus: ebus_master.loom and ebus_slave.loom](#ebus-the-heating-system-bus-ebus_masterloom-and-ebus_slaveloom)
 
 </details>
 
@@ -573,6 +575,10 @@ own from the bit rate it measures on every sync byte.
 | `modeac_rx.loom` | RX = IN1 (the logic output of a 1090 MHz detector; high = pulse) | 64: thread 1, 0x080-0x0BF (51 of code, the 13-word bit-order table at 0x0B3) | 1.45 us / 12 from the host (TICK_INT 5, TICK_FRAC 126 at 45.45 MHz, 5.492 clocks); proved from 5 clocks | 36 clocks (3 pairs); one `.bounded` | real rate at 45.45 MHz: a 7500 reply with SPI, and the loopback from `modeac_xpdr` (Mode C, 35000 ft) (RTL and model); every code position, the X pulse, 0.35 to 0.55 us pulses moved +-0.10 us, no F2, a pulse in position 15, eight altitudes through the Gillham code (model) |
 | `dsc_tx.loom` | TX = OUT0 (the 1,300 / 2,100 Hz FSK as a phase-continuous square wave; 0 when idle), KEY = OUT1 (high during a call), DATA = OUT2 (the bit stream, Y = 1, unstaged) | 106 of code, thread 0, 0x000-0x069; the emission buffer follows it (2 N + 6 words for N DX positions) into thread 1's quarter, so thread 1 must not run; with `dsc_rx` loaded it must end at 0x0B3 (calls of up to 24 characters; 62 alone) | 1/273 of a bit, from the host (TICK_INT 138, TICK_FRAC 188 at 45.45 MHz: 1,200.016 bit/s, 13.6 in 10^6 fast); proved down to 101 clocks | 5 clocks (4 pairs; no late staged edge) | a distress alert's first 11 bits with every edge on its exact tick, then the whole emission it built read back word for word (RTL and model); an individual call's emission read back (RTL and model); the first 3 bits (RTL and model, the gate-level candidate); 40 bits at the real tick, bit rate and both tones measured (model); a whole alert with the oscillator cut to 21 ticks a bit, DATA equal to the model's stream and decoded (model); into `dsc_rx` on the same chip (model) |
 | `dsc_rx.loom` | RX = IN0 (a DSC demodulator's data-slicer output, B = 0, Y = 1) | 208: thread 2, 0x100-0x1CF (200 of code, the 8-word phasing table); it spills 80 words into thread 3's quarter, so thread 3 must not run; slot buffer 0x0B4-0x0FF (76 words, calls of up to 25 characters) in thread 1's quarter | 1/16 of a bit, from the host (TICK_INT 2367, TICK_FRAC 48 at 45.45 MHz: 37,875 clocks, exact); proved down to 34 clocks | 2 clocks (7 pairs) | a clean distress alert; one bit wrong in four DX copies and one RX copy, each recovered from its other copy; an individual call with a wrong ECC reported as such (RTL and model); a character with both copies lost (model); a sender 0.5 % slow and 0.5 % fast (model); from `dsc_tx` on the same chip, two calls in a row (model) |
+| `sgpio_init.loom` | SClock = BIDIR0, SLoad = BIDIR1, SDataOut = BIDIR2 (open drain, one OUT writes the three), SDataIn = BIDIR3 (input) | 256: 176 of code, thread 0, 0x000-0x0AF (spills into thread 1's quarter), 80 of data at 0x100-0x14F (thread 2's quarter); threads 1 and 2 must not run; loads with `sgpio_target` | half an SClock period, 228 clocks, set by the program (5.016 us at 45.45 MHz: 99.7 kHz) | 12 clocks (3 pairs; 2 `.bounded`; no late staged edge) | 4-drive and 8-drive streams bit for bit with L = 0110b, SFF-8485 Table 5 on every edge, SDataIn read back by drive (RTL and model, the 4-drive one the gate-level candidate); blink generators A and B (RTL and model); a 101b activity stretch at a scaled time base (RTL and model) and at the real 1/64 s (model); into `sgpio_target` on the same four pads (RTL and model) |
+| `sgpio_target.loom` | SClock, SLoad, SDataOut = BIDIR0..2 (inputs), SDataIn = BIDIR3 (open drain), LEDs OUT0..OUT5 (activity, locate, error of drives 0 and 1) | 182: 123 of code, thread 3, 0x180-0x1FA; 59 of data at 0x0C0-0x0FA (the end of thread 1's quarter, so thread 1 must not run) | none: it follows SClock; the 64 ms reset watch counts ticks of 11,454 clocks (a data word) | no deadline pairs (timed waits from `SETD` only; 2 `.bounded`) | against a model initiator at the real bit rate: stream words, LEDs, SDataIn (RTL and model); the 64 ms reset, with SClock parked low keeping the LEDs and all lines released turning them off (RTL and model, the watch scaled on the RTL); from `sgpio_init` (RTL and model) |
+| `ebus_master.loom` | TX = OUT0 (level into an eBUS transceiver, 1 released), RX = IN0 (the bus level) | 250 at thread 0 (228 code, 22 data), 0x000-0x0F9; 256 at thread 2, 0x100-0x1FF (six `MOV16` of the buffer take two words there). It spills into the next thread's quarter: thread 1 (or 3) must not be started with it | a sixth of a bit, from the host (TICK_INT 3156, TICK_FRAC 64: 2400 bit/s at 45.45 MHz); proved down to 64 clocks | 64 clocks at the floor, tick 64 (19 pairs; one `.bounded`, the guarded POP of a header; no staged edge late) | a telegram captured on a real bus (ebusd wiki) sent to a model slave, every symbol equal to the capture, CRCs included, then the master's SYN (RTL and model, and at 2400 bit/s with the address 4306.1 us after the SYN on the model); A9h/AAh expanded both ways with a spoiled answer NACKed and repeated (RTL and model); two Loom masters on threads 0 and 2 arbitrating, 10h beating 31h, both captured telegrams exact (RTL and model); a master part NACKed once (REP) and twice (NACKED) (model); a one-byte broadcast right after the first SYN, the gate-level candidate (RTL and model); the master as the SYN generator, AUTO-SYN after 84 bit times of HIGH (model) |
+| `ebus_slave.loom` | TX = OUT0, RX = IN0, as the master | 242 at thread 0 (203 code, 39 data), 0x000-0x0F1; 248 at thread 2, 0x100-0x1F7. Spills like the master; runs on thread 2 next to the master on thread 0 | as the master; proved down to 64 clocks | 32 clocks at the floor, tick 64 (15 pairs; one `.bounded`, the guarded POP of an answer; no staged edge late) | the Loom master asking the Loom slave, A9h/AAh in both parts, both hosts' reports and every symbol checked (RTL and model); a model master's spoiled master part NACKed, repeated and answered, a telegram to another address left alone (RTL and model); a broadcast taken without ACK (model); senders 1.2 % fast and slow at 1,536 clocks a bit (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -22427,3 +22433,324 @@ Not done: no radio, modem or recorded DSC call was used; MF/HF DSC was
 not written; the receiver does not demodulate the tone or repair a
 character with the ECC; the format specifier's two-copies rule is the
 host's.
+
+## SGPIO (SFF-8485) drive-backplane LED bus: sgpio_init.loom and sgpio_target.loom
+
+Written on 2026-12-26, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). SGPIO (Serial GPIO) is the
+four-wire bus a SAS/SATA storage controller uses to drive the activity,
+locate and error LEDs of a drive backplane and to read back bits such
+as drive presence. The initiator (the controller end) drives SClock,
+SLoad and SDataOut; the target (the backplane) drives SDataIn. Bits go
+in streams, three a drive; SLoad marks a stream's last bit and then
+carries four vendor bits, L0..L3. `sgpio_init` clocks streams
+continuously and makes the LED patterns from per-drive codes the host
+sets; `sgpio_target` receives the streams, lights LED pins and returns
+its own SDataIn bits. The two load together. They sit beside the
+clocked shift-register programs (SPI, the SNES pad pair).
+
+- **Source**: SFF-8485 Rev 0.7, "Serial GPIO (SGPIO) Bus" (SFF
+  Committee, 2006), read in full: 6.2 the wired lines, 7.1 the 64 ms
+  reset, 7.2 and Table 5 the timing, 7.3 the stream framing, 7.5 the
+  SDataIn bits, and the clause 8 register interface for the per-drive
+  LED codes (Tables 16 to 27). The open intel/ledmon tool
+  (`src/lib/smp.c`) was read as a cross-check of the codes and of the
+  blink-rate field. SFF-8489 (the IBPI LED patterns) was not read.
+- **Edges**: the lines change on the SClock rise and are latched on the
+  fall (7.2, Table 5 note b). The work order had the edges the other way
+  round; the document was followed.
+- **Hardware reused**: the OUT group (built to set a parallel bus in one
+  write), pointed at three open-drain BIDIR pins, so SClock rises in the
+  same write that changes SLoad and SDataOut; the open-drain mode
+  (`OD_MASK`, built for I2C) for the wired lines of 6.2; the deadline
+  register for the bit timing; the data memory for the drive table
+  (initiator) and the SDataIn table and stream words (target); the
+  FIFOs for the host words. The target's 64 ms reset watch is a level
+  wait with the deadline timeout (`WAITP ... T`).
+- **What the firmware does that no hardware does**: the stream framing
+  of 7.3 (SLoad 1 in a stream's last bit, L0..L3 on the next four, a
+  target that syncs on five zeros and a one), the drive count, the two
+  blink generators of Table 16, the activity stretch of Table 20 on a
+  1/64 s time base, the per-drive codes of Tables 24 to 27 turned into
+  bits with one shift of a code mask, and on the target the bit packing,
+  the LED pins and the reset rule of 7.1.
+
+**Timing against SFF-8485 Table 5** (measured on the pins, model and
+RTL, at 45.45 MHz). One tick is half an SClock period, 228 clocks. The
+SClock period is 10.03 us (minimum 10,000 ns, so 99.7 kHz against
+100 kHz), high and low 5.016 us each (minima 4,400 and 4,700 ns). SLoad
+and SDataOut change with the rise, so set-up to the fall and hold after
+it are both 5.016 us (minima 200 and 4,400 ns), exact on every bit. The
+target changes SDataIn after the rise; its set-up and hold are checked
+against the same minima. The 1/64 s time base is 3,115 ticks, 15.627 ms
+(1/64 s is 15.625 ms); the target's reset watch is 254 to 255 ticks of
+11,454 clocks, 64.0 to 64.3 ms.
+
+**Readings the document leaves open.** Table 16 gives a blink rate of
+(code+1)/8 s and does not say whether that is the period or each
+half-cycle; the programs read it as the period, as ledmon does
+(ledmon's 1 Hz is code 8, without Table 16's +1), so the default code 0
+is an 8 Hz blink. Table 27's code 100b reads "enable ... (set the
+ODn.2 bit to 0)", which contradicts itself: the program takes "enable".
+Code 101b, which the table leaves empty, is taken as off.
+
+**Limits, said plainly.**
+
+- The initiator treats activity codes 100b (end of activity) and 101b
+  (start) the same: the PC says when an event happened; the program does
+  not see SAS frames.
+- MAXIMUM ACTIVITY ON, FORCE ACTIVITY OFF and STRETCH ACTIVITY OFF
+  (Tables 17 to 19) and the general-purpose mode of 8.3 are not
+  implemented. The drive count, 4 to 16, is not checked.
+- The target keeps streams up to 48 bits (16 drives; the length reads
+  48 for a longer one) and has LED pins for drives 0 and 1 only (the PC
+  reads the rest). It serves host words only while SClock is low or the
+  bus is idle, and takes a reset when all three lines read 1 at the end
+  of a 64 ms watch on SClock, not on every clock of it.
+- OUTQ holds four words: the host asks at most four answers at a time.
+  An answer that finds OUTQ full is dropped rather than stall the bus.
+- `sgpio_init` runs in thread 0 and spills into thread 1's quarter, its
+  data in thread 2's; `sgpio_target` runs in thread 3 with its data at
+  the end of thread 1's quarter. Threads 1 and 2 must not be started
+  with the pair.
+
+- **Host words**: `sgpio_init` (thread 0): `0x1dss` drive d's state
+  byte (Table 24: activity 7:5, locate 4:3, error 2:0), `0x2dxx` an
+  activity event, `0x3nnL` nn drives a stream and L3..L0 = L, `0x4xBA`
+  the blink rate codes, `0x5xxs` the stretch code, `0x6dxx` answered by
+  `0x6d0i` with drive d's three SDataIn bits. `sgpio_target` (thread 3):
+  `0x0C00 | k << 4 | v` sets SDataIn bit k (3 x drive + n) to v;
+  `0x0F00 | i << 4` answers the stream length, L, or one of the three
+  SDataOut words.
+- **Words**: `sgpio_init` 176 of code at 0x000-0x0AF and 80 of data at
+  0x100-0x14F; `sgpio_target` 123 of code at 0x180-0x1FA and 59 of data
+  at 0x0C0-0x0FA.
+- **`--strict`**: `sgpio_init` 3 deadline pairs, worst slack 12 clocks,
+  2 `.bounded` (a guarded POP and PUSH), no late staged edge;
+  `sgpio_target` has no `WAITD` (timed waits from `SETD` only), so no
+  pairs, and 2 `.bounded`; no diagnostic for either.
+
+### Tests: SGPIO
+
+Tests: `tools/tests/test_fw_sgpio.py`, 13 cases on the model, 7 of them
+on the RTL (reference model `tools/protomodels/sgpio.py`: streams, a
+Table 5 monitor, a target and an initiator, the LED levels of Tables 16,
+20 and 25 to 27). On the RTL the 1/64 s time base is scaled to 24 ticks
+(one 4-drive stream) and the reset watch to 16 clocks a tick; the bit
+rate stays the real 99.7 kHz. One model scenario runs the real 1/64 s
+stretch.
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_sgpio_init_assembles_strict_with_no_diagnostic`, `test_sgpio_target_assembles_strict_with_no_diagnostic` | assembler | both clean under `--strict` |
+| `test_sgpio_jiffy_and_rate_against_the_document`, `test_sgpio_target_reset_watch_against_the_document`, `test_sgpio_frame_model_round_trip` | model (pure) | the time base, the bit rate and the 64 ms watch against the document; the reference model's streams |
+| `test_sgpio_init_four_drives_bit_for_bit` | RTL and model | three 4-drive streams with L = 0110b bit for bit, Table 5 on every edge, SDataIn read back by drive (1,901,485 ns simulated on the RTL) |
+| `test_sgpio_init_eight_drives_and_vendor_bits` | RTL and model | an 8-drive stream and the vendor bits |
+| `test_sgpio_init_blink_generators` | RTL and model | blink generators A and B: locate 010b and error 011b complementary, activity 110b on B |
+| `test_sgpio_init_activity_stretch` | RTL and model | a 101b activity stretch at the scaled time base |
+| `test_sgpio_init_activity_stretch_real_rate` | model | the stretch at the real 1/64 s time base |
+| `test_sgpio_target_streams_leds_and_sdatain` | RTL and model | the target against a model initiator: stream words, LEDs, SDataIn |
+| `test_sgpio_target_reset_turns_leds_off` | RTL and model | SClock parked low keeps the LEDs; all lines released for 64 ms turns them off |
+| `test_sgpio_loopback_initiator_to_target` | RTL and model | `sgpio_init` into `sgpio_target` in one chip on the same four pads |
+
+RTL and model agreed on every scenario. The director's check after the
+merge: both programs assemble clean under `--strict`, 36 Python tests
+passed, the three import checks pass, and the RTL 7 of 7.
+
+- **Time to green** (from the agent's log): `sgpio_init` about 7 minutes
+  (after about 10 minutes reading SFF-8485 and planning) and
+  `sgpio_target` about 13 minutes, each from its first line to green on
+  both the model and the RTL. The first target served the host only at
+  SClock rises, so a bus parked low could never be read; it now serves
+  the host while SClock is low or the bus is idle.
+- **PHY-GL-SDF candidate**: `test_sgpio_init_four_drives_bit_for_bit`
+  (1,901,485 ns simulated). Gate-level run: group q82 in
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-26 (1.90 ms simulated, 1,041 s;
+  `docs/reviews/d037-q-results.txt`).
+
+Not done: no real backplane or SAS controller was used; SFF-8489 was not
+read; MAXIMUM ACTIVITY ON, FORCE and STRETCH ACTIVITY OFF and the
+general-purpose mode are not implemented; the target lights LED pins for
+drives 0 and 1 only.
+
+## eBUS, the heating-system bus: ebus_master.loom and ebus_slave.loom
+
+Written on 2026-12-26, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). eBUS is the two-wire bus of
+European heating systems (boilers, controllers, room units): 2400 bit/s
+UART characters on a bus whose LOW level is dominant, a SYN character
+(AAh) whenever the bus is free, multi-master arbitration on the address
+byte that follows SYN, telegrams with a CRC-8, ACK (00h) and NACK (FFh)
+characters, an answer from the addressed slave with its own CRC, and
+byte expansion so that AAh never appears inside a telegram.
+`ebus_master` sends the host's telegrams (master-slave, master-master or
+broadcast) and can be the bus's SYN generator; `ebus_slave` answers
+telegrams to its address with data its host set. They sit beside the
+other UART-based multi-master buses (`j1708_node`, `loconet_node`).
+
+- **Sources**: "eBUS Specification, Physical Layer - OSI 1, Data Link
+  Layer - OSI 2", V1.3.1, 03/2007 (eBUS Spec 12), read from a public
+  mirror: sections 2 and 3 (2400 bit/s +/- 1.2 %, the character, LOW
+  dominant, the polynomial), 4.1 to 4.3 (the three telegram kinds), 5.1
+  (SYN, the expansion), 5.6 (at most 16 data bytes before expansion),
+  5.8 and 7 (ACK, NACK), 6.2 (arbitration, master addresses), 6.3 and
+  10.8 (the address's start edge 4300 us after the SYN's), 6.4 (the lock
+  counter), 7.2 (the CRC over the expanded symbols), 7.4 (one
+  repetition), 7.5 (the master ends with SYN), 9.1 (AUTO-SYN after 35 ms
+  of HIGH). The application-layer document (Spec_Prot_7) was not found;
+  nothing here depends on it. The open implementation ebusd
+  (`src/lib/ebus/symbol.cpp`, the CRC table and update;
+  `src/lib/ebus/test/test_symbol.cpp`, a CRC test vector) gave the CRC's
+  exact form, and its wiki page "3.1. TCP client commands" gave two
+  telegrams captured on a real bus, with their CRCs:
+  `1025b50903290000 e4 / 00 / 050000920300 89 / 00` and
+  `3115b509030d8700 ff / 00 / 0415450000 02 / 00`. The tests replay them
+  from their decoded content and require every symbol on the bus, both
+  CRCs included, to equal the capture.
+- **Hardware reused**: the M2 core (pins, the deadline register, the
+  FIFOs); deadline-latched pin writes (`SETP ... D`, built so edges land
+  on the exact tick) for every start edge and the address byte's place
+  after SYN; the tick restart on a `TICK_INT` write (built for receivers
+  that lock to a start bit) on every received character; `LD`/`ST`
+  (built for the EEPROM and USB programs) for the telegram and the
+  answer; and the bit engine's CRC unit, built for the bit-serial CRCs of
+  USB, CAN and SMBus.
+- **The CRC on a bit-serial unit**: eBUS's CRC is byte-wise and MSB
+  first while its characters go LSB first, so the unit cannot ride on
+  the wire bits. The programs use it as a byte divider: with CRC[15:8]
+  holding the CRC so far and CRC[7:0] zero, they write CRC =
+  crc:symbol and give eight `SHI` with `BE_PINS.in` at index 24 (always
+  0), which leaves (crc x^8 + symbol) mod P in CRC[15:8]. That is
+  ebusd's step crc = T[crc] ^ symbol, the remainder of the expanded
+  symbol stream itself (not of the stream times x^8, which is why a
+  stock CRC-8 routine gets eBUS CRCs wrong). It is checked against
+  ebusd's test vector and the two captures.
+- **What the firmware does that no hardware does**: the UART framing
+  (`SETP` and `JP` on the deadline grid, as in `j1708_node`), SYN,
+  arbitration by reading back the address, the expansion of A9h and AAh
+  and the unescaping of A9h 00h and A9h 01h, the CRC over the expanded
+  symbols, ACK/NACK and the one repetition of a NACKed part, the address
+  filter, the reports and AUTO-SYN.
+
+**Timing.** A tick is a sixth of a bit (TICK_INT 3156, TICK_FRAC 64 at
+45.45 MHz: 18,937.5 clocks a bit, exactly 2400 bit/s). Sent start edges
+land on the tick; each 1 sent is read back at its middle. Received
+characters are sampled at 3 + 6 k ticks from their own start edge,
+which restarts the tick grid; the stop bit is not checked. After a SYN
+the master's address start edge goes out 62 ticks after the SYN's, 10
+1/3 bit times: 4305.6 us at 2400 bit/s, inside the tightest window the
+specification gives (4300 to 4314.38 us). The 2400 bit/s model scenario
+measures 4306.1 us; at the test rate of 384 clocks a bit the few clocks
+of start-edge latency are a larger part of a bit and the delay measures
+4337.0 us scaled to 2400 bit/s, inside the nominal window (4300 to
+4359.93 us). The schedules are proved for ticks of 64 clocks or more.
+
+**Arbitration.** After SYN every master with a telegram sends its
+address at the same moment and the bus carries the AND. A master that
+reads back a 0 where it sent a 1 lets go at once, waits to the end of
+that character and keeps its telegram for the next SYN. Because it
+releases at the first bit that differs, as a CAN node does, one master
+always wins with its byte intact, so the specification's second round
+between masters of one priority class (6.2) does not arise between Loom
+masters. The test runs two Loom masters on threads 0 and 2 with
+separate pins wired together by the bench model: 10h beats 31h at bit
+0, and 31h's telegram goes out after 10h's SYN.
+
+**Limits, said plainly.** Fitting two masters in 512 words set these
+cuts:
+
+- The lock counter of 6.4 (SYNs a master lets pass after its own
+  telegram) is not kept: the host spaces its telegrams.
+- The host says whether a telegram is master-slave, master-master or
+  broadcast instead of the program deriving it from the address; the
+  words to do that did not fit.
+- Any answer to the master part other than ACK is taken as a NACK.
+- The stop bits of received characters are not checked.
+
+And these follow from the design:
+
+- Loading a telegram or an answer and reporting take a few bit times in
+  which the bus is not watched; the programs then wait for ten bit
+  times of HIGH before they take a falling edge as a start bit, so they
+  may let one SYN pass but never misread one.
+- After a failed telegram the master sends no SYN and leaves it to
+  AUTO-SYN: the specification does not say who sends it.
+- Rate tolerance: the work on a received character (up to about 45
+  slots) is done between its stop bit's middle and the next start edge,
+  which a sender 1.2 % fast (the specification's limit) brings 0.38 bit
+  later. At 2400 bit/s that is 7,200 clocks, far more than needed; at
+  the 64-clock tick floor it is 146 clocks, too few, and the start-edge
+  latency then grows from character to character, so at that test rate
+  the programs take only senders near the nominal rate. Senders 1.2 %
+  fast and slow are tested at 256-clock ticks (1,536 clocks a bit).
+- The SYN generator sends AUTO-SYN after 84 bit times of HIGH (35 ms);
+  after the master's own telegram it comes about 10 bit times later (up
+  to 41.7 ms), because the report and the resync come first.
+- Each program takes two quarters: a master on thread 0 and a master or
+  the slave on thread 2 fit together, with threads 1 and 3 stopped.
+
+- **Host words**: `ebus_master` takes its address QQ (both nibbles in
+  0, 1, 3, 7 or F, 6.2.2.1) and whether to be the SYN generator, then
+  per telegram a header (ZZ, the data count and the kind), PB, SB and
+  the data bytes; it reports the slave's answer bytes and a status word
+  (OK, NACKED, NOANS, CRCERR, REP, SREP). Lost arbitration is not
+  reported: the telegram waits for the next SYN.
+- **Words**: `ebus_master` 250 at thread 0 (228 of code, 22 of data,
+  0x000-0x0F9) and 256 at thread 2 (0x100-0x1FF; data through `MOV16`,
+  so the same source assembles for both); `ebus_slave` 242 at thread 0
+  (203 of code, 39 of data) and 248 at thread 2. A first master that
+  built the expanded telegram in memory before sending it was 322
+  words; expanding and adding to the CRC symbol by symbol, between
+  characters, brought it to 250.
+- **`--strict`**: `ebus_master` 19 deadline pairs, worst slack 64 clocks
+  at the 64-clock tick, one `.bounded` (the guarded POP of a header);
+  `ebus_slave` 15 pairs, worst slack 32 clocks, one `.bounded` (the
+  guarded POP of an answer); no staged edge late.
+
+### Tests: eBUS
+
+Tests: `tools/tests/test_fw_ebus.py`, 13 cases on the model, 6 of them
+on the RTL at 384 clocks a bit (reference model
+`tools/protomodels/ebus.py`, written from the specification: the CRC,
+the expansion, telegram builders, a decoder, a SYN generator, a slave, a
+master and the wired-AND bus). Pin timing in every scenario: every edge
+of every symbol within 1 clock of the grid its start edge sets; at 2400
+bit/s the bit time is exactly 18,937.5 clocks (0.0 % against the
+specification's +/- 1.2 %); every address byte after SYN inside the
+window of 6.3.
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_ebus_master_captured_telegram` | RTL and model | a telegram captured on a real bus (ebusd wiki) sent to a model slave, every symbol equal to the capture, CRCs included, then the master's SYN |
+| `test_ebus_master_captured_telegram_2400` | model | the same at 2400 bit/s, the address 4306.1 us after the SYN |
+| `test_ebus_master_escapes_and_bad_answer` | RTL and model | A9h and AAh expanded both ways; a spoiled answer NACKed and repeated |
+| `test_ebus_master_part_nacked_repeats` | model | a master part NACKed once (REP) and twice (NACKED) |
+| `test_ebus_master_broadcast_short` | RTL and model | a one-byte broadcast right after the first SYN (2,326,925 ns simulated on the RTL) |
+| `test_ebus_two_masters_arbitrate` | RTL and model | two Loom masters on threads 0 and 2: 10h beats 31h, both captured telegrams exact |
+| `test_ebus_master_and_slave` | RTL and model | the Loom master asking the Loom slave, A9h/AAh in both parts, both hosts' reports and every symbol checked |
+| `test_ebus_slave_nacks_bad_crc` | RTL and model | a model master's spoiled master part NACKed, repeated and answered; a telegram to another address left alone |
+| `test_ebus_slave_sender_rate_off[-0.012, 0.012]` | model | senders 1.2 % slow and fast at 1,536 clocks a bit |
+| `test_ebus_broadcast` | model | a broadcast taken by the slave without ACK |
+| `test_ebus_master_is_syn_generator` | model | the master as the SYN generator, AUTO-SYN after 84 bit times of HIGH |
+| `test_ebus_model_crc_vectors` | model (pure) | the reference model against ebusd's vector and the captures |
+
+The six RTL scenarios took 27.62 ms simulated together, 274 s wall.
+The director's check after the merge: both programs assemble clean
+under `--strict`, 36 Python tests passed, the three import checks pass,
+and the RTL 6 of 6.
+
+- **Time to green** (from the agent's log): `ebus_master` about 41
+  minutes, rewritten twice for the word budget, and `ebus_slave` about
+  22 minutes, each from its first line to green on both the model and
+  the RTL. The tests' model SYN generator first counted from the image
+  load, so a first SYN could come before RUN; it was made relative to
+  RUN and every scenario was run again.
+- **PHY-GL-SDF candidate**: `test_ebus_master_broadcast_short` (the
+  Loom master alone; 2,326,925 ns simulated on the RTL). Gate-level run:
+  group q83 in `scripts/gl/sdf_groups.txt`, [pending: gate-level q83].
+
+Not done: no real eBUS, transceiver or heating appliance was used; the
+application layer was not read; the lock counter is not kept; stop bits
+are not checked; the programs take senders 1.2 % off rate only at
+256-clock ticks or slower, not at the 64-clock floor.

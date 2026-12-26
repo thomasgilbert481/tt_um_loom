@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 291 programs written after the hardware froze (290 for
+There are 295 programs written after the hardware froze (294 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 295 `.loom` files that are not design targets, which include
+the 299 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -125,9 +125,12 @@ more were written late on 2026-12-25, on the same RTL: `ais_tx` and
 `ais_rx` (AIS, the ship Automatic Identification System, at baseband),
 `modeac_xpdr` and `modeac_rx` (an SSR Mode A/C transponder and reply
 decoder at baseband) and `dsc_tx` and `dsc_rx` (VHF Digital Selective
-Calling at baseband).
+Calling at baseband). Four more were written on 2026-12-26, on the same
+RTL: `sgpio_init` and `sgpio_target` (an SGPIO initiator and target,
+the drive-backplane LED bus of SFF-8485) and `ebus_master` and
+`ebus_slave` (eBUS, the heating-system bus).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 291.
+judge-style trial, which is not one of the 295.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -435,7 +438,11 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `modeac_rx` | 2026-12-25 | about 23:33 | about 23:34 | 23:36 (model 23:35); the RTL at the real rate | 3 min | 64 | 7754597 |
 | `dsc_tx` | 2026-12-25 | about 23:27 | 23:31 | 23:37; the RTL at the proved 101-clock tick for the first bits | about 10 min | 106 | a2f8c92 |
 | `dsc_rx` | 2026-12-25 | 23:38 | about 23:44 | 00:14 on 2026-12-26 (model 23:46); the RTL at a scaled bit of 544 clocks | about 36 min | 208 | a2f8c92 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 291, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `sgpio_init` | 2026-12-26 | 00:17 | 00:18 | 00:24 (model about 00:20); the RTL at the real 99.7 kHz bit rate, the 1/64 s time base scaled | about 7 min | 176 code + 80 data | 5af4b9c |
+| `sgpio_target` | 2026-12-26 | about 00:22 | 00:24 | 00:35 (model 00:32); the RTL at the real bit rate, the reset watch scaled | about 13 min | 123 code + 59 data | 5af4b9c |
+| `ebus_master` | 2026-12-26 | 00:17 | 00:33 (the final form, after two rewrites for the word budget) | 00:58 (model 00:37); the RTL at 384 clocks a bit, the real 2400 bit/s on the model | about 41 min | 250 at thread 0 (228 code, 22 data) | 87a982c |
+| `ebus_slave` | 2026-12-26 | 00:33 | 00:34 | 00:55 (model 00:44); the RTL at 384 clocks a bit | about 22 min | 242 at thread 0 (203 code, 39 data) | 87a982c |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 295, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -967,6 +974,20 @@ Programs written in later nights are added here as they are integrated.
   Mode A/C agent's first receiver, on the transponder's tick, missed
   0.35 us pulses 0.10 us early, so the receiver runs a tick twice as
   fine.
+- Then SGPIO and eBUS (two agents at once, on 2026-12-26). SGPIO took
+  about 7 minutes for `sgpio_init` (after about 10 minutes reading
+  SFF-8485 and planning) and about 13 for `sgpio_target`; eBUS about 41
+  minutes for `ebus_master`, rewritten twice to fit the word budget (a
+  first form that built the expanded telegram in memory came to 322
+  words; expanding and adding to the CRC symbol by symbol brought it to
+  250), and about 22 for `ebus_slave`. On the way the SGPIO agent found
+  the edges in its work order reversed against SFF-8485 (the lines
+  change on the SClock rise and are latched on the fall, 7.2 and Table 5
+  note b) and followed the document, and its first target served the
+  host only at SClock rises, so a bus parked low could never be read;
+  the eBUS agent found that eBUS's CRC is the remainder of the expanded
+  symbol stream itself, crc = T[crc] ^ symbol, which a stock CRC-8
+  routine gets wrong, and ran it on the CRC unit as a byte divider.
 
 ## Three time measures
 
@@ -1049,7 +1070,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 291) and
+(ten of the 295) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -1058,7 +1079,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, O-QPSK, ITM trace, CAN FD receiver, AIS, Mode A/C and DSC rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, O-QPSK, ITM trace, CAN FD receiver, AIS, Mode A/C, DSC, SGPIO and eBUS rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -1106,8 +1127,9 @@ the DCS, NAVTEX and KeeLoq rows (2026-12-24, commits 9820228,
 (2026-12-25, commits 797276e, c514350 and e0198a3), the Bluetooth LE
 and O-QPSK rows (2026-12-25, commits 90563ab and df75141), the ITM
 trace rows (2026-12-25, commit d2b02db), the CAN FD receiver row
-(2026-12-25, commit de56742) and the AIS, Mode A/C and DSC rows
-(2026-12-25, commits 8150977, 7754597 and a2f8c92)
+(2026-12-25, commit de56742), the AIS, Mode A/C and DSC rows
+(2026-12-25, commits 8150977, 7754597 and a2f8c92) and the SGPIO and
+eBUS rows (2026-12-26, commits 5af4b9c and 87a982c)
 were written on
 that RTL: `src/` at those commits
 is the same as at 033939f.

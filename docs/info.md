@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-310 programs come with the design (the `.loom` files in `firmware/` at
-7ffcec0, with the HP-IL loop device and the LocalTalk, Maple bus,
+314 programs come with the design (the `.loom` files in `firmware/` at
+26196c9, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
 PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
-KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C and VHF DSC programs and the CAN FD receiver
+KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO and eBUS programs and the CAN FD receiver
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-291 more were written after the hardware was complete: 290 for
+295 more were written after the hardware was complete: 294 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -167,6 +167,9 @@ side of the PS/2 host above). By date and RTL:
   System) transmitter and receiver at baseband, an SSR Mode A/C
   transponder and a decoder of its replies at baseband, and a VHF
   Digital Selective Calling encoder and decoder at baseband.
+- 4 more on 2026-12-26: an SGPIO initiator and target (the bus on
+  which a storage controller drives a drive backplane's LEDs), and an
+  eBUS master and slave (the bus of European heating systems).
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -180,8 +183,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 291. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 291 (the repository's
+the 295. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 295 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -261,7 +264,20 @@ serializer and with the receiver and still pass. Among the 291 (the repository's
   on the bit engine; Rockwell's manual could not be read, so the rules
   come from an open driver and are unchecked against it; no BCC; two
   nodes fill 508 of the 512 words; the RTL runs a scaled bit time, the
-  model also 19200 baud).
+  model also 19200 baud), and eBUS, the bus of European heating
+  systems, a master and a slave (2400 bit/s characters, SYN,
+  arbitration on the address byte, A9h/AAh expansion, the CRC-8 on the
+  bit engine's CRC unit used as a byte divider, ACK/NACK and one
+  repetition; from the eBUS Specification V1.3.1, read from a public
+  mirror, the application-layer document not found and not needed; two
+  telegrams captured on a real bus, from the ebusd wiki, reproduced
+  symbol for symbol, and two Loom masters arbitrate; cut to fit two
+  masters in 512 words: no lock counter, the host states the telegram
+  type, any answer but ACK is a NACK, stop bits not checked; the
+  programs do not watch the bus while loading or reporting and resync
+  after ten idle bit times; who sends SYN after a failed telegram is not
+  specified; threads 1 and 3 must not run; the RTL runs 384 clocks a
+  bit, the model also 2400 bit/s).
 - Networks: a PJON node on its SoftwareBitBang one-wire multi-master
   bus (PJDL mode 1, CRC8 packets with the synchronous acknowledgement;
   no random back-off, so two Loom nodes ready together collide; one node
@@ -582,7 +598,20 @@ serializer and with the receiver and still pass. Among the 291 (the repository's
   flash's limit, because a data half period is one tick and the schedule
   is proved only down to 16 clocks; the clock's high phase stretched
   after each byte while the byte is stored; which flash the Pmod carries
-  was not checked; the RTL runs the real rate).
+  was not checked; the RTL runs the real rate), and SGPIO, the bus on
+  which a SAS/SATA controller drives a drive backplane's activity,
+  locate and error LEDs, an initiator and a target (from SFF-8485 Rev
+  0.7, with intel/ledmon's `smp.c` as a cross-check; SFF-8489 was not
+  read; lines change on the SClock rise and are latched on the fall,
+  7.2 and Table 5 note b; 99.7 kHz with every Table 5 minimum met;
+  Table 16's blink rate read as the period, as ledmon does; Table 27's
+  codes 100b and 101b read as enable and off; MAXIMUM ACTIVITY ON, FORCE
+  and STRETCH ACTIVITY OFF and the general-purpose mode of 8.3 are not
+  implemented; the target keeps streams up to 48 bits and has LED pins
+  for drives 0 and 1 only; answers that find the output FIFO full are
+  dropped; the initiator spills into thread 1, so threads 1 and 2 must
+  not run with the pair; the RTL runs a scaled 1/64 s time base at the
+  real bit rate).
 - Programming: a Microchip UPDI programmer for the newer AVR
   microcontrollers, on one open-drain wire at 115200 baud (BREAK, SYNCH,
   the target's guard time, parity and stop-bit checks and a read-back of
