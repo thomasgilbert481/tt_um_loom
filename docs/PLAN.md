@@ -1815,3 +1815,26 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   scenario (docs/reviews/d037-q-results.txt). Counts at f98f923: 304
   programs, 285 written after the hardware, 165 protocols. The chip was
   not touched.
+- 2026-12-25/26 (night): five more protocols Loom was not designed for,
+  in two batches, 10 programs: AIS (the ship identification burst, ITU-R
+  M.1371-6, on the NRZI encoder and CRC unit, in a 256-bit slot), SSR
+  Mode A/C (a transponder that times the P1 to P3 interrogation, honours
+  P2 suppression and answers after 3 us, and a reply decoder), VHF
+  Digital Selective Calling (ITU-R M.493-16: 1200 bit/s AFSK, time
+  diversity, ECC), SGPIO (SFF-8485 drive-bay LED streams, initiator and
+  backplane target) and eBUS (the heating-system bus: two Loom masters
+  arbitrating on the address byte after SYN, escaping and the eBUS
+  CRC-8, master and slave). Each cites the documents it was written
+  from and reproduces published examples where they exist (pyais's
+  position report for AIS, two captured telegrams from the ebusd wiki
+  for eBUS). Where a document could not be read it says so: Mode A/C's
+  windows come from a transponder installation manual, not ICAO Annex
+  10 or RTCA DO-181. Where a program falls short the write-up says so:
+  AIS has no UTC slot sync; DSC is VHF only and fills all 512 words
+  with its decoder; eBUS dropped the lock counter and stop-bit checks to
+  fit two masters. Gate level on the submitted netlist: q79 to q83, one
+  scenario each, 5 of 5 passed, so with gate 7 there are 157 groups and
+  221 scenario runs and every one of the 170 protocol rows has a passing
+  gate-level scenario (docs/reviews/d037-q-results.txt). Counts at
+  26196c9: 314 programs, 295 written after the hardware, 170 protocols.
+  The chip was not touched.

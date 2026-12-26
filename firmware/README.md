@@ -22748,7 +22748,9 @@ and the RTL 6 of 6.
   RUN and every scenario was run again.
 - **PHY-GL-SDF candidate**: `test_ebus_master_broadcast_short` (the
   Loom master alone; 2,326,925 ns simulated on the RTL). Gate-level run:
-  group q83 in `scripts/gl/sdf_groups.txt`, [pending: gate-level q83].
+  group q83 in `scripts/gl/sdf_groups.txt`, passed on the submitted
+  netlist on 2026-12-26 (2.33 ms simulated, 1,036 s;
+  `docs/reviews/d037-q-results.txt`).
 
 Not done: no real eBUS, transceiver or heating appliance was used; the
 application layer was not read; the lock counter is not kept; stop bits
