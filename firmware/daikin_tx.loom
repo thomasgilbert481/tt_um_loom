@@ -1,0 +1,213 @@
+; daikin_tx.loom
+; Daikin air-conditioner infrared transmitter (the DAIKIN message of the
+; ARC433 remotes: 35 bytes in three frames) on OUT0, its state kept in data
+; memory and edited by the host field by field through INQ[0].
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; infrared. As in ir_nec_tx.loom, the 38 kHz carrier is made by the
+; deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10, D-016), built
+; for WS2812 pulses, on the fractional tick divider (TICK_FRAC, SEMANTICS 4),
+; built for UART rates. New here: the remote's whole state lives in data
+; memory (LD/ST, SEMANTICS 6.11, D-027, built for device emulation such as a
+; 24C02), the host edits it by byte or by bit field, and the program adds
+; the three checksums while it sends. What the firmware does that no
+; hardware does: the carrier, the pulse-distance envelope, the five-bit
+; leader, the three frames with their sums, and the field edits.
+;
+; Source. Daikin publishes no specification. The format and every time are
+; IRremoteESP8266's (src/ir_Daikin.h lines 155-180, src/ir_Daikin.cpp
+; IRsend::sendDaikin lines 67-110 and checksum lines 153-157), cross-checked
+; with ToniA's arduino-heatpumpir (DaikinHeatpumpIR.cpp), which has the same
+; frames, bit order and sum but times up to 20 % different and no leader.
+;
+; Pin: LED = OUT0, push-pull, high = LED on, through a transistor (a pad
+; cannot drive an IR LED's 50..100 mA). Idle low: the LED is off.
+;
+; Host words (FIFO space, thread 0):
+;   send:        bit 15 = 1 (bits 14:0 ignored): send the state once.
+;   byte write:  bits 15:14 = 00, bits 13:8 the byte index i, bits 7:0 the
+;                value: state[i] = value.
+;   field write: bits 15:14 = 01, bits 13:8 i, bits 7:0 a mask m; the next
+;                word's bits 7:0 are the value v:
+;                state[i] = (state[i] & ~m) | (v & m).
+;   An index of 35 or more is ignored (and the field write's value word with
+;   it). Writes to the sum bytes 7, 15 and 34 are allowed and pointless: the
+;   program replaces them with the sums on the wire. Nothing is pushed to
+;   OUTQ. The image starts with IRremoteESP8266's default state (stateReset,
+;   ir_Daikin.cpp lines 161-185), so a host edits only what it changes: for
+;   example byte 22 is the temperature in half degrees C, byte 21 bit 0 the
+;   power and bits 6:4 the mode (ir_Daikin.h, the DaikinESP struct).
+;   A word that arrives while a message is going out waits in INQ (four
+;   words); edits apply to the next send.
+;
+; Wire format (IRremoteESP8266): a leader of five 0 bits with no header, a
+; footer mark and a 29.428 ms space; then three frames of 8, 8 and 19 bytes,
+; each a 3650 us header mark, a 1623 us space, its bytes least significant
+; bit first, a footer mark and a 29.428 ms space. A bit is a 428 us mark
+; then 428 us of space (0) or 1280 us (1). Each frame's last byte (7, 15,
+; 34) is the low 8 bits of the sum of its other bytes.
+;
+; Tick (set by the host before RUN): a third of a carrier period,
+; TICK = f_clk / 114 kHz.
+;   45.45 MHz: TICK_INT 398, TICK_FRAC 175 (398.6836 clocks, ideal
+;     398.6842): carrier 38,000.06 Hz, every edge within one clock of its
+;     ideal place.
+;   The RTL tests use TICK_INT 16, a scaled line (the same message in ticks).
+; The deadline schedule is proved for ticks of 16 clocks or more (.tick).
+;
+; Duty 1/3 (one tick high, two low), as ir_nec_tx.loom: the receiver module
+; filters the fundamental, 87 % of a square wave's, at two thirds of the LED
+; current; IRremoteESP8266 sends 50 %, and receiver modules take either.
+;
+; Envelope in ticks (8.772 us). A burst of n cycles lasts 3n - 2 ticks from
+; its first rise to its last fall; a space runs to the next first rise.
+;   bit and footer mark  17 cycles   49 ticks    429.8 us  (428, +0.4 %)
+;   header mark         139 cycles  415 ticks   3640.4 us  (3650, -0.3 %)
+;   0 space                          49 ticks    429.8 us  (428, +0.4 %)
+;   1 space                         146 ticks   1280.7 us  (1280, +0.1 %)
+;   header space                    185 ticks   1622.8 us  (1623, -0.0 %)
+;   gap                            3355 ticks  29429.8 us  (29428, +0.0 %)
+; A message is about 50 k ticks (441 ms for the default state).
+;
+; Timing. Every edge is a staged write landed by a WAITD (SEMANTICS 6.10),
+; so it falls on the exact clock edge of its tick whatever the code between
+; deadlines does. The burst loop is the subroutine `burst`, entered two
+; ticks before the first rise. A byte's load, its sum and the choice of the
+; checksum are done in the space after the previous bit's mark, before that
+; space's WAITD, so they never delay an edge.
+;
+; Words: 86 of code and 35 of state (one byte a word), 121 of thread 0's
+; 128; nothing outside its quarter.
+;
+; Registers: r0 command word, then a memory address and the gap count; r1
+; the field value, then the carrier cycles of a burst; r2 the byte on the
+; wire; r3 its bits left (0: the next mark is the footer); r4 the frame's
+; bytes left after this one; r5 the index of the next byte; r6 the frame's
+; running sum (the field mask in a write); r7 this bit, and scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   LED = OUT0
+        .tick   16                      ; the shortest tick the schedule is proved for
+        .equ    CYC   = 17              ; carrier cycles in a bit or footer mark
+        .equ    HCYC  = 139             ; carrier cycles in a header mark
+        .equ    ZS    = 49              ; 0 space, ticks
+        .equ    OS    = 146             ; 1 space
+        .equ    HS    = 185             ; header space
+        .equ    GAPN  = 13              ; the gap: GAPN * 255 + GAPR + 2 = 3355
+        .equ    GAPR  = 38
+        .equ    LEN   = 35              ; state bytes
+        .equ    LEAD  = 2               ; ticks from SETD to the leader's first deadline
+
+start:  SETP    LED, 0                  ; LED off
+
+; Idle: take host words; edit the state or send it.
+idle:   POP     r0                      ; blocks while INQ is empty
+        ADD     r7, r0, r0              ; C = bit 15: send
+        BC      send
+        MOV     r1, r0                  ; a byte write: the value in bits 7:0
+        LDI     r6, 0xFF                ; and every bit of the byte
+        ADD     r7, r7, r7              ; C = bit 14: a field write
+        BNC     put
+        MOV     r6, r0                  ; the mask in bits 7:0
+        POP     r1                      ; the value word (blocks until queued)
+put:    MOV     r7, r0
+        SHRI    r7, 8
+        ANDI    r7, 63                  ; the index
+        CMPI    r7, LEN
+        BC      idle                    ; 35 or more: ignored
+        LDI     r0, state
+        ADD     r0, r0, r7
+        LD      r2, r0, 0               ; the byte now
+        LDI     r7, 0xFF
+        AND     r6, r6, r7              ; m
+        AND     r1, r1, r6              ; v & m
+        NOT     r6, r6
+        AND     r2, r2, r6              ; byte & ~m
+        OR      r2, r2, r1
+        ST      r2, r0, 0
+        JMP     idle
+
+; Send: the leader is five 0 bits and a footer, sent by the bit loop as a
+; "frame" of one byte with five bits and no header.
+send:   LDI     r5, 0                   ; the next byte to load: byte 0
+        LDI     r2, 0                   ; five 0 bits
+        LDI     r3, 5
+        LDI     r4, 1                   ; one "byte", then the footer
+        LDI     r1, CYC
+        SETD    LEAD                    ; re-anchor after the unbounded POP
+
+; The bit loop. Entered with r1 = CYC and TD two ticks before a mark's first
+; rise. After the mark: the footer (r3 = 0) goes to the gap; a bit picks
+; its space, and if it ends a byte the next byte is loaded (the sum in
+; place of the frame's last byte) before the space's WAITD.
+bit:    CALL    burst                   ; the mark; back at its last fall
+        TEST    r3, r3
+        BZ      gap                     ; that was the footer mark
+        SHRI    r2, 1                   ; C = this bit
+        LDI     r7, 0
+        BNC     b0
+        LDI     r7, 1
+b0:     DEC     r3
+        BNZ     space                   ; more bits in this byte
+        DEC     r4
+        BZ      space                   ; the frame's last bit: the footer next
+        LDI     r0, state
+        ADD     r0, r0, r5
+        LD      r2, r0, 0               ; the next byte
+        INC     r5
+        CMPI    r4, 1
+        BNZ     nsum
+        MOV     r2, r6                  ; the frame's last byte: its sum
+nsum:   ADD     r6, r6, r2              ; (only the low 8 bits are sent)
+        LDI     r3, 8
+space:  LDI     r1, CYC
+        TEST    r7, r7
+        BNZ     one
+        WAITD   ZS - 2                  ; a 0 (the burst's WAITD 2 ends it)
+        JMP     bit
+one:    WAITD   OS - 2                  ; a 1
+        JMP     bit
+
+; The gap after a footer: 3355 ticks to the next header's first rise.
+gap:    LDI     r0, GAPN
+gl:     WAITD   255
+        DJNZ    r0, gl
+        CMPI    r5, LEN                 ; all 35 bytes sent?
+        WAITD   GAPR
+        BZ      idle                    ; yes (the gap kept the spacing)
+
+; A frame: header mark and space; the first byte is loaded in the space.
+        LDI     r1, HCYC
+        CALL    burst                   ; the header mark
+        LDI     r4, 8                   ; frames 1 and 2: 8 bytes
+        CMPI    r5, 16
+        BNZ     h8
+        LDI     r4, 19                  ; frame 3: 19 bytes
+h8:     LDI     r0, state
+        ADD     r0, r0, r5
+        LD      r2, r0, 0               ; the frame's first byte
+        INC     r5
+        MOV     r6, r2                  ; the running sum
+        LDI     r3, 8
+        LDI     r1, CYC
+        WAITD   HS - 2                  ; the header space
+        JMP     bit
+
+; The carrier: r1 cycles, each a rise, one tick high, two ticks low. Entered
+; with TD two ticks before the first rise; returns with TD at the last fall.
+burst:  SETP    LED, 1, D
+        WAITD   2                       ; the rise lands here
+        SETP    LED, 0, D
+        WAITD   1                       ; the fall, one tick later
+        DJNZ    r1, burst
+        RET
+
+; The state, one byte a word: IRremoteESP8266's stateReset, sums included
+; (ir_Daikin.cpp lines 161-185). Edited by the host; the sums are recomputed
+; on every send.
+state:  .word   0x11, 0xDA, 0x27, 0x00, 0xC5, 0x00, 0x00, 0xD7
+        .word   0x11, 0xDA, 0x27, 0x00, 0x42, 0x00, 0x00, 0x54
+        .word   0x11, 0xDA, 0x27, 0x00, 0x00, 0x49, 0x1E, 0x00, 0xB0, 0x00
+        .word   0x00, 0x06, 0x60, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x4F

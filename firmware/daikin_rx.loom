@@ -1,0 +1,191 @@
+; daikin_rx.loom
+; Daikin air-conditioner infrared receiver (the DAIKIN message of the ARC433
+; remotes) on IN0, for the output of a demodulating receiver module (a
+; TSOP38238 or alike: low while a 38 kHz burst is present). It decodes every
+; frame of a message, checks each frame's sum, and reports the bytes and a
+; status word per frame through OUTQ[0].
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; infrared. The program measures every mark and space with the timed waits
+; (`WAITP ... T` against a `SETD` deadline, SEMANTICS 6.4), built for the
+; timeouts of PS/2 and I2C clock stretching. What the firmware does that no
+; hardware does: the pulse-distance decoding, the windows below, the frame
+; boundaries and the sum check.
+;
+; Source. Daikin publishes no specification. The format and the nominal
+; times are IRremoteESP8266's (src/ir_Daikin.h lines 155-180,
+; src/ir_Daikin.cpp sendDaikin lines 67-110, validChecksum lines 132-150),
+; whose own decoder accepts each time within 35 % (kDaikinTolerance, line
+; 173). ToniA's arduino-heatpumpir (DaikinHeatpumpIR.h lines 11-16) sends
+; the same frames with times up to 20 % away; the windows here take both.
+;
+; Pin: RX = IN0, idle high (the module's output, with its own pull-up).
+;
+; Result format (FIFO space read, thread 0), per frame, in order:
+;   data words:  bits 7:0 one byte, least significant bit first on the wire,
+;                bits 15:8 = 0; one word per whole byte as it completes.
+;   extra word:  only when bits are left over after the last whole byte:
+;                those bits, right-aligned (the leader gives 0x0000).
+;   status word: bit 15 = 1; bit 14 H, a header mark opened the frame; bits
+;                12:8 the whole bytes; bit 4 E, the frame ended on a mark or
+;                space out of its window; bit 3 OK, a header, at least two
+;                whole bytes, no bits left over, no E, and the last byte is
+;                the low 8 bits of the sum of the others; bits 2:0 the bits
+;                left over.
+; A whole DAIKIN message gives four status words: 0x8005 (the leader, five
+; 0 bits, after its extra word), then 0xC808, 0xC808 and 0xD308 with
+; their 8, 8 and 19 bytes. A host checks that the three sums are OK; the
+; program does not keep the message, only each frame.
+; The program blocks on a full OUTQ; a host must take each word within a
+; byte time (6.9 ms at the shortest) or the measurement it interrupts is
+; lost.
+;
+; Tick (set by the host before RUN): one carrier period, 26.32 us,
+; TICK = f_clk / 38 kHz.
+;   45.45 MHz: TICK_INT 1196, TICK_FRAC 13 (1196.05 clocks).
+;   The RTL tests use TICK_INT 48 (the transmitter's 16-clock tick, scaled).
+;
+; Windows, in ticks. IRremoteESP8266's 35 % and 5 carrier periods for the
+; receiver module (a TSOP's output pulse is the burst -5/f0 .. +5/f0,
+; Vishay TSOP382.. datasheet, as ir_nec_rx.loom cites), rounded out; the
+; split between a 0 and a 1 space is the program's choice, near their
+; geometric mean (24 ticks), moved up to 30 so a 0 stretched by the module
+; is still a 0:
+;   bit mark       428 us   16.3 t     5 .. 27
+;   header mark   3650 us  138.7 t    85 .. 192
+;   header space  1623 us   61.7 t    35 .. 88
+;   0 space        428 us   16.3 t     5 .. 29
+;   1 space       1280 us   48.6 t    30 .. 72
+;   gap         29428 us    1118 t    more than 72: the frame ends
+; A frame's first mark is either a header mark or a bit mark (the leader
+; has no header). A first mark shorter than 5 ticks is noise and is ignored
+; silently; any other pulse out of its window ends the frame with E, and
+; the receiver waits for an idle (high) line again.
+;
+; Measurement. Each pulse is timed from the slot that saw its first edge:
+; `SETD` there, then one timed wait per window edge, each `SETD` re-armed
+; from the timeout before it, within a slot or two of that tick. So a pulse
+; is measured to within one tick plus a few slots; the windows are wider
+; than that by several ticks. There is no glitch filter: a module's output
+; pulse shorter than a slot (4 clocks) can be missed (SEMANTICS 6.4), and a
+; longer glitch inside a frame ends it with E. This is weaker than
+; ir_nec_rx.loom, which filters glitches; the sums catch a corrupted frame.
+; There is no `WAITD`, so the deadline checker has no pair to prove.
+;
+; Words: 86, in thread 0's quarter.
+;
+; Registers: r0 the sum of the frame's whole bytes; r1 the status word;
+; r2 the byte being assembled (bits enter at bit 7); r3 its bits; r4 the
+; whole bytes; r5 the last whole byte; r6 = 0x80; r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0
+        .tick   48                      ; the RTL tests' tick (no WAITD to prove)
+        .equ    MMIN  = 5               ; bit mark
+        .equ    MMAX  = 27
+        .equ    HMMIN = 85              ; header mark
+        .equ    HMMAX = 192
+        .equ    HSMIN = 35              ; header space
+        .equ    HSMAX = 88
+        .equ    SMIN  = 5               ; a 0 space from here
+        .equ    SPLIT = 30              ; a 1 space from here
+        .equ    SMAX  = 72              ; longer: the gap, the frame ends
+        .equ    E_BIT = 0x10
+        .equ    OK_BIT = 0x08
+
+start:  LDI     r6, 0x80                ; the 1 bit entering a byte
+
+; Hunt: an idle (high) line, then the first mark of a frame.
+hunt:   WAITP   RX, 1
+h2:     SETD    255                     ; re-armed every 255 ticks
+        WAITP   RX, 0, T
+        BT      h2                      ; no mark yet
+        LDI     r1, 0
+        LDIH    r1, 0x80                ; status: bit 15
+        LDI     r0, 0
+        LDI     r2, 0
+        LDI     r3, 0
+        LDI     r4, 0
+; The first mark: a bit mark (5 .. 27 ticks) or a header mark (85 .. 192).
+        SETD    MMIN
+        WAITP   RX, 1, T
+        BNT     hunt                    ; shorter than a bit mark: noise, ignored
+        SETD    MMAX - MMIN
+        WAITP   RX, 1, T
+        BNT     space                   ; a bit mark: a frame with no header
+        SETD    HMMIN - MMAX
+        WAITP   RX, 1, T
+        BNT     err                     ; between the two windows
+        SETD    HMMAX - HMMIN
+        WAITP   RX, 1, T
+        BT      err                     ; too long
+        LDIH    r1, 0xC0                ; H
+        SETD    HSMIN                   ; the header space, 35 .. 88
+        WAITP   RX, 0, T
+        BNT     err
+        SETD    HSMAX - HSMIN
+        WAITP   RX, 0, T
+        BT      err
+; A bit mark, 5 .. 27 ticks.
+mark:   SETD    MMIN
+        WAITP   RX, 1, T
+        BNT     err
+        SETD    MMAX - MMIN
+        WAITP   RX, 1, T
+        BT      err
+; The space after it: 5 .. 29 a 0, 30 .. 72 a 1, longer the gap.
+space:  SETD    SMIN
+        WAITP   RX, 0, T
+        BNT     err
+        SETD    SPLIT - SMIN
+        WAITP   RX, 0, T
+        BNT     zero
+        SETD    SMAX - SPLIT
+        WAITP   RX, 0, T
+        BT      end                     ; the gap: the frame has ended
+        SHRI    r2, 1
+        OR      r2, r2, r6              ; a 1 (least significant bit first)
+        JMP     bit
+zero:   SHRI    r2, 1                   ; a 0
+bit:    INC     r3
+        CMPI    r3, 8
+        BNZ     mark
+        PUSH    r2                      ; a whole byte (blocks while OUTQ is full)
+        ADD     r0, r0, r2
+        MOV     r5, r2
+        LDI     r2, 0
+        LDI     r3, 0
+        INC     r4
+        JMP     mark
+
+; The end of a frame. OK: no bits left over, two bytes or more, a header,
+; and the last byte the sum of the others.
+end:    TEST    r3, r3
+        BNZ     rep                     ; bits left over
+        CMPI    r4, 2
+        BNC     rep                     ; fewer than two bytes
+        MOV     r7, r1
+        SHLI    r7, 2                   ; C = bit 14: H
+        BNC     rep
+        ADD     r7, r5, r5
+        SUB     r7, r0, r7              ; the others' sum less the last byte
+        SHLI    r7, 8                   ; Z: they agree in the low 8 bits
+        BNZ     rep
+        ORI     r1, OK_BIT
+        JMP     rep
+err:    ORI     r1, E_BIT
+rep:    MOV     r7, r4
+        ANDI    r7, 31
+        SHLI    r7, 8
+        OR      r1, r1, r7              ; whole bytes in 12:8
+        TEST    r3, r3
+        BZ      out
+        OR      r1, r1, r3              ; bits left over in 2:0
+        LDI     r7, 8
+        SUB     r7, r7, r3
+        SHR     r2, r2, r7              ; right-aligned
+        PUSH    r2
+out:    PUSH    r1
+        JMP     hunt                    ; which waits for an idle line first
