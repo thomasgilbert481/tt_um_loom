@@ -1,0 +1,270 @@
+; insteon_tx.loom - INSTEON powerline transmitter: BPSK carrier at the zero crossings (thread 0)
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035).
+;
+; Hardware used: the deadline-latched SETP ... D (D-016, built for exact
+; edges such as WS2812) on a fractional tick, which here makes the 131.65
+; kHz carrier edge by edge; the edge-wait WAITE (built for generic pin
+; waits) on the zero-crossing input; the NOW register and a run-time TD
+; (CSRW TD) to place each packet on an absolute tick; and the data memory
+; (LD/ST, D-027, built for tables and buffers) for the message. No
+; bit-engine feature is used: a phase-shift-keyed carrier has no
+; shift-register shape. What firmware does that no hardware does: it
+; measures the mains half-cycle and starts every packet 800 us BEFORE a
+; zero crossing it has not seen yet, splits the message into a Start
+; Packet and Body Packets with their sync bits and start codes, computes
+; the CRC, and makes the BPSK phase changes gradual (1.5 carrier cycles
+; at 1.5 times the frequency) as the INSTEON transmitter does.
+;
+; Pins: ZC = IN0 (zero-crossing square wave, every edge a crossing),
+; TX = OUT0 (the carrier as a logic-level square wave for a powerline
+; line driver and coupler; a real modem filters it to a sine).
+;
+; Sources: "INSTEON: The Details", Smarthome Technology, 2005-08-11, read
+; 2026-12-26, by printed page: p.15-17 fields (From, To, Flags, Cmd 1,
+; Cmd 2, 14 bytes of User Data if Extended, CRC); p.17-18 flags (bit 4
+; Extended); p.20 the CRC covers 9 or 23 bytes from the From Address,
+; "7-bit linear-feedback shift register with taps at the two
+; most-significant bits", with no polynomial or example; p.30-31 a Start
+; Packet is sync 10101010, start code 1001 and 12 data bits, a Body Packet
+; sync 10, start code 1001 and 18 data bits, 5 packets Standard (the last
+; four data bits ignored) and 11 Extended; p.32 131.65 kHz, bytes and bits
+; most significant first; p.33 10 carrier cycles a bit, a one begins with a
+; positive-going cycle, the phase reverses only where the bit changes, by
+; 1.5 cycles at 1.5 times the carrier; p.34 24 bits, 1.823 ms, "begin 800
+; microseconds before a zero crossing and last until 1023 microseconds
+; after"; p.35-36 a Standard message takes 6 crossings, an Extended one 13.
+; The CRC function itself is from Peter Shipley's insteonrf notes
+; (github.com/evilpete/insteonrf, Doc/pkt_format.txt), reverse-engineered
+; from INSTEON RF: r ^= b; r ^= ((r ^ (r << 1)) & 15) << 4, from 0. Using
+; it over the powerline byte order is a reading that no powerline capture
+; was found to check. The paper describes 60 Hz only.
+;
+; Readings where the paper is silent: the message bits run on across
+; packets (packet 0 data bits 0..11, packet k bits 12 + 18(k-1) on) and the
+; four ignored bits are zeros; the gradual phase change fills the first
+; carrier period of the new bit.
+;
+; Tick: one sixth of a carrier period, so a half-cycle is 3 ticks and each
+; of the three half-cycles of a phase change 2. At 45.45 MHz that is
+; 57.539 clocks: TICK_INT 57, TICK_FRAC 138, written by the host before
+; RUN. Packet timing is in ticks: 60 a bit, 1440 a packet, LEAD = 632
+; ticks (800.1 us) before the crossing. The fastest proved tick is 17
+; clocks, every staged edge exact (worst slack 7 clocks).
+;
+; Host interface (INQ): one message as 5 words (Standard) or 12
+; (Extended), two bytes a word, high byte first, From Address first; the
+; last word's low byte is a placeholder that the program replaces with the
+; CRC. The flags byte (word 3, high byte) bit 4 says which. OUTQ: after the
+; last packet, packets << 8 | CRC.
+;
+; Timing: at start the program measures one half-cycle H in ticks (two ZC
+; edges). For each message it waits for one crossing, reads NOW, and
+; starts packet k at NOW + H - LEAD + k H, through CSRW TD and WAITD 0, so
+; packet k lies across the k-th crossing after it. A packet is built in the
+; gap before it (untimed, about 300 slots, 1200 clocks; the gap is H - 1440 ticks,
+; 5142 at 60 Hz) and then sent with every edge on a tick. After a Standard
+; message the next message's sync crossing is the next one (6 crossings a
+; message), after an Extended one the one after (13).
+; Limits, said plainly: H is measured once, in whole ticks, so packet k can
+; be off by up to k + 1 ticks (1.27 us each, 14 us at the eleventh packet;
+; the paper gives no tolerance); the mains is assumed steady after start;
+; the gap must be longer than the build (H > 1440 ticks plus about 20
+; ticks at the real tick).
+;
+; Words: 180, at 0x000..0x0B3: thread 0's quarter and 0x080..0x0B3 of
+; thread 1's, so thread 1 must not run with it (insteon_rx runs on thread
+; 2). 15 of the words are data: the 13-word message buffer at 0x001 and
+; two variables.
+;
+        .imem   512
+        .pins   ZC = IN0, TX = OUT0
+        .equ    LEAD = 632              ; 800 us before the crossing, in ticks
+        .equ    BUF = 1                 ; 13 words: the message, then a zero pad
+        .equ    HADDR = 14              ; the half-cycle in ticks
+        .equ    ACK = 15                ; packets << 8 | CRC, for the host
+
+        .thread 0
+        .tick   17
+        JMP     start
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0   ; BUF
+        .word   0, 0                    ; HADDR, ACK
+start:  SETP    TX, 0
+        WAITE   ZC, ANY                 ; measure one half-cycle
+        CSRR    r3, NOW
+        WAITE   ZC, ANY
+        CSRR    r2, NOW
+        SUB     r2, r2, r3
+        LDI     r3, HADDR
+        ST      r2, r3, 0
+
+; ---- take one message: 5 words (Standard) or 12 (Extended), two bytes
+; each, high byte first; the last word's low byte is replaced by the CRC
+msg:    LDI     r5, BUF
+        LDI     r4, 0                   ; words taken
+        LDI     r6, 5                   ; words in the message
+        LDI     r1, 0                   ; CRC
+take:   POP     r0
+        CMPI    r4, 3                   ; word 3 holds the flags byte
+        BNZ     tk1
+        MOV     r2, r0
+        SHRI    r2, 13                  ; C = flags bit 4, Extended
+        BNC     tk1
+        ADDI    r6, 7
+tk1:    INC     r4
+        MOV     r2, r0
+        SHRI    r2, 8
+        CALL    crcb
+        CMP     r4, r6
+        BZ      last
+        MOV     r2, r0
+        SHLI    r2, 8
+        SHRI    r2, 8
+        CALL    crcb
+        ST      r0, r5, 0
+        INC     r5
+        JMP     take
+last:   SHRI    r0, 8
+        SHLI    r0, 8
+        OR      r0, r0, r1
+        ST      r0, r5, 0
+        LDI     r2, 0
+        ST      r2, r5, 1               ; pad: the 4 ignored bits are zeros
+        CMPI    r6, 12
+        BNZ     tk2
+        DEC     r6                      ; 11 packets for 12 words
+tk2:    MOV     r2, r6
+        SWAP    r2, r2
+        OR      r2, r2, r1
+        LDI     r3, ACK
+        ST      r2, r3, 0
+
+; ---- send: sync on one crossing, then one packet each half-cycle
+        WAITE   ZC, ANY
+        SETD    4
+        CSRR    r3, NOW
+        LDI     r2, HADDR
+        LD      r2, r2, 0
+        ADD     r3, r3, r2
+        MOV16   r2, LEAD + 3
+        SUB     r3, r3, r2              ; r3 = packet start - 3 ticks
+        LDI     r5, 0                   ; data bit offset
+        WAITD   1
+pkt:    CALL    build                   ; r0, r1 = the packet's 24 bits
+        SETD    1                       ; anchor: the build is untimed
+        CSRW    TD, r3
+        WAITD   0                       ; to 3 ticks before the start
+        LDI     r2, 24
+        SHLI    r0, 1                   ; bit 1 is a sync 1: phase one
+
+; phase one: a 1 bit is 10 carrier cycles, each high then low, 3 ticks a half
+P1:     LDI     r4, 10
+p1l:    SETP    TX, 1, D
+        WAITD   3
+        SETP    TX, 0, D
+        WAITD   3
+        DJNZ    r4, p1l
+N1:     DEC     r2
+        BZ      pend
+        CMPI    r2, 8
+        BNZ     n1s
+        MOV     r0, r1                  ; bits 17..24
+n1s:    SHLI    r0, 1
+        BC      P1
+        SETP    TX, 1, D                ; 1 to 0: 1.5 cycles at 1.5 times
+        WAITD   3
+        SETP    TX, 0, D
+        WAITD   2
+        SETP    TX, 1, D
+        WAITD   2
+        SETP    TX, 0, D
+        WAITD   2
+        SETP    TX, 1, D
+        WAITD   3
+        LDI     r4, 8                   ; then 8 cycles of phase zero
+        JMP     p0l
+
+; phase zero: each cycle low then high
+P0:     LDI     r4, 10
+p0l:    SETP    TX, 0, D
+        WAITD   3
+        SETP    TX, 1, D
+        WAITD   3
+        DJNZ    r4, p0l
+N0:     DEC     r2
+        BZ      pend
+        CMPI    r2, 8
+        BNZ     n0s
+        MOV     r0, r1
+n0s:    SHLI    r0, 1
+        BNC     P0
+        SETP    TX, 0, D                ; 0 to 1
+        WAITD   3
+        SETP    TX, 1, D
+        WAITD   2
+        SETP    TX, 0, D
+        WAITD   2
+        SETP    TX, 1, D
+        WAITD   2
+        SETP    TX, 0, D
+        WAITD   3
+        LDI     r4, 8                   ; then 8 cycles of phase one
+        JMP     p1l
+
+pend:   SETP    TX, 0, D                ; carrier off at the packet's end
+        WAITD   3
+        LDI     r2, HADDR
+        LD      r2, r2, 0
+        ADD     r3, r3, r2              ; next packet one half-cycle later
+        DJNZ    r6, pkt
+        LDI     r2, ACK
+        LD      r0, r2, 0
+        PUSH    r0
+        SHRI    r0, 8
+        CMPI    r0, 5
+        BZ      msg
+        WAITE   ZC, ANY                 ; Extended: one more crossing
+        JMP     msg
+
+; ---- build: the next packet in r0 (bits 1..16) and r1 (17..24 at the top)
+build:  LDI     r0, 0x29                ; body: sync 10, start code 1001
+        LDI     r7, 10                  ; data bits into r0
+        TEST    r5, r5
+        BNZ     bfill
+        MOV16   r0, 0xAA9               ; start: sync 10101010, code 1001
+        LDI     r7, 4
+bfill:  SHLI    r0, 1
+        CALL    getbit
+        BNC     bf1
+        ORI     r0, 1
+bf1:    DJNZ    r7, bfill
+        LDI     r7, 8
+bf2:    SHLI    r1, 1
+        CALL    getbit
+        BNC     bf3
+        ORI     r1, 1
+bf3:    DJNZ    r7, bf2
+        SHLI    r1, 8
+        RET
+
+; C = message bit r5 (MSB first), r5 + 1; uses r2, r4
+getbit: MOV     r2, r5
+        SHRI    r2, 4
+        LD      r2, r2, BUF
+        MOV     r4, r5
+        ANDI    r4, 15
+        INC     r5
+        SHL     r2, r2, r4
+        SHLI    r2, 1
+        RET
+
+; CRC of byte r2 into r1 (r ^= b; r ^= ((r ^ r << 1) & 15) << 4); uses r3
+crcb:   XOR     r1, r1, r2
+        MOV     r3, r1
+        SHLI    r3, 1
+        XOR     r3, r3, r1
+        ANDI    r3, 15
+        SHLI    r3, 4
+        XOR     r1, r1, r3
+        RET
