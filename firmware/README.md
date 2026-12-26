@@ -23061,7 +23061,8 @@ the three import checks pass, and the RTL 3 of 3.
   both the model and the RTL.
 - **PHY-GL-SDF candidate**: `test_insteon_tx_first_packet_at_the_crossing`
   (3,189,965 ns simulated on the RTL). Gate-level run: group q85 in
-  `scripts/gl/sdf_groups.txt`, [pending: gate-level q85].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-26 (3.19 ms simulated, 1,672 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no INSTEON device, modem, coupler or powerline capture was
 used; the CRC is unchecked on powerline; 50 Hz rests on the measured
@@ -23208,7 +23209,8 @@ passed, the three import checks pass, and the RTL 3 of 3.
 - **PHY-GL-SDF candidate**: `test_acars_loopback_short` (both
   programs, a 296-bit block at a half-bit of 128 clocks; 2,990,605 ns
   simulated on the RTL). Gate-level run: group q86 in
-  `scripts/gl/sdf_groups.txt`, [pending: gate-level q86].
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-26 (2.99 ms simulated, 1,707 s; `docs/reviews/d037-q-results.txt`).
 
 Not done: no radio, AM modulator or recorded ACARS frame was used;
 ARINC 618 was not read; the BCS is not checked against a captured

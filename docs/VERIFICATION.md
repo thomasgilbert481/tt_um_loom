@@ -374,7 +374,7 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | PHY-STA | setup and hold met at all three corners at 22 ns, 0 violations; one proved false path (below) | `hardening/reports/sta/summary.rpt` |
 | Route DRC, LVS, antenna | 0, 0 errors, 0 violating nets | `hardening/reports/` |
 | PHY-GL-SDF (gate 7) | Hazel job 2790176: 74 of 74 groups, 137 of 137 scenarios | below; [`reviews/d037-gate7.md`](reviews/d037-gate7.md) |
-| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 86 groups (q1 to q86), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed; q69 to q78 on 2026-12-25, 10 of 10 passed; q79 to q84 on 2026-12-26, 6 of 6 passed; q85 [pending: gate-level q85]; q86 [pending: gate-level q86] | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
+| PHY-GL-SDF (programs added after gate 7, two earlier protocols, four earlier bridges) | 86 groups (q1 to q86), one scenario each, run locally with gate 7's cell-model files: q1 to q37 on 2026-12-20, 37 of 37 passed; q38 to q46 on 2026-12-21, 9 of 9 passed; q47 to q58 on 2026-12-23, 12 of 12 passed, and q55 again on the fixed USB PD program, passed; q59 to q68 on 2026-12-24, 10 of 10 passed; q69 to q78 on 2026-12-25, 10 of 10 passed; q79 to q86 on 2026-12-26, 8 of 8 passed | below; [`reviews/d037-q-results.txt`](reviews/d037-q-results.txt) |
 | PHY-PRECHECK | hosted ttihp27a precheck passed: erx run 49607293025, main runs 49629084110 (033939f) and 49717847542 (e77f058, `info.yaml` pin labels only); packaged files equal the build's (SHA-256) | below |
 | PHY-GL (CI `gl_test`) | no longer run; gate 7 stands in for it | below |
 
@@ -1000,10 +1000,11 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   poll at the real 115200 baud; 1,525,845 ns simulated) ran from
   07:21:53 to 07:39:43 UTC on 2026-12-26: **passed**; q85 (the INSTEON
   transmitter's first packet at the zero crossing, on the scaled line;
-  3,189,965 ns simulated on the RTL): [pending: gate-level q85]; q86
+  3,189,965 ns simulated on the RTL) ran from 07:35:05 to 08:03:53 UTC:
+  **passed**; q86
   (the ACARS transmitter on thread 0 into the receiver on thread 1, a
   short block at a half-bit of 128 clocks; 2,990,605 ns simulated on the
-  RTL): [pending: gate-level q86].
+  RTL) ran from 07:45:19 to 08:14:51 UTC: **passed**.
 
 | Group | Program (scenario) | Simulated | Wall |
 |---|---|---|---|
@@ -1092,8 +1093,8 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
 | q82 | SGPIO initiator (`test_sgpio_init_four_drives_bit_for_bit`, the real 99.7 kHz bit rate) | 1.90 ms | 17 min |
 | q83 | eBUS master (`test_ebus_master_broadcast_short`, 384 clocks a bit) | 2.33 ms | 17 min |
 | q84 | i-BUS sensor (`test_ibus_sensor_answers_a_discover`, the real 115200 baud) | 1.53 ms | 17 min |
-| q85 | INSTEON transmitter (`test_insteon_tx_first_packet_at_the_crossing`, the scaled line) | [pending: gate-level q85] | [pending: gate-level q85] |
-| q86 | ACARS transmitter and receiver (`test_acars_loopback_short`, a half-bit of 128 clocks) | [pending: gate-level q86] | [pending: gate-level q86] |
+| q85 | INSTEON transmitter (`test_insteon_tx_first_packet_at_the_crossing`, the scaled line) | 3.19 ms | 28 min |
+| q86 | ACARS transmitter and receiver (`test_acars_loopback_short`, a half-bit of 128 clocks) | 2.99 ms | 28 min |
 
   The ccTalk, M-Bus, LocoNet, Maerklin-Motorola, PJON, OpenTherm,
   pulse dialing, Somfy RTS, Oregon Scientific, Bell 103, DF1, WWVB, SD,
@@ -1106,12 +1107,10 @@ LEF `2589f5077ecd66032474da5aaed82e56c2556b6ae0944f620976740201e56f79`
   the USB PD timing fix), none failing. With q82 and q83 that is 157
   groups and 221 scenario runs (219 distinct), none failing. With q84
   that is 158 groups and 222 scenario runs (220 distinct), none
-  failing. With q85 and q86 the totals will be 160 groups and 224
-  scenario runs (222 distinct): [pending: gate-level q85] and [pending:
-  gate-level q86]. Of the 173 rows of the README's post-hardware
-  protocol table, every one but INSTEON and ACARS has a scenario that
-  passed on the netlist; INSTEON is [pending: gate-level q85] and ACARS
-  [pending: gate-level q86].
+  failing. With q85 and q86 that is 160 groups and 224 scenario runs
+  (222 distinct), none failing. Of the 173 rows of the README's
+  post-hardware protocol table, every one has a scenario that passed on
+  the netlist.
 - PHY-PRECHECK: TT precheck clean on every push to main. For the
   submission, the hosted ttihp27a precheck (Tiny Tapeout's own checks,
   including KLayout DRC) runs on the packaged files:
