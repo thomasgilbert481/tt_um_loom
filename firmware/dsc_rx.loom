@@ -1,0 +1,327 @@
+; dsc_rx.loom
+; A VHF Digital Selective Calling (DSC) receiver at baseband: ITU-R
+; M.493-16 calls from the 1 200 bit/s bit stream of a DSC demodulator's data
+; slicer on RX (IN0), delivering each information character, which copy it
+; came from, the lost ones, and the ECC verdict to the host through OUTQ[2].
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core: pins,
+; deadlines, OUTQ (SEMANTICS 6.7) and LD/ST on the data memory (6.11, built
+; for tables and buffers). No hardware knows a synchronous 1 200 bit/s
+; stream, the ten-unit code or the time diversity: the firmware recovers
+; the bit clock with an early/late gate (as firmware/navtex_rx.loom does
+; for the CCIR 476 code), finds the character grid in the phasing
+; sequence, stores every slot, and when the call has ended pairs each DX
+; character with its RX copy five slots later, checks the ten-unit code of
+; both, keeps a good one, and checks the ECC. The input is the slicer's
+; bit stream, not the tone: the 1 300 / 2 100 Hz discriminator (sec 1.3.2)
+; belongs to the demodulator in front of the pin (B = 0, Y = 1).
+;
+; The rules (ITU-R M.493-16 Annex 1, read 2026-12-25; the reference model
+; tools/protomodels/dsc.py cites each point):
+;   Bit clock: 16 ticks a bit. Each bit is sampled at its expected start
+;   (e) and at its middle (d). When d differs from the previous bit p, e
+;   shows which side of the edge the start sample fell: e = d, the edge
+;   came early (the next start one tick earlier); e = p, late (one tick
+;   later). The first edge after stand-by starts the clock. This gate is
+;   the program's choice; sec 1.3.2 sets only the rate (1 200 bit/s, 30 in
+;   10^6), and sec 3.1 note 1 asks for character sync by character
+;   recognition, not by the dot pattern, which is what follows.
+;   Phasing (sec 3.3: two DX and one RX, two RX and one DX, or three RX):
+;   on every bit the program looks for a DX 125 followed by an RX phasing
+;   character 104..111 (sec 3.2) in the last 20 bits; that fixes the slot
+;   grid; the next RX phasing character, two slots later, must follow (so
+;   two RX and one DX), or the program goes back to hunting.
+;   Storage: every slot after the phasing match, as its raw ten bits, at
+;   BUF + its slot number (slot 0 is the first DX 125).
+;   End: a slot whose ten bits are exactly an EOS (117, 122 or 127, sec 9)
+;   ends the call seven slots later, which is where the RX copy of the ECC
+;   ends if that slot was the first DX EOS (Fig. A1-1b; later EOS copies
+;   end it later, which only reads a few idle slots more). Also the end of
+;   the buffer. Then the untimed part: DX character k (slot 2k) and its RX
+;   copy (slot 2k + 5, sec 1.2.1) are checked (sec 1.1.1: bits 8-10 count
+;   the B elements of bits 1-7) and the DX copy is taken if good, else the
+;   RX copy, else the character is lost. The format specifier is DX 6 and
+;   DX 7, both reported, since sec 4.2 asks a decoder to see it twice for
+;   distress alerts and all-ships calls (the host applies that rule); the
+;   body runs from DX 8 to the first EOS; the ECC is the next character,
+;   and must equal the XOR of the format specifier (DX 6's copy), the body
+;   and the EOS (sec 10.2).
+;   A body character that happens to be the exact ten bits of an EOS would
+;   end the storage early; Tables A1-4.1 and A1-4.9.1 use none in a body.
+;
+; Result format (FIFO space read, thread 2), one word per character:
+;   0x0000 | s     information character s (bits 6:0) from its DX copy
+;   0x0200 | s     the same from its RX copy: the DX copy failed the check
+;   0x0100         lost: both copies failed
+;   then one word for the ECC:
+;   0x8000 | e     ECC e received and it matches
+;   0x8100 | e     ECC e received but it does not match (or a character
+;                  was lost)
+;   0x8180         ECC lost, or no EOS found before the end of the buffer
+; The first two words are the format specifier's two copies (DX 6 and DX
+; 7), then the body, then the EOS. The
+; program waits on OUTQ (blocking PUSH) while it reports, and watches the
+; line again after the last word: a host that drains OUTQ keeps up with
+; calls sent back to back (sec 11.1) only if it pops promptly; the report
+; takes some 100 slots a character, about 7 000 clocks for a distress
+; alert (estimated from the code), a fifth of a bit at the real rate.
+;
+; Rate: 16 ticks a bit, the host's TICK_INT/TICK_FRAC: at the signed-off
+; 45.45 MHz a bit (37 875 clocks) is TICK_INT 2367, TICK_FRAC 48, exact.
+; The schedule is proved for ticks of 34 clocks or more (.tick): the
+; longest path, a hunting bit that finds a phasing match, is 59 slots in the
+; 7 ticks before an early start sample (2 clocks of slack at 34). The
+; tests' scaled bit is 16 ticks of TICK_INT 34, 544 clocks. The gate's
+; pull range: it moves one tick (1/16 bit) per transition, and a sender
+; 0.5 % off the nominal rate decodes in the tests.
+;
+; Memory (.imem 512): code and the phasing table PHT from 0x100 to 0x1CF,
+; 208 words, more than thread 2's quarter: it spills 80 words into thread
+; 3's quarter, so thread 3 must not be started with it. The slot buffer
+; BUF = 0x0B4 .. 0x0FF lies in thread 1's quarter, which dsc_tx.loom's
+; buffer also uses (from its end of code, 0x06A, to 0x0B3 when the two run
+; together), so thread 1 must not be started either. 76 words hold slots 0
+; to 75: calls of up to 25 characters, format specifier to EOS (a distress
+; alert is 16, a VHF individual call 21 or 23). Most of the size is the
+; untimed checker and merger, written apart from the timed part so that no
+; subroutine is shared across the deadline graph.
+; Registers in the timed part: r0 the last 16 bits (newest in bit 15), r1
+; the 16 before them (newest in bit 15), r2 bits left in the slot (a scratch while hunting),
+; r3 the address of the last stored slot, r4 the previous bit p, r5 the
+; state (0 hunting; the address of the PHT entry due next while confirming;
+; 1 phased; 9 .. 3 the slots left after an EOS), r6 e then the clock nudge
+; (0 earlier, 1 none, 2 later), r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 2
+        .pins   RX = IN0
+        .tick   34                      ; the shortest tick the pairs are proved for
+        .equ    TPB    = 16             ; ticks a bit
+        .equ    HALF   = TPB / 2
+        .equ    BUF    = 0x0B4          ; slot s at BUF + s (thread 1's quarter)
+        .equ    BUFEND = 0x0FF          ; the last word of the buffer
+        .equ    DXW    = 0x27D          ; ten bits of 125, the DX phasing (sec 3.2.1)
+        .equ    W117   = 0x175          ; ten bits of the three EOS (sec 9)
+        .equ    W122   = 0x17A
+        .equ    W127   = 0x07F
+        .equ    WAIT_E = 9              ; r5 after an EOS: seven slots to go
+
+start:  .csr    INGRP, pin(RX) | 1 << 5 ; IN reads RX alone, into bit 0
+
+; Stand-by. The first edge is a bit boundary: start the clock on it.
+acq:    LDI     r5, 0                   ; hunting
+        WAITE   RX, ANY                 ; the next edge (unbounded: stand-by)
+        IN      r4                      ; p = the level after it: no nudge first
+        SETD    0                       ; the boundary is now
+        JMP     dsamp
+
+bs0:    WAITD   HALF - 1                ; the start sample, a tick early
+        JMP     bsamp
+bs2:    WAITD   HALF + 1                ; a tick late
+        JMP     bsamp
+bs1:    WAITD   HALF
+bsamp:  IN      r6                      ; e
+dsamp:  WAITD   HALF
+        IN      r7                      ; d
+        CMP     r7, r4
+        MOV     r4, r7                  ; p for the next bit (MOV keeps flags)
+        LDI     r7, 1                   ; no transition: no nudge
+        BZ      nud
+        CMP     r6, r4                  ; e = d: the edge came before e
+        LDI     r7, 0
+        BZ      nud
+        LDI     r7, 2                   ; e = p: the edge came after e
+nud:    MOV     r6, r7
+        SHRI    r1, 1                   ; the 32-bit window moves one bit
+        LDI     r7, 0
+        LDIH    r7, 0x80                ; r7 = 0x8000
+        SHRI    r0, 1                   ; C = the bit going over to r1
+        BNC     win1
+        OR      r1, r1, r7
+win1:   CMPI    r4, 0
+        BZ      win2
+        OR      r0, r0, r7              ; the new bit, newest in bit 15
+win2:   CMPI    r5, 0
+        BNZ     phased
+
+; Hunting: DX 125 then an RX phasing character in the last 20 bits.
+        MOV     r7, r1
+        SHRI    r7, 12                  ; the older ten bits: 0-3 from r1,
+        MOV     r2, r0
+        SHLI    r2, 10
+        SHRI    r2, 6                   ; 4-9 from r0's low six
+        OR      r7, r7, r2
+        MOV16   r2, DXW
+        CMP     r7, r2
+        BNZ     next
+        MOV     r7, r0
+        SHRI    r7, 6                   ; the newer ten bits
+        MOV     r2, r7
+        SHLI    r2, 9
+        SHRI    r2, 12                  ; symbol >> 3: 13 for 104 .. 111
+        CMPI    r2, 13
+        BNZ     next
+        MOV     r5, r7
+        ANDI    r5, 7                   ; i = s - 104
+        MOV     r3, r5
+        SHLI    r3, 1
+        MOV16   r2, BUF + 15
+        SUB     r3, r2, r3              ; slot 2j + 1 = 15 - 2i ends here
+        MOV16   r2, PHT
+        ADD     r5, r5, r2              ; the table entry of s
+        LD      r2, r5, 0
+        CMP     r2, r7
+        BNZ     nophs                   ; a bad check: not phasing
+        SUBI    r5, 1                   ; confirming: s - 1 is due two slots on
+        LDI     r2, 10
+        JMP     next
+nophs:  LDI     r5, 0
+        JMP     next
+
+; Phased: count ten bits a slot; store each slot.
+phased: DJNZ    r2, next
+        LDI     r2, 10
+        ADDI    r3, 1                   ; the slot that just ended
+        MOV     r7, r0
+        SHRI    r7, 6                   ; its ten bits
+        ST      r7, r3, 0
+        MOV     r2, r5
+        SHRI    r2, 8
+        BZ      notcf
+        MOV     r2, r3                  ; confirming: at the next RX slot
+        SHRI    r2, 1                   ; (odd slot number: BUF is even)
+        BNC     slot
+        LD      r2, r5, 0               ; the ten bits of the RX phasing due
+        CMP     r2, r7
+        LDI     r5, 1                   ; phased (LDI keeps Z)
+        BZ      slot
+        LDI     r5, 0                   ; not there: hunt again
+        JMP     slot
+notcf:  CMPI    r5, 1
+        BNZ     tail
+        MOV16   r2, W117                ; an EOS? (sec 9)
+        CMP     r7, r2
+        BZ      eos
+        MOV16   r2, W122
+        CMP     r7, r2
+        BZ      eos
+        LDI     r2, W127
+        CMP     r7, r2
+        BNZ     full
+eos:    LDI     r5, WAIT_E
+        JMP     full
+tail:   SUBI    r5, 1                   ; slots left after the EOS
+        CMPI    r5, 2
+        BZ      stop
+full:   MOV16   r2, BUFEND
+        CMP     r3, r2
+        BC      stop                    ; the buffer is full
+slot:   LDI     r2, 10
+
+; The next start sample, nudged.
+next:   CMPI    r6, 1
+        BZ      bs1
+        CMPI    r6, 0
+        BZ      bs0
+        JMP     bs2
+
+; The call has ended: untimed from here. r0 the XOR so far (bit 8: a
+; character was lost), r1 the symbol, r2 its status, r3 the DX address.
+stop:   LDI     r0, 0
+        MOV16   r3, BUF + 12            ; DX 6: the format specifier
+        CALL    merge
+        CALL    report                  ; once into the ECC
+        ADDI    r3, 2                   ; DX 7: its second copy, reported
+        CALL    merge                   ; too (sec 4.2: a distress or all-ships
+        OR      r7, r2, r1              ; decoder must see it twice)
+        PUSH    r7
+        ADDI    r3, 2                   ; DX 8: the body
+body:   CALL    merge
+        CALL    report
+        MOV16   r7, 0x100
+        CMP     r2, r7
+        BZ      more                    ; a lost character is no EOS
+        LDI     r7, 117
+        CMP     r1, r7
+        BZ      ecc
+        LDI     r7, 122
+        CMP     r1, r7
+        BZ      ecc
+        LDI     r7, 127
+        CMP     r1, r7
+        BZ      ecc
+more:   ADDI    r3, 2
+        MOV16   r7, BUFEND - 5
+        CMP     r3, r7
+        BNC     body
+        JMP     eccl                    ; no EOS in the buffer
+ecc:    ADDI    r3, 2                   ; the ECC follows the EOS
+        CALL    merge
+        MOV16   r7, 0x100
+        CMP     r2, r7
+        BZ      eccl
+        XOR     r0, r0, r1              ; 0 if it matches and nothing was lost
+        MOV     r7, r1
+        LDIH    r7, 0x80                ; 0x8000 | e
+        CMPI    r0, 0
+        BZ      eccw
+        LDIH    r7, 0x81                ; 0x8100 | e
+        JMP     eccw
+eccl:   MOV16   r7, 0x8180
+eccw:   PUSH    r7
+        JMP     acq
+
+; Push r2 | r1 (r2 alone if lost) and fold it into r0.
+report: MOV16   r7, 0x100
+        CMP     r2, r7
+        BNZ     rep1
+        OR      r0, r0, r2              ; lost: bit 8 spoils the ECC check
+        PUSH    r2
+        RET
+rep1:   XOR     r0, r0, r1
+        OR      r7, r2, r1
+        PUSH    r7
+        RET
+
+; r1 = the symbol of DX at r3 or of its RX copy at r3 + 5, r2 = 0 (DX),
+; 0x200 (RX) or 0x100 (lost, r1 = 0).
+merge:  LD      r7, r3, 0
+        CALL    chk
+        LDI     r2, 0
+        BZ      mret
+        LD      r7, r3, 5
+        CALL    chk
+        MOV16   r2, 0x200
+        BZ      mret
+        MOV16   r2, 0x100
+        LDI     r1, 0
+mret:   RET
+
+; Z = 1 if the ten bits in r7 are a good character (sec 1.1.1), r1 its
+; seven information bits. Uses r4, r5, r6.
+chk:    MOV     r1, r7
+        SHLI    r1, 9
+        SHRI    r1, 9
+        MOV     r4, r1
+        LDI     r5, 0                   ; B elements
+        LDI     r6, 7
+chkb:   SHRI    r4, 1
+        BC      chk1
+        ADDI    r5, 1
+chk1:   DJNZ    r6, chkb
+        REV     r6, r5
+        SHRI    r6, 6
+        OR      r6, r6, r1              ; the ten bits it should have
+        CMP     r6, r7
+        RET
+
+; The RX phasing characters' ten bits, symbol 104 + i at PHT + i (sec 3.2.2).
+PHT:    .word   0x0E8                   ; 104
+        .word   0x369                   ; 105
+        .word   0x36A                   ; 106
+        .word   0x16B                   ; 107
+        .word   0x36C                   ; 108
+        .word   0x16D                   ; 109
+        .word   0x16E                   ; 110
+        .word   0x26F                   ; 111

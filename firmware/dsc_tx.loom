@@ -1,0 +1,226 @@
+; dsc_tx.loom
+; A VHF Digital Selective Calling (DSC) transmitter at baseband: ITU-R
+; M.493-16 calls (distress alerts, individual calls, any format the host
+; composes) as the 1 300 / 2 100 Hz audio FSK at 1 200 bit/s that a marine
+; radio puts on its FM transmitter on channel 70, as a phase-continuous
+; square wave on TX (OUT0), with KEY (OUT1) high while a call is going out
+; and the bit stream itself on DATA (OUT2), for a modem chip or a receiver.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core: the
+; per-thread fractional tick (TICK_INT/TICK_FRAC, built for UART baud
+; rates), the deadline schedule (WAITD 1 every tick, proved by the
+; checker), the deadline-latched pin write (SETP ... D, SEMANTICS 6.10,
+; built so that UART and timer edges land on the exact clock of their
+; tick), INQ (6.7), and LD/ST on the data memory (6.11, built for tables
+; and buffers). No hardware knows DSC or makes a tone. The firmware does
+; all of it: the ten-unit code (seven information bits and a count of their
+; B elements), the ECC, the dot pattern, the phasing sequence, the time
+; diversity (every character again five slots after its first copy), the
+; three EOS, and the tone synthesis itself (a numerically controlled
+; oscillator in software, one phase step a tick, phase-continuous across
+; bit boundaries), in the way firmware/bell202_mod.loom makes Bell 202.
+;
+; The air format (ITU-R M.493-16 Annex 1, read 2026-12-25; the reference
+; model tools/protomodels/dsc.py cites each point):
+;   sec 1.1.1   ten-bit characters: bits 1-7 information, least significant
+;               bit first; bits 8-10 the number of B (0) elements among
+;               them, most significant bit first; Y = 1, B = 0.
+;   sec 1.2.1   each character twice: DX, four other characters, RX.
+;   sec 1.3.2   VHF: tones 1 300 and 2 100 Hz (+-10 Hz), 1 200 bit/s
+;               (+-30 in 10^6); sec 1.4: the higher tone is B, the lower Y.
+;   sec 3.2     phasing: six DX 125; RX 111, 110, ..., 104.
+;   sec 3.4.2   a dot pattern of 20 bits at VHF for all calls.
+;   Fig. A1-1b  DX and RX alternate, DX first; RX slot j carries 111 - j
+;               for j < 8, then DX(j - 2); the DX tail is EOS, ECC, EOS,
+;               EOS, and the RX copy of the ECC is the last character.
+;   sec 9, 10.2 EOS three times in DX, once in RX; ECC = XOR of the
+;               information characters, the format specifier and EOS once.
+; The dot pattern starts with B (sec 3.4 allows B-Y or Y-B): the program's
+; choice. So does the wave's phase: high from the first bit.
+;
+; DATA is the bit being sent (Y = 1), written unstaged at each bit
+; boundary: it changes up to 24 slots (96 clocks) after the boundary's
+; tick, while the tone's own boundary is one tick late like every staged
+; edge, so DATA leads the tone by less than one tick (0.4 % of a bit). It
+; is 0 between calls.
+;
+; Host words (FIFO space, thread 0), one information character each:
+;     bits 6:0   the symbol, 0..127
+;     bit 15     1 on the last character, which is the EOS (117, 122, 127)
+; The first word is the format specifier, sent once by the host and twice
+; by the program; then the call's body in order; then the EOS with bit 15.
+; Nothing is checked: the host composes the call (Tables A1-4). At most 24
+; characters, format specifier to EOS, with dsc_rx.loom loaded beside it,
+; 62 alone (Memory below; a distress alert is 16, a VHF individual call 21
+; or 23). Nothing is written to OUTQ.
+;
+; Operation. The program pops the whole call first (the 4-word INQ cannot
+; hold one, and the air stream cannot pause), computing the ECC and each
+; character's ten-bit word, and writes the complete emission into memory:
+; two dot words, then every slot in air order, then the end marker 0x8000.
+; Then KEY rises and the timed loop sends that stream: LD a word, ten bits
+; LSB first, the oscillator stepped every tick. After the last bit TX goes
+; to 0, KEY drops, and the program waits for the next call.
+;
+; Tick arithmetic. 273 ticks a bit (tick rate 327 600 Hz). The oscillator
+; counts phase in units of 1/1638 half-cycle: 1 300 Hz is 13 units a tick
+; (2 600 half-cycles a second / 327 600 * 1638), 2 100 Hz is 21. Because
+; 273 = 13 * 21 and 1638 = 6 * 273, every bit advances the phase by a
+; multiple of both steps, so the phase still to go is always a multiple of
+; the step in force and every crossing of the ideal phase-continuous wave
+; falls exactly on a tick: no rounding anywhere (1 300 Hz half-period 126
+; ticks, 2 100 Hz 78 ticks). As in bell202_mod each toggle is staged with
+; SETP ... D and lands on the tick after the one that decided it, the same
+; one-tick delay for every edge.
+;
+; Rate: the host sets the tick before RUN. At the signed-off 45.45 MHz a
+; bit is 37 875 clocks, 138.736 a tick: TICK_INT 138, TICK_FRAC 188 gives
+; 138.734 clocks, 13.6 in 10^6 fast (sec 1.3.2 allows 30), so 1 200.016
+; bit/s and tones of 1 300.018 and 2 100.029 Hz. The edges sit on the
+; fractional tick grid, so a steady half-period dithers by one clock with
+; no drift. The schedule is proved for ticks of 101 clocks or more
+; (.tick): the longest tick, one that ends a half-cycle, a bit and a
+; character at once, is 24 slots (5 clocks of slack at 101, so every staged
+; edge is exact).
+; MF/HF (100 bit/s, 1 615 / 1 785 Hz) is not the same program at another
+; tick: the tones are not in the same ratio to the bit rate (16.15 and
+; 17.85 half-cycles a bit against 2.17 and 3.5). It needs other step,
+; half-cycle and ticks-a-bit constants, and 200 dot bits for distress.
+;
+; Memory (.imem 512): code 0x000 .. 0x069 (106 words) in thread 0's
+; quarter; the emission buffer STREAM follows it, two dot words, 2 N slot
+; words (N DX positions, the number of characters plus 10) and the end
+; marker, and the RX copies of the last two EOS three words past it: 2 N +
+; 6 words. Alone it may run to 0x0FF (calls of up to 62 characters); with
+; dsc_rx.loom beside it, whose slot buffer starts at 0x0B4, it must end at
+; 0x0B3: calls of up to 24 characters. The buffer crosses into thread 1's
+; quarter, so thread 1 must not be started with this program (dsc_rx.loom runs on
+; thread 2). Registers in the timed loop: r0 phase to go - 1, r1 phase step,
+; r2 ticks left in the bit, r3 the bits of the character, r4 bits left,
+; r5 HALF, r6 the stream pointer, r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, KEY = OUT1, DATA = OUT2
+        .tick   101                     ; the shortest tick the pairs are proved for
+        .equ    K       = 273           ; ticks a bit
+        .equ    HALF    = 1638          ; phase units a half-cycle
+        .equ    YSTEP   = 13            ; units a tick at 1 300 Hz (Y = 1)
+        .equ    BSTEP   = 21            ; units a tick at 2 100 Hz (B = 0)
+        .equ    DOTW    = 0x2AA         ; ten dot bits, B first: BYBYBYBYBY
+        .equ    PHDX    = 125           ; sec 3.2.1
+        .equ    PHRX    = 111           ; sec 3.2.2: 111 down to 104
+        .equ    LAST    = 0x8000        ; end marker after the last slot
+
+start:  SETP    TX, 0                   ; no call: line 0, key low
+        SETP    KEY, 0
+        SETP    DATA, 0
+        MOV16   r5, STREAM
+        MOV16   r3, DOTW
+        ST      r3, r5, 0               ; the dot pattern: 20 bits
+        ST      r3, r5, 1
+        LDI     r1, PHRX                ; RX phasing: slot 2j+1 gets 111 - j
+        LDI     r0, 8
+rxph:   CALL    enc
+        ST      r3, r5, 3               ; slot 2j + 1 = STREAM + 3 + 2j
+        ADDI    r5, 2
+        SUBI    r1, 1
+        DJNZ    r0, rxph
+        LDI     r1, PHDX                ; DX phasing: slots 0, 2, .., 10 get 125
+        CALL    enc
+        MOV16   r5, STREAM + 2      ; slot 0, after the two dot words
+        LDI     r0, 6
+dxph:   ST      r3, r5, 0
+        ADDI    r5, 2
+        DJNZ    r0, dxph
+        MOV16   r6, STREAM + 14         ; DX position 6: the format specifier
+        LDI     r0, 0                   ; the ECC so far
+        POP     r1                      ; wait for a call (the line is quiet)
+        CALL    mask
+        CALL    emit                    ; the format specifier twice in DX
+        CALL    emit                    ; (and twice in RX), once in the ECC
+body:   POP     r5                      ; the host composes the rest
+        MOV     r1, r5
+        CALL    mask
+        CALL    emit
+        ADD     r7, r5, r5              ; C = bit 15: this was the EOS
+        BNC     body
+        MOV     r5, r1                  ; keep the EOS
+        MOV     r1, r0
+        CALL    emit                    ; the ECC (sec 10.2)
+        MOV     r1, r5
+        CALL    emit                    ; EOS twice more in DX (sec 9); their RX
+        CALL    emit                    ; copies land past the end marker, unsent
+        MOV16   r3, LAST
+        ST      r3, r6, 0               ; the end marker after the last slot
+
+        SETP    KEY, 1                  ; the call goes out
+        MOV16   r6, STREAM
+        MOV16   r5, HALF
+        MOV16   r0, HALF - 1            ; a whole half-cycle to go
+        MOV16   r2, K
+        SETP    TX, 1                   ; the wave starts high
+        SETD    2                       ; re-anchor after the unbounded POPs
+char:   LD      r3, r6, 0               ; the next ten bits, bit 0 first
+        ADDI    r6, 1
+        ADD     r7, r3, r3              ; C = bit 15: the end marker
+        BC      done
+        LDI     r4, 10
+nbit:   SHRI    r3, 1                   ; C = the next bit
+        LDI     r1, YSTEP               ; Y = 1: 1 300 Hz (LDI keeps C)
+        BC      ny
+        LDI     r1, BSTEP               ; B = 0: 2 100 Hz
+        SETP    DATA, 0                 ; the bit itself, unstaged, for a modem
+        JMP     tick
+ny:     SETP    DATA, 1
+tick:   WAITD   1
+        SUB     r0, r0, r1              ; C = 0: this tick ends the half-cycle
+        BC      count
+        ADD     r0, r0, r5              ; the remainder carries into the next one
+        JP      TX, 1, fall
+        SETP    TX, 1, D                ; staged: lands on the next tick exactly
+        JMP     count
+fall:   SETP    TX, 0, D
+count:  DJNZ    r2, tick
+        MOV16   r2, K                   ; a bit boundary: the tone may change
+        DJNZ    r4, nbit                ; here, and only here, phase untouched
+        JMP     char
+
+done:   SETP    TX, 0, D                ; replaces any staged toggle: the line
+        WAITD   1                       ; drops one tick after the last bit ends,
+        SETP    KEY, 0                  ; the delay every edge has
+        JMP     start
+
+; r1 = the symbol in bits 6:0 (bits 15:7 cleared); r0 ^= it.
+mask:   SHLI    r1, 9
+        SHRI    r1, 9
+        XOR     r0, r0, r1
+        RET
+
+; Write r1's ten-bit word at DX position r6 and at the RX slot five slots
+; later (sec 1.2.1); move r6 to the next DX position. Keeps r0, r1, r5.
+emit:   CALL    enc
+        ST      r3, r6, 0
+        ST      r3, r6, 5
+        ADDI    r6, 2
+        RET
+
+; r3 = the ten-bit word of symbol r1 (sec 1.1.1), bit 0 sent first: bits
+; 6:0 the symbol, bits 9:7 the number of B elements c, with bit 7 = c's
+; MSB (REV puts c0 in bit 15; >> 6 takes it to bit 9). Keeps r0, r1, r5, r6.
+enc:    MOV     r4, r1
+        LDI     r2, 0                   ; B elements seen
+        LDI     r7, 7
+encb:   SHRI    r4, 1
+        BC      enc1
+        ADDI    r2, 1
+enc1:   DJNZ    r7, encb
+        REV     r3, r2
+        SHRI    r3, 6
+        OR      r3, r3, r1
+        RET
+
+; The emission buffer: two dot words, the slots, the end marker; with
+; dsc_rx.loom running beside it, it must end below 0x0B0 (header, Memory).
+STREAM:
