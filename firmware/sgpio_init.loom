@@ -1,0 +1,277 @@
+; sgpio_init.loom
+; An SGPIO initiator (SFF-8485 Rev 0.7, Serial GPIO Bus): the storage
+; controller end of a drive backplane's LED bus. It clocks bit streams
+; continuously at 100 kHz, three SDataOut bits per drive (activity, locate,
+; error), the stream end and the vendor bits L0..L3 on SLoad, and latches
+; the backplane's SDataIn bits; the PC sets each drive's LED codes and
+; reports activity events through the host FIFO, and the program makes the
+; blink and activity-stretch patterns itself.
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Hardware used: the OUT group
+; (built to set a parallel bus in one write), here pointed at three open-
+; drain BIDIR pins so that SClock rises in the same write that changes SLoad
+; and SDataOut; the open-drain mode (OD_MASK, built for I2C); the deadline
+; register for the bit timing; the data memory for the drive table; the
+; FIFOs. No hardware does SGPIO: the stream framing (7.3), the drive table,
+; the two blink generators, the activity stretch and the 1/64 s time base
+; are this firmware. It implements the clause 8 register interface's per-
+; drive codes (Tables 24 to 27) with the rates of Tables 16 and 20. Weaker
+; than a dedicated SGPIO initiator: the activity codes 100b and 101b are
+; the same here (the PC says when an event happened, the program does not
+; see SAS frames), and MAXIMUM ACTIVITY ON, FORCE ACTIVITY OFF and STRETCH
+; ACTIVITY OFF (Tables 17 to 19) are not implemented; the general-purpose
+; mode (8.3) is not either. Table 16 gives a blink rate of (code+1)/8 s
+; and does not say if that is the period or the half-cycle; the program
+; reads it as the period, as the open intel/ledmon tool does.
+;
+; Pins: SClock = BIDIR0, SLoad = BIDIR1, SDataOut = BIDIR2 (open drain,
+; OD_MASK bits 0..2 by read-modify-write; one OUT writes the three, so they
+; must stay consecutive in that order), SDataIn = BIDIR3 (input). The board
+; has the 2 kohm pull-ups (6.2).
+;
+; Timing: one tick is half an SClock period, 228 clocks = 5.016 us at the
+; signed-off 45.45 MHz: TSCLK 10.03 us (99.7 kHz) against Table 5's
+; 10 000 ns minimum, TSCLKH and TSCLKL 5.016 us against 4 400 and 4 700 ns.
+; SLoad and SDataOut change with the SClock rise (7.2), so the set-up to
+; the fall and the hold after it are both 5.016 us (TSU 200 ns, TH
+; 4 400 ns). SDataIn is read in the slot after the fall. The time base is a
+; jiffy of 3115 ticks = 15.63 ms (1/64 s is 15.625 ms), the JT data word.
+;
+; Memory: code 0x000..0x0AF (thread 1's quarter is entered: thread 1 must
+; not be started with it); data 0x100..0x14F (thread 2 must not be
+; started). Thread 3's quarter is free (sgpio_target.loom runs there).
+;   0x100 NBITS  bits per stream, 3 x drives (12)
+;   0x101 LBITS  L3..L0 sent after each stream end (0)
+;   0x102 JT     ticks per jiffy (3115)
+;   0x103 NEXTJ  NOW at the next jiffy        0x104 JC  jiffy count
+;   0x105 CA, 0x106 CB  jiffies to the next half-cycle of generator A, B
+;   0x107 RA, 0x108 RB  jiffies per half-cycle, 4 x (rate code + 1) (4)
+;   0x109 STR    stretch code + 2 (2)
+;   0x10A MB     code mask: bit c = the level code c gives now (see below)
+;   0x110 + 4d   drive d (0..15): +0 state byte (Table 24: activity 7:5,
+;                locate 4:3, error 2:0), +1 jiffy the activity stretch ends,
+;                +2 IDd.2..0 from the last stream (IDd.0 in bit 0)
+;
+; Host words into INQ (op in bits 15:12, drive d in 11:8):
+;   0x1dss  drive d's state byte ss                       (no answer)
+;   0x2dxx  an activity event on drive d                  (no answer)
+;   0x3nnL  nn drives a stream (4..16, not checked), L3..L0 = L
+;   0x4xBA  blink generator rate codes B and A (Table 16)
+;   0x5xxs  STRETCH ACTIVITY ON code s (Table 20)
+;   0x6dxx  -> 0x6d0i, i = drive d's three SDataIn bits from the last stream
+;
+; The code mask MB turns a code into a level with one shift: bit 0 = 0,
+; bit 1 = 1, bits 2/3 = generator A and its inverse, bits 6/7 = B and its
+; inverse; bits 4/5 are set per use (activity: both 1 while a stretch runs;
+; error: bit 4 = 1, Table 27's 100b "enable", bit 5 = 0).
+;
+; Registers: r0 the OUT word for the next rise (scratch in the high phase),
+; r1 the bit of the drive (0..2) the next rise sends, r2 the drive's row,
+; r3 bits left in the stream, r4 the SLoad bits (L0 first), r5 scratch,
+; r6 the SDataIn bits of the drive, r7 scratch (the .csr scratch).
+
+        .imem   512
+        .thread 0
+        .pins   SCLK = BIDIR0, SLOAD = BIDIR1, SDO = BIDIR2, SDI = BIDIR3
+        .equ    HALF = 228              ; half an SClock period, in clocks
+        .equ    VARS = 0x100
+        .equ    NBITS = 0
+        .equ    LBITS = 1
+        .equ    JT = 2
+        .equ    NEXTJ = 3
+        .equ    JC = 4
+        .equ    CA = 5
+        .equ    CB = 6
+        .equ    RA = 7
+        .equ    RB = 8
+        .equ    STR = 9
+        .equ    MB = 10
+        .equ    ROW0 = 0x110
+
+start:  CSRR    r5, OD_MASK
+        ORI     r5, (1 << pin(SCLK)) | (1 << pin(SLOAD)) | (1 << pin(SDO))
+        CSRW    OD_MASK, r5             ; the three outputs open drain
+        .csr    OUTGRP, (3 << 5) | pin(SCLK)    ; OUT: SClock, SLoad, SDataOut
+        .csr    TICK_INT, HALF
+        MOV16   r7, VARS
+        CSRR    r0, NOW
+        LD      r5, r7, JT
+        ADD     r0, r0, r5
+        ST      r0, r7, NEXTJ           ; the first jiffy
+        MOV16   r2, ROW0
+        SETD    1
+        JMP     restart                 ; the first stream (L from LBITS, 0)
+
+; ---- high phase: SClock rises with this bit's SLoad and SDataOut; then a
+; jiffy if one is due, else at most one host word.
+loop:   WAITD   1
+        OUT     r0                      ; the rise
+        MOV16   r7, VARS
+        CSRR    r0, NOW
+        LD      r5, r7, NEXTJ
+        SUB     r0, r0, r5
+        SHLI    r0, 1                   ; C = NOW before NEXTJ
+        BNC     jiffy
+        WAITB   INQ_NE, T               ; a test: TD is reached
+        BT      hi_end
+        .bounded "guarded by the WAITB INQ_NE above; only this thread pops INQ"
+        POP     r0
+        MOV     r5, r0
+        SHRI    r5, 12                  ; the op
+        CMPI    r5, 3
+        BZ      op_len
+        CMPI    r5, 4
+        BZ      op_blink
+        CMPI    r5, 5
+        BZ      op_str
+        MOV     r7, r0                  ; the word
+        SHRI    r0, 6
+        ANDI    r0, 0x3C
+        ADDI    r0, ROW0 & 0x3F
+        LDIH    r0, hi8(ROW0)           ; r0 = drive d's row
+        CMPI    r5, 1
+        BZ      op_set
+        CMPI    r5, 2
+        BZ      op_evt
+        CMPI    r5, 6
+        BNZ     hi_end
+        SHRI    r7, 8                   ; 0x6d00
+        SHLI    r7, 8
+        LD      r5, r0, 2
+        OR      r7, r7, r5
+        WAITB   OUTQ_NF, T
+        BT      hi_end                  ; (OUTQ full: no answer)
+        .bounded "guarded by the WAITB OUTQ_NF above; only this thread pushes OUTQ"
+        PUSH    r7
+        JMP     hi_end
+op_set: SHLI    r7, 8
+        SHRI    r7, 8
+        ST      r7, r0, 0               ; the state byte
+        JMP     hi_end
+op_evt: MOV16   r7, VARS
+        LD      r5, r7, JC
+        LD      r7, r7, STR
+        ADD     r5, r5, r7
+        ST      r5, r0, 1               ; the stretch ends at J + code + 2
+        JMP     hi_end
+op_len: MOV     r5, r0
+        ANDI    r5, 15
+        ST      r5, r7, LBITS
+        SHRI    r0, 4
+        ANDI    r0, 31                  ; drives
+        MOV     r5, r0
+        ADD     r0, r0, r5
+        ADD     r0, r0, r5
+        ST      r0, r7, NBITS           ; from the next stream on
+        JMP     hi_end
+op_blink: MOV   r5, r0
+        ANDI    r5, 15
+        INC     r5
+        SHLI    r5, 2
+        ST      r5, r7, RA
+        SHRI    r0, 4
+        ANDI    r0, 15
+        INC     r0
+        SHLI    r0, 2
+        ST      r0, r7, RB
+        JMP     hi_end
+op_str: ANDI    r0, 15
+        ADDI    r0, 2
+        ST      r0, r7, STR
+        JMP     hi_end
+
+; A jiffy (1/64 s): the next one JT ticks on, the count, the two blink
+; generators (each flips its two MB bits every RA or RB jiffies).
+jiffy:  LD      r0, r7, JT
+        ADD     r5, r5, r0
+        ST      r5, r7, NEXTJ
+        LD      r0, r7, JC
+        INC     r0
+        ST      r0, r7, JC
+        LD      r0, r7, CA
+        DEC     r0
+        BNZ     j_a
+        LD      r0, r7, MB
+        XORI    r0, 0x0C                ; generator A's next half-cycle
+        ST      r0, r7, MB
+        LD      r0, r7, RA
+j_a:    ST      r0, r7, CA
+        LD      r0, r7, CB
+        DEC     r0
+        BNZ     j_b
+        LD      r0, r7, MB
+        LDI     r5, 0xC0
+        XOR     r0, r0, r5              ; generator B's next half-cycle
+        ST      r0, r7, MB
+        LD      r0, r7, RB
+j_b:    ST      r0, r7, CB
+
+; ---- low phase: SClock falls; SDataIn is read; the next bit's OUT word is
+; built: SDataOut from the drive's code through MB, SLoad from L or the end.
+hi_end: WAITD   1
+        SETP    SCLK, 0                 ; the fall
+        SHRI    r6, 1
+        JP      SDI, 0, lo_sdi
+        ORI     r6, 4                   ; IDd.k, shifted down to bit k
+lo_sdi: SHRI    r4, 1
+        INC     r1
+        DEC     r3
+        BZ      restart
+        CMPI    r1, 3
+        BNZ     nbit
+        ST      r6, r2, 2               ; the drive's SDataIn bits
+        ADDI    r2, 4                   ; the next drive
+        LDI     r1, 0
+nbit:   MOV16   r7, VARS
+        LD      r5, r2, 0               ; the state byte
+        LD      r0, r7, MB
+        CMPI    r1, 1
+        BZ      b_loc
+        BNC     b_act
+        ORI     r0, 0x30                ; error: 100b on, 101b off
+        XORI    r0, 0x20
+        ANDI    r5, 7
+        JMP     b_sel
+b_loc:  SHRI    r5, 3
+        ANDI    r5, 3
+        JMP     b_sel
+b_act:  LD      r1, r2, 1               ; (r1 is 0 here: borrowed)
+        LD      r7, r7, JC
+        SUB     r1, r1, r7
+        SUBI    r1, 1
+        SHLI    r1, 1                   ; C = the stretch is over
+        LDI     r1, 0
+        BC      b_off
+        ORI     r0, 0x30                ; 100b, 101b: on while it runs
+        JMP     b_aco
+b_off:  ST      r7, r2, 1               ; keep it over as J moves on
+b_aco:  SHRI    r5, 5
+b_sel:  SHR     r0, r0, r5
+        ANDI    r0, 1
+        SHLI    r0, pin(SDO) - pin(SCLK)
+        MOV     r5, r4
+        ANDI    r5, 1
+        SHLI    r5, pin(SLOAD) - pin(SCLK)
+        OR      r0, r0, r5
+        CMPI    r3, 1
+        BNZ     b_clk
+        ORI     r0, 1 << (pin(SLOAD) - pin(SCLK))   ; the stream's last bit
+b_clk:  ORI     r0, 1                   ; SClock high
+        JMP     loop
+
+restart: ST     r6, r2, 2
+        MOV16   r7, VARS
+        LD      r3, r7, NBITS
+        LD      r4, r7, LBITS
+        MOV16   r2, ROW0
+        LDI     r1, 0
+        JMP     nbit
+
+; ---- data (thread 2's quarter)
+        .org    VARS
+        .word   12, 0, 3115, 0, 0, 4, 4, 4, 4, 2, 0x46, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0
+        .word   0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0
+        .word   0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0
+        .word   0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0
