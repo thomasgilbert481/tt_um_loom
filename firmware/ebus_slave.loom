@@ -1,0 +1,332 @@
+; ebus_slave.loom
+; An eBUS slave: it takes every telegram on the bus, and one to its own
+; address (or to the broadcast address) it receives whole, checks, ACKs
+; and answers with the data its host set, repeating the answer once after
+; a NACK; it gives the host every telegram it took.
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Like ebus_master.loom (whose
+; header gives the eBUS sources and the CRC method) it uses the M2 core,
+; SETP ... D for start edges on the tick, the tick restart of SEMANTICS 4
+; for every received start edge, LD/ST of slice B for the telegram and the
+; answer, and the bit engine's CRC unit, built for USB, CAN and SMBus,
+; here as a byte divider for eBUS's CRC over the expanded symbols. No
+; hardware knows eBUS: the UART framing, SYN, the address filter, the
+; unescaping of A9h 00h and A9h 01h, the CRC check, ACK/NACK, the
+; expansion and CRC of the answer and its one repetition are firmware.
+;
+; Pins: TX = OUT0, RX = IN0, as for the master; the host sets the TX pin
+; high (PIN_OUT, through the debug space) before the thread runs.
+;
+; Host words (INQ): first this slave's address (spec 4.1.1: a master's
+; address + 5). Then, at any time, the answer: NN (0..16, the host keeps
+; it so), then NN data bytes, one per word in bits 7:0 (bits 15:8 = 0).
+; It is loaded between telegrams and kept until the next one replaces it.
+;
+; Report (OUTQ), once per telegram taken (to this address with a good CRC,
+; or a broadcast with a good CRC): QQ ZZ PB SB NN and the data bytes, one
+; per word, then a status word, bit 15 = 1 and
+;     bit 0  ANSWERED: ACKed, answered, and the master ACKed the answer
+;     bit 1  BCAST: a broadcast (no ACK, no answer: spec 4.3)
+;     bit 2  SREP: the master NACKed the answer once; it was repeated
+;     bit 3  FAILED: the master NACKed the answer twice, or sent neither
+;            ACK nor NACK within 35 ms
+;     bit 4  NACKED: the master part came with a bad CRC once, was NACKed
+;            and came again
+; A master part with a bad CRC is NACKed (spec 7.4) and the repetition
+; that follows it without SYN is taken; one bad twice is dropped without a
+; report, as is a broadcast with a bad CRC.
+;
+; Timing, with a tick of a sixth of a bit, as for the master (2400 bit/s at
+; 45.45 MHz: TICK_INT 3156, TICK_FRAC 64). Received characters are sampled
+; from their own start edge at the bits' middles; the stop bit is not
+; checked. The ACK or NACK goes out 3 ticks (half a bit) after the master's
+; CRC has been checked, and the answer follows the ACK back to back; each 1
+; sent is read back at its middle, and a 0 there (a collision) makes the
+; slave let go and resync. The schedule is proved for ticks of 64 clocks
+; or more (.tick below).
+; Rate tolerance: the work on a received character (up to about 45 slots,
+; 180 clocks) is done between its stop bit's middle and the next start
+; edge, which a sender 1.2 % fast (spec 2's limit) brings 0.38 bit after
+; it. At 2400 bit/s that is 7200 clocks and there is no limit; at the
+; 64-clock floor (384 clocks a bit) it is 146 clocks, too few: the
+; start-edge latency then grows from character to character. Senders 1.2 %
+; fast and slow are taken at 256-clock ticks (tested on the model).
+;
+; Blind times: loading an answer and reporting take a few bit times; the
+; program then waits for ten bit times of HIGH before it takes a falling
+; edge for a start bit, so a telegram that starts within them is missed,
+; never misread. The tests set the answer before the first SYN.
+;
+; Memory: 242 words at thread 0 (203 of code, 39 of data: buf, the
+; telegram and the slave's address, and ans, the answer), 248 at thread 2,
+; where six MOV16 take two words: thread 0's quarter and thread 1's
+; (0x000..0x0F1), or thread 2's and thread 3's (0x100..0x1F7). It runs on
+; thread 2 next to ebus_master.loom on thread 0; threads 1 and 3 must not
+; run then.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0
+        .tick   64                      ; the shortest tick the schedule is proved for
+        .equ    SYN = 0xAA
+        .equ    ESC = 0xA9
+        .equ    POLLS = 84              ; 35 ms of HIGH: the master is gone
+        .equ    ANSWERED = 1            ; report bits, kept in r4
+        .equ    BCAST = 2
+        .equ    SREP = 4
+        .equ    FAILED = 8
+        .equ    NACKED = 16
+; Registers: r0 the symbol; r1 a bit count or the poll count; r2 a pointer;
+; r3 a count; r4 the report bits; r5 what the next received symbol adds
+; (ESC after an escape) or the second symbol of an expansion; r6 the units
+; of the master part stored; r7 scratch.
+
+start:  JMP     init
+; The master part received: QQ ZZ PB SB NN DB1..DB16, unescaped, then
+; this slave's address.
+buf:    .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .equ    ADDR = 21
+; The answer the host set: NN DB1..DB16.
+ans:    .word   0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0
+
+init:   LDIH    r7, 3                   ; 0x300 (r7 = 0 from reset):
+        CSRW    BE_PINS, r7             ; SHI reads index 24, always 0
+        CSRW    BE_CFG, r7              ; CRC_EN (bit 8 is not built, reads 0)
+        LDIH    r7, 0x9B                ; x^8+x^7+x^4+x^3+x+1, left-aligned
+        CSRW    CRC_POLY, r7
+        MOV16   r2, buf
+        POP     r0                      ; the address
+        ST      r0, r2, ADDR
+
+; ------------------------------------------------------------------ resync
+; Ten bit times of HIGH: no character can be in progress, so the next
+; falling edge is a start bit.
+resync: SETD    60
+        WAITP   RX, 0, T
+        BNT     resync
+
+; ------------------------------------------------------------ the idle loop
+; Every character is taken; a SYN starts a telegram. Between characters
+; a new answer from the host is loaded.
+hunt:   SETD    6
+        WAITP   RX, 0, T
+        BNT     got
+        WAITB   INQ_NE, T               ; TD is reached: a test, not a wait
+        BT      hunt
+        JMP     load
+got:    CALL    rxs
+syn:    LDI     r7, SYN
+        CMP     r0, r7
+        BNZ     hunt
+        LDI     r4, 0
+
+; ------------------------------------------------------ the master part
+; QQ ZZ PB SB NN, NN data bytes and the CRC, unescaped as they come, every
+; symbol before the CRC into the CRC (spec 7.2). After ZZ, a telegram to
+; another address is left to run by.
+tel:    CRCI
+        MOV16   r2, buf - 1
+        LDI     r5, 0
+        LDI     r6, 0                   ; units stored
+        LDI     r3, 5                   ; QQ ZZ PB SB NN
+tp:     CALL    rxw
+        BT      hunt                    ; nothing for 35 ms
+        LDI     r7, SYN
+        CMP     r0, r7
+        BZ      syn                     ; a SYN: start again
+        CMPI    r3, 1
+        BNZ     tk
+        CMPI    r6, 4
+        BNZ     tc                      ; the CRC is not in the CRC
+tk:     STCRC   r7                      ; crc = T[crc] ^ r0 (see the header)
+        OR      r7, r7, r0
+        CSRW    CRC, r7
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+tc:     LDI     r7, ESC
+        CMP     r0, r7
+        BNZ     tu
+        MOV     r5, r7                  ; an escape: the next symbol adds A9h
+        JMP     tp
+tu:     ADD     r0, r0, r5              ; A9 00 -> A9, A9 01 -> AA
+        LDI     r5, 0
+        INC     r2
+        ST      r0, r2, 0
+        INC     r6
+        CMPI    r6, 2
+        BNZ     tn
+        MOV16   r7, buf                 ; ZZ: this slave, or broadcast?
+        LD      r7, r7, ADDR
+        CMP     r0, r7
+        BZ      tn
+        LDI     r7, 0xFE
+        CMP     r0, r7
+        BNZ     hunt                    ; not for this slave
+        ORI     r4, BCAST
+tn:     CMPI    r6, 5
+        BNZ     td
+        CMPI    r0, 17
+        BC      hunt                    ; NN > 16 (spec 5.6)
+        MOV     r3, r0
+        ADDI    r3, 2                   ; NN data bytes and the CRC to come
+td:     DJNZ    r3, tp
+        STCRC   r7                      ; r0 is the CRC received
+        SHRI    r7, 8
+        CMP     r0, r7
+        BNZ     tbad
+        MOV     r0, r4
+        ANDI    r0, BCAST
+        BNZ     report                  ; broadcast: no ACK (spec 4.3)
+        SETD    0                       ; the ACK starts 3 ticks from now
+        LDI     r0, 0                   ; ACK
+        CALL    txs
+
+; ----------------------------------------------------------- the answer
+; NN and the data the host set, expanded (spec 5.1), each symbol into the
+; CRC, then the CRC, expanded; back to back after the ACK.
+answer: CRCI
+        MOV16   r2, ans
+        LD      r3, r2, 0
+        INC     r3                      ; NN and the data bytes
+        LD      r0, r2, 0
+asend:  LDI     r7, ESC
+        SUB     r5, r0, r7              ; 0 or 1 for A9h or AAh
+        CMPI    r5, 2
+        BC      aplain
+        MOV     r0, r7
+        CALL    txc                     ; ESC
+        MOV     r0, r5
+aplain: CALL    txc
+        TEST    r3, r3
+        BZ      aack                    ; that was the CRC
+        DEC     r3
+        BZ      acrc
+        INC     r2
+        LD      r0, r2, 0
+        JMP     asend
+acrc:   STCRC   r0
+        SHRI    r0, 8
+        JMP     asend
+; The master's ACK or NACK; after a NACK the answer once more (spec 7.4).
+aack:   CALL    rxw
+        BT      afail
+        TEST    r0, r0
+        BZ      aok
+        LDI     r7, 0xFF
+        CMP     r0, r7
+        BNZ     afail
+        MOV     r0, r4
+        ANDI    r0, SREP
+        BNZ     afail
+        ORI     r4, SREP
+        JMP     answer
+aok:    ORI     r4, ANSWERED
+        JMP     report
+afail:  ORI     r4, FAILED
+        JMP     report
+tbad:   MOV     r0, r4                  ; a bad CRC
+        ANDI    r0, BCAST
+        BNZ     hunt                    ; broadcast: dropped
+        ORI     r4, NACKED
+        SETD    0
+        LDI     r0, 0xFF                ; NACK: the master repeats from QQ
+        CALL    txs
+        JMP     tel
+
+; ------------------------------------------------------------- the report
+; QQ ZZ PB SB NN and the data, then the status.
+report: MOV16   r2, buf
+        LD      r3, r2, 4
+        ADDI    r3, 5
+rp:     LD      r0, r2, 0
+        PUSH    r0
+        INC     r2
+        DJNZ    r3, rp
+        LDIH    r4, 0x80
+        PUSH    r4
+        JMP     resync
+
+; ---------------------------------------------------------- one symbol out
+; txc adds r0 to the CRC first. r0 is sent from TD + 3 ticks (a start edge
+; on the tick, by SETP ... D), each 1 read back at its middle; returns at
+; the stop bit's middle. A 1 read back as 0 lets go at once and goes to
+; resync.
+txc:    STCRC   r7                      ; crc = T[crc] ^ r0
+        OR      r7, r7, r0
+        CSRW    CRC, r7
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+txs:    SETP    TX, 0, D
+        WAITD   3                       ; the start edge
+        LDI     r1, 8
+        WAITD   3
+txb:    SHRI    r0, 1                   ; C = the next bit, LSB first
+        BC      tx1
+        SETP    TX, 0, D
+        JMP     txm
+tx1:    SETP    TX, 1, D
+txm:    WAITD   3
+        WAITD   3                       ; its middle (C is still the bit)
+        BNC     txn
+        JP      RX, 0, txl              ; sent 1, read 0: a collision
+txn:    DJNZ    r1, txb
+        SETP    TX, 1, D                ; the stop bit
+        WAITD   3
+        WAITD   3                       ; its middle
+        RET
+txl:    SETP    TX, 1                   ; let go now
+        JMP     resync
+
+; ----------------------------------------------------------- one symbol in
+; rxw waits up to POLLS bit times for a start bit (T = 1 if none); rxs
+; takes the character whose start edge was just seen. Both return at the
+; stop bit's middle, with the grid locked to the start edge.
+rxw:    LDI     r1, POLLS
+rw:     SETD    6
+        WAITP   RX, 0, T
+        BNT     rxs
+        DJNZ    r1, rw
+        RET
+rxs:    CSRR    r7, TICK_INT
+        CSRW    TICK_INT, r7            ; restart the tick grid at this edge
+        SETD    0
+        WAITD   3                       ; the start bit's middle
+        LDI     r1, 8
+rxb:    WAITD   6
+        SHLI    r0, 1
+        JP      RX, 0, rx0
+        INC     r0
+rx0:    DJNZ    r1, rxb
+        WAITD   6                       ; the stop bit's middle
+        REV     r0, r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        RET
+
+; ------------------------------------------------------ the host's answer
+; NN, then NN data bytes (the host keeps NN <= 16).
+load:   .bounded "INQ_NE was true at the WAITB in the idle loop; only this thread pops INQ"
+        POP     r3
+        MOV16   r2, ans
+        ST      r3, r2, 0
+        TEST    r3, r3
+        BZ      ldn
+ld:     POP     r0
+        INC     r2
+        ST      r0, r2, 0
+        DJNZ    r3, ld
+ldn:    JMP     resync
