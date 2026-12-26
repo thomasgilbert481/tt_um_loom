@@ -1,0 +1,251 @@
+; ais_tx.loom
+; An AIS (ship Automatic Identification System) transmitter at baseband:
+; the host gives a message (for example the 168 bits of a type 1 position
+; report) and the program sends one transmission packet as ITU-R M.1371
+; Annex 2 lays it out inside a TDMA slot: ramp up, training sequence, start
+; flag, data, FCS, end flag, with HDLC zero-bit insertion and NRZI, at
+; 9 600 bit/s, on the data line of a GMSK modulator, and a transmitter
+; enable pin that keys the radio for the burst. One thread.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - the bit engine's NRZI encoder (SEMANTICS 6.9.1), built for USB: a 0
+;     is a change of level, which is AIS's data encoding (M.1371 A2-2.6);
+;   - the CRC unit (6.9), built for USB, CAN and CRC-8: here the FCS,
+;     ISO/IEC 13239's CRC-16, CRC_POLY 0x1021, CRC_INIT 0xFFFF;
+;   - LD/ST (6.11), built for the EEPROM and USB programs: the message
+;     buffer and the slot's end;
+;   - the absolute deadline TD (6.4, 6.6), built so a UART or a bus never
+;     drifts: here read at the slot start and written back to wait out the
+;     slot, so the next burst is never earlier than the slot boundary.
+; What the firmware does that no hardware does: the AIS packet (ramp,
+; training sequence, flags, no address or control field), HDLC's zero-bit
+; insertion (the engine's stuffing knows USB's and CAN's rules, not a 0
+; after five 1s), and the burst's place in the slot. It is
+; hdlc_loopback.loom's transmitter with AIS's framing and timing; nothing
+; of AIS is in the hardware. The GMSK modulation (BT 0.4, A2-2.3) is not
+; Loom's: an external modulator takes TXD.
+;
+; Standard: Recommendation ITU-R M.1371-6 (02/2026), read 2026-12-25 (the
+; -5 edition is no longer served; tools/protomodels/ais.py quotes what was
+; read): A2-2.4 9 600 bit/s; A2-2.5 and 3.2.2.3 a 24-bit training sequence
+; 0101..., not stuffed, which "may begin with a 1 or a 0" (this program
+; begins with 0); A2-2.6 NRZI; A2-3.2.2.1 a 0 after five 1s between the
+; flags; 3.2.2.2 the packet, HDLC with the control field omitted; 3.2.2.4
+; flag 7Eh; 3.2.2.6 FCS over the data only, preset to ones; 3.2.2.9 Table 12
+; and 3.2.2.10 Figure 8 for the timing; 3.2.2.11 at most five slots;
+; A2-3.3.7 the bit order.
+;
+; Bit order (A2-3.3.7): a message's fields are written most significant bit
+; first and grouped top to bottom into bytes, and "each byte should be
+; output with least significant bit first". The host gives those bytes as
+; they stand (bit 7 of the first byte is the message's first bit, bits
+; 7:2 of it the message ID), and the engine, LSB first, puts them on the
+; air in the standard's order: no bit is reversed by hand. (Decoders that
+; "reverse each byte" are undoing that same LSB-first output.) The FCS is
+; HDLC's: the complement, x^15 coefficient first.
+;
+; Pins: TXD = OUT0, the NRZI data for the GMSK modulator; TXEN = OUT1, high
+; from the slot start (T0, RF power on) to the end of transmission.
+;
+; Host words, INQ[0]:
+;   a command: bits 7:0 n, the message octets, 1..149 (149 fills five
+;     slots, A2-3.2.2.11; 21 octets for a 168-bit message); bits 15:8 0;
+;   then (n + 1) / 2 words, the octets two a word, the first in 7:0 (an odd
+;     last octet in 7:0, 15:8 ignored). Unused bits of the last octet are 0
+;     (A2-3.3.7), as the host gives them.
+; Nothing is pushed to OUTQ.
+;
+; Timing (Figure 8; the tick is one bit). The thread keeps a slot grid of
+; 256 bits from its start: while idle, TD is the next slot boundary, moved
+; on a slot as each passes. A command's words are taken as they come, and
+; the burst starts at the first boundary 2 ticks or more after the last
+; word (T0): TXEN rises, the line holds for the 8-bit ramp, and the
+; training sequence's first bit (a 0, an edge) is at T0 + 8 bits (TTS,
+; 0.833 ms). The start flag begins at bit 32 (T2, 3.333 ms) and the data at
+; bit 40 (Ts, 4.167 ms); the end flag ends at bit 232 plus one for each
+; stuff bit, where TXEN falls (T3, 24.167 ms with no stuff bit). The next
+; boundary the thread waits for is then T0 + 256 S bits, S = (8 n + 88 +
+; 255) / 256 slots (Table 12's 88 bits of overhead with its 24-bit buffer):
+; a burst never runs into a slot after its own, and a host that keeps INQ
+; fed sends one packet a slot, on the grid. Which slot to use (SOTDMA,
+; A2-3.3) is the host's choice, made by when it pushes; a real station
+; takes its slot grid from UTC (A2-3.1.1), and this program has no slot-clock
+; input: its grid starts when the thread does. A host that stops in the
+; middle of a message for longer than half of TD's range (2^15 ticks,
+; 3.4 s) delays that burst by up to as long again.
+; Rate: TICK_INT 4734, TICK_FRAC 96 at the signed-off 45.45 MHz (4734.375
+; clocks, 9 600.0 bit/s); the host sets it before RUN. Edges are on the
+; thread's 4-clock grid, 0 to 3 clocks after their ticks (SEMANTICS 2).
+;
+; Memory (.imem 512): 149 words of code, more than a quarter: thread 0's
+; quarter and on to 0x094 in thread 1's, so thread 1 must not be started
+; with it. The message buffer is thread 2's quarter from 0x100 (75 words at
+; most) and the slot's end is kept in 0x17F, so thread 2 must not be
+; started either. ais_rx.loom fits beside it on thread 3 (its code at 0x180
+; and 0x14B, its buffer at 0x0A0). Start thread 0 (and thread 3 for the
+; receiver) only.
+
+        .imem   512
+        .pins   TXD = OUT0, TXEN = OUT1
+        .equ    CFG = (1 << 3) | (1 << 9)       ; ENC NRZI, DIR LSB first, CRC_EN
+        .equ    CFGI = CFG | (1 << 7)           ; the same with INV
+        .equ    POLY = 0x1021                   ; ISO/IEC 13239 CRC-16
+        .equ    FLAG = 0x7E
+        .equ    TRAIN = 0xAAAA                  ; 0 1 0 1 ... LSB first
+        .equ    TRFLAG = (FLAG << 8) | 0xAA     ; the last 8 training bits, the flag
+        .equ    OVER = 88 + 255                 ; Table 12's overhead, and a round-up
+        .equ    TXBUF = 0x100
+        .equ    SLOTEND = 0x17F
+
+; r0 n, then the word on the wire   r1 loop counts, then the 1s still
+; allowed before a stuff bit   r2 the buffer pointer   r3 words to come, then
+; the CNT reload 16   r4 the data bits to go, then the FCS's   r5 CFG
+; r6 CFGI   r7 the slot's end, then the ends still to come (data, FCS)
+
+        .thread 0
+        .tick   64                      ; the fastest tick proved (one a bit)
+        SETP    TXEN, 0                 ; the radio off ...
+        SETP    TXD, 0                  ; ... and the line low
+        .csr    BE_PINS, 16             ; out = OUT0
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0xFFFF
+        MOV16   r5, CFG
+        MOV16   r6, CFGI
+        CSRW    BE_CFG, r5              ; LVL = 0, INV = 0 is the low line
+        SETD    1                       ; the slot grid starts here
+
+; Idle: TD is the next slot boundary, moved on a slot as each one passes.
+idle:   WAITB   INQ_NE, T               ; a command, or the boundary
+        BNT     take
+        CSRR    r7, TD
+        MOV16   r1, 256
+        ADD     r7, r7, r1
+        CSRW    TD, r7
+        JMP     idle
+
+; The command and the message into the buffer, untimed.
+take:   POP     r0                      ; the command
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; n
+        MOV     r3, r0
+        INC     r3
+        SHRI    r3, 1                   ; (n + 1) / 2 words
+        MOV16   r2, TXBUF
+iw:     POP     r7
+        ST      r7, r2, 0
+        INC     r2
+        DJNZ    r3, iw
+        MOV     r4, r0
+        SHLI    r4, 3                   ; 8 n data bits
+        MOV16   r7, OVER
+        ADD     r7, r7, r4
+        SHRI    r7, 8                   ; S slots ...
+        SHLI    r7, 8                   ; ... of 256 bits
+        MOV16   r1, SLOTEND
+        ST      r7, r1, 0               ; kept until T0 is known
+        MOV16   r2, TXBUF
+        LD      r0, r2, 0               ; the first two octets
+        INC     r2
+        CSRR    r1, TD                  ; the next boundary, if 2 ticks off or more
+nb:     CSRR    r7, NOW
+        SUB     r7, r1, r7
+        SUBI    r7, 2
+        SHLI    r7, 1                   ; C = bit 15: too near, or past
+        BNC     go
+        MOV16   r7, 256                 ; the boundary after it
+        ADD     r1, r1, r7
+        JMP     nb
+go:     SETD    0                       ; re-anchor after the POPs ...
+        CSRW    TD, r1                  ; ... on the boundary
+        WAITD   0                       ; T0, the slot start
+        SETP    TXEN, 1                 ; RF power on: the ramp
+        MOV16   r1, SLOTEND
+        LD      r7, r1, 0
+        CSRR    r3, TD
+        ADD     r7, r7, r3              ; the slot's end: T0 + 256 S
+        ST      r7, r1, 0
+        LDI     r3, 16                  ; the CNT reload
+        LDI     r7, 2                   ; ends to come: the data's, the FCS's
+        MOV16   r1, TRAIN
+        LDSR    r1
+        LDI     r1, 15
+        WAITD   8                       ; TTS: training bit 0, a 0
+        SHO
+ta:     WAITD   1                       ; training bits 1 to 15
+        SHO
+        DJNZ    r1, ta
+        MOV16   r1, TRFLAG
+        LDSR    r1
+        LDI     r1, 15
+        WAITD   1                       ; training bit 16
+        SHO
+tb:     WAITD   1                       ; bits 17 to 23, then the flag (T2)
+        SHO
+        DJNZ    r1, tb
+        CRCI                            ; the FCS covers the data only
+        LDSR    r0
+        CSRW    CNT, r3
+        SHRI    r0, 1                   ; C = the first bit
+        LDI     r1, 5                   ; five 1s before a stuff bit
+        JMP     txb
+
+; The FCS, entered right after the last data bit's SHO.
+fcs:    STCRC   r0
+        NOT     r0, r0                  ; sent complemented ...
+        REV     r0, r0                  ; ... the x^15 coefficient first
+        LDSR    r0
+        CSRW    CNT, r3
+        LDI     r4, 16
+        SHRI    r0, 1                   ; and on into txb
+
+; Every bit of the data and the FCS (Ts on): hdlc_loopback.loom's loop.
+txb:    WAITD   1
+        SHO                             ; the bit; Z = (CNT == 0): the word is out
+        BC      t1                      ; C = this bit (the SHRI of the copy before)
+        LDI     r1, 5                   ; a 0: five more 1s before a stuff bit
+tn:     BZ      wend
+        SHRI    r0, 1                   ; C = the next bit
+        DJNZ    r4, txb                 ; bits left in the data, or in the FCS
+        DJNZ    r7, fcs                 ; the data are out: the FCS
+        JMP     close
+wend:   DJNZ    r4, wl                  ; the word is out: bits left?
+        DJNZ    r7, fcs
+        JMP     close
+wl:     LD      r0, r2, 0               ; the next word
+        INC     r2
+        LDSR    r0
+        CSRW    CNT, r3
+        SHRI    r0, 1
+        JMP     txb
+t1:     DJNZ    r1, tn                  ; a 1: fewer than five so far
+        LDI     r1, 5                   ; the fifth: a stuff bit next
+        JP      TXD, 1, th              ; the level the stuff bit leaves
+        WAITD   1
+        SETP    TXD, 1                  ; the stuff 0: the line rises ...
+        CSRW    BE_CFG, r6              ; ... and LVL = 0 is now the high line
+ts:     BZ      wend                    ; then on with the bit before it
+        SHRI    r0, 1
+        DJNZ    r4, txb
+        DJNZ    r7, fcs
+        JMP     close
+th:     WAITD   1
+        SETP    TXD, 0                  ; the line falls ...
+        CSRW    BE_CFG, r5              ; ... and LVL = 0 is the low line
+        JMP     ts
+
+; The end flag, raw; TXEN falls when its last bit is over (T3); then the
+; rest of the slot.
+close:  LDI     r1, FLAG
+        LDSR    r1
+        LDI     r1, 8
+cf:     WAITD   1
+        SHO
+        DJNZ    r1, cf
+        WAITD   1
+        SETP    TXEN, 0                 ; end of transmission
+        MOV16   r1, SLOTEND
+        LD      r7, r1, 0
+        CSRW    TD, r7                  ; no burst before the slot's end
+        JMP     idle

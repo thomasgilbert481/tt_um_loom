@@ -1,0 +1,248 @@
+; ais_rx.loom
+; An AIS (ship Automatic Identification System) receiver at baseband: it
+; takes the data slicer output of a GMSK demodulator (the NRZI line at
+; 9 600 bit/s), finds the training sequence and the start flag, removes the
+; stuff bits, checks the FCS and hands each packet's message bytes and a
+; status word to the host. The receive side of ais_tx.loom: wire OUT0 to
+; IN0. One thread.
+;
+; Written on 2026-12-25, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - the bit engine's NRZI decoder (SEMANTICS 6.9.1, ENC = 1), built for
+;     USB: SHI gives a 1 when the line has not moved since the last sample,
+;     AIS's data encoding read backwards (M.1371 A2-2.6);
+;   - the CRC unit (6.9), built for USB, CAN and CRC-8: the FCS, ISO/IEC
+;     13239's CRC-16 (CRC_POLY 0x1021, CRC_INIT 0xFFFF);
+;   - the tick restart on a TICK_INT write (SEMANTICS 4), used by CAN and
+;     USB to re-phase a receiver: here on every transition of the line, so
+;     the bit clock follows the sender's;
+;   - LD/ST (6.11): the receive buffer.
+; What the firmware does that no hardware does: zero-bit deletion and the
+; flag and abort logic of HDLC (the engine's stuffing knows USB's and CAN's
+; rules, not a 0 after five 1s), the hunt through the training sequence for
+; the start flag, the packet's end and the report. The bit timing and the
+; HDLC logic are hdlc_loopback.loom's receiver, unchanged in their timing;
+; what is AIS's is the packet (no address or control field, the data and FCS
+; only, up to the five slots of A2-3.2.2.11), the buffer, and the report.
+; The GMSK demodulation and the data slicer are not Loom's: IN0 is their
+; output. A dedicated AIS receiver also tracks the training sequence to
+; set its slicer and clock before the flag (A2-3.2.2.3); this one only
+; re-phases on its edges, as on every edge of the packet.
+;
+; Standard: Recommendation ITU-R M.1371-6 (02/2026), read 2026-12-25, as
+; ais_tx.loom cites it: A2-2.4 9 600 bit/s, A2-2.6 NRZI, A2-3.2.2.1 the
+; receiver "removes the first zero after five consecutive ones", 3.2.2.2 the
+; packet, 3.2.2.4 and 3.2.2.7 the flags, 3.2.2.6 the FCS over the data
+; only, 3.2.3 "CRC errors should result in no further action" (the report
+; says so and the host drops the packet). tools/protomodels/ais.py quotes it.
+;
+; Input: RX = IN0, the slicer output. Between bursts it may hold or wander:
+; nothing is a packet until a start flag, and seven 1s in a row (a quiet
+; line) end a packet in progress as an abort. An abort before the first
+; 16 bits after a flag is not reported (a flag in the noise, or a too-long
+; packet's end flag taken for a start flag, followed by a quiet line).
+;
+; Bit timing: eight ticks a bit, as hdlc_loopback.loom's receiver. The
+; edge is looked for 3 to 7 ticks after the last sample (WAITE RX, ANY, T);
+; when it comes the program rewrites TICK_INT (ACC <= 0) and samples 3 ticks
+; later, about mid-bit; when it does not the bit is a 1, sampled 8 ticks
+; after the last. HDLC has an edge at least every seventh bit (a stuff 0
+; after five 1s, a flag's six 1s), and the training sequence an edge every
+; second bit. SHI does the NRZI decoding and the CRC. After five 1s an edge
+; is a stuff 0, not shifted in; the program then writes BE_CFG with INV
+; equal to the line's level, which puts the decoder back in step. No edge
+; after five 1s is a sixth 1; then an edge ends a flag and none is an
+; abort. The CRC is copied (STCRC) before every 0 is shifted in, so at the
+; end flag the copy is the register before the flag: a good packet left
+; 0x1D0F there (ISO/IEC 13239's residue in this register's order).
+; Rate: TICK_INT 591, TICK_FRAC 204 at the signed-off 45.45 MHz (591.8
+; clocks, eight ticks a 9 600 bit/s bit); the host sets it before RUN.
+;
+; Host interface, OUTQ[3]: per packet a status word, then (m + 1) / 2 words
+; of message bytes, the first in 7:0 (an odd last byte in 7:0, 15:8 = 0).
+; The bytes are the message's in M.1371's table order (bit 7 of the first
+; byte is the message's first bit, bits 7:2 of it the message ID): each byte
+; arrives least significant bit first (A2-3.3.7) and the engine, LSB
+; first, assembles it so. Status: bits 8:0 m, the message bytes (the FCS is
+; not delivered); bit 15 bad FCS (the bytes still come); bit 14 abort; bit
+; 13 too long (more than 152 bytes between the flags, FCS included: past
+; five slots); bit 12 not a whole number of bytes. m = 0 with bits 14, 13
+; and 12. All four clear: a good packet; a type 1 position report has
+; m = 21. Fewer than 32 bits between two flags is no packet and gives no
+; report. The report is pushed after the end flag, and the thread receives
+; nothing until it is out (PUSH blocks while OUTQ is full), so the host pops
+; each report within the 24-bit buffer and the next slot's ramp and
+; training sequence (56 bits, 5.8 ms) or misses the next packet's flag.
+;
+; Memory (.imem 512): the code is thread 3's quarter from 0x180, and the
+; report block at 0x14B, after ais_tx.loom's message buffer; the
+; receive buffer is 0x0A0 to 0x0EB (76 words), past ais_tx.loom's spill into
+; thread 1's quarter (to 0x094). Thread 1 and 2 stay stopped: their
+; quarters hold ais_tx.loom's code and buffers. Start thread 3 (with thread
+; 0 for the transmitter).
+
+        .imem   512
+        .thread 3
+        .pins   RX = IN0
+        .equ    CFG = (1 << 3) | (1 << 9)       ; ENC NRZI, DIR LSB first, CRC_EN
+        .equ    CFGI = CFG | (1 << 7)           ; the same with INV
+        .equ    POLY = 0x1021
+        .equ    GOOD = 0x1D0F                   ; the register before a good packet's end flag
+        .equ    RXBUF = 0x0A0
+        .equ    WORDS = 76                      ; 152 bytes: five slots' data and FCS
+
+; r0 the 1s before a stuff bit, then scratch   r1 the buffer pointer
+; r2 the CRC before the last 0   r3 the host's TICK_INT   r4 words the
+; buffer still holds   r5 CFG   r6 the CNT reload 16   r7 scratch
+
+        .tick   19                      ; the fastest tick proved (eight a bit)
+        .csr    BE_PINS, 8 << 5         ; in = IN0
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0xFFFF
+        .csr    BE_CFG, CFG
+        MOV16   r5, CFG                 ; for the BE_CFG writes after a stuff 0
+        LDI     r6, 16                  ; the CNT reload
+        CSRR    r3, TICK_INT            ; the host's divider, rewritten on every edge
+
+; Hunt: nothing is a packet until a flag; the training sequence passes here.
+hunt:   WAITE   RX, ANY                 ; the line moves: a 0
+hz:     CSRW    TICK_INT, r3            ; re-phase on it
+        SETD    2
+        LDI     r0, 6                   ; six 1s, then a 0, end a flag
+        WAITD   1                       ; (the 0's sample point)
+hw:     WAITD   3                       ; the window opens
+        SETD    4                       ; ... and closes 7 ticks after the sample
+        WAITE   RX, ANY, T
+        BNT     hz                      ; an edge: another 0
+        SETD    0                       ; none: a 1, sampled 8 ticks after the last
+        WAITD   1
+        DJNZ    r0, hw
+        WAITD   3                       ; six 1s: an edge now ends a flag
+        SETD    4
+        WAITE   RX, ANY, T
+        BT      hunt                    ; a seventh 1: no flag, the line is quiet
+        CSRW    TICK_INT, r3            ; the flag's last 0
+        SETD    2
+        LDI     r0, 5                   ; five 1s before a stuff bit
+        WAITD   1
+        SHI                             ; LVL follows the line
+        JMP     fnew                    ; the data may start
+
+; A packet: every bit, from the window.
+rw:     WAITD   3                       ; the window opens
+        SETD    4
+        WAITE   RX, ANY, T
+        BT      one                     ; no edge: a 1
+        CSRW    TICK_INT, r3            ; an edge: a 0; re-phase on it
+        SETD    2
+        STCRC   r2                      ; the CRC before this 0
+        LDI     r0, 5                   ; five 1s before a stuff bit
+        WAITD   1                       ; the sample point
+        SHI
+        BNZ     rw                      ; no word complete
+        INC     r0                      ; (6: the DJNZ below makes it 5 again)
+wst:    STSR    r7                      ; a word: two bytes, the first in 7:0
+        ST      r7, r1, 0
+        INC     r1
+        CSRW    CNT, r6
+        DJNZ    r4, wok
+        JMP     rlong                   ; the buffer is full: too long
+wok:    DJNZ    r0, rw
+        JMP     r5w
+one:    SETD    0                       ; re-anchor after the timed wait
+        WAITD   1                       ; the sample point, 8 ticks after the last
+        SHI
+        BZ      wst
+        DJNZ    r0, rw                  ; fewer than five 1s
+r5w:    WAITD   3                       ; five 1s: a stuff 0 is due
+        SETD    4
+        WAITE   RX, ANY, T
+        BT      r6w                     ; no edge: a sixth 1
+        CSRW    TICK_INT, r3            ; the stuff 0: re-phase on it as well
+        SETD    2
+        LDI     r0, 5
+        WAITD   1                       ; its sample point: which level?
+        JP      RX, 1, sth
+        CSRW    BE_CFG, r5              ; low: LVL = 0 is the low line again
+        JMP     rw
+sth:    MOV16   r7, CFGI
+        CSRW    BE_CFG, r7              ; high: INV, so LVL = 0 is the high line
+        JMP     rw
+r6w:    SETD    0
+        WAITD   1                       ; (the sixth 1: not data, not shifted in)
+        WAITD   3
+        SETD    4
+        WAITE   RX, ANY, T
+        BT      rabort                  ; a seventh 1
+        CSRW    TICK_INT, r3            ; the end flag's last 0
+        SETD    2
+        LDI     r0, 5
+        WAITD   1
+        SHI                             ; LVL follows the line
+        LDI     r7, WORDS - 1
+        CMP     r4, r7                  ; C = (r4 >= WORDS - 1): under two words
+        BC      fnew
+        JMP     frame                   ; two words or more: the report
+fnew:   MOV16   r1, RXBUF               ; a new packet
+        LDI     r4, WORDS
+        CRCI
+        CSRW    CNT, r6
+        JMP     rw
+rabort: LDI     r7, WORDS
+        CMP     r4, r7
+        BZ      hunt                    ; no word yet: a quiet line after a flag
+        MOV16   r0, 0x4000              ; ABORT, m = 0
+        PUSH    r0
+        JMP     hunt
+
+; The report, after an end flag that closed a packet of two words or more,
+; or when the buffer overflows. Not timed: the thread hunts for the next
+; flag once the report is out. It lives in the free words after
+; ais_tx.loom's message buffer (0x100 to 0x14A at most) and before its
+; slot-end word (0x17F).
+        .org    0x14B
+rlong:  MOV16   r0, 0x2000              ; TOO_LONG, m = 0: the rest is skipped
+        JMP     rnone                   ; by the hunt
+frame:  CSRR    r7, CNT                 ; with the flag's seven bits in, a byte
+        ANDI    r7, 7                   ; boundary before it left CNT at 9 or 1
+        CMPI    r7, 1
+        MOV16   r0, 0x1000              ; NOT_OCTETS, m = 0
+        BNZ     rnone
+        LDI     r0, 0                   ; the status
+        MOV16   r7, GOOD
+        CMP     r2, r7                  ; the CRC before the flag
+        BZ      rfcs
+        MOV16   r0, 0x8000              ; BAD_FCS
+rfcs:   LDI     r7, WORDS
+        SUB     r4, r7, r4              ; k, the words stored
+        ADD     r4, r4, r4              ; 2k bytes ...
+        CSRR    r7, CNT
+        CMPI    r7, 1
+        BNZ     reven
+        STSR    r7                      ; ... and one more, in SR bits 8:1
+        SHLI    r7, 7
+        SHRI    r7, 8
+        ST      r7, r1, 0
+        INC     r4
+reven:  SUBI    r4, 2                   ; m: the FCS is not delivered
+        OR      r0, r0, r4
+        PUSH    r0                      ; the status
+        MOV16   r1, RXBUF
+        MOV     r2, r4
+        ADDI    r2, 1
+        SHRI    r2, 1                   ; (m + 1) / 2 words
+rpl:    LD      r7, r1, 0
+        INC     r1
+        DEC     r2
+        BZ      rlast
+        PUSH    r7
+        JMP     rpl
+rlast:  ANDI    r4, 1                   ; m odd: 15:8 of the last word is the
+        BZ      rl2                     ; FCS's first byte, cleared
+        SHLI    r7, 8
+        SHRI    r7, 8
+rl2:    PUSH    r7
+        JMP     hunt
+rnone:  PUSH    r0
+        JMP     hunt
