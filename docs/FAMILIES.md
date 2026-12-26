@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 304 programs: the 300 counted on this page, and
+`firmware/` holds 310 programs: the 306 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -52,8 +52,9 @@ program that needed a new idiom and what the later members reused.
   programs late on 2026-12-24, two CCSDS CLTU, two JJY and two
   SMBus programs on 2026-12-25, two Bluetooth LE advertising and
   two IEEE 802.15.4 O-QPSK programs later on 2026-12-25, and two Arm
-  ITM trace (SWO) programs after them on 2026-12-25, and the CAN FD
-  receiver after those on 2026-12-25.
+  ITM trace (SWO) programs after them on 2026-12-25, the CAN FD
+  receiver after those on 2026-12-25, and two AIS, two SSR Mode A/C and
+  two VHF DSC programs late on 2026-12-25.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -70,17 +71,17 @@ program that needed a new idiom and what the later members reused.
 | F2 | Synchronous serial with a separate clock line | 34 (4 / 30) | 20 (3 / 17) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 54 (2 / 52) | 30 (2 / 28) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 49 (1 / 48) | 26 (1 / 25) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 34 (0 / 34) | 20 (0 / 20) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 56 (2 / 54) | 31 (2 / 29) | `hdlc_loopback` | 2026-10-27 |
+| F6 | Pulse width, pulse distance and pulse position | 51 (1 / 50) | 27 (1 / 26) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F7 | Tone, FSK and PSK synthesis and detection | 36 (0 / 36) | 21 (0 / 21) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 17 (1 / 16) | 13 (1 / 12) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **300 (15 / 285)** | **165 (10 / 155)** | | |
+| | **Total** | **306 (15 / 291)** | **168 (10 / 158)** | | |
 
-In one line: **12 families, 165 protocols (155 of them post-hardware), 300
+In one line: **12 families, 168 protocols (158 of them post-hardware), 306
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -591,6 +592,7 @@ on transitions.
 | Wireless M-Bus mode T1 (3-out-of-6 chips at 100 kchip/s), at baseband | `wmbus_t_tx`, `wmbus_t_rx` | 2026-12-24 |
 | T5577 (ATA5577C) rewritable 125 kHz RFID tag (downlink by field gaps, Manchester answer), at baseband | `t5577_writer`, `t5577_tag` | 2026-12-24 |
 | Arm ITM trace on SWO (Manchester or NRZ; the probe takes Manchester) | `itm_swo_tx`, `itm_swo_rx` | 2026-12-25 |
+| AIS, the ship Automatic Identification System (HDLC with NRZI at 9,600 bit/s in TDMA slots), at baseband | `ais_tx`, `ais_rx` | 2026-12-25 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -876,6 +878,24 @@ on transitions.
   packets are made; the probe takes Manchester only, since NRZ SWO is a
   UART that the shipped `uart_rx` reads (headers of `itm_swo_tx.loom`
   and `itm_swo_rx.loom`).
+- `ais_tx` and `ais_rx` (AIS, the ship Automatic Identification System,
+  at baseband, 2026-12-25) are HDLC on NRZI, as `hdlc_loopback` is, and
+  sit with it here; `ax25_tx` and `ax25_rx` (F7) put the same HDLC on
+  Bell 202 tones instead. The bit loops are `hdlc_loopback`'s, unchanged
+  in their timing. New: the packet's place in a TDMA slot. AIS adds an
+  8-bit ramp, a 24-bit training sequence and no address or control
+  field, and each burst must fit 26.67 ms slots; the transmitter keeps a
+  256-bit slot grid in the absolute deadline register TD (built so a
+  schedule never drifts), and the receiver re-phases on every edge
+  through the tick restart (built for CAN and USB receivers). Written
+  from ITU-R M.1371-6 (the -6 edition is cited because -5 is no longer
+  served); the CRC is held to the RevEng catalogue's CRC-16/IBM-SDLC,
+  as the open AIS-catcher decoder checks it; the test vector is a pyais
+  type 1 position report. No UTC or 1PPS slot synchronisation, no GMSK
+  (an external modulator and demodulator), and the receiver's slicer is
+  not trained on the training sequence; threads 1 and 2 must not run
+  with `ais_tx`; the receiver accepts a sender from 3 % slow to 2 % fast
+  on the model (headers of `ais_tx.loom` and `ais_rx.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -911,6 +931,7 @@ places edges on exact ticks.
 | PT2262 and EV1527 433 MHz remote codes (pulse width in cycles of the remote's own oscillator), at baseband | `pt2262_tx`, `pt2262_rx` | 2026-12-24 |
 | KeeLoq code-hopping remote and receiver (HCS301 code word, OOK), at baseband | `keeloq_tx`, `keeloq_rx` | 2026-12-24 |
 | JJY time code (Japan, NICT, 40 and 60 kHz), at baseband | `jjy_gen`, `jjy_rx` | 2026-12-25 |
+| SSR Mode A/C transponder and reply decoder (1030 MHz interrogation pulses, 1090 MHz reply pulse positions), at baseband | `modeac_xpdr`, `modeac_rx` | 2026-12-25 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -992,6 +1013,26 @@ places edges on exact ticks.
   needs a clock of 44 MHz or more; it misses a reply that arrives during
   its 68 to 135 us decode, corrects no bit, and was not checked against
   ICAO Annex 10 (header of `adsb_rx.loom`).
+- `modeac_xpdr` and `modeac_rx` (SSR Mode A/C, a transponder and a
+  decoder of its replies, at baseband, 2026-12-25) are the older radar
+  replies on the same 1090 MHz as `adsb_rx`'s Mode S, and sit beside it.
+  The transponder times the interrogation's P1, P2 and P3 (8 us apart for
+  Mode A, 21 us for Mode C), honours P2 suppression and answers 3 us
+  after P3 with F1, F2, 12 code pulses, X and SPI, every edge a
+  deadline-latched write on a tick that makes the 1.45 us slot exactly
+  six ticks; the receiver restarts its tick on F1 and samples twelve
+  ticks a slot, as `adsb_rx` restarts on the preamble. New: acceptance
+  windows timed with conditional waits against a deadline (`WAITP ...
+  T`), and a reply whose content (identity or Gillham altitude) the
+  decoder cannot tell apart. Written from the KT 76C installation
+  manual's Table 1-1, Wikipedia's ATCRBS and Gillham code articles and
+  dump1090's `mode_ac.c`; ICAO Annex 10, RTCA DO-181 and FAA Order
+  1010.51A were not read. A logic line carries no amplitude, so a pulse
+  at P2 is read as "P2 at least as strong as P1", the detector's job;
+  P3's width is not checked; Gillham altitude is decoded in the model,
+  and the receiver reports the raw 12 bits; a Mode S interrogation's
+  suppression of the transponder is not tested (headers of
+  `modeac_xpdr.loom` and `modeac_rx.loom`).
 - `c64tape_save` and `c64tape_load` (the Commodore 64 Datasette tape
   format as the KERNAL writes it, 2026-12-21) follow the ZX Spectrum
   pair's structure, but a pulse is a whole square-wave period of one of
@@ -1131,6 +1172,7 @@ Loom has no oscillator, no DAC and no PWM unit.
 | NAVTEX, SITOR-B (CCIR 476 FEC, 100 Bd), at baseband | `navtex_tx`, `navtex_rx` | 2026-12-24 |
 | Bluetooth Low Energy advertising (LE 1M bit stream, ADV_NONCONN_IND), at baseband | `ble_adv_tx`, `ble_adv_rx` | 2026-12-25 |
 | IEEE 802.15.4 O-QPSK PHY, 2450 MHz band, I and Q chips at baseband | `oqpsk_tx`, `oqpsk_rx` | 2026-12-25 |
+| VHF Digital Selective Calling (ITU-R M.493, 1,200 bit/s AFSK at 1,300/2,100 Hz), at baseband | `dsc_tx`, `dsc_rx` | 2026-12-25 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -1239,6 +1281,24 @@ Loom has no oscillator, no DAC and no PWM unit.
   spills into thread 1's quarter. The RTL ran a scaled bit, the real 10
   ms bit only on the model (headers of `navtex_tx.loom` and
   `navtex_rx.loom`).
+- `dsc_tx` and `dsc_rx` (VHF Digital Selective Calling, at baseband,
+  2026-12-25) are the other maritime code with time diversity and sit
+  beside NAVTEX: every character is sent twice, the RX copy five slots
+  after the DX copy, behind a dot pattern and a phasing sequence. New
+  against NAVTEX: a ten-unit code that carries its own check (a count of
+  B elements, not a constant ratio), an error-check character over the
+  whole call, and a line that is audio FSK, which `dsc_tx` makes itself
+  as `bell202_mod` makes Bell 202: a phase-continuous oscillator stepped
+  every tick at 273 ticks a bit (13 x 21), so every crossing of the
+  ideal 1,300 or 2,100 Hz wave lands exactly on a tick. The receiver
+  keeps its bit clock with an early/late gate, as `navtex_rx` does,
+  searches for the phasing on every bit, merges the two copies and
+  checks the ECC. Written from ITU-R M.493-16 Annex 1.
+  VHF only: MF/HF DSC needs new constants. The two programs fill all
+  512 words, so threads 1 and 3 must not run; the format specifier's
+  two-copies rule is left to the host; the receiver decodes a sender
+  0.5 % off rate on the model; it takes hard bits from a demodulator
+  (headers of `dsc_tx.loom` and `dsc_rx.loom`).
 - `dcs_tx` and `dcs_rx` (DCS, the digital squelch of FM two-way radios,
   at baseband, 2026-12-24) are closest to `pocsag_tx` and `pocsag_rx`:
   NRZ under a cyclic code whose generator divides on the CRC unit (built
@@ -2003,3 +2063,14 @@ count): `canfd_rx` (F11: a CAN FD receiver, in the CAN FD row beside
 so it counts: 285 post-hardware programs, 157 on fdd16ef's RTL, ten on
 19a5513's and 118 on 033939f's. 304 files, 300 of them in exactly one
 row.
+
+Added 2026-12-25 at 8150977, 7754597 and a2f8c92 (six programs, three
+new protocols, in the count): `ais_tx` and `ais_rx` (F5: AIS, the ship
+Automatic Identification System, at baseband), `modeac_xpdr` and
+`modeac_rx` (F6: an SSR Mode A/C transponder and reply decoder, at
+baseband) and `dsc_tx` and `dsc_rx` (F7: VHF Digital Selective Calling,
+at baseband). Written on 2026-12-25 on the RTL of the submission,
+033939f (`src/` unchanged at 7ffcec0, which holds all six), under the
+same rules as the 157, so they count: 291 post-hardware programs, 157 on
+fdd16ef's RTL, ten on 19a5513's and 124 on 033939f's. 310 files, 306 of
+them in exactly one row.

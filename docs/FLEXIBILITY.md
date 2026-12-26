@@ -9,10 +9,10 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 285 programs written after the hardware froze (284 for
+There are 291 programs written after the hardware froze (290 for
 protocols Loom was not designed for, plus `ps2_device`): 157
 written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 289 `.loom` files that are not design targets, which include
+the 295 `.loom` files that are not design targets, which include
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
 which RTL a program was written on;
 [Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
@@ -120,9 +120,14 @@ and `oqpsk_tx` and `oqpsk_rx` (the IEEE 802.15.4 O-QPSK PHY of the
 2450 MHz band). Two more came after them the same day, on the same
 RTL: `itm_swo_tx` and `itm_swo_rx` (Arm ITM trace on SWO). One more
 came after those the same day, on the same RTL: `canfd_rx` (a CAN FD
-receiver for the frames `canfd_tx` sends, at a lower data rate).
+receiver for the frames `canfd_tx` sends, at a lower data rate). Six
+more were written late on 2026-12-25, on the same RTL: `ais_tx` and
+`ais_rx` (AIS, the ship Automatic Identification System, at baseband),
+`modeac_xpdr` and `modeac_rx` (an SSR Mode A/C transponder and reply
+decoder at baseband) and `dsc_tx` and `dsc_rx` (VHF Digital Selective
+Calling at baseband).
 The table has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 285.
+judge-style trial, which is not one of the 291.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -424,7 +429,13 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `itm_swo_tx` | 2026-12-25 | about 02:21 | about 02:23 | about 02:29; the RTL at the floor, TICK_INT 40 (568.2 kbit/s Manchester, 1.136 Mbaud NRZ) | about 8 min | 145 | d2b02db |
 | `itm_swo_rx` | 2026-12-25 | 02:31 | 02:33 | 02:36 (model 02:34); the RTL at the floor, with the loopback | about 5 min | 224 | d2b02db |
 | `canfd_rx` | 2026-12-25 | about 03:28 | about 03:33 | 03:43 (model 03:41); the RTL at the proved 21-clock tick (541 kbit/s data with 270.5 kbit/s arbitration), not scaled | about 15 min | 251 (235 code, 16 for the DLC table) | de56742 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 285, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `ais_tx` | 2026-12-25 | 23:24 | 23:26 | 23:31 (model 23:28); the RTL at a scaled bit of 200 clocks, the real 9,600 bit/s on the model | 7 min | 149 | 8150977 |
+| `ais_rx` | 2026-12-25 | 23:29 | 23:31 | 23:41, with `ais_tx`; the RTL at the scaled bit | 12 min | 153 | 8150977 |
+| `modeac_xpdr` | 2026-12-25 | 23:26 | about 23:28 | about 23:33 (model 23:30); the RTL at the real rate | 7 min | 122 | 7754597 |
+| `modeac_rx` | 2026-12-25 | about 23:33 | about 23:34 | 23:36 (model 23:35); the RTL at the real rate | 3 min | 64 | 7754597 |
+| `dsc_tx` | 2026-12-25 | about 23:27 | 23:31 | 23:37; the RTL at the proved 101-clock tick for the first bits | about 10 min | 106 | a2f8c92 |
+| `dsc_rx` | 2026-12-25 | 23:38 | about 23:44 | 00:14 on 2026-12-26 (model 23:46); the RTL at a scaled bit of 544 clocks | about 36 min | 208 | a2f8c92 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 291, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -940,6 +951,22 @@ Programs written in later nights are added here as they are integrated.
   proved at up to 541 kbit/s data. On the way the agent found that the
   earlier one-thread estimate of about 870 kbit/s had left out the byte
   store and the counter reload.
+- Then AIS, SSR Mode A/C and VHF DSC (three agents at once, late on
+  2026-12-25). AIS took 7 minutes for `ais_tx` and 12 for `ais_rx`;
+  Mode A/C 7 minutes for `modeac_xpdr` and 3 for `modeac_rx` (about 22
+  minutes from the model's first line to the last green run, after the
+  receiver was given a finer tick and the reply delay was centred); DSC
+  about 10 minutes for `dsc_tx` and about 36 for `dsc_rx`, which
+  includes a rerun of its RTL scenarios after it was changed to report
+  both copies of the format specifier. Each agent read its sources and
+  wrote a reference model first. On the way the DSC agent found two
+  constants in its work order wrong against ITU-R M.493-16 (the VHF dot
+  pattern is 20 bits, not 20 bit pairs, and the EOS goes three times in
+  DX and once in RX); the AIS agent found that no bit reversal is needed
+  by hand, since the bit engine sends LSB first as M.1371 asks; the
+  Mode A/C agent's first receiver, on the transponder's tick, missed
+  0.35 us pulses 0.10 us early, so the receiver runs a tick twice as
+  fine.
 
 ## Three time measures
 
@@ -1022,7 +1049,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 285) and
+(ten of the 291) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -1031,7 +1058,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, O-QPSK and ITM trace rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, O-QPSK, ITM trace, CAN FD receiver, AIS, Mode A/C and DSC rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -1078,8 +1105,9 @@ the DCS, NAVTEX and KeeLoq rows (2026-12-24, commits 9820228,
 2733c75 and 2c6de8a), the CCSDS CLTU, JJY and SMBus rows
 (2026-12-25, commits 797276e, c514350 and e0198a3), the Bluetooth LE
 and O-QPSK rows (2026-12-25, commits 90563ab and df75141), the ITM
-trace rows (2026-12-25, commit d2b02db) and the CAN FD receiver row
-(2026-12-25, commit de56742)
+trace rows (2026-12-25, commit d2b02db), the CAN FD receiver row
+(2026-12-25, commit de56742) and the AIS, Mode A/C and DSC rows
+(2026-12-25, commits 8150977, 7754597 and a2f8c92)
 were written on
 that RTL: `src/` at those commits
 is the same as at 033939f.

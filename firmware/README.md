@@ -218,6 +218,9 @@
 - [Bluetooth Low Energy advertising at baseband: ble_adv_tx.loom and ble_adv_rx.loom](#bluetooth-low-energy-advertising-at-baseband-ble_adv_txloom-and-ble_adv_rxloom)
 - [IEEE 802.15.4 2450 MHz O-QPSK PHY: oqpsk_tx.loom and oqpsk_rx.loom](#ieee-802154-2450-mhz-o-qpsk-phy-oqpsk_txloom-and-oqpsk_rxloom)
 - [Arm ITM trace on SWO: itm_swo_tx.loom and itm_swo_rx.loom](#arm-itm-trace-on-swo-itm_swo_txloom-and-itm_swo_rxloom)
+- [AIS, the ship Automatic Identification System, at baseband: ais_tx.loom and ais_rx.loom](#ais-the-ship-automatic-identification-system-at-baseband-ais_txloom-and-ais_rxloom)
+- [SSR Mode A/C transponder and reply decoder at baseband: modeac_xpdr.loom and modeac_rx.loom](#ssr-mode-ac-transponder-and-reply-decoder-at-baseband-modeac_xpdrloom-and-modeac_rxloom)
+- [VHF Digital Selective Calling (ITU-R M.493) at baseband: dsc_tx.loom and dsc_rx.loom](#vhf-digital-selective-calling-itu-r-m493-at-baseband-dsc_txloom-and-dsc_rxloom)
 
 </details>
 
@@ -564,6 +567,12 @@ own from the bit rate it measures on every sync byte.
 | `oqpsk_rx.loom` | I = IN0, Q = IN1 (hard chip decisions from a demodulator) | 200: code 0x100-0x17D (thread 2) and 0x1AC-0x1CD (thread 3's quarter, free when `oqpsk_tx` runs), table and variables 0x040-0x067 (thread 0's quarter, free when `oqpsk_tx` runs); thread 3 must not run another program | Tc / 2, from the host: TICK_INT 106 (Tc = 212 clocks, 214 kchip/s at 45.45 MHz, about a tenth of 2 Mchip/s); proved down to 106 clocks | 0 clocks at the 106-clock floor (3 pairs; 24 at 112); one `.bounded` PUSH | Tc 212 clocks: the example ACK with 3 wrong chips in every symbol after the first (RTL and model); 5 wrong chips a symbol, the Q rail 100 clocks early and late, the chip rate 40 ppm fast and slow, the transmitter wired to it at the same rate (model) |
 | `itm_swo_tx.loom` | SWO = OUT0 (push-pull; Manchester idles LOW, NRZ idles HIGH) | 145: thread 0, 0x000-0x090 (spills into thread 1's quarter: thread 1 must not be started with it); loads with `itm_swo_rx` | half a Manchester bit or one NRZ bit, from the host (TICK_INT 40 at the floor: 568.2 kbit/s Manchester, 1.136 Mbaud NRZ at 45.45 MHz) | 0 clocks (10 pairs; no `.bounded`; no staged edge) | a sync, stimulus writes of 1, 2 and 4 bytes (ports 3, 7, 31) and an overflow, every edge on the TICK_INT grid, in Manchester and in NRZ (RTL and model); local timestamps with one and two payload bytes, each within 2 ticks of the interval between the host's writes (RTL and model); a 20,000-tick interval, three payload bytes, NRZ (model) |
 | `itm_swo_rx.loom` | SWO = IN0 (the same line) | 224: thread 2, 0x100-0x137; thread 3, 0x180-0x1DF and 0x138-0x17C (in thread 2's quarter); the 32-word byte ring at 0x1E0-0x1FF | half a bit, from the host (TICK_INT of thread 2 = the source's; 40 at the floor) | 12 clocks (thread 2, 9 pairs; thread 3 has no deadline pairs) | a line built from Table 11-11 alone: a sync, source packets of each size (one split over two frames, one hardware source), local timestamps in format 2 and in format 1 with 3 and 4 payload bytes and TC = 01, an overflow, packed several to a frame (RTL and model); the same at 41, 64 and 100 clocks a half bit off the 4-clock grid (model); a code violation inside a byte, then the next frame (model); and from `itm_swo_tx` on the same chip, OUT0 wired to IN0 (RTL and model) |
+| `ais_tx.loom` | TXD = OUT0 (NRZI data for a GMSK modulator), TXEN = OUT1 (high from the slot start to the end of transmission) | 149: thread 0, 0x000-0x094 (spills into thread 1's quarter: thread 1 must not be started with it), the message buffer at 0x100-0x14A and the slot's end at 0x17F (thread 2's quarter: thread 2 must not be started); loads with `ais_rx` | one bit, from the host (TICK_INT 4734, TICK_FRAC 96: 9,600 bit/s at 45.45 MHz) | 4 clocks at the floor, tick 64 (17 pairs; no `.bounded`; no staged edge) | pyais's type 1 position report bit for bit as M.1371's packet (training, flag, data LSB first per byte, FCS, stuffing, NRZI), TXEN falling at T3, then a stuff-heavy report exactly one slot later (RTL and model); the same report at the real 9,600 bit/s with Figure 8's TTS, T2 and T3 within one 4-clock slot (model); a 149-octet five-slot packet and three random ones, each on the slot grid (model) |
+| `ais_rx.loom` | RX = IN0 (a GMSK demodulator's data slicer) | 153: thread 3, 0x180-0x1E8, and the report block at 0x14B-0x17A (after `ais_tx`'s buffer); the receive buffer at 0x0A0-0x0EB (76 words, 152 bytes) | eight ticks a bit, from the host (TICK_INT 591, TICK_FRAC 204 at 9,600 bit/s and 45.45 MHz); re-phased on every edge | 0 clocks at the floor, tick 19 (19 pairs; no `.bounded`; no staged edge) | loopback from `ais_tx`: pyais's report good, its 21 bytes in table order (RTL and model); a sender 50 ppm slow, one FCS bit wrong reported BAD_FCS with the bytes, then a stuff-heavy report good (RTL and model); senders 1 % and 3 % slow and 1 % and 2 % fast (model); a cut-off burst reported ABORT, a 160-byte packet TOO_LONG, a good one after each (model); the loopback at the real rate (model) |
+| `modeac_xpdr.loom` | RX = IN0 (the logic output of a 1030 MHz detector; high = pulse), TX = OUT2 (keys a 1090 MHz modulator; high = pulse) | 122: thread 0, 0x000-0x079 (107 of code, the 13-word bit-order table at 0x06B, the host's Mode A and Mode C words at 0x078 and 0x079) | 1.45 us / 6 from the host (TICK_INT 10, TICK_FRAC 252 at 45.45 MHz, 10.984 clocks); proved from 10 clocks | 7 clocks (17 pairs); three `.bounded` FIFO accesses | real rate at 45.45 MHz: Mode A with SPI, Mode C with a Gillham altitude, a P2-suppressed interrogation (RTL and model); P3 at +-0.2 us answered and 7.0, 9.0, 20.0, 22.0, 5.0, 14.0 us ignored, 0.7 and 0.9 us interrogation pulses, the reply delay over 11 phases, the 35 us suppression, a code change and the X pulse (model) |
+| `modeac_rx.loom` | RX = IN1 (the logic output of a 1090 MHz detector; high = pulse) | 64: thread 1, 0x080-0x0BF (51 of code, the 13-word bit-order table at 0x0B3) | 1.45 us / 12 from the host (TICK_INT 5, TICK_FRAC 126 at 45.45 MHz, 5.492 clocks); proved from 5 clocks | 36 clocks (3 pairs); one `.bounded` | real rate at 45.45 MHz: a 7500 reply with SPI, and the loopback from `modeac_xpdr` (Mode C, 35000 ft) (RTL and model); every code position, the X pulse, 0.35 to 0.55 us pulses moved +-0.10 us, no F2, a pulse in position 15, eight altitudes through the Gillham code (model) |
+| `dsc_tx.loom` | TX = OUT0 (the 1,300 / 2,100 Hz FSK as a phase-continuous square wave; 0 when idle), KEY = OUT1 (high during a call), DATA = OUT2 (the bit stream, Y = 1, unstaged) | 106 of code, thread 0, 0x000-0x069; the emission buffer follows it (2 N + 6 words for N DX positions) into thread 1's quarter, so thread 1 must not run; with `dsc_rx` loaded it must end at 0x0B3 (calls of up to 24 characters; 62 alone) | 1/273 of a bit, from the host (TICK_INT 138, TICK_FRAC 188 at 45.45 MHz: 1,200.016 bit/s, 13.6 in 10^6 fast); proved down to 101 clocks | 5 clocks (4 pairs; no late staged edge) | a distress alert's first 11 bits with every edge on its exact tick, then the whole emission it built read back word for word (RTL and model); an individual call's emission read back (RTL and model); the first 3 bits (RTL and model, the gate-level candidate); 40 bits at the real tick, bit rate and both tones measured (model); a whole alert with the oscillator cut to 21 ticks a bit, DATA equal to the model's stream and decoded (model); into `dsc_rx` on the same chip (model) |
+| `dsc_rx.loom` | RX = IN0 (a DSC demodulator's data-slicer output, B = 0, Y = 1) | 208: thread 2, 0x100-0x1CF (200 of code, the 8-word phasing table); it spills 80 words into thread 3's quarter, so thread 3 must not run; slot buffer 0x0B4-0x0FF (76 words, calls of up to 25 characters) in thread 1's quarter | 1/16 of a bit, from the host (TICK_INT 2367, TICK_FRAC 48 at 45.45 MHz: 37,875 clocks, exact); proved down to 34 clocks | 2 clocks (7 pairs) | a clean distress alert; one bit wrong in four DX copies and one RX copy, each recovered from its other copy; an individual call with a wrong ECC reported as such (RTL and model); a character with both copies lost (model); a sender 0.5 % slow and 0.5 % fast (model); from `dsc_tx` on the same chip, two calls in a row (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -22009,3 +22018,411 @@ capture from one was decoded; the bit rate is far below a fast TPIU's;
 the timestamp counter wraps at 16 bits; the one-byte timestamp form is
 never sent; Overflow is sent only on command; no DWT, Extension or
 Global timestamp packets are made; the probe takes Manchester only.
+
+## AIS, the ship Automatic Identification System, at baseband: ais_tx.loom and ais_rx.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Every ship over 300 gross
+tons broadcasts its identity and position in AIS packets on two VHF
+channels: 9,600 bit/s, HDLC framing, GMSK modulation, in a TDMA frame
+(time-division: each station sends in its own time slot) of 26.67 ms
+slots. The two programs work at baseband: `ais_tx` drives the NRZI data
+line of an external GMSK modulator and a transmitter enable pin (TXEN),
+and `ais_rx` takes the data slicer output of an external GMSK
+demodulator. The modulation is not Loom's. They sit beside the shipped
+HDLC programs (`hdlc_loopback.loom`), whose bit loops they reuse.
+
+- **Sources**: Recommendation ITU-R M.1371-6 (02/2026), read 2026-12-25.
+  The -6 edition is cited because the -5 edition is no longer served by
+  the ITU (-6 supersedes it). A2-2.4 (9,600 bit/s), A2-2.5 and
+  A2-3.2.2.3 (the training sequence, which "may begin with a 1 or a 0";
+  these programs begin with 0), A2-2.6 (NRZI), A2-3.2.2.1 to 3.2.2.11
+  (stuffing, packet, flags, FCS, buffer, Table 12, Figure 8, five slots
+  at most), A2-3.3.7 (bit order) and A7-3.1 Table 46 (the position
+  report). ISO/IEC 13239, which defines the FCS, is not free and was not
+  read: the CRC is held to the RevEng catalogue's CRC-16/IBM-SDLC (check
+  0x906E, residue 0xF0B8), which is what the open decoder AIS-catcher
+  checks (`Source/Marine/AIS.cpp`, `Decoder::CRC16`). The test vector is
+  pyais's `test_msg_type_1_a` (a type 1 position report, MMSI 366053209),
+  unarmoured by gpsd's AIVDM rule into its 168 bits; an AIVDM sentence
+  carries no FCS, so the FCS on the wire comes from the reference model,
+  `tools/protomodels/ais.py`.
+- **Hardware reused**: the bit engine's NRZI encoder and decoder (built
+  for USB; a 0 is a change of level, which is AIS's data encoding); the
+  CRC unit (built for USB, CAN and CRC-8; here ISO/IEC 13239's CRC-16);
+  the tick restart on a TICK_INT write (built for CAN and USB receivers;
+  here the receiver re-phases on every edge); `LD`/`ST` (built for the
+  EEPROM and USB programs); and the absolute deadline register TD (built
+  so a schedule never drifts; here the transmitter keeps a 256-bit slot
+  grid in it).
+- **What the firmware does that no hardware does**: the AIS packet
+  (8-bit ramp, 24-bit training sequence 0101..., start flag, data with no
+  address or control field, FCS, end flag), HDLC zero-bit insertion and
+  deletion (the engine's stuffing knows USB's and CAN's rules, not a 0
+  after five 1s), the burst's place in its slot and the slot grid, the
+  receiver's hunt through the training sequence for the start flag, and
+  the report.
+
+**Bit order.** M.1371 writes message fields most significant bit first,
+groups them into bytes, and then says each byte "should be output with
+least significant bit first". The host gives the bytes as the tables
+define them, the engine sends LSB first, and the receiver hands the same
+bytes back: nothing is reversed by hand. The "reverse every byte" step of
+software decoders undoes that LSB-first output.
+
+**Timing (Figure 8, measured on the pins).** TXEN rises at the slot
+start; the training sequence's first edge is at bit 8 (TTS, 0.833 ms),
+the start flag at bit 32 (T2, 3.333 ms), and TXEN falls when the end flag
+is over (T3, 24.167 ms for the test report). At the real rate on the
+model each of TTS, T2 and T3 is within one 4-clock slot of Figure 8's
+value, and every edge is within 4 clocks of a 9,600 bit/s grid (A2-2.4
+allows 50 ppm). The next burst starts on the next slot boundary of the
+grid, so a host that keeps INQ fed sends one packet a slot.
+
+**Limits, said plainly.**
+
+- No slot synchronisation to UTC: the slot grid starts when the thread
+  starts, with no UTC or 1PPS input (a real station synchronises to UTC,
+  A2-3.1.1.1). Which slot to use (SOTDMA and the rest of A2-3.3) is the
+  host's, chosen by when it pushes.
+- No GMSK, no RSSI and no carrier sense: the radio is out of scope.
+- The receiver re-phases on edges and does not use the training sequence
+  to train a slicer.
+- Its bit clock tolerates a sender 3 % slow to 2 % fast on the model (it
+  failed at 3 % fast), far wider than the 50 ppm AIS allows; the RTL ran
+  a sender 50 ppm slow.
+- The receiver reports after the end flag and receives nothing until the
+  report is out, so the host must pop each report within the 56 bits
+  (5.8 ms) of buffer, ramp and training before the next start flag.
+- The pair fills the whole 512-word memory: threads 1 and 2 must not run
+  with `ais_tx` (start threads 0 and 3 only).
+- The RTL scenarios run a scaled bit of 200 clocks (TICK_INT 200 for the
+  transmitter, 25 for the receiver) so a slot is 51,200 clocks, not 1.21
+  million; the programs are the same, and the model runs the real rate.
+
+- **Interfaces**: `ais_tx` takes on INQ[0] a command (bits 7:0 n, 1 to
+  149 message octets) and (n + 1) / 2 words, two octets a word, first in
+  7:0. `ais_rx` gives on OUTQ[3] per packet a status word (bits 8:0 m,
+  the message bytes; bit 15 bad FCS, 14 abort, 13 too long, 12 not whole
+  bytes) and (m + 1) / 2 words of bytes; a position report is m = 21.
+- **Words**: `ais_tx` 149 (thread 0, 0x000-0x094, spilling into thread
+  1's quarter; its message buffer at 0x100-0x14A and the slot's end at
+  0x17F, in thread 2's quarter); `ais_rx` 153 (thread 3, 0x180-0x1E8; its
+  report block at 0x14B-0x17A and its receive buffer at 0x0A0-0x0EB).
+- **`--strict`**: `ais_tx` 17 deadline pairs, worst slack 4 clocks at a
+  64-clock tick, no `.bounded`; `ais_rx` 19 pairs, worst slack 0 clocks
+  at a 19-clock tick, no `.bounded`.
+
+### Tests: AIS
+
+Reference model: `tools/protomodels/ais.py`, written from M.1371-6 and
+checked against pyais's type 1 report and the CRC-16/IBM-SDLC check
+value. Tests: `tools/tests/test_fw_ais.py`, 14 on the model, 3 of them on
+the RTL (scaled bit of 200 clocks).
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_ais_model_vector_and_check_values` | model (pure) | the model against pyais's report and the CRC catalogue's check value |
+| `test_ais_tx_vector_then_next_slot` | RTL and model | pyais's report bit for bit as M.1371's packet (training, flag, data LSB first per byte, FCS, stuffing, NRZI), TXEN falling at T3, then a stuff-heavy report exactly one slot later (3,500,045 ns simulated on the RTL) |
+| `test_ais_tx_real_rate_figure8` | model | the same report at the real 9,600 bit/s, with TTS, T2 and T3 within one 4-clock slot |
+| `test_ais_tx_long_and_random` | model | a 149-octet five-slot packet and three random ones, each on the slot grid |
+| `test_ais_loopback_vector` | RTL and model | `ais_tx` into `ais_rx` on one chip: pyais's report good, its 21 bytes in table order (2,931,085 ns) |
+| `test_ais_rx_corrupted_crc_then_good` | RTL and model | a sender 50 ppm slow; one FCS bit wrong reported as a bad FCS with the bytes, then a stuff-heavy report good (2,928,525 ns) |
+| `test_ais_rx_clock_offset[-0.03, -0.01, 0.01, 0.02]` | model | senders 3 % and 1 % slow and 1 % and 2 % fast |
+| `test_ais_rx_abort_and_too_long` | model | a cut-off burst reported as an abort, a 160-byte packet as too long, a good packet after each |
+| `test_ais_loopback_real_rate` | model | the loopback at the real rate |
+
+The director's check after the merge: both programs assemble clean
+under `--strict`, 37 Python tests passed, the three import checks pass,
+and the RTL 3 of 3.
+
+- **Time to green** (from the agent's log): `ais_tx` about 7 minutes and
+  `ais_rx` about 12 minutes, each from its first line to green on both
+  the model and the RTL.
+- **PHY-GL-SDF candidate**: `test_ais_loopback_vector` (both programs,
+  one slot at the scaled bit; 2,931,085 ns simulated on the RTL).
+  Gate-level run: group q79 in `scripts/gl/sdf_groups.txt`, passed on the
+  submitted netlist on 2026-12-26 (2.93 ms simulated, 1,917 s;
+  `docs/reviews/d037-q-results.txt`).
+
+Not done: no radio, GMSK modem or recorded AIS burst was used; no UTC or
+1PPS slot synchronisation; no slot selection; the receiver's slicer is
+not trained on the training sequence.
+
+## SSR Mode A/C transponder and reply decoder at baseband: modeac_xpdr.loom and modeac_rx.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Secondary surveillance radar
+(SSR) asks an aircraft "who are you" (Mode A) and "how high" (Mode C)
+with three 0.8 us pulses on 1030 MHz: P1, P2 2.0 us later (side-lobe
+suppression) and P3 8 us (Mode A) or 21 us (Mode C) after P1. The
+transponder answers on 1090 MHz 3.0 us after P3 with two framing pulses
+(F1 and F2) 20.3 us apart and up to 12 code pulses between them in
+1.45 us slots: the four-digit octal identity (the squawk) or the
+Gillham-coded altitude, plus a SPI pulse 4.35 us after F2 when the pilot
+presses IDENT. After a detector and a comparator each direction is a
+logic line. `modeac_xpdr.loom` is the transponder and `modeac_rx.loom`
+the decoder of its replies. They sit beside `adsb_rx.loom`, which
+decodes Mode S on the same 1090 MHz; nothing in Loom was built for
+either.
+
+- **Sources**: Honeywell BendixKing KT 76C installation manual, IM
+  006-10545-0003 Rev 3 (May 2004), Table 1-1, pages 1-3 to 1-5 (a
+  product's statement of the requirements it meets); Wikipedia, "Air
+  traffic control radar beacon system" (which quotes TSO C74c for the
+  35 +-10 us suppression) and "Gillham code" (read 2026-12-25);
+  flightaware/dump1090 `mode_ac.c` (`internalModeAToModeC`) and
+  `demod_2400.c` (`demodulate2400AC`). Not read: ICAO Annex 10 Volume
+  IV, RTCA DO-181 and FAA Order 1010.51A (not free, or refused to the
+  fetch). The reference model is `tools/protomodels/modeac.py`.
+- **Hardware reused**: the deadline-latched pin write (`SETP ... D`,
+  built so UART and SPI edges land on the exact tick) for every reply
+  edge; the fractional tick divider (built for UART baud rates) to make
+  the 1.45 us slot exactly six transponder ticks or twelve receiver
+  ticks; the tick restart on a `CSRW TICK_INT` (built so a UART receiver
+  locks to its start bit) to put the grid on P1, on P3 and on the reply's
+  first pulse; conditional waits with a deadline timeout (`WAITP ... T`)
+  as the P3 acceptance windows; data memory (`LD`, `ST`, built for
+  EEPROM emulation) for the bit-order table and the host's code words.
+- **What the firmware does that no hardware does**: the P1 and P2
+  checks, the P1 to P3 windows, the 35 us suppression, the reordering of
+  the octal code into the reply's pulse order (C1 A1 C2 A2 C4 A4 X B1 D1
+  B2 D2 B4 D4) and back, the reply itself, the framing check and the
+  reports.
+
+**Side-lobe suppression at baseband.** A real transponder compares P2's
+amplitude with P1's. A logic level cannot carry amplitude, so the
+transponder reads a pulse at the P2 position as "P2 at least as strong as
+P1": the detector's side-lobe comparator, referenced to P1, must pass
+only such a P2. That split between detector and firmware is the
+program's choice.
+
+**Timing, measured on the golden model's pins** against the KT 76C's
+Table 1-1. Transponder (tick 1.45 us / 6, TICK_INT 10, TICK_FRAC 252 at
+45.45 MHz): F1 2.93 to 2.99 us after P3's rise (required 3.0 +-0.5);
+every pulse 0.484 us (0.45 +-0.10); every pulse within -0.004 to +0.016
+us of its slot (+-0.10). P3 swept at 0.05 us steps: Mode A answered for
+P3 7.55 to 8.45 us after P1, Mode C 20.40 to 21.55 us (required: answered
+within +-0.2 us, not answered 1.0 us or more off). A P1 20 us after a
+suppression is ignored and one 50 us after is answered (35 +-10 us).
+Receiver (tick 1.45 us / 12, TICK_INT 5, TICK_FRAC 126): 0.45 us pulses
+read from 0.20 us early to 0.15 us late, 0.35 us pulses from 0.10 early
+to 0.15 late, 0.55 us from 0.20 early to 0.15 late (required +-0.10 us).
+The first receiver build used the transponder's six-tick slot and missed
+0.35 us pulses 0.10 us early, which is why the receiver runs a finer
+tick.
+
+**Limits, said plainly.**
+
+- No amplitude: suppression depends on the detector passing only a
+  strong P2, and the rule on P1 being 9 dB above P2 is the detector's.
+- P3's width is not checked (only its rise is timed; the code had to fit
+  in its 128 words).
+- Gillham altitude is decoded in the reference model, not in the
+  firmware: the receiver reports the raw 12 code bits, and the host
+  decides whether a reply is an identity or an altitude. The model's
+  decoder is dump1090's `internalModeAToModeC`, checked against six rows
+  of Wikipedia's Gillham table.
+- A Mode S interrogation (P1 and an equal P2, then a long P6) should
+  suppress the transponder through its P2; no test sends one.
+- The transponder looks at INQ every 62 us of quiet; an interrogation
+  whose P1 rises in those 20 clocks is missed.
+- The receiver takes one sample per slot, does not check pulse
+  amplitudes and does not untangle overlapping (garbled) replies.
+- Every figure is from the KT 76C manual, Wikipedia and dump1090; the
+  accept-or-reject behaviour between 0.2 and 1.0 us off nominal is the
+  program's own.
+
+- **Host words**: transponder INQ[0]: bits 11:0 the code as octal ABCD
+  (squawk 7500 = 0o7500), bit 12 the X pulse, bit 14 a Mode C word (its
+  code the Gillham altitude, encoded by the host), bit 15 SPI. Reports:
+  transponder OUTQ[0] (the word a reply carried, or 0x2000 after a
+  suppression); receiver OUTQ[1] (bit 15 SPI, bit 13 a pulse in position
+  15 or 16, bit 12 X, bits 11:0 the code).
+- **Words**: `modeac_xpdr` 122 (thread 0, 0x000-0x079: 107 of code, the
+  13-word bit-order table, two host words); `modeac_rx` 64 (thread 1,
+  0x080-0x0BF: 51 of code and the table). Together 186 of 512; threads 2
+  and 3 are free.
+- **`--strict`**: `modeac_xpdr` 17 deadline pairs, worst slack 7 clocks,
+  three `.bounded`; `modeac_rx` 3 pairs, worst slack 36 clocks, one
+  `.bounded`.
+
+### Tests: SSR Mode A/C
+
+Tests: `tools/tests/test_fw_modeac.py`, 41 on the model, 5 of them on the
+RTL at the real rate (4.30 ms simulated in all). The expected pulse
+trains and windows come from the model, built from the KT 76C table.
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_modeac_model_matches_the_sources` | model (pure) | the model against the sources: Gillham rows, pulse positions |
+| `test_modeac_xpdr_answers_mode_a_with_spi` | RTL and model | a Mode A interrogation and its full 15-pulse reply with SPI, every pulse checked against the KT 76C windows (839,145 ns simulated on the RTL) |
+| `test_modeac_xpdr_answers_mode_c_with_gillham` | RTL and model | a Mode C interrogation answered with a Gillham altitude |
+| `test_modeac_xpdr_is_suppressed_by_p2` | RTL and model | a pulse at P2 suppresses the reply |
+| `test_modeac_xpdr_answers_within_0_2_us`, `..._ignores_a_wrong_spacing`, `..._accepts_0_7_to_0_9_us_pulses` | model | P3 at +-0.2 us answered; 7.0, 9.0, 20.0, 22.0, 5.0 and 14.0 us ignored; 0.7 and 0.9 us pulses |
+| `test_modeac_xpdr_reply_delay_jitter_over_phases`, `..._suppression_lasts_25_to_45_us`, `..._takes_a_new_code_and_the_x_pulse` | model | the reply delay over 11 phases, the suppression time, a code change and the X pulse |
+| `test_modeac_rx_decodes_7500_with_spi` | RTL and model | a 7500 reply with SPI |
+| `test_modeac_rx_decodes_every_position`, `..._within_kt76c_tolerances`, `..._ignores_pulses_without_f2`, `..._altitude_through_gillham` | model | every code position and X; 0.35 to 0.55 us pulses moved +-0.10 us; no F2; eight altitudes through the Gillham code |
+| `test_modeac_loopback_mode_c_altitude` | RTL and model | `modeac_xpdr` into `modeac_rx` on one chip, Mode C at 35000 ft |
+
+The director's check after the merge: both programs assemble clean
+under `--strict`, 64 Python tests passed, the three import checks pass,
+and the RTL 5 of 5.
+
+- **Time to green** (from the agent's log): `modeac_xpdr` 7 minutes and
+  `modeac_rx` 3 minutes, each from its first line to green on both the
+  model and the RTL; about 22 minutes from the model's first line to the
+  last green run, after the receiver's finer tick and the centred reply
+  delay.
+- **PHY-GL-SDF candidate**: `test_modeac_xpdr_answers_mode_a_with_spi`
+  (839,145 ns simulated on the RTL). Gate-level run: group q80 in
+  `scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+  2026-12-26 (0.84 ms simulated, 849 s;
+  `docs/reviews/d037-q-results.txt`).
+
+Not done: no real 1030 or 1090 MHz signal, detector, modulator or
+recording was used; no Gillham decoding in firmware; no Mode S
+interrogation was sent to the transponder.
+
+## VHF Digital Selective Calling (ITU-R M.493) at baseband: dsc_tx.loom and dsc_rx.loom
+
+Written on 2026-12-25, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Digital Selective Calling
+(DSC) is how a ship's radio sends a distress alert, or calls one station
+or all ships, on VHF channel 70: 1,200 bit/s of audio FSK, 1,300 Hz for
+Y (1) and 2,100 Hz for B (0), on the FM transmitter. Each character is a
+ten-unit code, seven information bits and three that count the B
+elements among them; every character is sent twice, the repeat (RX) five
+slots after the first copy (DX); a dot pattern and a phasing sequence
+come first, and an error-check character (ECC) and three end-of-sequence
+characters (EOS) close the call. `dsc_tx` takes a call's characters from
+the host and sends the whole emission as the tone (and as a bit stream);
+`dsc_rx` takes a demodulator's bit stream, phases, merges the two copies,
+checks the code and the ECC and reports. The two load together. They sit
+beside NAVTEX (`navtex_tx`, `navtex_rx`), the other maritime code with
+time diversity.
+
+- **Source**: ITU-R M.493-16 (12/2023), "Digital selective-calling
+  system for use in the maritime mobile service", Annex 1, free from
+  itu.int and read for this work: 1.1.1 the ten-unit code and Table A1-1
+  (its printed words for 00, 01, 125, 126 and 127 are reproduced by the
+  model); 1.2.1 the time diversity; 1.3.2 the VHF tones and rate (1,300
+  and 2,100 Hz +-10 Hz, 1,200 bit/s +-30 in 10^6); 3.2 and 3.3 the
+  phasing; 3.4.2 the 20-bit dot pattern at VHF; 4.2 the format specifier
+  seen twice for distress; 9 the EOS; 10.2 the ECC; Figure A1-1b the slot
+  sequence; Tables A1-4.1 (distress alert) and A1-4.9.1 (routine
+  individual call). Every constant cites its section in the reference
+  model, `tools/protomodels/dsc.py`. Cross-check: SDRangel's open DSC
+  decoder (`sdrbase/util/dsc.cpp`) decodes the same code, ECC and
+  phasing. Two constants remembered in the work order were wrong against
+  the document: the dot pattern at VHF is 20 bits, not 20 bit pairs
+  (3.4.2), and the EOS is sent three times in DX and once in RX (9).
+- **New against NAVTEX**: SITOR-B is a constant-ratio 7-unit code on a
+  bit stream that a modulator keys; DSC's ten-unit code carries its own
+  check (a count, not a ratio), the call is a fixed record closed by a
+  check character over the whole call, the phasing characters count down
+  to the format specifier, and the line is audio FSK, which `dsc_tx`
+  makes itself.
+- **Hardware reused**: `dsc_tx` makes the tone with the per-thread
+  fractional tick (built for UART baud rates), a `WAITD 1` schedule and
+  staged `SETP ... D` edges (built so UART and timer edges land on the
+  exact clock of their tick), as `bell202_mod` makes Bell 202; it builds
+  the emission in data memory with `ST` and sends it with `LD`. `dsc_rx`
+  samples with `IN`, keeps its schedule with `WAITD`, starts on an edge
+  with `WAITE`, stores slots with `ST` and reads them back with `LD`.
+- **What the firmware does that no hardware does**: the ten-unit encoding
+  (bit-reversed into place with `REV`), the ECC, the dot pattern, the
+  phasing, the DX/RX interleave and the EOS, and the tone synthesis: a
+  numerically controlled oscillator stepped every tick, phase-continuous
+  across bit boundaries, with no rounding, because 273 ticks a bit =
+  13 x 21 makes every crossing of the ideal wave land exactly on a tick.
+  On the receive side: the bit clock (an early/late gate, as in
+  `navtex_rx`), the phasing search, the de-interleave, the check of both
+  copies and the choice, the ECC.
+
+**Rate.** At 45.45 MHz a bit is 37,875 clocks. `dsc_tx` counts 273
+ticks a bit: TICK_INT 138, TICK_FRAC 188 gives 1,200.016 bit/s (13.6 in
+10^6 fast; 1.3.2 allows 30) and tones of 1,300.018 and 2,100.029 Hz
+(1.3.2 allows +-10 Hz). Over 40 bits at the real tick on the model every
+tone edge lies within one clock of the ideal phase-continuous wave.
+`dsc_rx` counts 16 ticks a bit (TICK_INT 2367, TICK_FRAC 48, exact) and
+decodes a sender 0.5 % slow or fast.
+
+**Limits, said plainly.**
+
+- VHF only. MF/HF DSC (100 bit/s, 1,615 / 1,785 Hz) is not the same
+  binary at another tick: its tones are not in the same ratio to the bit
+  rate, so `dsc_tx` needs new constants (and a new exactness argument);
+  `dsc_rx` is untested there.
+- Both programs fill all 512 words: threads 1 and 3 must not run. Calls
+  of up to 24 characters fit (a distress alert is 16); a distress relay
+  was not checked against this limit.
+- The format specifier's two copies are both reported: the rule of 4.2
+  (a distress or all-ships decoder must see it twice) is left to the
+  host.
+- The tone is a square wave; a DSC modem makes a sine. The low-pass
+  filter in front of the FM modulator is the board's.
+- `dsc_rx` reads hard bits from a demodulator's slicer; it does not
+  demodulate the tone. It takes the first copy that passes the ten-unit
+  check and does not use the ECC to repair a character.
+- It phases only on "two RX and one DX" (one of 3.3's three
+  combinations), and a body character equal to an EOS would end a call
+  early (the two tables used have none).
+- It reports after the call ends, with a blocking PUSH; calls sent back
+  to back need a host that pops promptly.
+
+- **Host words**: `dsc_tx` INQ[0]: one information character per word
+  (bits 6:0; bit 15 on the last), the format specifier once (the program
+  sends it twice), the body, the EOS; nothing is checked. `dsc_rx`
+  OUTQ[2]: the format specifier's two copies, then each character from
+  its DX copy, or marked as from its RX copy (0x0200), or lost (0x0100);
+  then the ECC word (0x8000 matches, 0x8100 does not, 0x8180 lost).
+- **Words**: `dsc_tx` 106 of code on thread 0, then its emission buffer
+  into thread 1's quarter; `dsc_rx` 208 on thread 2 (200 of code and an
+  8-word phasing table), 80 words into thread 3's quarter; its slot
+  buffer at 0x0B4-0x0FF.
+- **`--strict`**: `dsc_tx` 4 deadline pairs, worst slack 5 clocks at a
+  101-clock tick; `dsc_rx` 7 pairs, worst slack 2 clocks at a 34-clock
+  tick; no errors, no warnings.
+
+### Tests: VHF DSC
+
+Tests: `tools/tests/test_fw_dsc.py`, 14 cases on the model, 6 of them on
+the RTL. The RTL runs the real transmitter code at its proved floor
+(TICK_INT 101) for the first bits and the receiver at a scaled bit of 544
+clocks; a whole call at the real rate is 20 M clocks, so the real tick
+runs 40 bits on the model, and the whole-call scenarios cut the
+oscillator to 21 ticks a bit (the same code).
+
+| Scenario | Backends | What it checks |
+|---|---|---|
+| `test_dsc_code_table`, `test_dsc_tick_arithmetic` | model (pure) | Table A1-1's printed words; the tick and tone arithmetic |
+| `test_dsc_tx_distress_alert` | RTL and model | a distress alert's first 11 bits with every edge on its exact tick, then the whole emission read back word for word |
+| `test_dsc_tx_individual_call_stream` | RTL and model | an individual call's emission read back |
+| `test_dsc_tx_first_bits[3]` | RTL and model | the load and three bits: both tones and two tone changes, every edge exact (2,472,705 ns simulated on the RTL) |
+| `test_dsc_tx_real_rate` | model | 40 bits at the real tick: bit rate and both tones measured |
+| `test_dsc_tx_whole_alert_coarse` | model | a whole alert at 21 ticks a bit, the bit stream equal to the model's and decoded |
+| `test_dsc_rx_distress_alert` | RTL and model | a clean distress alert |
+| `test_dsc_rx_copy_recovered` | RTL and model | one bit wrong in four DX copies and one RX copy, each recovered from its other copy |
+| `test_dsc_rx_bad_ecc` | RTL and model | an individual call with a wrong ECC reported as such |
+| `test_dsc_rx_lost_character` | model | a character with both copies lost |
+| `test_dsc_rx_sender_off_rate[-5000, 5000]` | model | a sender 0.5 % slow and 0.5 % fast |
+| `test_dsc_tx_rx_loopback` | model | `dsc_tx` into `dsc_rx` on one chip, two calls in a row |
+
+The director's check after the merge: both programs assemble clean
+under `--strict`, 37 Python tests passed, the three import checks pass,
+and the RTL 6 of 6.
+
+- **Time to green** (from the agent's log): `dsc_tx` about 10 minutes and
+  `dsc_rx` about 36 minutes (with a rerun of its RTL scenarios after it
+  was changed to report both format-specifier copies), each from its
+  first line to green on both the model and the RTL.
+- **PHY-GL-SDF candidate**: `test_dsc_tx_first_bits[3]`, listed for the
+  RTL as `test_dsc_tx_first_bits_n_3` (2,472,705 ns simulated).
+  Gate-level run: group q81 in `scripts/gl/sdf_groups.txt`: [pending:
+  gate-level q81].
+
+Not done: no radio, modem or recorded DSC call was used; MF/HF DSC was
+not written; the receiver does not demodulate the tone or repair a
+character with the ECC; the format specifier's two-copies rule is the
+host's.

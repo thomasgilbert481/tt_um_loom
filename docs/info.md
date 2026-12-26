@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-304 programs come with the design (the `.loom` files in `firmware/` at
-f98f923, with the HP-IL loop device and the LocalTalk, Maple bus,
+310 programs come with the design (the `.loom` files in `firmware/` at
+7ffcec0, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
 PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
-KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK and ITM trace programs and the CAN FD receiver
+KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C and VHF DSC programs and the CAN FD receiver
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-285 more were written after the hardware was complete: 284 for
+291 more were written after the hardware was complete: 290 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -163,6 +163,10 @@ side of the PS/2 host above). By date and RTL:
   packets.
 - 1 more after them on 2026-12-25: a CAN FD receiver for the frames
   of the CAN FD transmitter above, at a lower data rate.
+- 6 more late on 2026-12-25: an AIS (ship Automatic Identification
+  System) transmitter and receiver at baseband, an SSR Mode A/C
+  transponder and a decoder of its replies at baseband, and a VHF
+  Digital Selective Calling encoder and decoder at baseband.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -176,8 +180,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 285. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 285 (the repository's
+the 291. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 291 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -608,6 +612,28 @@ serializer and with the receiver and still pass. Among the 285 (the repository's
   Overflow only on the host's command; no DWT, Extension or Global
   timestamp packets; the probe takes Manchester only, since NRZ SWO is
   a UART that the shipped `uart_rx` reads).
+- Maritime and aviation radio at baseband: AIS, the ship Automatic
+  Identification System, a transmitter and receiver of its HDLC packets
+  on NRZI at 9,600 bit/s in TDMA slots (from ITU-R M.1371-6, cited
+  because the -5 edition is no longer served; no UTC or 1PPS slot
+  synchronisation, no GMSK, the receiver's slicer not trained on the
+  training sequence; threads 1 and 2 must not run with the transmitter;
+  the receiver accepts a sender 3 % slow to 2 % fast on the model; the
+  test vector is a pyais type 1 position report; the RTL runs a scaled
+  bit), VHF Digital Selective Calling, an encoder that makes the
+  1,300/2,100 Hz tones itself and a decoder of the demodulated bits
+  (from ITU-R M.493-16; VHF only, MF/HF needs new constants; the two
+  programs fill all 512 words, so threads 1 and 3 must not run; the
+  rule that the format specifier be seen twice is left to the host; the
+  decoder takes a sender 0.5 % off rate), and an SSR Mode A/C
+  transponder with a decoder of its replies (from the KT 76C
+  installation manual's Table 1-1, Wikipedia's ATCRBS and Gillham code
+  articles and dump1090's `mode_ac.c`; ICAO Annex 10, RTCA DO-181 and
+  FAA Order 1010.51A were not read; a logic line has no amplitude, so a
+  pulse at P2 is read as "P2 at least as strong as P1", the detector's
+  job; P3's width is not checked; Gillham altitude is decoded in the
+  model, and the receiver reports the raw 12 bits; a Mode S
+  interrogation's suppression of the transponder is not tested).
 - Coin and note acceptors: ccTalk, host and device, on one
   open-collector line (from secondary sources: the specification itself
   was not read; the RTL runs a scaled bit time, the model 9600 baud).
