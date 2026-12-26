@@ -1,0 +1,196 @@
+; tpms_tx.loom
+;
+; A Toyota tyre-pressure sensor (Pacific Industrial PMV-C210, 433.92 MHz
+; FSK) at baseband: OUT0 drives the data input of an FSK transmitter module
+; (1 = the upper tone) and OUT1 its enable. The host gives the sensor id,
+; the pressure, the temperature and the status; the program builds the
+; 72-bit frame with its CRC-8 and sends one burst: the 14-half preamble,
+; the frame in differential Manchester, one trailing bit, at 10 kbit/s.
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; tyre sensors or for differential Manchester. The bit engine's Manchester
+; encoder (SEMANTICS 6.9.1) sets each half from the bit alone, and this
+; code's levels depend on the whole history; NRZI of a doubled bit stream
+; would do it, but `SHO` has no deadline-latched form. So the program uses
+; the deadline-latched pin write (`SETP pin, v, D`, SEMANTICS 6.10, D-016),
+; built so that WS2812 pulses land on the exact clock, and the fractional
+; tick divider (TICK_FRAC, SEMANTICS 4), built for UART rates. The line
+; level is never held in a register: the code runs in one of two copies of
+; the bit loop, one for each level the line is at, and a 1 moves it to the
+; other copy. What the firmware does that no hardware does: the field
+; packing, the inverted pressure, the CRC-8 (polynomial 0x07, init 0x80,
+; computed bit by bit, two bytes per word), the preamble, the differential
+; Manchester code and the trailing bit.
+;
+; The format is reverse-engineered; there is no maker document. Sources
+; (the reference is tools/protomodels/tpms.py, which cites them by line and
+; rebuilds two bursts recorded from real sensors half for half): rtl_433
+; src/devices/tpms_toyota.c (Christian W. Zuckschwerdt, 2017) and
+; src/bitbuffer.c; rtl_433 issue 706; rtl_433_tests tests/Toyota_TPMS/02.
+;
+; Pins: TX = OUT0 (data), EN = OUT1 (transmitter enable), push-pull, both
+; idle low.
+;
+; Host command (FIFO space, thread 0), four words:
+;   word 1  the id's bits 31:16 (0xF0D5 for the recorded id f0d5aee3).
+;   word 2  the id's bits 15:0.
+;   word 3  bits 15:8 the raw pressure P (PSI = P / 4 - 7), bits 7:0 the raw
+;           temperature T (deg C = T - 40).
+;   word 4  bits 7:0 the status as rtl_433 prints it: bit 7 the 1-bit state,
+;           bits 6:0 the 7-bit state; bits 15:8 ignored.
+; Nothing is pushed to OUTQ. One command is one burst; the sensor's own
+; schedule (about one burst in 90 s when parked, per issue 706) is the
+; host's.
+;
+; Frame (tpms_toyota.c lines 18-26 and 47-62): bytes 0-3 the id, byte 4
+; the state bit and P's bits 7:1, byte 5 P's bit 0 and T's bits 7:1, byte 6
+; T's bit 0 and the 7-bit state, byte 7 P inverted, byte 8 the CRC-8 of
+; bytes 0-7 (MSB first, polynomial 0x07, init 0x80, no final xor). Burst:
+; the preamble's halves 0101 0101 0011 11, then 73 bits, MSB first, each
+; two halves of 50 us: a change of level at every bit start, a 1 keeping it
+; for its second half and a 0 changing again (bitbuffer.c lines 339-354).
+; Bit 73 is a 1, the trailing bit both recorded bursts show (the decoder
+; header's "3 bits trailer" is not what they show). 160 halves, 8.0 ms.
+; EN rises one half before the first half and falls one half after the
+; last (the program's choice, not from a source: a transmitter that needs
+; longer to settle needs a longer wait after EN's write).
+;
+; Tick (set by the host before RUN): one tick is a half, 50 us.
+;   45.45 MHz (22 ns): TICK_INT 2272, TICK_FRAC 186: 2272.727 clocks (ideal
+;     2272.727, -0.3 ppm).
+;   RTL tests: TICK_INT 64, a time base 35.5 times faster, stated in the
+;     test module.
+; Every edge is `SETP pin, v, D` and the WAITD that lands it, on the exact
+; clock edge of its tick (.tick: the schedule is proved for 64 clocks).
+;
+; Registers: r1..r4 the frame words still to send and r6 the last (CRC and
+; the trailing bit), rotated into r7 as each is taken; r7 the bits being
+; sent, shifted out from bit 15; r5 bits left in r7 (the CRC's polynomial
+; 0x0700 and the preamble count before that); r0 bits left in the burst
+; (the CRC's bit count and the preamble's pattern before that).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, EN = OUT1
+        .tick   64                      ; the shortest tick the schedule is proved for
+        .equ    LEAD = 2                ; EN rises LEAD + 1 ticks after the CRC
+
+start:  SETP    TX, 0
+        SETP    EN, 0
+
+; A command: the four words, then frame words 2 and 3 built in r3 and r4.
+idle:   POP     r1                      ; id 31:16 (bytes 0, 1)
+        POP     r2                      ; id 15:0 (bytes 2, 3)
+        POP     r3                      ; P << 8 | T
+        POP     r4                      ; the status
+        MOV     r0, r4
+        SHRI    r0, 7
+        ANDI    r0, 1
+        SHLI    r0, 15                  ; the state bit at bit 15 (byte 4's MSB)
+        MOV     r5, r3
+        SHLI    r5, 15                  ; T's bit 0 at bit 15 (byte 6's MSB)
+        SHLI    r4, 9
+        SHRI    r4, 1                   ; the 7-bit state in bits 14:8
+        OR      r4, r4, r5
+        MOV     r5, r3
+        NOT     r5, r5
+        SHRI    r5, 8                   ; P inverted (byte 7)
+        OR      r4, r4, r5              ; r4: bytes 6, 7
+        SHRI    r3, 1                   ; P in bits 14:7, T's bits 7:1 in 6:0
+        OR      r3, r3, r0              ; r3: bytes 4, 5
+
+; The CRC over bytes 0-7, MSB first: r6 holds it in bits 15:8 with the next
+; data byte below, so XORing a whole word and shifting sixteen times is the
+; byte-wise algorithm twice. The words rotate r1..r4 once per sixteen bits;
+; four turns restore them.
+        LDI     r6, 0
+        LDIH    r6, 0x80                ; init 0x80
+        LDI     r5, 0
+        LDIH    r5, 0x07                ; polynomial 0x07, aligned
+        LDI     r0, 64
+crc:    MOV     r7, r0
+        ANDI    r7, 15
+        BNZ     cshift
+        MOV     r7, r1
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        MOV     r4, r7
+        XOR     r6, r6, r7
+cshift: SHLI    r6, 1
+        BNC     cnext
+        XOR     r6, r6, r5
+cnext:  DJNZ    r0, crc
+        LDI     r5, 0x80
+        OR      r6, r6, r5              ; r6: the CRC, then the trailing 1
+        MOV     r7, r1                  ; the first word to send
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        MOV     r4, r6
+        SETD    LEAD                    ; re-anchor after the unbounded POPs
+        SETP    EN, 1, D
+        WAITD   1                       ; EN up
+
+; The preamble's fourteen halves from r0's top, 0101 0101 0011 11.
+        LDI     r0, 0x3C
+        LDIH    r0, 0x55
+        LDI     r5, 14
+pre:    SHLI    r0, 1
+        BC      pre1
+        SETP    TX, 0, D
+        JMP     prew
+pre1:   SETP    TX, 1, D
+prew:   WAITD   1
+        DJNZ    r5, pre
+        LDI     r0, 73                  ; 72 frame bits and the trailing bit
+        LDI     r5, 16
+
+; One bit from r7's top, in the copy for the line's level before it: hi
+; (the line high) or lo. At the top TD is the last half's start; the bit's
+; first half lands on the WAITD after the first SETP, its second on the
+; next. C keeps the bit through the bookkeeping (DJNZ, MOV, LDI and JMP set
+; no flags): a 1 ends at the other level, a 0 at the same.
+hi:     SETP    TX, 0, D                ; the change at the bit's start
+        WAITD   1
+        SHLI    r7, 1                   ; C = the bit
+        BC      hi2                     ; a 1: low for both halves
+        SETP    TX, 1, D                ; a 0: the change at mid-bit
+hi2:    WAITD   1
+        DJNZ    r0, hi3
+        JMP     fin
+hi3:    DJNZ    r5, hi4
+        MOV     r7, r1                  ; the next word
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        MOV     r4, r6
+        LDI     r5, 16
+hi4:    BC      lo
+        JMP     hi
+
+lo:     SETP    TX, 1, D                ; the change at the bit's start
+        WAITD   1
+        SHLI    r7, 1                   ; C = the bit
+        BC      lo2                     ; a 1: high for both halves
+        SETP    TX, 0, D                ; a 0: the change at mid-bit
+lo2:    WAITD   1
+        DJNZ    r0, lo3
+        JMP     fin
+lo3:    DJNZ    r5, lo4
+        MOV     r7, r1                  ; the next word
+        MOV     r1, r2
+        MOV     r2, r3
+        MOV     r3, r4
+        MOV     r4, r6
+        LDI     r5, 16
+lo4:    BC      hi
+        JMP     lo
+
+; After the trailing bit's mid-point: low at its end, EN down a half later.
+fin:    SETP    TX, 0, D
+        WAITD   1
+        SETP    EN, 0, D
+        WAITD   1
+        JMP     idle

@@ -1,0 +1,212 @@
+; tpms_rx.loom
+;
+; A receiver for Toyota tyre-pressure sensors (Pacific Industrial PMV-C210,
+; 433.92 MHz FSK) at baseband: IN1 is the data output of an FSK receiver
+; module (1 = the upper tone). The program finds the preamble, decodes the
+; 72 frame bits from differential Manchester, checks the CRC-8 and the
+; inverted pressure, and reports the fields in the words tpms_tx.loom takes.
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; tyre sensors or for differential Manchester. The bit engine's decoders
+; (SEMANTICS 6.9.1) sample on a fixed tick and set each bit from its halves'
+; levels; this code puts the bit in whether the middle has an edge, and the
+; levels follow the whole history. So the program times edges instead: an
+; any-edge wait with a timeout (`WAITE RX, ANY, T`, SEMANTICS 6.4, built
+; for the I2C and SPI slaves' clock lines) and a read of `NOW` (the
+; deadline timebase, SEMANTICS 4) at each edge. Whether a mid-bit edge is
+; due is kept by code position (two copies of the edge wait), not in a
+; register. What the firmware does that no hardware does: the preamble
+; search, the differential Manchester decoding with interval windows, the
+; CRC-8 (polynomial 0x07, init 0x80, checked by its zero residue over the
+; nine bytes), the pressure check and the unpacking of the fields.
+;
+; The format is reverse-engineered; there is no maker document. Sources
+; (the reference is tools/protomodels/tpms.py, which cites them by line and
+; decodes two bursts recorded from real sensors): rtl_433
+; src/devices/tpms_toyota.c (Christian W. Zuckschwerdt, 2017) and
+; src/bitbuffer.c; rtl_433 issue 706; rtl_433_tests tests/Toyota_TPMS/02.
+;
+; Pin: RX = IN1.
+;
+; Tick (set by the host before RUN): one tick is an eighth of a half, so a
+; half (50 us) is 8 ticks.
+;   45.45 MHz (22 ns): TICK_INT 284, TICK_FRAC 23: 284.09 clocks (ideal
+;     284.091, -3.8 ppm).
+;   RTL tests: TICK_INT 16 (a half of 128 clocks), stated in the test module.
+;
+; Burst (the transmitter's header): the preamble's halves 0101 0101 0011
+; 11, then 72 bits, MSB first, a change of level at every bit start, a 0
+; changing again at mid-bit. The preamble is found by its run of four high
+; halves: a high run of 28 to 35 ticks (3.5 to 4.4 halves) whose fall
+; starts the frame; the halves before it are not checked (rtl_433 matches
+; the last eleven of them). An interval from an edge to the next is a half
+; at 4 to 11 ticks, a whole bit at 12 to 19. At a bit start a whole bit is
+; a 1 and a half is the first half of a 0, whose second interval must be a
+; half too. A shorter or longer interval (24 ticks with no edge is the
+; timeout), or a whole bit after a first half, ends the burst as broken.
+; Whatever follows the 72nd bit (the trailing bit, the end of the carrier)
+; is not looked at. The preamble's window takes halves of 0.875 to 1.12
+; times 50 us (28/32 and 36/32, give or take the tick a stamp may be off),
+; the frame's windows 0.75 to 1.19 (a whole bit of 12 to 19 ticks), so the
+; preamble sets the range: about 44 to 56 us, which covers rtl_433's 52 us
+; and the recordings' 49.5 to 51 us. Tested on the model: 44, 48, 52 and 55
+; us decode; 42 and 58 us give no report.
+;
+; Report (OUTQ, thread 1), one word for a broken burst, else five:
+;   word 1  bit 15 broken, bits 6:0 the bits received (nothing follows);
+;           else bit 14 the CRC failed, bit 13 the pressure check failed
+;           (byte 7 is not the pressure inverted), bits 7:0 the CRC byte.
+;   word 2  the id's bits 31:16.
+;   word 3  the id's bits 15:0.
+;   word 4  bits 15:8 the raw pressure P, bits 7:0 the raw temperature T.
+;   word 5  bits 7:0 the status (bit 7 the 1-bit state, 6:0 the 7-bit).
+; Words 2 to 5 are those of tpms_tx's command for the same frame. OUTQ holds
+; four words: the host takes them as they come (the program waits on a full
+; OUTQ, and a burst that starts meanwhile is missed).
+;
+; Timing. Each WAITE's timeout is a `SETD 24` in the slot after its edge's
+; stamp. The longest stretch from a WAITE's edge to the next WAITE is 25
+; slots (100 clocks, a 1 at a word's end), under a half at 128
+; clocks; an edge is missed if it comes before the WAITE is reached (WAITE
+; looks for a change since the previous slot), so the half must be over 100
+; clocks plus the stamping jitter: at 45.45 MHz the real half is 2273.
+;
+; Registers: r1 NOW at the last edge (the interval, scratch); r0 NOW, then
+; scratch; r2..r5 the four words received, shifted in as each fills; r6 bits
+; left; r7 the bits being received, the newest in bit 0. After the frame:
+; r1 the polynomial 0x0700, r0 a count, r6 the CRC.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   RX = IN1
+        .tick   16                      ; a half of 128 clocks (header, Timing)
+        .equ    TMO  = 24               ; three halves: no edge, the burst is over
+        .equ    HMIN = 4                ; a half: 4..11 ticks
+        .equ    WMIN = 12               ; a whole bit: 12..19
+        .equ    WMAX = 20
+        .equ    PMIN = 28               ; the preamble's four high halves: 28..35
+        .equ    PMAX = 36
+
+; The preamble: a high run of four halves; its fall is the first bit's start.
+hunt:   WAITP   RX, 0
+rise:   WAITP   RX, 1
+        CSRR    r1, NOW
+        WAITP   RX, 0
+        CSRR    r0, NOW
+        SUB     r7, r0, r1              ; the high run
+        MOV     r1, r0                  ; the last edge
+        CMPI    r7, PMIN
+        BNC     rise
+        CMPI    r7, PMAX
+        BC      rise
+        LDI     r6, 72
+        SETD    TMO
+
+; At a bit's start: a whole bit is a 1, a half the first half of a 0.
+bnd:    WAITE   RX, ANY, T
+        BT      broken
+        CSRR    r0, NOW
+        SETD    TMO
+        SUB     r1, r0, r1              ; the interval
+        CMPI    r1, HMIN
+        BNC     broken
+        CMPI    r1, WMAX
+        BC      broken
+        CMPI    r1, WMIN
+        MOV     r1, r0                  ; MOV keeps C
+        BNC     mid
+        SHLI    r7, 1
+        ORI     r7, 1                   ; a 1
+        JMP     store
+mid:    WAITE   RX, ANY, T              ; the 0's second half
+        BT      broken
+        CSRR    r0, NOW
+        SETD    TMO
+        SUB     r1, r0, r1
+        CMPI    r1, HMIN
+        BNC     broken
+        CMPI    r1, WMIN
+        BC      broken
+        MOV     r1, r0
+        SHLI    r7, 1                   ; a 0
+store:  DJNZ    r6, more
+        JMP     done
+more:   MOV     r0, r6                  ; 56, 40, 24, 8 left: a word is full
+        ANDI    r0, 15
+        CMPI    r0, 8
+        BNZ     bnd
+        MOV     r2, r3
+        MOV     r3, r4
+        MOV     r4, r5
+        MOV     r5, r7
+        JMP     bnd
+
+broken: LDI     r0, 72
+        SUB     r0, r0, r6              ; the bits received
+        LDI     r1, 0
+        LDIH    r1, 0x80
+        OR      r0, r0, r1
+        PUSH    r0
+        JMP     hunt
+
+; The frame: r2..r5 bytes 0-7, r7's low byte the CRC byte. The CRC over all
+; nine bytes is 0 for a good frame (no final xor): r6 holds it in bits 15:8
+; with the next byte below, as in tpms_tx.
+done:   SHLI    r7, 8                   ; the CRC byte in bits 15:8
+        LDI     r6, 0
+        LDIH    r6, 0x80                ; init 0x80
+        LDI     r1, 0
+        LDIH    r1, 0x07                ; polynomial 0x07, aligned
+        XOR     r6, r6, r2
+        CALL    c16
+        XOR     r6, r6, r3
+        CALL    c16
+        XOR     r6, r6, r4
+        CALL    c16
+        XOR     r6, r6, r5
+        CALL    c16
+        XOR     r6, r6, r7
+        CALL    c16
+        CMPI    r6, 0                   ; Z: the CRC holds
+        LDI     r6, 0
+        BZ      crcok
+        LDIH    r6, 0x40                ; bit 14: the CRC failed
+crcok:  SHRI    r7, 8
+        OR      r6, r6, r7              ; word 1
+        MOV     r1, r4                  ; the status: byte 4's MSB, byte 6's rest
+        SHRI    r1, 15
+        SHLI    r1, 7
+        MOV     r0, r5
+        SHLI    r0, 1
+        SHRI    r0, 9
+        OR      r1, r1, r0              ; word 5
+        SHLI    r4, 1                   ; P in 15:8, T's bits 7:1 in 7:1
+        MOV     r0, r5
+        SHRI    r0, 15                  ; T's bit 0
+        OR      r4, r4, r0              ; word 4
+        MOV     r0, r5
+        SHLI    r0, 8
+        NOT     r0, r0
+        SHRI    r0, 8                   ; byte 7 inverted
+        MOV     r7, r4
+        SHRI    r7, 8                   ; P
+        CMP     r7, r0
+        BZ      pok
+        LDI     r0, 0
+        LDIH    r0, 0x20                ; bit 13: the pressure check failed
+        OR      r6, r6, r0
+pok:    PUSH    r6
+        PUSH    r2                      ; the id
+        PUSH    r3
+        PUSH    r4
+        PUSH    r1
+        JMP     hunt
+
+; Sixteen steps of the CRC: shift r6, the polynomial in when a 1 leaves.
+c16:    LDI     r0, 16
+c16l:   SHLI    r6, 1
+        BNC     c16n
+        XOR     r6, r6, r1
+c16n:   DJNZ    r0, c16l
+        RET
