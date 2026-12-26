@@ -1,0 +1,422 @@
+; ebus_master.loom
+; An eBUS master (the two-wire bus of European heating systems: boilers,
+; controllers, room units): it waits for SYN, arbitrates with its address,
+; sends the host's telegram, takes the slave's answer, checks both CRCs,
+; acknowledges, ends the telegram with SYN and reports; it can also be
+; the bus's SYN generator.
+;
+; Written on 2026-12-26, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core (pins,
+; deadlines, the FIFOs), deadline-latched pin writes (SETP ... D, D-016)
+; for start edges on the tick, the tick restart of SEMANTICS 4 to lock the
+; bit grid to every received start edge, LD/ST of slice B (built for the
+; I2C EEPROM's array and USB's descriptors) for the telegram, and the bit
+; engine's CRC unit, built for the bit-serial CRCs of USB, CAN and SMBus.
+; eBUS's CRC is byte-wise and MSB first while its UART sends LSB first, so
+; the unit is used here as a byte divider, not on the wire: with CRC[15:8]
+; holding the CRC so far and CRC[7:0] = 0 after the previous byte, the
+; program writes CRC = crc:symbol and gives eight SHI with BE_PINS.in at
+; index 24 (always 0, SEMANTICS 3), which leaves (crc x^8 + symbol) mod P
+; in CRC[15:8]: ebusd's update crc = T[crc] ^ symbol, the remainder of the
+; expanded symbol stream itself. No hardware knows eBUS: the UART framing
+; (SETP and JP on the deadline grid, as in j1708_node.loom), SYN, the
+; arbitration by reading back the address, the expansion of A9h and AAh,
+; the CRC over the expanded symbols, ACK/NACK and the one repetition, the
+; unescaping of the answer and AUTO-SYN are all firmware.
+;
+; eBUS as its specification gives it ("eBUS Specification, Physical Layer
+; - OSI 1, Data Link Layer - OSI 2", V1.3.1, 03/2007; the application
+; layer document was not read and nothing here depends on it): 2400 bit/s
+; +/- 1.2 %, start bit, eight data bits bit0 first, stop bit (section 2,
+; 3); the bus LOW-active, a 0 dominant (2); SYN = AAh (5.1); a master-slave
+; telegram QQ ZZ PB SB NN DB1..DBn CRC, slave ACK, slave NN DB1..DBn CRC,
+; master ACK, SYN (4.2); master-master: ZZ's ACK, then SYN (4.1);
+; broadcast to FEh: no ACK (4.3); AAh and A9h inside a telegram sent as
+; A9h 01h and A9h 00h (5.1), NN <= 16 counted before that (5.6); ACK 00h,
+; NACK FFh (5.8, 7); the CRC x^8+x^7+x^4+x^3+x+1, init 0, over the
+; expanded symbols, itself expanded (7.2); a NACKed part repeated once,
+; no more (7.4); the address byte's start edge 4300 us after the SYN's
+; start edge, at most tVmax later: 59.93 us at the nominal rate, 14.38 us
+; at -1.2 % (6.3, 10.8); AUTO-SYN after 35 ms of HIGH (9.1).
+;
+; Pins: TX = OUT0, RX = IN0. TX is the level to send into an eBUS
+; transceiver (1 = released, HIGH on the bus); RX is the bus level from
+; it, so every bit sent comes back. PIN_OUT resets to 0, which is
+; dominant: the host sets the TX pin high (PIN_OUT, through the debug
+; space) before the thread runs, as tools/tests/test_fw_ebus.py does.
+;
+; Host words (INQ): first QQ (this master's address, both nibbles in 0, 1,
+; 3, 7, F: spec 6.2.2.1), then GEN (non-zero: be the SYN generator). Then
+; per telegram:
+;     header      bits 7:0 ZZ, bits 12:8 NN (0..16, the host keeps it so),
+;                 bits 14:13 the kind: 1 master-slave, 2 master-master,
+;                 3 broadcast (the host knows its addresses; 0 is not
+;                 allowed); bit 15 = 0
+;     PB, SB      one byte per word in bits 7:0 (bits 15:8 = 0, as for
+;     data        the NN data bytes)
+; The next header is read only when the telegram is done.
+;
+; Report (OUTQ), once per telegram: after a good answer, the slave's NN
+; and data bytes, one per word; then a status word, bit 15 = 1 and
+;     bit 0  OK: ACKed (master-slave: and a good answer, ACKed and ended
+;            with SYN; broadcast: sent and ended with SYN)
+;     bit 1  NACKED: the master part was NACKed twice (no SYN sent)
+;     bit 2  NOANS: no ACK or answer within 35 ms, NN > 16, or a SYN in
+;            the answer (no SYN sent: AUTO-SYN ends it)
+;     bit 3  CRCERR: the answer's CRC was bad twice (NACKed twice, SYN sent)
+;     bit 4  REP: the master part was NACKed once and repeated
+;     bit 5  SREP: the answer was NACKed once and repeated
+; Any answer to the master part other than ACK counts as NACK. Lost
+; arbitration is not reported: the telegram waits for the next SYN.
+;
+; Timing, with a tick of a sixth of a bit (the host writes TICK_INT and
+; TICK_FRAC before RUN, the M2 convention; at 45.45 MHz and 2400 bit/s
+; TICK_INT 3156, TICK_FRAC 64 for 3156.25 clocks). Sent edges land on the
+; tick by SETP ... D; each 1 sent is read back at its bit's middle.
+; Received characters are sampled from their own start edge, locked by
+; rewriting TICK_INT, at the bits' middles (3 + 6 k ticks); the stop bit
+; is not checked. After a SYN (received or sent) the address's start edge
+; goes out 62 ticks after the SYN's start edge, 10 1/3 bit times: 4305.6
+; us at 2400 bit/s plus the few clocks of start-edge latency, inside the
+; tightest window (4300 .. 4314.38 us). Symbols of a telegram follow back
+; to back; the ACK or NACK of an answer goes out 3 ticks after the CRC is
+; checked. The schedule is proved for ticks of 64 clocks or more (.tick
+; below; the tests run at 64 and at 3156.25).
+; Rate tolerance: the work on a received character (up to about 45 slots,
+; 180 clocks) is done between its stop bit's middle and the next start
+; edge, which a sender 1.2 % fast (spec 2's limit) brings 0.38 bit after
+; it. At 2400 bit/s that is 7200 clocks and there is no limit; at the
+; 64-clock floor (384 clocks a bit) it is 146 clocks, too few: the
+; start-edge latency then grows from character to character. Senders 1.2 %
+; fast and slow are taken at 256-clock ticks (tested on the model with
+; ebus_slave.loom, whose receive loop is this one).
+;
+; Arbitration: after SYN every master with a telegram sends its address
+; at the same moment, and the bus carries the AND. This master reads every
+; 1 it sends back at its middle; a 0 there means a lower address is on the
+; bus: it lets go at once (its remaining 1s are released anyway), waits to
+; the end of that character and goes back to the idle loop, keeping its
+; telegram for the next SYN. Releasing at the first bit that differs
+; always leaves one winner whose byte is intact, so the specification's
+; second round between masters of one priority class (6.2) never arises
+; here; the lock counter of 6.4 (SYNs to let pass after one's own
+; telegram) is not kept: the host spaces its telegrams. A 1 read back as 0
+; later in the telegram ends the attempt the same way.
+;
+; SYN generator (GEN set): after 84 bit times of HIGH (35 ms), counted in
+; one-bit polls from the end of the last character, it sends SYN and may
+; arbitrate after it. After this master's own telegram the first AUTO-SYN
+; comes about 10 bit times later (the report and a resync come first).
+;
+; Blind times: loading a telegram from INQ and reporting take a few bit
+; times in which the bus is not watched; the program then waits for ten
+; bit times of HIGH (resync) before it takes a falling edge for a start
+; bit, so it may let one SYN pass, never misread one.
+;
+; Memory: 250 words at thread 0 (228 of code, 22 of data: buf, the
+; telegram, then the slave's answer over it, and GEN), 256 at thread 2,
+; where six MOV16 of buf take two words: thread 0's quarter and thread 1's
+; (0x000..0x0F9), or thread 2's and thread 3's (0x100..0x1FF). Threads 1
+; and 3 must not run; two masters on threads 0 and 2 is how
+; tools/tests/test_fw_ebus.py runs an arbitration, and a master on 0 with
+; ebus_slave.loom on 2 a whole exchange.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, RX = IN0
+        .tick   64                      ; the shortest tick the schedule is proved for
+        .equ    SYN = 0xAA
+        .equ    ESC = 0xA9
+        .equ    POLLS = 84              ; 84 bit times of HIGH = 35 ms: AUTO-SYN
+        .equ    OK = 1                  ; report bits, kept in r4
+        .equ    NACKED = 2
+        .equ    NOANS = 4
+        .equ    CRCERR = 8
+        .equ    REP = 16
+        .equ    SREP = 32
+        .equ    MS = 1                  ; r6: the held telegram's kind (the header's)
+        .equ    MM = 2
+        .equ    BC = 3
+; Registers: r0 the symbol; r1 a bit count or the poll count; r2 a pointer
+; into buf; r3 a count; r4 the report bits; r5 what the next received
+; symbol adds (ESC after an escape) or the second symbol of an expansion;
+; r6 the held telegram's kind, 0 when none; r7 scratch (.csr's too).
+
+start:  JMP     init
+; The telegram QQ ZZ PB SB NN DB1..DB16, unescaped; after the master
+; part is ACKed, the slave's NN DB1.. and CRC, unescaped, from buf + 1.
+; Then the host's GEN word.
+buf:    .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0                       ; GEN, at buf + CFG
+        .equ    CFG = 21
+
+init:   LDIH    r7, 3                   ; 0x300 (r7 = 0 from reset):
+        CSRW    BE_PINS, r7             ; SHI reads index 24, always 0
+        CSRW    BE_CFG, r7              ; CRC_EN (bit 8 is not built, reads 0)
+        LDIH    r7, 0x9B                ; x^8+x^7+x^4+x^3+x+1, left-aligned
+        CSRW    CRC_POLY, r7
+        MOV16   r2, buf
+        POP     r0                      ; QQ (r6 = 0 from reset: nothing held)
+        ST      r0, r2, 0               ; for good
+        POP     r0                      ; GEN
+        ST      r0, r2, CFG
+
+; ------------------------------------------------------------------ resync
+; Ten bit times of HIGH: no character can be in progress (a character
+; holds at most nine HIGH bits), so the next falling edge is a start bit.
+resync: SETD    60
+        WAITP   RX, 0, T
+        BNT     resync
+
+; ------------------------------------------------------------ the idle loop
+; One bit time per poll; a start bit goes to got. With no telegram held, a
+; header in INQ is loaded. After POLLS polls of HIGH a SYN generator sends
+; SYN.
+idle:   LDI     r1, POLLS
+ipoll:  SETD    6
+        WAITP   RX, 0, T
+        BNT     got
+        TEST    r6, r6
+        BNZ     inext                   ; one is held
+        WAITB   INQ_NE, T               ; TD is reached: a test, not a wait
+        BT      inext
+        JMP     load
+inext:  DJNZ    r1, ipoll
+        MOV16   r0, buf
+        LD      r0, r0, CFG
+        TEST    r0, r0                  ; GEN
+        BZ      idle
+        SETD    0
+        LDI     r0, SYN
+        CALL    txs                     ; AUTO-SYN
+        JMP     syn
+got:    CALL    rxs
+        LDI     r7, SYN
+        CMP     r0, r7
+        BNZ     idle                    ; not SYN: someone else's telegram
+
+; ------------------------------------------------------- SYN: arbitration
+; TD is the SYN's stop-bit middle, 57 ticks after its start edge. The
+; address goes out 62 ticks after that edge: 4305.6 us at 2400 bit/s.
+syn:
+free:   TEST    r6, r6
+        BZ      idle
+        LDI     r4, 0
+rpt:    CRCI
+        MOV16   r2, buf
+        LD      r0, r2, 0               ; QQ
+        WAITD   2                       ; the start edge lands at TD + 3
+        CALL    txc                     ; arbitration: returns only if won
+; The rest of the master part, expanded (spec 5.1), each symbol into the
+; CRC; then the CRC, expanded.
+part:   LD      r3, r2, 4
+        ADDI    r3, 4                   ; ZZ PB SB NN and the data
+tl:     INC     r2
+        LD      r0, r2, 0
+tsend:  LDI     r7, ESC
+        SUB     r5, r0, r7              ; 0 or 1 for A9h or AAh
+        CMPI    r5, 2
+        BC      tplain
+        MOV     r0, r7
+        CALL    txc                     ; ESC
+        MOV     r0, r5
+tplain: CALL    txc
+        TEST    r3, r3
+        BZ      sent                    ; that was the CRC
+        DEC     r3
+        BNZ     tl
+        STCRC   r0
+        SHRI    r0, 8
+        JMP     tsend
+
+; ------------------------------------------------------- the answers
+; TD is the stop-bit middle of the last symbol sent.
+sent:   CMPI    r6, BC
+        BZ      fok                     ; broadcast: no ACK (spec 4.3)
+        CALL    rxw
+        BT      noans
+        TEST    r0, r0
+        BZ      acked                   ; ACK = 00h; anything else is NACK
+        TEST    r4, r4                  ; r4 is 0 or REP here
+        BNZ     nacked                  ; NACKed twice (spec 7.4)
+        ORI     r4, REP
+        JMP     rpt                     ; once more, from QQ
+acked:  CMPI    r6, MM
+        BZ      fok                     ; master-master: ACK, then SYN
+; The slave part: NN, NN data bytes and the CRC, unescaped as they come,
+; every symbol before the CRC into the CRC (spec 7.2).
+srx:    CRCI
+        MOV16   r2, buf
+        LDI     r5, 0
+        LDI     r3, 1                   ; NN first
+        LDI     r6, 1                   ; NN still to come (r6 is MS here)
+sp:     CALL    rxw
+        BT      noans
+        LDI     r7, SYN
+        CMP     r0, r7
+        BZ      noans                   ; SYN: the answer was abandoned
+        CMPI    r3, 1
+        BNZ     spk
+        TEST    r6, r6
+        BZ      spc                     ; the CRC is not in the CRC
+spk:
+        STCRC   r7                      ; crc = T[crc] ^ r0 (see the header)
+        OR      r7, r7, r0
+        CSRW    CRC, r7
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+spc:    LDI     r7, ESC
+        CMP     r0, r7
+        BNZ     spu
+        MOV     r5, r7                  ; an escape: the next symbol adds A9h
+        JMP     sp
+spu:    ADD     r0, r0, r5              ; A9 00 -> A9, A9 01 -> AA
+        LDI     r5, 0
+        INC     r2
+        ST      r0, r2, 0
+        TEST    r6, r6
+        BZ      spd
+        LDI     r6, 0                   ; that was NN
+        CMPI    r0, 17
+        BC      noans                   ; NN > 16 (spec 5.6)
+        MOV     r3, r0
+        ADDI    r3, 2                   ; NN data bytes and the CRC to come
+spd:    DJNZ    r3, sp
+        STCRC   r7                      ; r0 is the CRC received
+        SHRI    r7, 8
+        CMP     r0, r7
+        SETD    0                       ; ACK or NACK 3 ticks from now
+        BNZ     bad
+        LDI     r0, 0                   ; ACK
+        CALL    txs
+        LDI     r0, SYN                 ; the telegram ends with SYN (spec 7.5)
+        CALL    txs
+        MOV16   r2, buf + 1         ; the slave's NN and data to the host
+        LD      r3, r2, 0
+        INC     r3
+rp:     LD      r0, r2, 0
+        PUSH    r0
+        INC     r2
+        DJNZ    r3, rp
+        ORI     r4, OK
+        JMP     report
+fok:    ORI     r4, OK
+final:  LDI     r0, SYN                 ; the telegram ends with SYN (spec 7.5)
+        CALL    txs
+        JMP     report
+bad:    LDI     r0, 0xFF                ; NACK
+        CALL    txs
+        CMPI    r4, SREP                ; r4 is REP at most, or SREP more
+        BC      crcbad
+        ORI     r4, SREP
+        JMP     srx                     ; the slave sends it once more
+crcbad: ORI     r4, CRCERR
+        JMP     final
+noans:  ORI     r4, NOANS               ; no SYN from here: AUTO-SYN ends it
+        JMP     report
+nacked: ORI     r4, NACKED
+
+; ------------------------------------------------------------- the report
+; The status word (after a good answer, the slave's NN and data first).
+report: LDIH    r4, 0x80                ; the status
+        PUSH    r4
+        LDI     r6, 0
+        JMP     resync
+
+; ---------------------------------------------------------- one symbol out
+; r0 is sent from TD + 3 ticks (a start edge on the tick, by SETP ... D),
+; each 1 read back at its middle; returns at the stop bit's middle. A 1
+; read back as 0 lets go at once, waits out the character and goes to the
+; idle loop: lost, the telegram is tried again at the next SYN.
+txc:
+        STCRC   r7                      ; crc = T[crc] ^ r0 (see the header)
+        OR      r7, r7, r0
+        CSRW    CRC, r7
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+        SHI
+txs:    SETP    TX, 0, D
+        WAITD   3                       ; the start edge
+        LDIH    r0, 1                   ; bit 8 = 1: the stop bit
+        LDI     r1, 9
+        WAITD   3
+txb:    SHRI    r0, 1                   ; C = the next bit, LSB first
+        BC      tx1
+        SETP    TX, 0, D
+        JMP     txm
+tx1:    SETP    TX, 1, D
+txm:    WAITD   3
+        WAITD   3                       ; its middle (C is still the bit)
+        BNC     txn
+        JP      RX, 0, txl              ; sent 1, read 0: lost
+txn:    DJNZ    r1, txb
+        RET
+txl:    SETP    TX, 1                   ; let go now
+txw:    DJNZ    r1, txv
+        JMP     idle                    ; at the stop bit's middle
+txv:    WAITD   6
+        JMP     txw
+
+; ----------------------------------------------------------- one symbol in
+; rxw waits up to POLLS bit times for a start bit (T = 1 if none); rxs
+; takes the character whose start edge was just seen. Both return at the
+; stop bit's middle, with the grid locked to the start edge.
+rxw:    LDI     r1, POLLS
+rw:     SETD    6
+        WAITP   RX, 0, T
+        BNT     rxs
+        DJNZ    r1, rw
+        RET
+rxs:    CSRR    r7, TICK_INT
+        CSRW    TICK_INT, r7            ; restart the tick grid at this edge
+        SETD    0
+        WAITD   3                       ; the start bit's middle
+        LDI     r1, 8
+rxb:    WAITD   6
+        SHLI    r0, 1
+        JP      RX, 0, rx0
+        INC     r0
+rx0:    DJNZ    r1, rxb
+        WAITD   6                       ; the stop bit's middle
+        REV     r0, r0
+        SHRI    r0, 8                   ; LSB first: the byte in 7:0
+        RET
+
+; ------------------------------------------------- loading a telegram
+; From INQ: the header (ZZ, NN, the master-master bit), PB, SB, NN data
+; bytes, into buf after QQ.
+load:   .bounded "INQ_NE was true at the WAITB in the idle loop; only this thread pops INQ"
+        POP     r0
+        MOV16   r2, buf
+        MOV     r6, r0
+        SHRI    r6, 13                  ; MS, MM or BC
+        MOV     r3, r0
+        SHRI    r3, 8
+        ANDI    r3, 31                  ; NN (the host keeps it <= 16)
+        ST      r3, r2, 4
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ST      r0, r2, 1               ; ZZ
+        POP     r0
+        ST      r0, r2, 2               ; PB
+        POP     r0
+        ST      r0, r2, 3               ; SB
+        TEST    r3, r3
+        BZ      ldn
+ld:     POP     r0                      ; the data bytes
+        ST      r0, r2, 5
+        INC     r2
+        DJNZ    r3, ld
+ldn:    JMP     resync
