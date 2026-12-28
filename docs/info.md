@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-330 programs come with the design (the `.loom` files in `firmware/` at
-a79f1b0, with the HP-IL loop device and the LocalTalk, Maple bus,
+335 programs come with the design (the `.loom` files in `firmware/` at
+f58f760, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
 PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
-KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON, ACARS, Toyota TPMS, Daikin infrared, COSPAS-SARSAT, FLEX and DisplayPort AUX programs and the CAN FD receiver
+KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON, ACARS, Toyota TPMS, Daikin infrared, COSPAS-SARSAT, FLEX, DisplayPort AUX, Wake-on-LAN, EnOcean and MAVLink programs and the CAN FD receiver
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-311 more were written after the hardware was complete: 310 for
+316 more were written after the hardware was complete: 315 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -178,10 +178,13 @@ side of the PS/2 host above). By date and RTL:
   its receiver at baseband (the radio sensor in each tyre that reports
   its pressure), and a Daikin air-conditioner infrared sender and
   receiver (the 35-byte DAIKIN message of ARC433 remotes).
-- 6 more on the night of 2026-12-27/28: a first-generation COSPAS-SARSAT
+- 11 more on the night of 2026-12-27/28: a first-generation COSPAS-SARSAT
   406 MHz distress beacon's message generator and a ground decoder at
   baseband, a FLEX paging transmitter and receiver (1600 bit/s 2-level
-  FSK) at baseband, and a DisplayPort AUX channel source and sink.
+  FSK) at baseband, and a DisplayPort AUX channel source and sink; then a
+  Wake-on-LAN listener on the 10BASE-T receiver, an EnOcean radio switch
+  and receiver (ERP1) at baseband, and a MAVLink 2 flight-controller
+  node and ground-station parser.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -195,8 +198,9 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 311. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 311 (the repository's
+the 316. `eth_wol`, a Wake-on-LAN listener on the receiver, counts the
+same way. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 316 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -316,7 +320,14 @@ serializer and with the receiver and still pass. Among the 311 (the repository's
   echo requests by itself, keeping the IPv4 checksum right by a word swap
   and updating the ICMP checksum by RFC 1624; frames up to 288 bytes
   with the FCS, the ICMP request checksum not verified, no ARP cache,
-  replies need link pulses on, no captured frame replayed).
+  replies need link pulses on, no captured frame replayed), and a
+  Wake-on-LAN listener (`eth_wol`: it scans every frame for AMD's Magic
+  Packet word by word as it streams in, with no frame buffer, and
+  latches a WAKE pin only when the FCS is good; from AMD white paper
+  20213 and Wireshark's `packet-wol.c`, neither of which gives a UDP
+  port, so the frame type and port are ignored; SecureOn 6-octet only;
+  a pattern that begins inside a failed partial match can be missed if
+  the MAC or password holds FFh; no captured frame replayed).
 - Infrared: NEC, RC-5 and RC-6, Sony SIRC, IrDA SIR, and the Daikin
   air-conditioner remote, which sends the unit's whole 35-byte state
   (a five-bit leader and three frames with sum bytes) at every press:
@@ -369,7 +380,15 @@ serializer and with the receiver and still pass. Among the 311 (the repository's
   frame gap are unchecked; a low stop bit stalls reception; the sensor
   answers the host's base address and the next, not the next free one;
   no servo transmitter; the RTL runs the real rate with servo frames
-  0.6 ms apart).
+  0.6 ms apart), and MAVLink 2, the message protocol of PX4 and
+  ArduPilot drones, a flight-controller node and a ground-station
+  parser over a UART (CRC-16/MCRF4XX with CRC_EXTRA on the CRC unit,
+  CRC_EXTRA computed from the XML and checked against the C headers;
+  the node uses the parser as its receiver, together 500 of 512 words;
+  HEARTBEAT and ARM_DISARM only; no signing; pymavlink was not
+  installed, so the HEARTBEAT is checked against the model; 230400 and
+  57600 baud are common settings that no document fixes; the RTL runs
+  230400 baud, the model also 57600).
 - Consumer and retro computers: HDMI-CEC, Apple Desktop Bus, the N64 and
   GameCube controller bus, a PS/2 device (the keyboard side, both
   directions), the Atari 8-bit SIO bus (a peripheral and the
@@ -647,7 +666,15 @@ serializer and with the receiver and still pass. Among the 311 (the repository's
   correcting them; the model decoded multimon-ng's `flex_clean.raw`
   sample while it was written, but that sample is not a test in the
   repository; the RTL runs scaled ticks, the model also 300 bits at the
-  real rate).
+  real rate), and EnOcean ERP1, the radio telegrams of batteryless wall
+  switches (125 kbit/s ASK, each byte in a 12-bit code with complement
+  bits), a switch and a receiver (from ERP1 V1.2 and EEP 2.6.7, the
+  CRC-8 checked against ESP3's published values and a 4BS frame read
+  back by rtl_433's decoder; no published ERP1 capture exists, so the
+  bit-for-bit checks are against the coding table; the preamble and
+  start of frame turn out to be the code of the byte 0xB6, so one loop
+  sends the whole frame; no SOF variant 1, no PTM 6-byte frame, no
+  listen before talk; the RTL and the model run the real rate).
 - Space: the CCSDS telecommand CLTU, sender and receiver (BCH(63,56)
   codewords with parity from the CRC unit, the randomizer, one error a
   codeword corrected; from CCSDS 231.0-B-4, whose tail drawing disagrees

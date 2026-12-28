@@ -376,7 +376,7 @@ model run), RTL 03:10. `msf_rx`: first line 03:08, clean 03:11, model
 03:13, RTL 03:14 (the run of all three RTL scenarios).
 
 The TPI, DYNAMIXEL and PT2262/EV1527 rows (2026-12-23 and 2026-12-24,
-inside the 311) were added by hand on 2026-12-24 the same way, all from
+inside the 316) were added by hand on 2026-12-24 the same way, all from
 the agents' logs. `tpi_host`: first line 23:38, clean 23:41, model
 23:42, RTL 23:44. `tpi_target`: first line 23:45, clean 23:48, model
 23:50, RTL 23:53. The TPI agent's summary says that the first log
@@ -393,7 +393,7 @@ transmitter's model tests), RTL 23:56. `pt2262_rx`: first line about
 receiver scenario but the real-rate one, which passed at 00:16 on
 2026-12-24), RTL 23:56 (the run of all four RTL scenarios).
 
-The CAN FD, Qi and Wireless M-Bus rows (2026-12-24, inside the 311)
+The CAN FD, Qi and Wireless M-Bus rows (2026-12-24, inside the 316)
 were added by hand on 2026-12-24 with durations only. The three agents'
 wall clocks were unreliable that night, so FLEXIBILITY.md gives no clock
 time for them and this page quotes no log line for them; each duration
@@ -403,7 +403,7 @@ as its log and its final summary give it. `canfd_tx`: 6 minutes.
 `wmbus_t_rx`: 14 minutes, to its first green on both backends, before
 the sample point was moved and it passed again.
 
-The T5577, IEBus and SAME rows (2026-12-24, inside the 311) were added
+The T5577, IEBus and SAME rows (2026-12-24, inside the 316) were added
 by hand on 2026-12-24 the same way, with durations only: FLEXIBILITY.md
 gives no clock time for them and this page quotes no log line for them.
 Each duration is the agent's own count from its first line to green on
@@ -412,7 +412,7 @@ both backends, as its log and its final summary give it.
 minutes, after 5 minutes on its reference model. `same_enc`: 6 minutes;
 `same_dec`: 4 minutes.
 
-The DCS, NAVTEX and KeeLoq rows (2026-12-24, inside the 311) were added
+The DCS, NAVTEX and KeeLoq rows (2026-12-24, inside the 316) were added
 by hand on 2026-12-25 the same way, with durations only: FLEXIBILITY.md
 gives no clock time for them and this page quotes no log line for them.
 Each duration is the agent's own count from its first line to green on
@@ -421,7 +421,7 @@ about 7 minutes; `dcs_rx`: about 7 minutes. `navtex_tx`: about 5
 minutes; `navtex_rx`: about 15 minutes. `keeloq_tx`: about 5 minutes;
 `keeloq_rx`: about 7 minutes.
 
-The CCSDS CLTU, JJY and SMBus rows (2026-12-25, inside the 311) were
+The CCSDS CLTU, JJY and SMBus rows (2026-12-25, inside the 316) were
 added by hand on 2026-12-25 the same way, with durations only:
 FLEXIBILITY.md gives no clock time for them and this page quotes no log
 line for them. Each duration is the agent's own count from its first
@@ -430,7 +430,7 @@ it. `cltu_tx`: 7 minutes; `cltu_rx`: 6 minutes. `jjy_gen`: about 8
 minutes; `jjy_rx`: about 9 minutes. `smbus_device`: 20 minutes;
 `smbus_host`: 8 minutes.
 
-The Bluetooth LE and O-QPSK rows (2026-12-25, inside the 311) were
+The Bluetooth LE and O-QPSK rows (2026-12-25, inside the 316) were
 added by hand on 2026-12-25 the same way, with durations only:
 FLEXIBILITY.md gives no clock time for them and this page quotes no log
 line for them. Each duration is the agent's own count from its first
@@ -438,7 +438,7 @@ line to green on both backends, as its log and its final summary give
 it. `ble_adv_tx`: 6 minutes; `ble_adv_rx`: 7 minutes, with the
 loopback. `oqpsk_tx`: 9 minutes; `oqpsk_rx`: 8 minutes.
 
-The ITM trace rows (2026-12-25, inside the 311) were added by hand on
+The ITM trace rows (2026-12-25, inside the 316) were added by hand on
 2026-12-25 the same way, from the agent's log and its write-up. Its
 write-up gives `itm_swo_tx`: first line about 02:21, assembled clean
 about 02:23, green on both backends 02:29 (about 8 minutes); and
@@ -449,14 +449,14 @@ apart, so the `itm_swo_tx` times are given as "about". The log's line
 for the second program's green reads: "02:36 itm_swo_rx GREEN on both
 backends."
 
-The CAN FD receiver row (2026-12-25, inside the 311) was added by hand
+The CAN FD receiver row (2026-12-25, inside the 316) was added by hand
 on 2026-12-25 the same way, from the agent's log and its write-up. Its
 write-up gives `canfd_rx`: first line about 03:28, assembled clean
 about 03:33, green on the model 03:41, on the RTL 03:43 (about 15
 minutes). The log's line for the RTL green reads: "03:43 ET RTL 4/4
 PASS".
 
-The AIS, Mode A/C and DSC rows (2026-12-25, inside the 311) were added
+The AIS, Mode A/C and DSC rows (2026-12-25, inside the 316) were added
 by hand on 2026-12-26 the same way, from the three agents' logs (clock
 times Eastern). `ais_tx`: first line 23:24, assembled clean 23:26, green
 on the model 23:28, on the RTL 23:31 (7 minutes); `ais_rx`: first line
@@ -475,7 +475,7 @@ RTL 00:14 on 2026-12-26 after the change to report both format-specifier
 copies (about 36 minutes); the log line reads: "00:14 RX RTL rerun: 3/3
 PASS. All green. Stopped."
 
-The SGPIO and eBUS rows (2026-12-26, inside the 311) were added by hand
+The SGPIO and eBUS rows (2026-12-26, inside the 316) were added by hand
 on 2026-12-26 the same way, from the two agents' logs (clock times
 Eastern). `sgpio_init`: first line 00:17, assembled clean 00:18, green
 on the model about 00:20, on the RTL 00:24 (about 7 minutes); the log
@@ -495,7 +495,7 @@ slave first line 00:33, clean 00:34, model green 00:44, RTL green 00:55
 (01:00 to 01:07) and both programs' scenarios were run again, green at
 01:14.
 
-The i-BUS, INSTEON and ACARS rows (2026-12-26, inside the 311) were
+The i-BUS, INSTEON and ACARS rows (2026-12-26, inside the 316) were
 added by hand on 2026-12-26 the same way, from the three agents' logs
 (clock times Eastern). `ibus_servo_rx`: first line about 01:51,
 assembled clean about 01:54, green on both backends 01:58 (about 7
@@ -515,7 +515,7 @@ model 02:04, on the RTL 02:18 (about 16 minutes, most of it RTL wall
 time). The log's summary reads: "About 10 minutes first line to green on
 both." and "About 16 minutes, most of it RTL wall time."
 
-The TPMS and Daikin rows (2026-12-26, inside the 311) were added by
+The TPMS and Daikin rows (2026-12-26, inside the 316) were added by
 hand on 2026-12-26 the same way, from the two agents' logs (clock times
 Eastern). `tpms_tx`: first line 03:25, assembled clean 03:26, green on
 the model 03:27, on the RTL 03:30 (5 minutes); the log reads: "tpms_tx
@@ -531,7 +531,7 @@ first line)". `daikin_rx`: first line about 03:27, assembled clean about
 summary reads: "daikin_rx first line ~03:27, clean ~03:28, green on both
 03:39 (~12 min)".
 
-The COSPAS-SARSAT, FLEX and DP AUX rows (2026-12-27/28, inside the 311)
+The COSPAS-SARSAT, FLEX and DP AUX rows (2026-12-27/28, inside the 316)
 were added by hand on 2026-12-28 the same way, from the three agents'
 logs (clock times Eastern). `sarsat_tx`: first line 23:42, assembled
 clean 23:44, green on the model 23:45, on the RTL 23:47 (5 minutes);
@@ -551,6 +551,27 @@ the model 00:02, on the RTL 00:06 (about 15 minutes); the log reads:
 `dpaux_sink`: first line about 00:04, green on the model 00:08, on the
 RTL 00:16 (about 12 minutes); the log reads: "Sink first line ~00:04 ->
 green both backends 00:16 (about 12 min)."
+
+The Wake-on-LAN, EnOcean and MAVLink rows (2026-12-28, inside the 316)
+were added by hand on 2026-12-28 the same way, from the three agents'
+logs (clock times Eastern). `eth_wol`: first line 01:19, assembled clean
+01:23, green on the model 01:26, on the RTL 01:30 (11 minutes); the
+log's summary reads: "Times: first line 01:19, strict-clean 01:23, model
+green 01:26, RTL green 01:30 (11 min first line to green)."
+`enocean_tx`: first line 01:22, assembled clean 01:27, green on both
+backends 01:33 (11 minutes); `enocean_rx`: first line 01:34, assembled
+clean 01:38, green on the model 01:41, on the RTL 01:47 after a rerun
+(13 minutes). The log's summary reads: "TX first line 01:22, clean
+01:27, green both 01:33. RX first line 01:34, clean 01:38, green model
+01:41, green RTL 01:47 (rerun). Durations 11 and 13 minutes."
+`mavlink_gcs`: first line about 01:27, assembled clean 01:31, green on
+the model 01:40, on the RTL 01:45 (about 18 minutes); `mavlink_node`:
+first line not logged, assembled clean 01:34, green on the model 01:40,
+on the RTL 01:45. The log's summary reads: "GCS first line ~01:27,
+clean 01:31; node clean 01:34; model green 01:40; RTL green 01:45". The
+author's draft write-up gives "durations about 15 minutes for the
+receiver and 15 for the node"; the node's row takes that figure, and
+the receiver's row the 18 minutes its logged times give.
 
 Log lines are cut at 200 characters. The Source column says whether the
 line is from the agent's log, from the summary at the end of the same

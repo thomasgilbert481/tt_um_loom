@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 330 programs: the 326 counted on this page, and
+`firmware/` holds 335 programs: the 331 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -15,10 +15,10 @@ program that needed a new idiom and what the later members reused.
   files in `firmware/*.loom`, not from memory, and checked again at
   `9c5b468` (no change under `firmware/` between the two).
 - The counts in the summary and the family tables are from 2026-12-28.
-  The last entry under [Recounting](#recounting), at `6a9fcab`,
-  `20e876b` and `c1d87de`, brings them to 330 files, 326 of them in
-  exactly one row. `python -m tools.counts` at `a79f1b0` (2026-12-28)
-  also counts 330 programs.
+  The last entry under [Recounting](#recounting), at `a9b51ad`,
+  `6821452` and `3cc4f16`, brings them to 335 files, 331 of them in
+  exactly one row. `python -m tools.counts` at `f58f760` (2026-12-28)
+  also counts 335 programs.
 - The date of a program is the author date of the commit that added the
   file: `git log --diff-filter=A --format=%aI -- firmware/<p>.loom`. A
   header's "Written on" date can be earlier, because programs were written
@@ -61,17 +61,17 @@ commits are under [Recounting](#recounting).
 | 2026-12-24 | two TPI, two DYNAMIXEL, two PT2262/EV1527, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577, the IEBus node, two SAME; then late, two DCS, two NAVTEX, two KeeLoq | 16 + 6 | 9 + 3 | 272 | 149 |
 | 2026-12-25 | two CCSDS CLTU, two JJY, two SMBus; then two Bluetooth LE advertising, two IEEE 802.15.4 O-QPSK; then two Arm ITM trace (SWO); then the CAN FD receiver; then late, two AIS, two SSR Mode A/C, two VHF DSC | 6 + 4 + 2 + 1 + 6 | 3 + 2 + 1 + 0 + 3 | 291 | 158 |
 | 2026-12-26 | two SGPIO, two eBUS; then two FlySky i-BUS, two INSTEON, two ACARS; then two Toyota TPMS, two Daikin infrared | 4 + 6 + 4 | 2 + 3 + 2 | 305 | 165 |
-| 2026-12-28 | two COSPAS-SARSAT, two FLEX, two DisplayPort AUX | 6 | 3 | 311 | 168 |
+| 2026-12-28 | two COSPAS-SARSAT, two FLEX, two DisplayPort AUX; then the Wake-on-LAN listener, two EnOcean, two MAVLink | 6 + 5 | 3 + 3 | 316 | 171 |
 
 ## Summary
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 53 (4 / 49) | 27 (1 / 26) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 55 (4 / 51) | 28 (1 / 27) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 36 (4 / 32) | 21 (3 / 18) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 62 (2 / 60) | 34 (2 / 32) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 65 (2 / 63) | 36 (2 / 34) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 53 (1 / 52) | 28 (1 / 27) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 42 (0 / 42) | 24 (0 / 24) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
@@ -79,9 +79,9 @@ commits are under [Recounting](#recounting).
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 19 (1 / 18) | 14 (1 / 13) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **326 (15 / 311)** | **178 (10 / 168)** | | |
+| | **Total** | **331 (15 / 316)** | **181 (10 / 171)** | | |
 
-In one line: **12 families, 178 protocols (168 of them post-hardware), 326
+In one line: **12 families, 181 protocols (171 of them post-hardware), 331
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -121,6 +121,7 @@ receiver times every bit from that edge. No clock line.
 | Spektrum SRXL2, half duplex (8N1 at 115200 baud on one wire, addressed packets under a CRC-16) | `srxl2_device`, `srxl2_master` | 2026-12-23 |
 | ROBOTIS DYNAMIXEL Protocol 2.0 (8N1 on one half-duplex wire, a four-byte header, byte stuffing, CRC-16/UMTS) | `dxl_servo`, `dxl_master` | 2026-12-24 |
 | FlySky i-BUS (115200 baud 8N1): the servo stream and the half-duplex sensor bus | `ibus_servo_rx`, `ibus_sensor` | 2026-12-26 |
+| MAVLink 2 over a UART (8N1; CRC-16/MCRF4XX with CRC_EXTRA), a flight-controller node and a ground-station parser | `mavlink_node`, `mavlink_gcs` | 2026-12-28 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -289,6 +290,23 @@ receiver times every bit from that edge. No clock line.
   the real rate with servo frames 0.6 ms apart; there is no servo
   transmitter. The two load and run together on threads 0 and 1
   (headers of `ibus_servo_rx.loom` and `ibus_sensor.loom`).
+- `mavlink_node` and `mavlink_gcs` (MAVLink 2, the message protocol of
+  PX4 and ArduPilot drones and their ground stations, 2026-12-28) are
+  8N1 characters on a UART, like the other links here. New: a check
+  that needs the message's definition. The CRC-16/MCRF4XX covers the
+  frame and then a CRC_EXTRA byte that is never on the wire; the CRC
+  unit, which shifts MSB first, is fed LSB first and its result turned
+  round by `REV`, and CRC_EXTRA is folded in by eight `SHO` to pin index
+  31, which no write reaches. The parser fills truncated payloads with
+  zeros, follows the C library's drop rules and counts sequence gaps;
+  the node uses it as its own receiver, so together the pair takes 500
+  of the 512 words, and threads 0 and 3 must not run with it. The
+  parser's longest path is proved with zero slack at its 49-clock tick.
+  HEARTBEAT and ARM_DISARM only; no signing. The CRC_EXTRA values are
+  computed from the XML and checked against the C headers; pymavlink was
+  not installed, so the HEARTBEAT is checked against the model. The baud
+  rates, 230400 and 57600, are common settings that no document fixes
+  (headers of `mavlink_node.loom` and `mavlink_gcs.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -635,6 +653,7 @@ on transitions.
 | ARINC 717 flight data recorder link (Harvard bi-phase) | `a717_tx`, `a717_rx` | 2026-12-21 |
 | FDX-B animal identification (ISO 11784/11785, differential biphase, at baseband) | `fdxb_tag`, `fdxb_reader` | 2026-12-22 |
 | IPv4 ping over 10BASE-T (ARP and ICMP echo; Manchester and CRC-32 in the Ethernet blocks) | `eth_ping` | 2026-12-22 |
+| Wake-on-LAN listener over 10BASE-T (AMD Magic Packet; Manchester and CRC-32 in the Ethernet receiver) | `eth_wol` | 2026-12-28 |
 | USB Power Delivery sink on CC (BMC at 300 kbit/s, 4b5b, CRC-32, GoodCRC) | `usbpd_sink` | 2026-12-23 |
 | Qi wireless-power packets (differential bi-phase at 2 kbit/s), at baseband | `qi_rx_tx`, `qi_decode` | 2026-12-24 |
 | Wireless M-Bus mode T1 (3-out-of-6 chips at 100 kchip/s), at baseband | `wmbus_t_tx`, `wmbus_t_rx` | 2026-12-24 |
@@ -644,6 +663,7 @@ on transitions.
 | Toyota tyre-pressure sensor (Pacific Industrial PMV-C210; differential Manchester at 10 kbit/s with a CRC-8), at baseband | `tpms_tx`, `tpms_rx` | 2026-12-26 |
 | COSPAS-SARSAT 406 MHz distress beacon, first generation (biphase-L at 400 bps with two BCH codes), at baseband | `sarsat_tx`, `sarsat_rx` | 2026-12-28 |
 | DisplayPort AUX channel (Manchester-II at about 1 Mbit/s, native AUX reads and writes), source and sink | `dpaux_source`, `dpaux_sink` | 2026-12-28 |
+| EnOcean ERP1 radio telegrams (125 kbit/s ASK, an 8/12 code with complement bits), switch and receiver, at baseband | `enocean_tx`, `enocean_rx` | 2026-12-28 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -820,6 +840,25 @@ on transitions.
   zeros, as 2.4.1.2 says. No I2C-over-AUX, so no EDID, and no link
   training; threads 1 and 3 must not run with the pair (headers of
   `dpaux_source.loom` and `dpaux_sink.loom`).
+- `enocean_tx` and `enocean_rx` (EnOcean ERP1, the radio telegrams of
+  batteryless wall switches, at baseband, 2026-12-28) are a group code,
+  like `wmbus_t_tx` and `wmbus_t_rx`: every byte becomes 12 bits, with a
+  complement bit after each of the first two groups of three data bits
+  and a sync pair at the end, which bounds the runs on the line, at
+  125 kbit/s, sent inverted. A finding from the coding table: the
+  preamble and start of frame are exactly the code of the byte 0xB6
+  followed by another byte, so one loop sends the whole frame and the
+  receiver hunts for those 12 bits. Every edge of the switch is a
+  deadline-latched write on a fractional 8.000 us tick; the HASH is the
+  sum or a CRC-8 on the CRC unit, fed by `SHO` to pin index 31; up to
+  three subtelegrams go out in slots drawn by an LFSR, and the receiver
+  re-anchors on every edge, checks the three complement bits of a byte
+  at once and drops repeats. Written from ERP1 V1.2 and EEP 2.6.7, the
+  CRC-8 checked against ESP3's published values and a 4BS frame read
+  back by rtl_433's decoder. No published ERP1 capture exists, so the
+  bit-for-bit checks are against the coding table. No SOF variant 1, no
+  PTM 21x 6-byte frame and no listen before talk (headers of
+  `enocean_tx.loom` and `enocean_rx.loom`).
 - `hpil_device` (HP-IL, the Hewlett-Packard Interface Loop, 2026-12-19)
   is one device in the loop. Each bit carries its own timing: a 1 is a
   positive pulse then a negative one, a 0 the reverse, about 1 us each,
@@ -896,6 +935,23 @@ on transitions.
   pulses on, and no captured frame was replayed (header of
   `eth_ping.loom`). Unlike `eth_tx`, `eth_rx` and `eth_echo`, it was
   written after the Ethernet blocks, on the submitted RTL, so it counts.
+- `eth_wol` (a Wake-on-LAN listener over 10BASE-T, 2026-12-28) is
+  placed here beside `eth_ping` for the same reason: the Ethernet
+  receiver does the Manchester code and the CRC-32. It counts the same
+  way as `eth_ping`: written after the Ethernet blocks, on the submitted
+  RTL with no change, for a protocol Loom was not designed for. New: a
+  scan with no frame buffer. The program checks the destination, then
+  scans the data word by word as it streams in for AMD's Magic Packet
+  (six FFh, then the station's MAC sixteen times), comparing each word
+  whole with a table entry so a pattern at an odd octet costs the same
+  one compare, and latches WAKE only if the frame's FCS is good. A
+  second thread keeps the link pulses going. Written from AMD's white
+  paper 20213 and Wireshark's `packet-wol.c`; neither gives the UDP
+  ports often quoted, so the frame type and port are ignored. The
+  SecureOn password is 6 octets only. After a failed partial match the
+  restart is exact only when the MAC's octets 1..5 and the password hold
+  no FFh. No captured real frame was replayed (header of
+  `eth_wol.loom`).
 - `usbpd_sink` (USB Power Delivery, a sink on the CC wire, 2026-12-23)
   is biphase mark code at 300 kbit/s, as `spdif_tx` and `spdif_rx` are,
   through the bit engine's NRZI decoder and encoder (built for USB, where
@@ -2342,3 +2398,17 @@ unchanged at a79f1b0, which holds all six), under the same rules as the
 157, so they count: 311 post-hardware programs, 157 on fdd16ef's RTL,
 ten on 19a5513's and 144 on 033939f's. 330 files, 326 of them in exactly
 one row.
+
+Added 2026-12-28 at a9b51ad, 6821452 and 3cc4f16 (five programs, three
+new protocols, in the count): `eth_wol` (F5: a Wake-on-LAN listener on
+the 10BASE-T receiver), `enocean_tx` and `enocean_rx` (F5: an EnOcean
+ERP1 switch and receiver at baseband) and `mavlink_node` and
+`mavlink_gcs` (F1: a MAVLink 2 flight-controller node and a
+ground-station parser). Written on 2026-12-28 on the RTL of the
+submission, 033939f (`src/` unchanged at f58f760, which holds all
+five), under the same rules as the 157, so they count: 316
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 149
+on 033939f's. `eth_wol` drives the Ethernet receiver, like `eth_rx`
+and `eth_echo`, but it was written after it, with no change to the RTL,
+for a protocol Loom was not designed for, so it is in the count as
+`eth_ping` is. 335 files, 331 of them in exactly one row.

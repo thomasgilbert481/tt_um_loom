@@ -1874,4 +1874,14 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   on the submitted netlist: q89 to q91, 3 of 3 passed, so with gate 7
   there are 165 groups and 229 scenario runs and all 178 protocol rows
   are covered. Counts at a79f1b0: 330 programs, 311 written after the
-  hardware, 178 protocols. The chip was not touched.
+  hardware, 178 protocols. A second batch added a Wake-on-LAN listener
+  on the 10BASE-T receiver (it scans each frame for the magic packet as
+  the words stream in, with no frame buffer, and wakes only on a good
+  FCS; AMD's 1995 white paper), MAVLink 2 (a flight-controller node and
+  a ground-station parser that share one receiver to fit in 500 of 512
+  words) and EnOcean radio telegrams (ERP1; the preamble and start of
+  frame turn out to be the 8/12 code of one byte, so they go through the
+  data loop). Gate level q92 to q94, 3 of 3 passed: with gate 7, 168
+  groups and 232 scenario runs, and all 181 protocol rows covered.
+  Counts at f58f760: 335 programs, 316 written after the hardware, 181
+  protocols. The chip was not touched.

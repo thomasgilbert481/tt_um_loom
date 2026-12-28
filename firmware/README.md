@@ -231,6 +231,9 @@
 - [COSPAS-SARSAT 406 MHz distress beacon: sarsat_tx.loom and sarsat_rx.loom](#cospas-sarsat-406-mhz-distress-beacon-sarsat_txloom-and-sarsat_rxloom)
 - [FLEX paging at 1600 bit/s, 2-level, at baseband: flex_tx.loom and flex_rx.loom](#flex-paging-at-1600-bits-2-level-at-baseband-flex_txloom-and-flex_rxloom)
 - [DisplayPort AUX channel: dpaux_source.loom and dpaux_sink.loom](#displayport-aux-channel-dpaux_sourceloom-and-dpaux_sinkloom)
+- [Wake-on-LAN: eth_wol.loom](#wake-on-lan-eth_wolloom)
+- [EnOcean radio telegrams (ERP1): enocean_tx.loom and enocean_rx.loom](#enocean-radio-telegrams-erp1-enocean_txloom-and-enocean_rxloom)
+- [MAVLink 2: mavlink_node.loom and mavlink_gcs.loom](#mavlink-2-mavlink_nodeloom-and-mavlink_gcsloom)
 
 </details>
 
@@ -603,10 +606,15 @@ own from the bit rate it measures on every sync byte.
 | `flex_rx.loom` | RXD = IN0 (a receiver's data slicer; 1 = the high symbol) | 231: thread 2, 0x100-0x1E6 (213 code, 18 data; thread 3 must not be started) | 1/16 bit, from the host (TICK_INT 1775, TICK_FRAC 100 at 45.45 MHz); proved down to 20 clocks | 12 clocks at the 20-clock floor (1 pair) | two bit errors reported (RTL and model); a clean model frame at 320 clocks a bit and a 25-digit page (model); from flex_tx (RTL and model) |
 | `dpaux_source.loom` | TX = OUT0 (an AUX transceiver's data input, 1 = AUX+ high), DE = OUT1 (its driver enable, 1 = drive), RX = IN0 (its receiver; reads 0 when nobody drives) | 198: thread 0, 0x000-0x0C5 (thread 0's quarter and 70 words of thread 1's, so thread 1 must not run); buffer 0x0C7-0x0DC | sending: 1 UI, set by the program (TICK_INT 24: 0.528 us at 45.45 MHz); receiving: 1 clock while it waits and measures, then UI/16 of the reply, set at run time | 0 clocks (14 pairs, all in the transmitter, at the 24-clock tick); the receiver has no deadline pair (`WAITD 0` hold-offs) | a read of the receiver capabilities checked bit for bit, the gate-level candidate; a read from a sink at 0.4 us a UI; a write ACKed and one NACKed; a DEFER; no reply (TOUT, the next request 400 us later) (RTL and model); a sink at 0.6 us a UI, a reply 290 us late (model) |
 | `dpaux_sink.loom` | TX = OUT2, DE = OUT3, RX = IN1, as the source's | 262: 246 of code, thread 2, 0x100-0x1F5 (thread 3 must not run); the DPCD, 16 words at 0x0DD-0x0EC, and its buffer 0x0ED-0x0FF, in thread 1's quarter beside the source's buffer | as the source | as the source | the receiver capabilities read by a model source; writes ACKed, NACKed past 00103h and at 00000h, reads of held and unheld addresses; DEFER on the host's flag; a source at 0.4 us a UI; source and sink together on threads 0 and 2 (RTL and model); a source at 0.6 us a UI (model) |
+| `enocean_tx.loom` | TX = OUT0 (to an ASK transmitter module's data input; 1 = high power), EN = OUT1 (its enable) | 135: thread 0, 0x000-0x06C (109), and 0x1C0-0x1D9 (26) in thread 3's quarter, data 0x1E0-0x1FA; not with a thread-3 program | one bit, from the host (TICK_INT 363, TICK_FRAC 154 at 45.45 MHz: 363.60 clocks, 8.000 us); proved down to 128 clocks | 56 clocks (9 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real rate: an F6-02-01 rocker press sent bit for bit, every edge on a whole 8.000 us bit, EN framing it (RTL and model); a 4BS with its CRC-8 read by rtl_433's decoder, ported, and ESP3's published 15-byte VLD telegram (model); a 128-clock bit and the real 125-bit slot: three subtelegrams in Table 2's slots, four telegrams each for RPS and 4BS (model); into the receiver on thread 1 (RTL and model) |
+| `enocean_rx.loom` | RX = IN1 (from an ASK receiver module's data output; 1 = high power) | 148: thread 1, 0x080-0x0FF (128), and 0x100-0x113 (20) in thread 2's quarter, data 0x140-0x17C; fits beside the sender, not with a thread-2 program | a quarter bit (TICK_INT 90, TICK_FRAC 230 at 45.45 MHz: 90.898 clocks) | no WAITD, so no deadline pair; no `.bounded` | real rate: a rocker press decoded; a wrong complement bit and a wrong HASH reported; three identical subtelegrams reported once, then a different one reported (RTL and model); bits 8 and 5 % short and 5 and 7 % long, a 4BS with CRC and a 16-byte VLD; a 22-byte frame and a 7-byte frame refused for length; the window running out (model); three subtelegrams from the sender reported once (model) |
+| `mavlink_node.loom` | TX = OUT0 (UART 8N1, idle high); its receiver is `mavlink_gcs` on thread 2 (IN0) | 189: thread 1, 144 code and 45 data; code 0x080-0x0FF and 0x02D-0x03C, data 0x000-0x02C (the two frames, the seq and the heartbeat period); with `mavlink_gcs` 500 of 512, so threads 0 and 3 must not be started | one bit, from the host (TICK_INT 197, TICK_FRAC 73 at 45.45 MHz: 230400 baud); proved down to 197 clocks | 149 clocks (3 pairs); no `.bounded` | 230400 baud: the first HEARTBEAT and a COMMAND_LONG answered with a COMMAND_ACK, byte for byte, every edge within 4 clocks of the bit grid (RTL and model); seven command cases, the heartbeat period, node and GCS at 57600 baud (model) |
+| `mavlink_gcs.loom` | RX = IN0 (UART 8N1, idle high) | 311: thread 2, 218 code and 93 data; code 0x100-0x17F, 0x180-0x1C6 and 0x042-0x054, data: buffers 0x055-0x07F and 0x1D5-0x1FF, counters 0x1CE-0x1D4 | a quarter bit, from the host (TICK_INT 49, TICK_FRAC 82 at 45.45 MHz: 230400 baud); proved down to 49 clocks | 0 clocks at the 49-clock floor (11 pairs; 1 `.bounded`) | 230400 baud: the node's frames received byte for byte and published; a bad CRC dropped and a truncated COMMAND_ACK filled with zeros in a buffer of garbage (RTL and model); noise, a MAVLink 1 frame, an unknown msgid and a signed frame dropped; sequence gaps over two senders; a bad CRC ending in 0xFD restarting; a framing error; four frames back to back; senders 2 % fast and slow (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
 | `eth_ping.loom` | as `eth_echo` (RXD IN0, RXC IN1, tapped delay IN2..IN4; TD+ OUT0, TD- OUT1) | 359: thread 0 270 (122 at 0x000, 148 at 0x0D9 past thread 1's), thread 1 89 at 0x080; data 0x07A-0x07F; buffer 0x170-0x1FF, so threads 2 and 3 must stay empty | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 4 `.bounded` in all) | 10 Mbit/s at 40 MHz; an ARP request and a ping answered byte for byte (RTL and model); other MAC, other IP, bad FCS, bad IPv4 header checksum, fragments, options, other protocols, frames above 288 bytes dropped; RFC 1624 end-around carry cases; minimum-gap back-to-back (model) |
+| `eth_wol.loom` | as `eth_rx` (RXD IN0, RXC IN1, tapped delay IN2..IN4); TD+ OUT0, TD- OUT1 for the link pulses; WAKE OUT2 | 269: thread 0 220 (126 at 0x000, 94 at 0x100 past thread 1's), thread 1 49 at 0x080; N at 0x17F; the pattern table at 0x180 (103 words, 109 with the password), so threads 2 and 3 must stay empty | thread 1: 1 clock | 128 clocks (thread 1, 6 pairs; 4 `.bounded` in all) | 10 Mbit/s at 40 MHz; a Magic Packet in UDP (broadcast) and in an EtherType 0x0842 frame (unicast) wakes; one for another MAC, one unicast to another station and one with a bad FCS do not; the pattern at an odd octet after seven FFh; WAKE latched until the host clears it (RTL and model); restarts after failed tries, multicast, the header not scanned, the SecureOn password, a pattern ending in the FCS, a full-size frame of slow paths then one at the minimum gap (model) |
 
 Every program assembles with `--strict` and no diagnostic at all: each
 deadline pair is proved, apart from the intervals declared `.bounded`, and
@@ -23994,3 +24002,458 @@ Not done: no DisplayPort source, monitor or AUX transceiver was used; no
 I2C-over-AUX, so no EDID read; no link training and no HPD; the transmit
 UI is 0.528 us, not the nominal 0.5 us; the 0.6 us UI cases ran on the
 model only.
+
+## Wake-on-LAN: eth_wol.loom
+
+Written on 2026-12-28, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Wake-on-LAN lets a sleeping PC
+be woken by a "magic packet" on the wire: the network card watches every
+frame while the host sleeps and raises a wake line when it finds one.
+`eth_wol.loom` makes Loom that card. The host gives the station's MAC once,
+at start, and is then not needed for anything: the program receives every
+frame, ignores frames with a bad FCS, scans each frame addressed to it for
+the Magic Packet, sets WAKE (OUT2) and keeps it set until the host clears
+it, and reports which frame woke it.
+
+How it is counted. Like `eth_ping`, it drives the Ethernet blocks (here
+only the receiver), but it was written after them, on the submitted RTL
+with no change, for a protocol Loom was not designed for. So it counts
+as a post-hardware program and a new protocol, as `eth_ping` does;
+`eth_tx`, `eth_rx` and `eth_echo`, written with the blocks, do not. It
+is the second such Ethernet program, after `eth_ping`.
+
+Hardware used, and what it was built for: the Ethernet receiver (SEMANTICS
+6.13, D-037), built for 10BASE-T framing (clock recovery, preamble and SFD,
+Manchester decoding, the CRC-32 check), which knows nothing above the MAC
+header; `LD`/`ST` (6.11, built for device emulation) for the pattern table;
+staged `SETP` (6.10) for the link pulses. What the firmware does that no
+hardware does: the address filter, the scan of every octet of the data
+portion as the words stream in (no frame buffer, so any frame length), the
+check that the pattern ended before the FCS, the WAKE latch, the report,
+the link pulses that keep a sleeping station's link up, and the host's
+clear.
+
+The Magic Packet, from AMD's white paper "Magic Packet Technology"
+(publication 20213 Rev A Amendment/0, November 1995, read from the copy
+archived at web.archive.org), pages 1 and 2, "Magic Packet Frame
+Detection": in a frame addressed to the node (its own address, or a
+multicast address, broadcast included) that meets the LAN's basic
+requirements, CRC included, a synchronization stream of 6 bytes of FFh
+followed by 16 duplications of the node's IEEE address with no breaks. It
+may be anywhere in the packet; page 3 places it in the data portion, and
+says the frame is protocol independent. Wireshark's dissector
+(`epan/dissectors/packet-wol.c`, commit a76a5729, lines 26-31) notes that
+in practice ether-wake sends it as an EtherType 0x0842 frame and other
+tools as a UDP datagram; lines 117-126 give the SecureOn password, 4 or 6
+octets after the 16th copy. The UDP ports often quoted for Wake-on-LAN
+are in neither source, so the program ignores the type and the port, as
+AMD says.
+
+What the program applies to each frame: the destination is the station's
+MAC or has the I/G bit set (multicast, broadcast); octets 14 to the end are
+scanned (the data portion: the addresses and the type are skipped, so a
+broadcast destination's six FFh never count as a sync); the pattern must
+end at least four octets before the end, outside the FCS; the end word must
+report a good frame (`eth_rx`'s error rule: a bad FCS, a lost word, a
+carrier loss, an overlong frame or an overflow all refuse). A bad FCS
+never wakes. Option: a 6-octet SecureOn password after the 16th copy,
+given at start (the 4-octet form is not supported).
+
+How the scan keeps up with the line. A received word arrives every 16
+slots of thread 0. The scan has three states: IDLE0 (no FFh run: 5 slots a
+word, looking only at the high octet, since a low FFh followed by a
+non-FFh starts nothing), SYNC (counting the run of FFh octets: 7 to 10
+slots) and MATCH (10 slots: each word is compared whole with a table entry
+T[n] = P[n] | P[n+1] << 8, where P is the pattern and n the octets matched,
+so a pattern starting at an odd octet, every copy straddling a word, costs
+the same one compare). On a mismatch the word's trailing FFh run restarts
+the scan, AMD's counter reset (page 2). The slow paths (leaving SYNC for
+MATCH, at most 20 slots; a mismatch, about 19) run once per try and the
+receiver's FIFO keeps three words; a full-size frame made of nothing but
+slow paths is received whole in the tests.
+
+Report, three words in OUTQ[0] when WAKE rises: N, the frame's number
+counted from 1 over every frame the receiver ended since start; LEN, its
+octets with the FCS; OFF, the offset of the pattern's first octet in the
+frame. While WAKE is up further magic packets are counted, not reported.
+The host clears WAKE with 0x8000 in INQ[1]; 0x4000 | P there sets the link
+pulse period (P units of 4 us, default 4000, 16 ms; 0 stops them).
+
+Memory: thread 0's code 0x000 to 0x07D (126 words) and 0x100 to 0x15D (94,
+past thread 1's: the table build and the wake path); thread 1's 0x080 to
+0x0B0 (49); N at 0x17F; the table at 0x180. 269 words of code. Threads 2
+and 3 cannot run beside it. It needs the 40 MHz board clock of the other
+Ethernet programs.
+
+`--strict`: 269 words, 2 threads, no diagnostic; thread 1 has 6 deadline
+pairs, none unbounded or infeasible, worst slack 128 clocks; 4 `.bounded`
+in all.
+
+### Limits
+
+- The restart after a mismatch is exact only when the MAC's octets 1..5
+  and the password hold no FFh (a station address cannot start with FFh,
+  since its I/G bit would be set). Otherwise a pattern that begins inside
+  a failed partial match can be missed.
+- Only the 6-octet SecureOn password; the 4-octet form is not supported.
+- Half duplex only, and no ARP or other answer while asleep (AMD's paper
+  notes the same of real cards).
+- No captured real-world frame was replayed: the frames come from a
+  reference model (`tools/protomodels/wol.py`) written from AMD's paper
+  and the Wireshark dissector.
+
+### Tests: eth_wol
+
+| Program | Test module | Cases | What they check |
+|---|---|---|---|
+| `eth_wol` | `tools/tests/test_fw_wol.py` | 10 on the model, 5 on the RTL (plus a layout check) | a Magic Packet in a UDP broadcast after a frame without one (N = 2, OFF 42) and in an EtherType 0x0842 frame sent to the station (OFF 14) wake; one for another MAC, our pattern unicast to another station, and one with a bad FCS do not; seven FFh then the copies from an odd octet wake (OFF 16); WAKE latched over a second packet, cleared by the host, set again (N = 3). WAKE must rise after the waking frame's last bit. Model only: restarts after failed tries (15 copies then a wrong octet; a break inside a copy straight into a new sync); multicast accepted and a pattern in the header not counted; the SecureOn password missing, wrong, right; a pattern whose last four octets are the FCS (forged) not waking; a full-size frame of slow paths waking at its last data octet, then a frame at the minimum gap counted |
+
+Every test frame has link pulses and noise before it and in the gap after
+it, and +-13.5 ns of jitter on every crossing. On the RTL, 5 of 5
+(10,268,445 ns simulated in all). Checked only while writing, not a test
+in the repository: the MATCH loop slowed to 20 slots a word makes the
+full-size frame test fail, and a smaller slowdown still passes, so the
+test can see a scan that falls behind.
+
+- **Gate-level (PHY-GL-SDF)**: `test_wol_ethertype_0842_unicast_wakes`
+  (one 120-octet frame, WAKE and the report; 1,866,425 ns simulated on
+  the RTL). Gate-level run: group q92 in `scripts/gl/sdf_groups.txt`,
+  passed on the submitted netlist on 2026-12-28 (1,866,425 ns simulated,
+  1,186.64 s, 06:38:33 to 06:59:18 UTC).
+- **Director's check** after the merge: the program assembles clean
+  under `--strict` (269 words), 34 Python tests passed, the three import
+  checks pass, and the RTL 5 of 5 (154 s).
+- **Timestamps** (Eastern, 2026-12-28): first line 01:19, assembled
+  `--strict` clean 01:23, green on the model 01:26 and on the RTL 01:30:
+  11 minutes from the first line to green on both backends.
+
+Not done: no PC was woken on a real board, and no captured frame was
+replayed; no 4-octet password; the restart is not exact for a MAC or
+password holding FFh.
+
+## EnOcean radio telegrams (ERP1): enocean_tx.loom and enocean_rx.loom
+
+Written on 2026-12-28, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). EnOcean's batteryless wall
+switches take the energy of the key press from a small generator and send a
+short radio telegram at 868.3 MHz (315 MHz in North America): ASK at
+125 kbit/s, logically inverted (a 1 is sent as low power), each byte coded
+into 12 bits with three inserted complement bits, behind an 8-bit preamble
+and a 4-bit start of frame. A telegram is sent up to three times as
+identical subtelegrams in pseudo-random 1 ms slots within 40 ms. The
+telegram (RORG, data, a 4-byte sender id, STATUS, HASH) carries an EEP
+profile: F6-02-01 is the two-rocker light switch, A5 (4BS) the four-byte
+sensor telegrams. The pair works at baseband: the sender drives an ASK
+transmitter module's data input and enable, the receiver reads an ASK
+receiver module's data output.
+
+**Sources.** EnOcean GmbH, "EnOcean Radio Protocol 1" V1.2 (2020, free from
+enocean.com): physical layer pp. 6-10 (125 kbps, a bit 7.5 to 8.5 us,
+inverted, the 8/12 coding table on p. 9, preamble 10101010, SOF variant 2
+"1001", EOF by the sync pair "10", the pre-preamble emission of 8 to
+48 us), data link layer pp. 11-13 (at most three subtelegrams; Table 2:
+slot 0, 1 to 9, 20 to 39 of 1 ms; TX maturity 40 ms, RX maturity 100 ms;
+STATUS bit 7 picks the HASH: the byte sum, or the CRC with x^8 + x^2 + x + 1).
+EnOcean Alliance, EEP 2.6.7 (2017): F6-02-01 pp. 15-16 (DB0 rocker and
+energy-bow bits, STATUS T21 and NU), the 4BS byte order p. 11 and the LRN
+bit p. 28. EnOcean, ESP3 v1.58 (2025): a published telegram (s3.2.1, VLD,
+nine data bytes) and four published CRC-8 values with the same polynomial
+and start value 0 (pp. 109, 111), which check the model's CRC. EnOcean,
+PTM 21x user manual (2022): normal-mode switches send three identical
+subtelegrams (s4.3). rtl_433's `src/devices/enocean_erp1.c` (Christoph M.
+Wintersteiger, 2021) is the independent cross-check: its 8-of-12 decoder,
+ported into the model, reads the sender's 4BS frame back. No published
+ERP1 capture exists that could be replayed (rtl_433_tests has none), and
+no document publishes a frame with its HASH, so the bit-for-bit checks
+are against the coding table and the document's figures.
+
+**A finding from the coding table.** The preamble and SOF variant 2,
+`1010 1010 1001`, are exactly the 12-bit code of the byte 0xB6 followed by
+another byte (`101 0 101 0 10 01`: three data bits and a complement, twice,
+then two data bits and the sync pair 01). So the sender sends the frame as
+the bytes 0xB6, RORG .. STATUS, HASH through one coding loop, and the
+receiver hunts for those 12 bits.
+
+**Hardware used.** Nothing in Loom was built for EnOcean or for an 8/12
+code.
+
+- **enocean_tx** lands every bit edge on its exact clock with the
+  deadline-latched pin write (`SETP pin, v, D` then `WAITD 1`, SEMANTICS
+  6.10, built for WS2812) at a fractional tick (TICK_FRAC, built for UART
+  rates): 363.60 clocks, 8.000 us a bit. It computes the CRC-8 with the bit
+  engine's CRC unit (SEMANTICS 6.9, built for USB's CRC5/CRC16 and CAN's
+  CRC15; isa.yaml's preset smbus8 is ERP1's polynomial), fed by `SHO` with
+  `BE_PINS.out` set to index 31, which no pin write reaches, so the engine
+  shifts and no pin moves; the byte sum is taken in the same loop, and
+  STATUS bit 7 picks one. The frame sits in data memory (`LD`/`ST`) so that
+  it can be sent three times.
+- **enocean_rx** samples each bit at its middle on a quarter-bit tick and
+  re-anchors the sample point at every edge with an any-edge wait that
+  times out on the deadline (`WAITE RX, ANY, T`, built for the I2C and SPI
+  slaves' clock lines). It checks a byte's three complement bits in one
+  step (the 12 samples XORed with themselves shifted by one, masked to bits
+  8, 4 and 0), uses the same CRC unit trick, and keeps the received
+  subtelegram and the last reported one in two memory buffers swapped by
+  one `XORI`.
+
+What the firmware does that no hardware does: the HASH choice and the sum,
+the 8/12 code with its complement and sync bits both ways, the preamble and
+SOF and their search, the EOF, the air inversion, the subtelegram slots
+(a 16-bit Galois LFSR draws them), and the receiver's repeat filter.
+
+### enocean_tx.loom: the switch
+
+Thread 0, TX = OUT0 and EN = OUT1, both idle low. The host queues: word 1
+the number of subtelegrams (1 to 3) in bits 9:8 and m, the bytes RORG ..
+STATUS (2 to 20), in bits 4:0; word 2 the slot length in bits (125 = 1 ms);
+then the m bytes two per word, high byte first. For an F6-02-01 press of AI
+by 0x01A2B3C4: `0x0107, 125, 0xF610, 0x01A2, 0xB3C4, 0x3000` (one
+subtelegram). The program stores 0xB6 and the bytes, computes the HASH
+(sum 0x50 for that press), draws the second subtelegram's slot from 1 to 8
+and the third's from 20 to 35 (inside Table 2's 1 to 9 and 20 to 39), and
+sends: EN up, two bits of low-power emission (16 us, inside 8 to 48 us),
+the 12 * (n + 1) bits, TX low, EN down a bit later. A later subtelegram
+starts (EN's rise) at its slot's start counted from the first's EN rise, or
+three bits after the previous EN fall if a long frame and a short slot
+make that later. 135 words: 109 in thread 0's quarter and the HASH block
+(26 words) at 448..473, below the data block at 480..506, so it does not
+run with a thread-3 program.
+
+### enocean_rx.loom: the receiver
+
+Thread 1, RX = IN1. The host's first word is the repeat window in bits
+(12500 = the 100 ms RX maturity). The program samples mid-bit, hunts for
+`1010 1010 1001`, then takes each 12 samples as a byte: the complements
+checked, the byte stored, S = 1 ending the frame. Then it checks the length
+(8 to 21 bytes), the HASH (sum or CRC by STATUS bit 7) and whether the
+subtelegram equals the last one reported with the window still open (then
+it is dropped). Report: one word, bit 15 an error with its kind in bits
+14:12 (1 a complement or sync bit, 2 the HASH, 3 the length) and n in bits
+4:0; a good subtelegram's word 1 is n, followed by its n bytes two per
+word. 148 words: 128 in thread 1's quarter and 20 at 256..275 in thread 2's
+quarter, data at 320..380; it runs beside enocean_tx, not with a thread-2
+program.
+
+### Timing against the specification
+
+- Bit: 363.60 clocks at 45.45 MHz = 8.000 us (ERP1: 7.5 to 8.5 us, 124.875
+  to 125.125 kbit/s); each TX edge measured within one clock of a whole
+  number of bits after EN's rise, on both backends.
+- Pre-preamble emission: 2 bits, 16 us (ERP1: 8 to 48 us).
+- Subtelegram starts: second in slots 1 to 9, third in 20 to 39, all three
+  inside 40 ms, none before the previous one ended (model, eight
+  telegrams).
+
+### Limits
+
+- No listen before talk (optional in ERP1 4.4; batteryless switches do
+  not do it either).
+- The receiver does not recognise SOF variant 1 (a code violation used by
+  old transmitters; ERP1 says receivers shall recognise both).
+- A PTM 21x switch's own 6-byte "ULP" frame with its 4-bit checksum is not
+  built: the pair sends and receives the 8-byte common frame that
+  receivers turn it into (its layout is in the Alliance's Air Interface
+  Certification, not read).
+- The receiver's rate window, measured on the model, is about 8 % short
+  to 7 % long (ERP1 asks for 5 %; 8 % long and 10 % either way fail).
+- It needs about 25 slots a byte (about 2.2 us a byte at 45.45 MHz) after
+  a frame to check it before it hunts again, and misses a frame that
+  starts while a report waits for room in OUTQ. Its repeat window counts
+  samples, not time, so it is a little longer than set.
+
+`--strict`: `enocean_tx` 135 words, 9 deadline pairs at the .tick of 128
+clocks, worst slack 56 clocks, no `.bounded`, no diagnostic;
+`enocean_rx` 148 words, no WAITD and so no deadline pair, no diagnostic.
+
+Tests: `tools/tests/test_fw_enocean.py`, 17 tests on the model (3 without
+a backend: the model against the documents and both programs' `--strict`
+assembly), all passing; 5 scenarios on the RTL (Icarus), all passing:
+the TX rocker press (1.669 ms simulated), the RX rocker press (2.068 ms),
+the sync and HASH errors (3.217 ms), the repeats (5.191 ms) and TX into RX
+(2.638 ms), 14.78 ms (672 k clocks) in all; 9 scenarios are model only,
+each with its reason (the real-rate three-subtelegram runs span up to 36
+ms). The repeats scenario first failed on the RTL on a bug in the test,
+not the program: its host popped before the player had played the last
+frame. The test was fixed and the scenario passed. Checked only while
+writing, not a test in the repository: a rate sweep of the 16-byte VLD
+at 6, 8 and 10 % long and 10 % short (6 % passes; 8 % long and both
+10 % fail), which set the window stated above.
+
+- **Gate-level (PHY-GL-SDF)**: `test_enocean_tx_sends_a_rocker_press`
+  (1,669,005 ns simulated on the RTL, no line model, 76 k clocks).
+  Gate-level run: group q93 in `scripts/gl/sdf_groups.txt`,
+  passed on 2026-12-28 (1,669,005 ns simulated, 1,305.83 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (135 and 148 words), 40 Python tests passed, the three
+  import checks pass, and the RTL 5 of 5 (248 s).
+- **Timestamps** (Eastern, 2026-12-28): enocean_tx first line 01:22,
+  assembled clean 01:27, green on both backends 01:33 (11 minutes);
+  enocean_rx first line 01:34, assembled clean 01:38, green on the model
+  01:41 and on the RTL 01:47 (13 minutes, the RTL green on the rerun
+  after the test fix).
+
+Not done: no EnOcean switch, radio module or receiver was used, and no
+recorded frame was replayed (none is published); no SOF variant 1, no
+PTM 6-byte frame and no listen before talk.
+
+## MAVLink 2: mavlink_node.loom and mavlink_gcs.loom
+
+Written on 2026-12-28, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). MAVLink is the message protocol
+of PX4 and ArduPilot drones and their ground stations, carried here over a
+UART (8N1, idle high). A MAVLink 2 frame is 0xFD, len, incompat_flags,
+compat_flags, seq, sysid, compid, a 24-bit msgid (low byte first), the
+payload (MAVLink 2 senders strip its trailing zero bytes, never the first),
+and a CRC-16/MCRF4XX, low byte first, over everything after 0xFD followed
+by the message's CRC_EXTRA byte, which is never on the wire: a receiver
+must know each message's definition to check a frame.
+
+**Hardware used, and what it was built for.** The thread's bit engine in
+manual mode (`SHI`, `SHO`; built for the synchronous serial programs), its
+CRC unit (built for USB's CRC5/CRC16 and CAN's CRC15), `LD`/`ST` to data
+memory (built so device emulators can keep a register file), the M2
+core's deadlines, timed waits, FIFOs and shared flags. MAVLink's CRC is a
+reflected CRC-16 (polynomial 0x1021, initial 0xFFFF, no final XOR); the CRC
+unit shifts MSB first. Fed least significant bit first, the unit holds the
+bit-reversed CRC, and one `REV` turns it round. The UART sends LSB first,
+so the receiver's `SHI` feeds the CRC in line order at no cost; CRC_EXTRA
+is folded in by eight `SHO` to pin index 31, which no write reaches, in
+the idle half bit before the first checksum byte's first data bit.
+
+**What the firmware does that no hardware does.** The 8N1 framing, the
+frame parser and its drop rules, the CRC_EXTRA table, the zero fill of
+truncated payloads, the double buffer, the sequence-gap count, the
+truncation on send, the seq counter, the heartbeat schedule and the
+command.
+
+**The receiver (`mavlink_gcs`, thread 2).** A byte's work fits the two idle
+stretches every byte has, the setup window (start bit's middle to the first
+data bit's) and the stop window (last data bit's middle to the stop bit's),
+4 ticks each. Every byte from len on is stored at the staging buffer + its
+index. At len a zero fill starts past the payload and stores four zeros a
+byte, so a payload of any length is filled to index 42 before the checksum
+arrives (the C library's memset). At seq, sysid and compid the gap against
+the last good frame is worked out from the published buffer; at msgid the
+CRC_EXTRA is looked up. A good frame is published by one store of its
+buffer's address to CUR and the other buffer becomes the staging one; the
+thread raises shared flag 1. The drop rules are the C library's
+(`mavlink_helpers.h`): bytes other than 0xFD between frames are skipped
+(so MAVLink 1 frames are noise); a frame with any incompat flag is dropped
+at that byte and the search for 0xFD resumes at the next one; a frame with
+an unknown msgid is read to its end and dropped; a bad CRC drops the
+frame, and if its last byte is 0xFD that byte starts a new frame. Status
+word (OUTQ[2]): bits 7:0 the msgid's low byte, bits 9:8 the reason (0
+good, 1 bad CRC, 2 unknown msgid, 3 incompat flag). Counters GOOD, BCRC,
+UNK, INCOMPAT, FERR, LOST at 0x1CE .. 0x1D3, CUR at 0x1D4, buffers at
+0x055 and 0x1D5.
+
+**The node (`mavlink_node`, thread 1).** Its receiver is `mavlink_gcs` on
+thread 2: the same parser serves both ends, and the node reads a good
+COMMAND_LONG from the published buffer when flag 1 rises. Frames are kept
+whole in data memory (HBF 0x000, ACKF 0x015); to send one the thread writes
+the seq, trims trailing zero payload bytes, computes the CRC by `SHO` to
+pin 31 and sends the bytes as 10-bit patterns, one `SHO` a tick, back to
+back. HEARTBEATs go out every HBK x 256 bit times on an absolute schedule
+(HBK = 225 is 1 s at 57600 baud; the heartbeat service calls 1 Hz
+typical). The only command carried out is MAV_CMD_COMPONENT_ARM_DISARM
+(400): param1 1.0 arms and 0.0 disarms (MAV_RESULT_ACCEPTED, and
+HEARTBEAT base_mode bit 7 follows), any other param1 is
+MAV_RESULT_DENIED, any other command MAV_RESULT_UNSUPPORTED; a command for
+another system, or another component than this one or 0, gets no answer.
+
+**Words and placement.** `mavlink_gcs` 311 words (218 code, 93 data):
+code at 0x100 .. 0x17F (all that a bit's timing depends on), 0x180 .. 0x1C6
+and 0x042 .. 0x054. `mavlink_node` 189 words (144 code, 45 data): code at
+0x080 .. 0x0FF and 0x02D .. 0x03C. Together 500 of the 512 words, disjoint;
+threads 0 and 3 must not be started with them (their reset vectors hold
+data and code). The node's first design had its own receiver thread,
+which did not fit next to the GCS in 512 words; it was replaced by the
+shared parser.
+
+**Rates.** At 45.45 MHz, 230400 baud is 197.3 clocks a bit: the node's tick
+is a bit (197 + 73/256), the GCS's a quarter bit (49 + 82/256); both
+programs' pairs are proved from those ticks up, so they run at 230400 baud
+and any slower rate at 45.45 MHz. 57600 baud: 789 + 36/256 and
+197 + 73/256. No MAVLink document fixes a baud rate: 57600 (telemetry
+radios) and 230400 (a rate flight stacks offer) are common settings, not
+figures read in a document (unchecked). The RTL scenarios run at 230400
+baud because a frame at 57600 is four times as many Icarus clocks; one
+model scenario runs the node and GCS at 57600 with every edge checked.
+
+**Measured edges.** Every edge of the node's frames is within 4 clocks of
+the bit grid (the slot grid's 0 to 3 clocks, SEMANTICS 2, plus the
+fractional tick), checked on both backends at 230400 baud and on the model
+at 57600, and the bytes of a frame are back to back, 10 bits apart.
+HEARTBEATs with HBK = 2 are 512 bit times apart (within a bit; model).
+
+### Limits
+
+- No signing: a signed frame (incompat flag 0x01) is dropped.
+- Only three messages are known (HEARTBEAT, COMMAND_LONG, COMMAND_ACK);
+  any other msgid is dropped, as a C parser built without that message
+  would drop it. The node carries out one command, ARM_DISARM.
+- The receiver finds a start edge to within a slot but samples on a
+  quarter-bit grid from it, not a UART's sixteenth. Its longest
+  stop-window path uses all 49 slots of the window at the 49-clock floor
+  (slack 0, proved). A good frame's report takes 26 slots after the last
+  stop bit's middle, so a start bit that follows at once is found up to
+  about 9 clocks late (tested back to back, senders 2 % fast and slow).
+- One sender is tracked for sequence gaps (pymavlink tracks every
+  sender). Payload bytes past index 42 are checked but not kept. OUTQ
+  holds four status words: a word that finds it full is dropped and the
+  counters still count.
+- The baud rates are common settings that no MAVLink document fixes.
+
+**Sources** (cited by file and line in `tools/protomodels/mavlink.py`):
+mavlink.io "Packet Serialization" (frame, CRC_EXTRA, truncation, incompat
+flags); MAVLink `c_library_v2` `mavlink_helpers.h` (drop rules, zero fill,
+restart on 0xFD, `_mav_trim_payload`), `minimal/mavlink_msg_heartbeat.h`,
+`common/mavlink_msg_command_long.h`, `common/mavlink_msg_command_ack.h`
+(ids, lengths, CRC_EXTRA 50, 152, 143, field offsets); `minimal.xml` and
+`common.xml` (field declarations, MAV_CMD 400, MAV_RESULT, enums); the
+RevEng CRC catalogue (CRC-16/MCRF4XX, check 0x6F91); mavlink.io "Heartbeat
+Protocol" (1 Hz typical). The model computes each CRC_EXTRA from the XML
+field declarations as the serialization page describes, and the tests
+check that it gives the C headers' 50, 152 and 143; this is a test in the
+repository, as is the catalogue check value. pymavlink was not installed
+on the machine, so the HEARTBEAT is checked byte for byte against the
+model's encoding (cited sources), not against pymavlink's output.
+
+`--strict`: `mavlink_gcs` 311 words (218 code, 93 data), 11 deadline
+pairs, worst slack 0 clocks at the .tick of 49, 1 `.bounded` (a `PUSH`
+after `WAITB T`), no diagnostic; `mavlink_node` 189 words (144 code, 45
+data), 3 deadline pairs, worst slack 149 clocks at the .tick of 197, no
+diagnostic.
+
+**Tests** (`tools/tests/test_fw_mavlink.py`): 19 scenarios on the model,
+3 of them also on the RTL. On both backends, the node's first HEARTBEAT
+received by the GCS (byte for byte, every edge, published), a
+COMMAND_LONG answered with a COMMAND_ACK (byte for byte, arm state), and
+the GCS dropping a bad CRC and zero-filling a 2-byte COMMAND_ACK payload
+in a buffer pre-filled with garbage. On the model only: noise, a MAVLink
+1 frame, an unknown msgid and a signed frame (incompat flag) dropped with
+the model's parser agreeing; sequence gaps over two senders; a bad CRC
+ending in 0xFD restarting; a framing error; four frames back to back;
+senders 2 % fast and slow; seven command cases; the heartbeat period; and
+the node and GCS at 57600 baud. On the RTL, 3 of 3 (13,542,495 ns
+simulated in all).
+
+- **Gate-level (PHY-GL-SDF)**:
+  `test_mavlink_gcs_bad_crc_and_truncated_payload`: the GCS alone, a
+  bad-CRC COMMAND_ACK and a truncated one (28 bytes at 230400 baud):
+  3,120,405 ns simulated on the RTL. Gate-level run: group q94 in
+  `scripts/gl/sdf_groups.txt`, passed on 2026-12-28 (3,120,405 ns simulated, 1,797.93 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (189 and 311 words), 42 Python tests passed, the three
+  import checks pass, and the RTL 3 of 3 (218 s).
+- **Timestamps** (Eastern, 2026-12-28): the reference model's first line
+  01:20; `mavlink_gcs` first line about 01:27, assembled clean 01:31;
+  `mavlink_node` assembled clean 01:34 (its first line was not logged);
+  both green on the model 01:40 and on the RTL 01:45. That is about 18
+  minutes for the receiver from its first line; the author's summary
+  gives about 15 minutes for each program.
+
+Not done: no flight controller, ground station or telemetry radio was
+used; no signing; three messages and one command; HEARTBEAT checked
+against the model, not pymavlink; the baud rates are common settings, not
+figures from a document.
