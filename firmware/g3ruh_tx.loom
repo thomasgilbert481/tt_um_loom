@@ -1,0 +1,305 @@
+; g3ruh_tx.loom
+; A 9600 baud packet radio transmitter, G3RUH style: an AX.25 UI frame built
+; from the host's callsigns and payload, its FCS, HDLC zero-bit insertion
+; and flags, NRZI, and then James Miller G3RUH's self-synchronising
+; scrambler, 1 + x^12 + x^17, whose output is the baseband that drives an
+; FM transmitter's modulator directly (no tones). Two threads, one per
+; layer, as in ax25_tx.loom: thread 0 is the link layer (the TNC) and leaves
+; the NRZI line on LINE; thread 1 is the modem's randomiser and turns that
+; line into the scrambled line on TX.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - the bit engine's NRZI encoder (SEMANTICS 6.9.1), built for USB, on
+;     thread 0: 0 = a transition, which is AX.25's line code too;
+;   - the CRC unit (6.9), built for USB, CAN and CRC-8: here the FCS-16,
+;     x^16 + x^12 + x^5 + 1, CRC_POLY 0x1021, CRC_INIT 0xFFFF;
+;   - LD/ST (6.11), built for the EEPROM and USB programs: the frame buffer;
+;   - the PIN_OUT view of the OUT pins (pin indices 16..21, SEMANTICS 3),
+;     built so a program can read back what it drives: thread 1 reads the
+;     NRZI line thread 0 drives, with no wire and no FIFO between them;
+;   - the shared flags (6.5), built for handshakes between threads: they
+;     start the two threads' tick grids one clock apart;
+;   - the fractional tick and the deadline-latched pin write (6.10), built
+;     for UART baud rates and clock-exact edges: every scrambled bit.
+; What the firmware does that no hardware does: the AX.25 address field,
+; the UI control and PID octets, HDLC's zero-bit insertion and flags (all
+; as ax25_tx.loom, whose thread 0 this is, changed only in its bit time),
+; and the scrambler: a 17-bit shift register and two taps kept in two
+; registers, one output bit computed in software every bit time. No Loom
+; unit scrambles; the engine's NRZI encoder could not be used for the
+; scrambled line, because the scrambler must come after NRZI.
+;
+; The layers meet on LINE, as ax25_tx.loom's do. Thread 0 changes LINE only
+; on its bit ticks; thread 1 ticks once a bit, one clock after thread 0,
+; reads LINE (the current NRZI bit x), forms s = x ^ s[-12] ^ s[-17] from
+; the bits it sent 12 and 17 bits before, and stages s on TX with
+; SETP ... D for its next tick. So TX carries bit n of the NRZI line,
+; scrambled, from the tick after LINE does: a latency of exactly one bit.
+;
+; Sources (tools/protomodels/g3ruh.py and ax25.py give the sections):
+; G3RUH, "9600 Baud Packet Radio Modem Design" (ARRL 7th Computer
+; Networking Conference, 1988), sections "Transmit randomiser / scrambler"
+; (1 + X^12 + X^17, the transmitted bit is the data bit EXOR the bits sent
+; 12 and 17 bits earlier) and "Unscrambler" (17 bits to synchronise); the
+; order NRZI first, then the scrambler, as Direwolf does it (hdlc_send.c
+; send_bit_nrzi feeding gen_tone.c tone_gen_put_bit); AX.25 2.2 for the
+; frame, as ax25_tx.loom cites it.
+;
+; Pins: TX = OUT0, the scrambled baseband (high = 1; an external filter and
+; the transmitter's FM deviation are the modem's analog half, not modelled);
+; LINE = OUT1, the NRZI line before the scrambler, also on its pad (a debug
+; view). LINE must be one of OUT0..OUT5 (thread 1 reads it through the
+; PIN_OUT view, index 16..21).
+;
+; Host words, INQ[0] (thread 0): exactly ax25_tx.loom's. A command (bits 7:0
+; n, the information octets, 0..240); 7 words of the 14 address octets
+; before the shift, two a word, the first in 7:0 (SSID octet given as
+; C << 6 | 0x30 | SSID); then (n + 1) / 2 words of information. The program
+; adds control 0x03 (UI, P = 0) and PID 0xF0, computes the FCS and sends
+; flag, address, control, PID, information, FCS, flag. Nothing is pushed.
+;
+; Timing. Both threads tick once a bit: at 45.45 MHz (the signed-off clock)
+; TICK_INT 4734, TICK_FRAC 96, 4734.375 clocks, exactly 9600 bit/s. The host
+; sets it for threads 0 and 1 before RUN and starts both. At start thread 1
+; signals SFLAGS[1], thread 0 waits for it and signals SFLAGS[0], and each
+; then rewrites its TICK_INT (SEMANTICS 4: ACC <= 0), so thread 1's tick
+; falls one clock after thread 0's, always. Thread 0's LINE edge is visible
+; by 9 clocks after its tick; thread 1 reads LINE in the sixth slot after its
+; own WAITD, 21 clocks or more after thread 0's tick. The schedule is
+; proved for a tick of 120 clocks or more (thread 0's longest bit, the
+; frame set-up). TX edges are staged, so they land on thread 1's ticks
+; exactly: on the 4734/4735-clock grid of the fractional tick.
+;
+; Idle: flags back to back, scrambled, so the line never rests (no PTT pin).
+; A frame starts two flags after its last word is in.
+;
+; Memory (.imem 512): thread 0 as ax25_tx.loom, 0x000 on and on from 0x0A0
+; (the opening flag, the FCS and the bit loop), past thread 1 at 0x080. The
+; transmit buffer is thread 2's quarter, 0x100 to 0x17F. g3ruh_rx.loom fits
+; beside it in thread 3's quarter. Start threads 0 and 1 only.
+;
+; Readings taken on open points: the scrambler starts at all zeros and LINE
+; low (any start works: the receiver needs 17 bits whatever the state).
+; Two addresses only, C bits from the host, as ax25_tx.loom.
+
+        .imem   512
+        .pins   TX = OUT0, LINE = OUT1
+        .equ    BIT_T  = 1              ; ticks a bit: the tick is the bit
+        .equ    CFG = (1 << 3) | (1 << 9)       ; ENC NRZI, DIR LSB first, CRC_EN
+        .equ    CFGI = CFG | (1 << 7)           ; the same with INV
+        .equ    POLY = 0x1021           ; FCS-16, x^16 + x^12 + x^5 + 1
+        .equ    FLAG = 0x7E
+        .equ    UI = 0x03               ; control: UI frame, P = 0
+        .equ    PID = 0xF0              ; no layer 3 protocol
+        .equ    TXBUF = 0x100
+        .equ    LINEIDX = 17            ; OUT1 in the pin index space (16 + 1)
+
+; --------------------------------------------------------- thread 0: link
+; ax25_tx.loom's link layer, at one bit per tick: the
+; engine sends with ENC = NRZI, STUFF = 0 and CRC_EN, LSB first; after the
+; fifth 1 in a row the next bit is a stuff 0 sent by hand (SETP of the
+; complement of the line, then BE_CFG rewritten with INV equal to the new
+; level, which clears LVL, 6.9.1, so the encoder goes on from the line as
+; it stands); the stuff bit never enters SR or the CRC. The FCS: STCRC,
+; NOT, REV (the x^15 coefficient first) and sixteen more bits through the
+; same loop. Idle flags are raw (never stuffed); while they go out the
+; command and its words are taken from INQ, one word a bit, each POP
+; guarded by a WAITB INQ_NE, T that completed by condition.
+; r0 the command, then the word on the wire   r1 the next raw octet, then
+; the 1s still allowed before a stuff bit   r2 the buffer pointer
+; r3 words to come, then the CNT reload   r4 bits to go   r5 CFG   r6 CFGI
+; r7 scratch, then how many ends are to come (the data's, the FCS's)
+
+        .thread 0
+        .tick   120                     ; the fastest tick proved
+        SETP    LINE, 0                 ; the line starts low ...
+        .csr    BE_PINS, LINEIDX        ; out = LINE
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0xFFFF
+        MOV16   r5, CFG
+        MOV16   r6, CFGI
+        CSRW    BE_CFG, r5              ; ... and LVL = 0, INV = 0 is the low line
+        WAITS   1                       ; thread 1 is at its WAITS 0 ...
+        SIG     0                       ; ... and leaves it one clock after us:
+        CSRR    r7, TICK_INT            ; both rewrite TICK_INT, so the two
+        CSRW    TICK_INT, r7            ; tick grids restart one clock apart
+        LDI     r1, FLAG
+        SETD    1
+
+; Idle A: flags, and a command taken if one is waiting.
+ia:     LDSR    r1                      ; FLAG
+        LDI     r4, 8
+        MOV16   r2, TXBUF
+al:     WAITD   BIT_T
+        SHO                             ; raw: idle octets are not stuffed
+        WAITB   INQ_NE, T               ; TD has passed: a test, not a wait
+        BT      an
+        .bounded "guarded by the WAITB INQ_NE above, completed by condition; only thread 0 pops INQ[0]"
+        POP     r0                      ; the command, kept for the opening flag
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; n
+        MOV     r3, r0
+        ADDI    r3, 15
+        SHRI    r3, 1                   ; words to come: 7 + (n + 1) / 2
+        LDI     r1, 7                   ; of which address words
+        DJNZ    r4, bl
+        JMP     ib
+an:     DJNZ    r4, al
+        JMP     ia
+
+; Idle B: flags, and the frame's words into the buffer, one a bit. The
+; seven address words are encoded on the way in (AX.25 2.2, 3.12): both
+; octets shifted left one bit (the low octet's bit 7 is 0, ASCII and the
+; SSID octet are 7-bit, so it lands as the high octet's bit 0), and the
+; last word's bit 7 set first, which is the extension bit E = 1 of the
+; last address octet after the shift. Control and PID go in after them.
+ib:     LDI     r7, FLAG
+        LDSR    r7
+        LDI     r4, 8
+bl:     WAITD   BIT_T
+        SHO
+        WAITB   INQ_NE, T
+        BT      bn
+        .bounded "guarded by the WAITB INQ_NE above, completed by condition; only thread 0 pops INQ[0]"
+        POP     r7
+        CMPI    r1, 0
+        BZ      bs                      ; information: as it is
+        DEC     r1                      ; an address word; Z: the last
+        BNZ     bsh
+        XOR     r7, r7, r5              ; CFG ^ CFGI is INV, bit 7: E,
+        XOR     r7, r7, r6              ; once shifted
+        SHLI    r7, 1
+        ST      r7, r2, 0               ; TXBUF + 6
+        INC     r2
+        MOV16   r7, (PID << 8) | UI     ; TXBUF + 7: control, PID
+        JMP     bs
+bsh:    SHLI    r7, 1
+bs:     ST      r7, r2, 0
+        INC     r2
+        DJNZ    r3, bn
+        DJNZ    r4, cl                  ; all in: finish this octet, then open
+        JMP     open
+bn:     DJNZ    r4, bl
+        JMP     ib
+cl:     WAITD   BIT_T
+        SHO
+        DJNZ    r4, cl
+        JMP     open
+
+; The thread 1 section follows here in memory; the opening flag and the
+; FCS set-up are at 0x0A0, after it, in thread 1's quarter.
+; ---------------------------------------------------- thread 1: scrambler
+; G3RUH's randomiser, one bit a tick. r0 holds the bits this thread sent,
+; bit i the one sent i + 1 bits ago (s[-1] in bit 0 to s[-16] in bit 15);
+; r1 bit 0 holds s[-17]. The new bit s = x ^ s[-12] ^ s[-17], x being LINE
+; as thread 0 left it on this bit's tick; it is staged on TX and lands on
+; the next tick exactly. r7 scratch.
+
+        .thread 1
+        .tick   120                     ; as thread 0 (the host sets both alike)
+        SETP    TX, 0                   ; the line starts low
+        OEP     TX, 1                   ; drive it (a no-op unless TX is a BIDIR pin)
+        LDI     r0, 0                   ; the scrambler starts at all zeros
+        LDI     r1, 0
+        SIG     1                       ; ready ...
+        WAITS   0                       ; ... and thread 0 has signalled
+        CSRR    r7, TICK_INT
+        CSRW    TICK_INT, r7            ; one clock after thread 0's rewrite
+        SETD    1
+
+tick:   WAITD   1
+        MOV     r7, r0
+        SHRI    r7, 11                  ; bit 0: s[-12]
+        XOR     r7, r7, r1              ; ^ s[-17]
+        ANDI    r7, 1
+        JP      LINE, 0, xz             ; sixth slot: LINE is this bit's x
+        XORI    r7, 1                   ; ^ x
+xz:     SHLI    r0, 1                   ; C = s[-16], next bit's s[-17]
+        LDI     r1, 0                   ; (LDI keeps the flags)
+        BNC     sh
+        LDI     r1, 1
+sh:     OR      r0, r0, r7              ; s becomes s[-1]
+        TEST    r7, r7
+        BZ      lo
+        SETP    TX, 1, D                ; staged: lands on the next tick exactly
+        JMP     tick
+lo:     SETP    TX, 0, D
+        JMP     tick
+
+; ------------------------------------------- thread 0, continued at 0x0A0
+; Two more flags, the second the opening flag, with the frame set up
+; between their bits. r0 is n.
+        .thread 0
+        .org    0x0A0
+open:   MOV16   r1, (FLAG << 8) | FLAG
+        LDSR    r1
+        LDI     r1, 14                  ; flag bits 1 to 14 in the loop below
+        MOV     r4, r0
+        WAITD   BIT_T                   ; flag bit 0
+        SHO
+        ADDI    r4, 16                  ; the octets: address 14, control, PID, n
+        SHLI    r4, 3                   ; the bits
+        LDI     r7, 2                   ; ends to come: the data's, the FCS's
+        LDI     r3, 16                  ; the CNT reload
+        MOV16   r2, TXBUF
+        LD      r0, r2, 0               ; the first two address octets
+        INC     r2
+fo:     WAITD   BIT_T                   ; flag bits 1 to 14
+        SHO
+        DJNZ    r1, fo
+        WAITD   BIT_T                   ; bit 15, the last of the opening flag
+        SHO
+        CRCI                            ; the FCS covers what follows the flag
+        LDSR    r0
+        CSRW    CNT, r3
+        SHRI    r0, 1                   ; C = the first bit
+        LDI     r1, 5                   ; five 1s before a stuff bit
+        JMP     txb
+
+; The FCS, entered right after the last data bit's SHO.
+fcs:    STCRC   r0
+        NOT     r0, r0                  ; sent complemented ...
+        REV     r0, r0                  ; ... the x^15 coefficient first
+        LDSR    r0
+        CSRW    CNT, r3
+        LDI     r4, 16
+        SHRI    r0, 1                   ; and on into txb
+
+; Every bit of address, control, PID, information and FCS.
+txb:    WAITD   BIT_T
+        SHO                             ; the bit; Z = (CNT == 0): the word is out
+        BC      t1                      ; C = this bit (the SHRI of the copy before)
+        LDI     r1, 5                   ; a 0: five more 1s before a stuff bit
+tn:     BZ      wend
+        SHRI    r0, 1                   ; C = the next bit
+        DJNZ    r4, txb                 ; bits left in the data, or in the FCS
+        DJNZ    r7, fcs                 ; the data are out: the FCS
+close:  LDI     r1, FLAG                ; the FCS is out: the closing flag is
+        JMP     ia                      ; the first idle flag
+wend:   DJNZ    r4, wl                  ; the word is out: bits left?
+        DJNZ    r7, fcs
+        JMP     close
+wl:     LD      r0, r2, 0               ; the next word
+        INC     r2
+        LDSR    r0
+        CSRW    CNT, r3
+        SHRI    r0, 1
+        JMP     txb
+t1:     DJNZ    r1, tn                  ; a 1: fewer than five so far
+        LDI     r1, 5                   ; the fifth: a stuff bit next
+        JP      LINE, 1, th             ; the level the stuff bit leaves
+        WAITD   BIT_T
+        SETP    LINE, 1                 ; the stuff 0: the line rises ...
+        CSRW    BE_CFG, r6              ; ... and LVL = 0 is now the high line
+ts:     BZ      wend                    ; then on with the bit before it
+        SHRI    r0, 1
+        DJNZ    r4, txb
+        DJNZ    r7, fcs
+        JMP     close
+th:     WAITD   BIT_T
+        SETP    LINE, 0                 ; the line falls ...
+        CSRW    BE_CFG, r5              ; ... and LVL = 0 is the low line
+        JMP     ts
+
