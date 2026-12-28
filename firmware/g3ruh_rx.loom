@@ -1,0 +1,201 @@
+; g3ruh_rx.loom
+; A 9600 baud packet radio receiver, G3RUH style, on one thread: it
+; recovers the bit clock from the line's edges, unscrambles with
+; 1 + x^12 + x^17, undoes NRZI, finds the flags, removes the stuff bits,
+; checks the FCS and hands every frame's octets and a status word to the
+; host. The receive side of g3ruh_tx.loom: wire OUT0 to IN0.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The hardware it uses, and
+; what that hardware was built for:
+;   - WAITP with a timeout against the deadline (SEMANTICS 6.4), built for
+;     bus handshakes with a time limit: here one instruction waits for
+;     either the next line edge or the next bit centre;
+;   - TD as a CSR (6.6), so the sample clock is advanced by hand and SETD
+;     re-centres it on an edge;
+;   - the bit engine's shift register, bit counter and CRC unit (6.9),
+;     built for USB, CAN and the serial buses, fed by SHI from the PIN_OUT
+;     view of RXD (pin index 18): the octets, their bit count and the FCS-16;
+;   - OUTQ for the octets and the reports.
+; What the firmware does that no hardware does: the bit clock, the
+; unscrambler (a 17-bit history in a register and a bit of another), NRZI
+; decoding, HDLC's flag, abort and stuff-bit logic, the frame boundaries and
+; the report (that last part is ax25_rx.loom's, unchanged).
+;
+; The bit clock. The tick is 1/16 of a bit. The line level the next
+; samples will take is kept in r2; WAITP waits for the pin to leave it,
+; with the timeout at TD, the next bit centre. A change (an edge) re-centres
+; the clock: TD = NOW + 8, half a bit on. A timeout is a sample, and TD
+; moves on 16 ticks. WAITP tests the level, not an edge, so an edge that
+; comes while a sample is being worked is not lost: it is seen at the next
+; WAITP, late by the rest of that work. The scrambler makes edges frequent
+; (and HDLC adds one at least every sixth bit before it), so the clock
+; re-centres often; a run of k bits with no edge is timed from the tick
+; alone, at the 1/16 resolution and the tick's error.
+;
+; The unscrambler (G3RUH, "Unscrambler"): d = s ^ s[-12] ^ s[-17] over the
+; received bits s. r1 holds s[-2] in bit 0 to s[-17] in bit 15, and r5 bit
+; 0 holds s[-1]; r5 bit 1 holds d[-1], for NRZI (a change of d is a 0). It
+; starts at zeros, which is wrong unless the sender's state was zeros too:
+; the first 17 descrambled bits may be wrong, and the first NRZI bit after
+; them, and from then on every bit is right, whatever the start (G3RUH: the
+; unscrambler "perforce requires 17 bits to synchronise").
+;
+; Pins: RX = IN0, the sliced baseband (high = 1). RXD = OUT2 shows every
+; data bit as it is shifted in (flags and stuff bits are not), a debug
+; view; it must be one of OUT0..OUT5.
+;
+; Sources: as g3ruh_tx.loom; tools/protomodels/g3ruh.py gives the sections.
+;
+; Tick: 1/16 of a bit. At 45.45 MHz TICK_INT 295, TICK_FRAC 230:
+; 295.898 clocks, 16 of them exactly 4734.375 clocks, 9600 bit/s.
+; A sample's work is at most 58 slots (232 clocks: the 22 of the unscrambler
+; and NRZI, a frame-closing flag and its report, back to the WAITP) and must end
+; before the next edge, half a bit after the centre, for the clock to stay
+; exact: so the bit must be over 464 clocks (the RTL tests run 512). The
+; deadline checker finds no WAITD pair here (WAITP ... T sets the time),
+; so that bound is this count by hand, not a proof.
+;
+; Host interface (OUTQ[3], when on thread 3): exactly ax25_rx.loom's.
+;   a data word per octet, as soon as its eighth bit is in: bits 7:0 the
+;     octet, 15:8 = 0. The FCS octets come too (the last two before the
+;     report).
+;   after the closing flag (or an abort) of a frame with at least one
+;     octet, a report: bit 15 = 1, bit 14 bad FCS, bit 13 not a whole number
+;     of octets, bit 12 abort; bits 11:0 the octets delivered, the FCS
+;     included. Idle flags report nothing.
+;   PUSH blocks while OUTQ is full (FIFO_DEPTH 4), and samples are late
+;   while it does, so the host drains OUTQ within four octets (3.3 ms).
+; Nothing is read from INQ. No address filtering (the host applies AX.25
+; 2.2's 3.9). An abort shows at the seventh 1. A line that stops (held at
+; one level, carrier gone) is sampled on and unscrambles into junk octets,
+; then an abort report: the host discards octets that no good report closes.
+;
+; Memory: thread 3's quarter from 0x180 (.imem 512), beside g3ruh_tx.loom
+; (threads 0 and 1, buffer at 0x100). Start thread 3 only.
+
+        .imem   512
+        .thread 3
+        .tick   32                      ; the RTL tests' tick; no deadline pair (WAITP ... T times the samples)
+        .pins   RX = IN0, RXD = OUT2
+        .equ    RXDIDX = 18                     ; OUT2 in the pin index space
+        .equ    CFG    = 1 << 9                 ; CRC_EN, LSB first, NRZ, no stuffing
+        .equ    POLY   = 0x1021                 ; FCS-16
+        .equ    GOOD6  = 0xD0F9                 ; 0x1D0F after the bits 0 1 1 1 1 1
+        .equ    BIT_T  = 16                     ; ticks a bit
+        .equ    HBIT   = 8                      ; half a bit
+
+; r0 the run of 1s   r1 s[-2] .. s[-17]   r2 the line level   r3 unused
+; r4 the octets of the frame so far, bit 15 = hunting   r5 d[-1] << 1 | s[-1]
+; r6 r7 scratch
+
+start:  .csr    BE_PINS, RXDIDX << 5    ; in = RXD
+        .csr    CRC_POLY, POLY
+        .csr    CRC_INIT, 0xFFFF
+        .csr    BE_CFG, CFG
+        MOV16   r4, 0x8000              ; hunting
+        LDI     r0, 0
+        LDI     r1, 0                   ; the unscrambler starts at zeros
+        LDI     r5, 0
+        LDI     r2, 0
+        JP      RX, 0, lv
+        LDI     r2, 1                   ; the level the line has now
+lv:     SETD    HBIT
+
+wait:   TEST    r2, r2
+        BNZ     w1
+        WAITP   RX, 1, T                ; a rise, or the bit centre
+        BNT     edge
+        JMP     samp
+w1:     WAITP   RX, 0, T                ; a fall, or the bit centre
+        BT      samp
+edge:   SETD    HBIT                    ; re-centre: half a bit on
+        XORI    r2, 1
+        JMP     wait
+
+; One sample: s = r2, the level held since the last edge.
+samp:   CSRR    r6, TD
+        ADDI    r6, BIT_T
+        CSRW    TD, r6                  ; the next bit centre
+        MOV     r6, r1
+        SHRI    r6, 10                  ; bit 0: s[-12]
+        MOV     r7, r1
+        SHRI    r7, 15                  ; s[-17]
+        XOR     r6, r6, r7
+        XOR     r6, r6, r2
+        ANDI    r6, 1                   ; d = s ^ s[-12] ^ s[-17]
+        MOV     r7, r5
+        ANDI    r7, 1                   ; s[-1] ...
+        SHLI    r1, 1
+        OR      r1, r1, r7              ; ... becomes s[-2]
+        MOV     r7, r5
+        SHRI    r7, 1                   ; d[-1]
+        XOR     r7, r7, r6              ; 1: d changed, a 0 (NRZI)
+        MOV     r5, r6
+        SHLI    r5, 1
+        OR      r5, r5, r2              ; d[-1] << 1 | s[-1] for the next
+        TEST    r7, r7
+        BNZ     zero
+
+; HDLC, one bit at a time, as ax25_rx.loom: the run of 1s is counted;
+; after five 1s a 0 is a stuff bit and is dropped; after six a 0 ends a
+; flag; a seventh 1 is an abort.
+        INC     r0                      ; a 1: the run grows
+        CMPI    r0, 6
+        BC      run6                    ; six or more
+        SETP    RXD, 1                  ; a data 1
+        JMP     shift
+run6:   BZ      wait                    ; six: a flag if a 0 comes next
+        LDI     r0, 7                   ; seven or more: held at 7
+        ADD     r6, r4, r4              ; an abort. C = hunting
+        BC      wait
+        TEST    r4, r4
+        BZ      hunt                    ; no octet yet: nothing to report
+        MOV16   r7, 0x9000              ; a report: abort
+        OR      r4, r4, r7
+        PUSH    r4                      ; blocks while OUTQ is full
+hunt:   MOV16   r4, 0x8000
+        JMP     wait
+
+zero:   MOV     r6, r0                  ; the run of 1s before this 0
+        LDI     r0, 0
+        CMPI    r6, 5
+        BZ      wait                    ; after five 1s: a stuff bit, dropped
+        CMPI    r6, 6
+        BZ      flag                    ; after six: a flag
+        SETP    RXD, 0                  ; a data 0
+shift:  ADD     r6, r4, r4              ; C = hunting: nothing is collected
+        BC      wait
+        SHI                             ; RXD into SR and the CRC; Z: an octet
+        BNZ     wait
+        STSR    r6
+        SHRI    r6, 8                   ; LSB first: the octet was in SR[15:8]
+        PUSH    r6                      ; blocks while OUTQ is full
+        INC     r4
+        LDI     r6, 8
+        CSRW    CNT, r6
+        JMP     wait
+
+flag:   ADD     r6, r4, r4              ; C = hunting: this flag opens a frame
+        BC      open
+        TEST    r4, r4
+        BZ      open                    ; no octet between the flags: no report
+        CSRR    r7, CNT
+        CMPI    r7, 2                   ; six flag bits into the last octet
+        BZ      whole
+        MOV16   r7, 0x2000              ; not a whole number of octets
+        OR      r4, r4, r7
+whole:  STCRC   r7
+        MOV16   r6, GOOD6
+        CMP     r7, r6
+        BZ      good
+        MOV16   r7, 0x4000              ; bad FCS
+        OR      r4, r4, r7
+good:   MOV16   r7, 0x8000              ; a report
+        OR      r4, r4, r7
+        PUSH    r4                      ; blocks while OUTQ is full
+open:   LDI     r4, 0                   ; a frame is open, no octet yet
+        CRCI
+        LDI     r6, 8
+        CSRW    CNT, r6
+        JMP     wait
