@@ -1,0 +1,242 @@
+; sarsat_tx.loom
+;
+; A first-generation COSPAS-SARSAT 406 MHz distress beacon's digital message
+; generator (EPIRB, ELT, PLB) at baseband: OUT0 drives the data input of the
+; beacon's phase modulator (1 = +1.1 rad), OUT1 enables the modulation (0 =
+; unmodulated carrier) and OUT2 keys the 406 MHz transmitter. The host gives
+; the message bits of any protocol (PDF-1 and the tail); the program
+; computes both BCH codes, adds bit and frame sync, sends the burst
+; biphase-L at 400 bps after 160 ms of carrier, and repeats it after a
+; randomised period until the host sends a new message.
+;
+; Written on 2026-12-27, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Hardware it uses: the bit
+; engine's Manchester encoder (slice A, SEMANTICS 6.9.1, ENC = 2, built
+; for the Manchester loopback of L3-MANCH) with INV set, which turns IEEE
+; 802.3 Manchester into biphase-L; the bit engine's CRC unit (SEMANTICS 6.9,
+; built for USB, CAN and HDLC CRCs) as a 12-bit polynomial divider for
+; BCH-2, shifting into pin index 31, which is not a pad, so nothing reaches
+; the pins; data memory (SEMANTICS 6.11) for the burst's segment table; the
+; deadline-latched pin write (SEMANTICS 6.10) for KEY; the fractional tick
+; divider (SEMANTICS 4, built for UART rates) for the 1.25 ms half bit.
+; What the firmware does that no hardware does: the BCH(82,61) code (a
+; 21-bit polynomial division in two registers, too wide for the 16-bit
+; CRC unit), the frame layout and its two syncs, the format's bit counts,
+; the carrier and the burst framing, and the randomised repetition period
+; (a 16-bit LFSR). A dedicated beacon chip would shape the phase edges
+; (2.3.6 asks for 150 +- 100 us rise and fall); that belongs to the
+; modulator, which this program only feeds.
+;
+; Source: C/S T.001, Specification for COSPAS-SARSAT 406 MHz Distress
+; Beacons, Issue 4 Rev. 7, March 2021 (free, Cospas-Sarsat Secretariat).
+; The reference is tools/protomodels/sarsat.py, which cites it by section
+; and page and checks Annex B's two worked BCH examples bit for bit.
+;
+; Pins: DATA = OUT0, MOD = OUT1, KEY = OUT2, push-pull, all idle low.
+;
+; Host command (FIFO space, thread 0), nine words:
+;   word 1  bit 0: 1 = self-test frame sync (2.2.4.2), else normal.
+;   words 2-5  PDF-1, bits 25-85 of the message, MSB first (bit 25, the
+;           format flag, in word 2's bit 15; word 5's bits 2:0 ignored).
+;   words 6-7  the tail, MSB first: a short message's bits 107-112 (word 6
+;           bits 15:10, the rest ignored) or a long message's PDF-2, bits
+;           107-132 (word 7's bits 5:0 ignored).
+;   word 8  the repetition period's base, in halves, KEY rise to KEY rise,
+;           at least 357 (short) or 421 (long): 38000 for 47.5 s.
+;   word 9  the jitter mask: each period is base + j halves with
+;           j = (L & mask) - ((L & mask) >> 5), L a 16-bit Galois LFSR (right
+;           shift, taps 0xB400, seed 0xACE1) stepped once a burst. Mask
+;           0x0FFF gives j of 0 to 3968: 47.5 to 52.46 s with base 38000,
+;           inside 2.2.1's 47.5 to 52.5 s; mask 0 gives a fixed period.
+; Nothing is pushed to OUTQ. A new command is taken at the end of a gap.
+;
+; Burst ([T001] 2.2.2 to 2.2.4, 2.3.5): KEY rises; 128 halves (160 ms) of
+; carrier with MOD low; MOD rises one slot before the first half; 112 or
+; 144 bits, each two halves, a 1 high then low and a 0 low then high
+; (Figure 2.5): fifteen 1s, the frame sync 000101111 or 011010000, PDF-1,
+; BCH-1 (21 bits), then bits 107-112, or PDF-2 and BCH-2 (12 bits); then
+; MOD, KEY and DATA fall. 128 + 224 halves (440 ms) or 128 + 288 (520 ms).
+;
+; Tick (set by the host before RUN): one tick is a half bit, 1.25 ms.
+;   45.45 MHz (22 ns): TICK_INT 56818, TICK_FRAC 47: 56818.18 clocks
+;     (ideal 56818.18, +0.03 ppm).
+;   RTL tests: TICK_INT 64 (887.8 times faster), stated in the test module.
+; KEY's rise is latched to its tick; DATA's edges are the encoder's SHO
+; writes, two slots after each tick (constant, 8 to 11 clocks late, a few
+; ns of dither on a fractional tick), so every half is a whole number of
+; ticks to within 3 clocks. The schedule is proved for 64-clock ticks.
+;
+; Memory: code 0x000-0x07D (126 words); the segment table at 0x1E0-0x1FD in
+; thread 3's quarter (word k at 0x1E0 + k, its bit count at 0x1EC + k:
+; bit sync, frame sync, PDF-1 in four, BCH-1 in two, the tail in two,
+; BCH-2, the end), the LFSR at 0x1FA, the two frame syncs at 0x1FC-0x1FD.
+; Thread 3 must not run a program that uses 0x1E0-0x1FF; sarsat_rx runs
+; beside this one in thread 1.
+;
+; Registers: r5 the table's address; r2 the gap's base (base less the
+; burst), r3 the jitter mask, kept across bursts; r0, r1, r4, r6, r7
+; scratch (r2:r3 the BCH-1 remainder, r1 and r6 the tail's counts while a
+; command is taken).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   DATA = OUT0, MOD = OUT1, KEY = OUT2
+        .tick   64                      ; the shortest tick the schedule is proved for
+        .equ    TAB = 0x1E0             ; the segment table (thread 3's quarter)
+        .equ    CNTS = 12               ; counts follow the twelve words
+        .equ    GH = 0x36CF             ; BCH-1 g(X) without X^21, aligned at bit 31
+        .equ    GL = 0x1800
+        .equ    P2 = 0x5390             ; BCH-2 g(x) without x^12, aligned at bit 15
+        .equ    CFG_CRC = 0x202         ; BE_CFG: DIR (MSB first), CRC_EN
+        .equ    CFG_TX = 0x92           ; BE_CFG: DIR, ENC Manchester, INV
+        .equ    LEAD = 4                ; ticks from the burst's end to the gap loop
+
+start:  SETP    DATA, 0
+        SETP    MOD, 0
+        SETP    KEY, 0
+        MOV16   r5, TAB                 ; r5 keeps the table's address
+
+; A command: the control word, then PDF-1 popped inside the BCH-1 loop.
+cmd:    POP     r0                      ; bit 0: self-test
+        ANDI    r0, 1
+        ADD     r0, r0, r5
+        LD      r1, r0, 28              ; the frame sync for the mode
+        ST      r1, r5, 1
+
+; BCH-1 over bits 25-85, CRC-style on a 21-bit register held left-aligned
+; in r2:r3 (r2 = bits 20:5, r3 bits 15:11 = bits 4:0). A PDF-1 word is
+; popped and stored when the count of bits left is 13 modulo 16.
+        MOV     r4, r5
+        LDI     r1, 61
+        LDI     r2, 0
+        LDI     r3, 0
+b1:     MOV     r7, r1
+        ANDI    r7, 15
+        CMPI    r7, 13
+        BNZ     b1s
+        POP     r0
+        ST      r0, r4, 2
+        INC     r4
+b1s:    XOR     r6, r2, r0              ; bit 15: the feedback
+        MOV     r7, r3
+        SHRI    r7, 15
+        SHLI    r2, 1
+        OR      r2, r2, r7
+        SHLI    r3, 1
+        SHLI    r0, 1
+        SHLI    r6, 1
+        BNC     b1n
+        MOV16   r7, GH
+        XOR     r2, r2, r7
+        MOV16   r7, GL
+        XOR     r3, r3, r7
+b1n:    DJNZ    r1, b1
+        ST      r2, r5, 6
+        ST      r3, r5, 7
+
+; The tail's bit counts and the burst's length in ticks, by the format.
+        LD      r0, r5, 2               ; bit 15: bit 25, the format flag
+        LDI     r1, 6                   ; short: bits 107-112, nothing more
+        LDI     r6, 0
+        MOV16   r7, 357                 ; 128 + 2 * 112 + 1 + LEAD
+        SHLI    r0, 1
+        BNC     short
+        LDI     r1, 16                  ; long: PDF-2's 26 bits
+        LDI     r6, 10
+        MOV16   r7, 421                 ; 128 + 2 * 144 + 1 + LEAD
+short:  ST      r1, r5, CNTS + 8
+        ST      r6, r5, CNTS + 9
+
+; BCH-2 on the CRC unit as the tail's words arrive: SHO to pin 31 (not a
+; pad, so the write is dropped). A short message runs it too, on its six
+; bits, and never sends the result.
+        LDI     r0, 31
+        CSRW    BE_PINS, r0
+        MOV16   r0, CFG_CRC
+        CSRW    BE_CFG, r0
+        MOV16   r0, P2
+        CSRW    CRC_POLY, r0
+        CRCI                            ; CRC_INIT is 0 from reset
+        POP     r0                      ; bits 107-122
+        ST      r0, r5, 8
+        LDSR    r0
+        CSRW    CNT, r1
+c2a:    SHO
+        BNZ     c2a
+        POP     r0                      ; bits 123-132
+        ST      r0, r5, 9
+        LDSR    r0
+        CSRW    CNT, r6
+c2b:    SHO
+        BNZ     c2b
+        STCRC   r0
+        ST      r0, r5, 10
+        POP     r2                      ; the period's base, ticks
+        SUB     r2, r2, r7              ; less the burst: the gap's base
+        POP     r3                      ; the jitter mask
+        LDI     r0, 16
+        CSRW    BE_PINS, r0             ; DATA
+        LDI     r0, CFG_TX
+        CSRW    BE_CFG, r0
+        SETD    2                       ; re-anchor after the unbounded POPs
+
+; One burst: KEY up, 128 halves of carrier, the segments biphase-L.
+burst:  SETP    KEY, 1, D
+        WAITD   1
+        MOV     r4, r5
+        LD      r0, r4, 0
+        LD      r1, r4, CNTS
+        INC     r4
+        LDSR    r0
+        CSRW    CNT, r1
+        WAITD   128                     ; 160 ms of unmodulated carrier
+        SETP    MOD, 1
+bit:    SHO                             ; the first half: the bit leaves SR
+        WAITD   1
+        NOP                             ; both halves start two slots late
+        SHO                             ; the second half; Z = (CNT == 0)
+        BNZ     hw
+        LD      r0, r4, 0
+        LD      r1, r4, CNTS
+        INC     r4
+        LDSR    r0
+        CSRW    CNT, r1
+        CMPI    r1, 0                   ; Z: no segment left
+hw:     WAITD   1
+        BNZ     bit
+        SETP    MOD, 0
+        SETP    KEY, 0
+        SETP    DATA, 0
+
+; The gap: (base - burst) + j ticks, j = (LFSR & mask) - (that >> 5).
+        LD      r6, r5, 26
+        SHRI    r6, 1
+        BNC     lf
+        MOV16   r7, 0xB400
+        XOR     r6, r6, r7
+lf:     ST      r6, r5, 26
+        AND     r7, r6, r3
+        ADD     r0, r2, r7
+        SHRI    r7, 5
+        SUB     r0, r0, r7
+        WAITD   LEAD
+gap:    WAITD   1
+        DJNZ    r0, gap
+        WAITB   INQ_NE, T               ; a test: TD is reached
+        BT      burst                   ; no new command: the same burst again
+        JMP     cmd
+
+; The table: word k at TAB + k, its bit count at TAB + 12 + k.
+        .thread 3
+        .org    TAB
+        .word   0xFFFF                  ; 0: bit sync (the 15 1s, bits 1-15)
+        .org    TAB + 11
+        .word   0                       ; 11: the end (read, never sent)
+        .org    TAB + CNTS
+        .word   15, 9, 16, 16, 16, 13, 16, 5   ; sync, frame sync, PDF-1, BCH-1
+        .org    TAB + CNTS + 10
+        .word   12, 0                   ; BCH-2, the end
+        .org    TAB + 26
+        .word   0xACE1                  ; the LFSR's state, seeded
+        .org    TAB + 28
+        .word   0x1780, 0x6800          ; frame sync 000101111, 011010000

@@ -1,0 +1,228 @@
+; sarsat_rx.loom
+;
+; A decoder for first-generation COSPAS-SARSAT 406 MHz distress beacon
+; bursts at baseband: IN0 is the data output of a phase demodulator (1 =
+; +1.1 rad). The program finds bit sync and frame sync, tells a normal
+; burst from a self-test one, takes bits 25 onwards, short or long by the
+; format flag, checks BCH-1 and (long messages) BCH-2, and reports the
+; status with the country code and the bits received.
+;
+; Written on 2026-12-27, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Hardware it uses: the bit
+; engine's shift register (`SHI`, SEMANTICS 6.9, built for the USB, CAN
+; and Manchester receivers) with INV, so the level just after a mid-bit
+; edge, inverted, is the bit; the CRC unit (built for USB, CAN and HDLC)
+; as the 12-bit divider that checks BCH-2 by its zero remainder over bits
+; 107-144; an any-edge wait with a timeout (`WAITE RX, ANY, T`, SEMANTICS
+; 6.4, built for the I2C and SPI slaves' clock lines); the TICK_INT restart
+; (SEMANTICS 4) that puts the tick grid on each mid-bit edge; data memory
+; (SEMANTICS 6.11) for the received words. The bit engine's Manchester
+; decoder is not used: it samples on a fixed grid, and a burst's bit rate
+; may be 1 percent off, which over 144 bits is more than a bit; this
+; program re-times every bit on its own mid-bit edge. What the firmware
+; does that no hardware does: the bit-sync and frame-sync search, the
+; biphase-L tracking, the BCH(82,61) check (a 21-bit division in two
+; registers, too wide for the 16-bit CRC unit), the format, the country
+; code and the report.
+;
+; Source: C/S T.001, Specification for COSPAS-SARSAT 406 MHz Distress
+; Beacons, Issue 4 Rev. 7, March 2021 (free, Cospas-Sarsat Secretariat).
+; The reference is tools/protomodels/sarsat.py, which cites it by section
+; and page and checks Annex B's two worked BCH examples bit for bit.
+;
+; Pin: RX = IN0.
+;
+; Tick (set by the host before RUN): one tick is an eighth of a bit, so a
+; bit (2.5 ms at 400 bps) is 8 ticks.
+;   45.45 MHz (22 ns): TICK_INT 14204, TICK_FRAC 140: 14204.55 clocks
+;     (ideal 14204.55, +0.1 ppm).
+;   RTL tests: TICK_INT 32 (a bit of 256 clocks), stated in the test module.
+;
+; Burst ([T001] 2.2.4, 2.3.5): fifteen 1s, frame sync, bits 25 to 112 or
+; 144, biphase-L (a 1 high then low, a 0 low then high), so every bit has
+; an edge in its middle and a falling one for a 1. The search waits for a
+; fall (the middle of a 1). From each mid-bit edge the program waits 6
+; ticks (an edge at the bit's end passes meanwhile), then takes the next
+; edge up to 10 ticks after it as the next bit's middle; none is a lost
+; burst. The bit is the level after its middle edge, inverted. At least 12
+; 1s must come before the first 0 (the program's choice: three bits of
+; bit sync may be lost to a demodulator settling). The first 0 and the
+; next eight bits must be 000101111 (normal) or 011010000 (self-test), or
+; the search starts again. Bit 25 gives the length. The window takes
+; mid-bit edges 6 to 10 ticks apart: bursts 15 percent off 400 bps decode
+; on the model, 30 percent slow or 40 percent fast do not; 2.2.4 allows
+; 1 percent.
+;
+; Report (OUTQ, thread 1), one word for a lost burst, else 7 or 9:
+;   word 1  bit 11 lost, bits 7:0 the bits after bit 24 received (nothing
+;           follows); else bit 15 self-test, bit 14 long, bit 13 BCH-1
+;           failed, bit 12 BCH-2 failed (long only), bits 9:0 the country
+;           code (bits 27-36).
+;   words 2-7 (short) or 2-9 (long)  bits 25-112 or 25-144, MSB first, 16
+;           a word; the last word's low eight bits are 0. Words 2-5 and 6-7
+;           carry what sarsat_tx's command words 2-7 gave, with BCH-1 at
+;           bits 86-106 in between.
+; A burst with no bit sync or frame sync gives no report. Errors are
+; reported, not corrected (the BCH codes would correct three and two).
+; OUTQ holds four words: the host takes them as they come (the program
+; waits on a full OUTQ; bursts are 47.5 s apart).
+;
+; Timing. A burst's bits are tracked edge to edge; from a mid-bit edge to
+; the next WAITE the longest path, counted over every branch at once, is
+; 47 slots (188 clocks), under the 8 ticks to the next mid-bit edge (256
+; clocks at the RTL tests' tick; 113,600 clocks at 45.45 MHz). An edge at a
+; bit's end that comes during this work is passed over, as WAITE looks only
+; for a change after it starts.
+;
+; Memory: code 0x080-0x0FE (127 words); the received words at 0x1C0-0x1C7
+; in thread 3's quarter, below sarsat_tx's table at 0x1E0.
+;
+; Registers: r1 bits taken (the count of 1s during bit sync); r6 bits
+; expected, 0 outside a frame; r2:r3 the BCH-1 remainder, held left-aligned
+; as in sarsat_tx; r4 the buffer pointer; r5 the status; r0, r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .pins   RX = IN0
+        .tick   32                      ; an eighth of a bit at the RTL tests' rate
+        .equ    BUF = 0x1C0             ; the received words (thread 3's quarter)
+        .equ    CFG_RX = 0x82           ; BE_CFG: DIR (MSB first), INV, NRZ
+        .equ    CFG_RXC = 0x282         ; the same with CRC_EN
+        .equ    GH = 0x36CF             ; BCH-1 g(X) without X^21, aligned at bit 31
+        .equ    GL = 0x1800
+        .equ    P2 = 0x5390             ; BCH-2 g(x) without x^12, aligned at bit 15
+        .equ    MIN1 = 12               ; 1s of bit sync needed before frame sync
+
+start:  MOV16   r0, pin(RX) << 5
+        CSRW    BE_PINS, r0
+        MOV16   r0, P2
+        CSRW    CRC_POLY, r0
+
+; Bit sync: a fall is the middle of a 1; then count 1s up to the first 0.
+hunt:   LDI     r0, CFG_RX
+        CSRW    BE_CFG, r0
+        LDI     r6, 0                   ; not in a frame (see lost)
+        LDI     r1, 0
+        WAITE   RX, FALL
+        CALL    take
+ones:   JP      RX, 1, zero             ; high after a mid-bit edge: a 0
+        INC     r1
+        CALL    next
+        JMP     ones
+zero:   CMPI    r1, MIN1
+        BNC     hunt                    ; too few 1s: not a burst's bit sync
+
+; Frame sync: the 0 just taken and eight more bits.
+        LDI     r0, 8
+        CSRW    CNT, r0
+fs:     CALL    next
+        BNZ     fs
+        STSR    r0
+        SHLI    r0, 8                   ; the eight bits at the top
+        LDI     r5, 0
+        MOV16   r7, 0x2F00              ; 0 00101111: normal
+        XOR     r0, r0, r7
+        BZ      data
+        NOT     r0, r0                  ; 0 11010000 (self-test) leaves 0x00FF
+        SHRI    r0, 8
+        BNZ     hunt
+        LDIH    r5, 0x80                ; status bit 15: self-test
+
+; Bits 25 onwards: r1 counts them, r6 is their number once bit 25 is in.
+data:   MOV16   r4, BUF
+        LDI     r1, 0
+        LDI     r2, 0
+        LDI     r3, 0
+        LDI     r6, 120                 ; until bit 25 says otherwise
+        LDI     r0, 16
+        CSRW    CNT, r0
+dbit:   CALL    next
+        BNZ     dkeep                   ; Z: sixteen bits in SR
+        STSR    r7
+        ST      r7, r4, 0
+        INC     r4
+        LDI     r7, 16
+        CSRW    CNT, r7
+dkeep:  STSR    r0
+        ANDI    r0, 1                   ; the bit
+        INC     r1
+        CMPI    r1, 1
+        BNZ     notf
+        CMPI    r0, 1                   ; bit 25, the format flag
+        BZ      notf
+        LDI     r6, 88                  ; short: bits 25-112
+notf:   LDI     r7, 82
+        CMP     r7, r1                  ; C: up to bit 106, Z: bit 106
+        BNC     nob1
+        BNZ     bch1
+        MOV16   r7, CFG_RXC             ; BCH-2 on the CRC unit from bit 107
+        CSRW    BE_CFG, r7
+        CRCI
+bch1:   SHLI    r0, 15
+        XOR     r0, r0, r2              ; bit 15: the feedback
+        MOV     r7, r3
+        SHRI    r7, 15
+        SHLI    r2, 1
+        OR      r2, r2, r7
+        SHLI    r3, 1
+        SHLI    r0, 1
+        BNC     nob1
+        MOV16   r7, GH
+        XOR     r2, r2, r7
+        MOV16   r7, GL
+        XOR     r3, r3, r7
+nob1:   CMP     r1, r6
+        BNZ     dbit
+
+; The frame is in: the last eight bits, the checks, the country code.
+        STSR    r7
+        SHLI    r7, 8                   ; the last eight bits, left-aligned
+        ST      r7, r4, 0
+        LDI     r0, 0
+        LDI     r7, 88
+        CMP     r6, r7
+        BZ      sh                      ; short: no BCH-2
+        STCRC   r7
+        LDI     r0, 4                   ; long (status bit 14)
+        CMPI    r7, 0
+        BZ      sh
+        LDI     r0, 5                   ; and BCH-2 failed (bit 12)
+sh:     OR      r2, r2, r3
+        BZ      b1ok
+        ORI     r0, 2                   ; BCH-1 failed (bit 13)
+b1ok:   SHLI    r0, 12
+        OR      r5, r5, r0
+        MOV16   r4, BUF
+        LD      r7, r4, 0               ; bits 25-40: the country is 27-36
+        SHLI    r7, 2
+        SHRI    r7, 6
+        OR      r5, r5, r7
+        PUSH    r5                      ; the status word
+        MOV     r1, r6
+        ADDI    r1, 8
+        SHRI    r1, 4                   ; 6 or 8 words of bits
+pl:     LD      r7, r4, 0
+        PUSH    r7
+        INC     r4
+        DJNZ    r1, pl
+        JMP     hunt
+
+; The next bit: wait to 6 ticks after the last mid-bit edge (any edge at a
+; bit boundary passes meanwhile), then for an edge until 10 ticks after it.
+next:   WAITD   0
+        SETD    4
+        WAITE   RX, ANY, T
+        BT      lost
+take:   CSRR    r7, TICK_INT            ; restart the tick grid on the edge
+        CSRW    TICK_INT, r7
+        SETD    6
+        SHI                             ; the level after a mid-bit edge, inverted
+        RET
+
+; A missing mid-bit edge: nothing before bit 25, else one word, bit 11
+; set and the count of bits after bit 24 received.
+lost:   CMPI    r6, 0
+        BZ      hunt
+        LDIH    r1, 0x08                ; r1 < 256: bit 11 and the count
+        PUSH    r1
+        JMP     hunt
