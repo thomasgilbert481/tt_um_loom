@@ -1,0 +1,330 @@
+; bdm_target.loom
+; Loom as the target of the single-wire background debug interface of the
+; Freescale/NXP HCS08 (the BDC on BKGD): it answers SYNC with its 128-cycle
+; pulse, and serves BACKGROUND, READ_STATUS, WRITE_CONTROL (BDCSCR),
+; READ_BYTE and WRITE_BYTE (32 bytes of memory at 0x0080..0x009F), and
+; ACK_ENABLE / ACK_DISABLE with the ACK pulse.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). The program uses:
+;   - an open-drain BIDIR pin (OD_MASK), built for I2C: the target pulls
+;     BKGD low for its 0s, its sync answer and its ACK, and lets it go;
+;   - the fractional tick (SEMANTICS 4), built for UART baud rates: one
+;     tick is one BDC cycle of the clock the PC gives it (the first host
+;     word), so the target runs at any BDC clock;
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10), built
+;     for clock-exact edges: the end of each 0, the sync answer and the ACK
+;     land on the clock of their tick;
+;   - the bit engine's SHI (SEMANTICS 6.9), sampling the host's bits MSB
+;     first, 10 cycles after each fall;
+;   - the data memory (LD/ST, SEMANTICS 6.11), built for tables and
+;     buffers: the 32 target bytes are words of the instruction memory.
+; What the firmware does that no hardware does: finding each bit's start
+; on the host's fall, the sample point, the 0s, telling a SYNC request
+; from a bit, the sync answer, the command decoder, BDCSCR and the memory,
+; the ACK, the 512-cycle timeout.
+;
+; Sources: as bdm_host.loom: the MC9S08GB/GT Data Sheet Rev. 2.3, 15.3.2
+; (16 cycles a bit; the level sensed 10 cycles after the perceived start;
+; a 0 sent as 13 cycles low; 512 cycles between host falls abort a
+; command), 15.3.3 and Table 15-1 (SYNC: after the rise 16 cycles, then
+; 128 low; the coding structures), 15.5.1.1 (BDCSCR, normal reset 0x00;
+; BDMACT read-only; BACKGROUND sets it only with ENBDM); the S12BDMV4
+; Block Guide 4.7 (the ACK: 16 cycles low, at least 32 cycles after the
+; 16th tick of the command's last bit; ACK_ENABLE is ACKed, ACK_DISABLE
+; is not; reads ACK before their data).
+;
+; Timing, in ticks of one BDC cycle, from the host's fall F, seen at G (2
+; to 5 clocks after F, through the synchroniser and the slot grid):
+;     receive  each fall by WAITE, armed right after the last sample (a 0
+;              still low is no matter); the anchor A = SETD in the slot
+;              after G; the level at A + 10 (the SHI a slot later)
+;     command  told apart by bits 7..1 in the eighth bit's 10 cycles (its
+;              own value is not used), so that the target is ready one
+;              bit time after the command's last fall
+;     send 0   pulled in the slot after G: the pad low by F + 11 clocks
+;              (the host must hold its own low that long: the data sheet
+;              asks 2 cycles, 22.7 clocks at 4 MHz); released at A + 11
+;              (latched), 10.9 to 12.2 cycles after F at 4 MHz: after the
+;              host's sample at 10, but 2 cycles before the data sheet's
+;              13, to leave the slots to watch for the next fall at 16
+;     send 1   nothing: the line is the host's
+;     SYNC     a low still there when the next fall is overdue (about
+;              A + 64; a bit is at most 16 cycles, a request at least 128),
+;              or one slot after a 0 is released; after its rise the
+;              report, 16 ticks, then 128 ticks low (latched)
+;     ACK      48 ticks after the slot that sees the command complete (at
+;              least 32 after the 16th tick of its last bit), 16 ticks low
+;              (latched)
+;     timeout  while receiving, no fall by A + 64 + 255 + 193 (about 512
+;              cycles after the last fall): the command is dropped. While
+;              sending there is no timeout: a host that stops is recovered
+;              by its next SYNC.
+; Speed: the target serves BDC clocks up to 5 MHz against a host that
+; keeps the data sheet's shortest bit (16 cycles, a 0 held to 13): above
+; that the slots between a 0's end and the next fall are too few (a
+; dedicated BDC does it in logic). Tested at 1, 2, 4 and 5 MHz.
+;
+; Host words (FIFO space, thread 1): the first word is the tick, one BDC
+; cycle, {TICK_INT, TICK_FRAC} in 1/256 clocks (4 MHz at 45.45 MHz:
+; 0x0B5D); later words are ignored.
+; Reports (FIFO space read, thread 1):
+;     0x2000             a SYNC answered
+;     0x3000             a command timed out
+; OUTQ holds four words: a PC that never pops stalls the fifth report,
+; and the target with it.
+;
+; Not built: the speedup pulses (the line rises by its pull-up); the
+; HCS08 commands other than the seven above (their codes alias to one of
+; the seven by the five bits the decoder looks at; a real HCS08 serves
+; them all); BDCSCR's breakpoint, wait/stop and clock bits are stored but
+; do nothing; READ_BYTE outside 0x0080..0x009F reads 0x00, WRITE_BYTE
+; there is ignored; a byte written is stored as the whole word received
+; and read back by its low byte.
+;
+; Memory: 217 words: 128 in thread 1's quarter (0x080..0x0FF, full), 57
+; (the sync answer, the faults, the subroutines) at 0x180 and the 32 data
+; words at 0x1E0, in thread 3's quarter (thread 3 must not be started).
+; With bdm_host.loom (threads 0 and 2) the two load together.
+; Registers: r0 shift and data, r1 the command's bits, r2 the address, r3
+; a bit count, r4 scratch, r5 WRITE_CONTROL's keep mask, r6 BDCSCR (bit 8:
+; ACK on), r7 scratch and fault codes.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .tick   5                       ; the checker: the fastest clock (header)
+        .equ    BKPIN = 1               ; BIDIR1
+        .pins   BK = BKPIN
+        .equ    BKBIT = 1 << BKPIN      ; its bit in OD_MASK
+        .equ    MEM = 0x1E0             ; the 32 target bytes, one a word
+        .equ    BASE = 0x0080           ; their target addresses
+        .equ    WRMASK = 0xB8           ; ENBDM BKPTEN FTS CLKSW (15.5.1.1)
+        .equ    KEEP = 0x147            ; ACK on, BDMACT WS WSF DVF
+        .equ    R_SYNC = 0x20
+        .equ    R_TO = 0x30
+
+; OD_MASK first, read back three slots later (BUGS 14).
+start:  CSRR    r7, OD_MASK
+        ORI     r7, BKBIT
+        CSRW    OD_MASK, r7             ; BKGD open drain
+        NOP
+        NOP
+        CSRR    r7, OD_MASK
+        ANDI    r7, BKBIT
+        BZ      start                   ; lost to another thread's write
+        SETP    BK, 1                   ; let go of the line
+        POP     r0                      ; the tick {TICK_INT, TICK_FRAC}
+        MOV     r7, r0
+        SHRI    r7, 8
+        CSRW    TICK_INT, r7
+        CSRW    TICK_FRAC, r0
+        LDI     r7, 2
+        CSRW    BE_CFG, r7              ; SHI MSB first (DIR), no CRC
+        LDI     r7, BKPIN << 5
+        CSRW    BE_PINS, r7             ; SHI samples BKGD
+        LDI     r6, 0                   ; BDCSCR: normal reset, ACK off
+        MOV16   r5, KEEP                ; the bits WRITE_CONTROL keeps
+
+; A command. Its first fall is awaited with no timeout; each later fall by
+; WAITE, armed right after the sample so that a 0 still low is no matter.
+cmd:    LDI     r3, 7
+        WAITE   BK, FALL                ; idle: the command's first fall
+        SETD    0                       ; A
+c_bit:  WAITD   10                      ; A + 10
+        SHI                             ; the host's bit
+        SETD    54
+        WAITE   BK, FALL, T             ; the next fall, by about A + 64
+        SETD    0                       ; A (harmless on a timeout)
+        BNT     c_got
+        LDI     r7, 1                   ; none by about A + 64:
+        JP      BK, 1, csw
+        JMP     fault                   ; still low: a SYNC request
+csw:    SETD    255                     ; a slow host: 255 + 193 more
+        WAITP   BK, 0, T
+        SETD    0                       ; A
+        BNT     c_got
+        SETD    193
+        WAITP   BK, 0, T
+        SETD    0
+        BNT     c_got
+        LDI     r7, 2
+        JMP     fault                   ; timed out (512 cycles)
+c_got:  DJNZ    r3, c_bit
+; The eighth fall, A set: the seven codes are told apart by bits 7..1 (in
+; SR 6..0) before the eighth bit is due, so that a READ_STATUS's first SS
+; bit or an address's first bit, one bit time later, finds the target
+; ready. The eighth bit is not sampled; other codes alias (header).
+        STSR    r0
+        MOV     r1, r0
+        SHLI    r0, 12                  ; C = bit 5: E0 E4
+        BNC     c_x
+        SHLI    r0, 3                   ; C = bit 2
+        BNC     c_rb                    ; E0 READ_BYTE
+; E4 READ_STATUS: SS at once (no d).
+        MOV     r0, r6
+        SHLI    r0, 9                   ; C = bit 7, the rest from bit 15
+        LDI     r3, 8
+        SETD    64                      ; A + 64 for the first bit's wait
+; tx: the byte's bits, C first and then from r0's bit 15, at the host's
+; falls. A 0 is pulled in the slot after its fall is seen and released at
+; A + 11 (latched); the line still low a slot later is a SYNC request. A 1
+; is left to the host; a SYNC request after it is a low still there when
+; the next fall's wait times out (about A + 64). No other timeout: a host
+; that stops is recovered by its next SYNC.
+tx_l:   BNC     tx_0
+        WAITE   BK, FALL, T             ; a 1: the host's fall
+        BT      tx_t
+tx_1:   SETD    64                      ; A + 64 for the next bit's wait
+        SHLI    r0, 1                   ; C = the next bit
+        DJNZ    r3, tx_l
+        JMP     cmd
+tx_0:   WAITE   BK, FALL                ; a 0: the host's fall
+        SETP    BK, 0                   ; pulled at once
+        SETD    0                       ; A
+        SETP    BK, 1, D
+        SHLI    r0, 1                   ; C = the next bit
+        WAITD   11                      ; released at A + 11
+        JP      BK, 0, tsync            ; the host still holds it: SYNC
+        SETD    53
+        DJNZ    r3, tx_l
+        JMP     cmd
+tx_t:   JP      BK, 0, tsync            ; no fall by A + 64, still low: SYNC
+        WAITE   BK, FALL                ; a slow host
+        JMP     tx_1
+tsync:  JMP     sync
+c_x:    SHLI    r0, 1                   ; C = bit 4: D5 D6 90
+        BC      c_y
+        SHLI    r0, 2                   ; C = bit 2
+        BC      c_wc                    ; C4 WRITE_CONTROL
+; C0 WRITE_BYTE: AAAA, WD, d.
+        LDI     r3, 16
+        SETD    64
+        CALL    rxf                     ; AAAA
+        MOV     r2, r0
+        LDI     r3, 8
+        CALL    rxf                     ; WD
+        CALL    where
+        BC      c_ack
+        ST      r0, r4, 0
+c_ack:  CALL    ack
+        JMP     cmd
+c_rb:   LDI     r3, 16                  ; READ_BYTE: AAAA, d, RD
+        SETD    64
+        CALL    rxf
+        MOV     r2, r0
+        CALL    where
+        LDI     r0, 0
+        BC      c_rb1                   ; outside the memory: 0x00
+        LD      r0, r4, 0
+c_rb1:  CALL    ack                     ; the d: ACK when the byte is ready
+        SHLI    r0, 9
+        LDI     r3, 8
+        SETD    64
+        JMP     tx_l
+c_wc:   LDI     r3, 8                   ; WRITE_CONTROL: CC, no d
+        SETD    64
+        CALL    rxf
+        LDI     r4, WRMASK
+        AND     r0, r0, r4              ; the writable bits
+        AND     r6, r6, r5              ; the read-only bits and ACK kept
+        OR      r6, r6, r0
+        JMP     cmd
+c_y:    SHLI    r0, 3                   ; C = bit 1
+        BC      c_ad                    ; D6 ACK_DISABLE
+        SHLI    r1, 11                  ; C = bit 6
+        BC      c_ae                    ; D5 ACK_ENABLE
+        LDI     r4, 0x80                ; 90 BACKGROUND: active only with ENBDM
+        TEST    r6, r4
+        BZ      c_ack
+        LDI     r4, 0x40
+        OR      r6, r6, r4              ; BDMACT
+        JMP     c_ack
+c_ae:   LDI     r4, 0
+        LDIH    r4, 1
+        OR      r6, r6, r4              ; ACK on: this command is ACKed
+        JMP     c_ack
+c_ad:   LDI     r4, 0xFF
+        AND     r6, r6, r4              ; ACK off: not ACKed
+        JMP     cmd
+
+; ------------------------------------------------ thread 3's quarter (spill)
+; The sync answer, the faults and the subroutines.
+        .org    0x180
+
+; SYNC (15.3.3): the request's rise; the report; 16 cycles, then 128 low,
+; latched.
+sync:   WAITP   BK, 1                   ; the host lets go
+        LDI     r7, 0
+        LDIH    r7, R_SYNC
+        PUSH    r7                      ; 0x2000
+        SETD    0
+        SETP    BK, 0, D
+        WAITD   16                      ; the answer's fall
+        SETP    BK, 1, D
+        WAITD   128                     ; its rise
+        JMP     cmd
+; fault: r7 = 1, a SYNC request; 2, a command timed out (0x3000).
+fault:  CMPI    r7, 1
+        BZ      sync
+        LDI     r7, 0
+        LDIH    r7, R_TO
+        PUSH    r7
+        JMP     cmd
+
+; rxf: r3 bits of a field into r0 (SR), TD set for the first fall's wait.
+; Each bit: its fall by WAITE by about A + 64 of the last bit (else a low
+; still there is a SYNC request, a bit being at most 16 cycles and the
+; request at least 128, and a high line a slow host, given 255 + 193
+; ticks more: the 512-cycle timeout), A, the level at A + 10.
+rxf:    WAITE   BK, FALL, T
+        SETD    0                       ; A (harmless on a timeout)
+        BNT     rf_g
+        LDI     r7, 1                   ; none by about A + 64:
+        JP      BK, 1, rsw
+        JMP     fault                   ; still low: a SYNC request
+rsw:    SETD    255                     ; a slow host: 255 + 193 more
+        WAITP   BK, 0, T
+        SETD    0                       ; A
+        BNT     rf_g
+        SETD    193
+        WAITP   BK, 0, T
+        SETD    0
+        BNT     rf_g
+        LDI     r7, 2
+        JMP     fault                   ; timed out (512 cycles)
+rf_g:   WAITD   10                      ; A + 10
+        SHI
+        SETD    54
+        DJNZ    r3, rxf
+        STSR    r0
+        RET
+
+; where: r2 a target address; C clear and r4 its word when it is one of
+; the 32 bytes, C set otherwise. Uses r7.
+where:  LDI     r4, BASE
+        SUB     r4, r2, r4
+        MOV16   r7, MEM
+        ADD     r7, r4, r7
+        CMPI    r4, 32                  ; C: outside
+        MOV     r4, r7
+        RET
+
+; ack: with ACK on, the ACK pulse (S12BDMV4 4.7): 48 ticks after now (the
+; last bit's fall was at least 2 ticks ago), 16 ticks low, latched.
+ack:    MOV16   r4, 0x100
+        TEST    r6, r4
+        BZ      ak_r
+        SETD    0
+        SETP    BK, 0, D
+        WAITD   48                      ; its fall
+        SETP    BK, 1, D
+        WAITD   16                      ; its rise
+        WAITP   BK, 1
+ak_r:   RET
+
+; The 32 target bytes, 0x0080..0x009F, one in the low byte of each word.
+        .org    MEM
+        .word   0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37
+        .word   0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F
+        .word   0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47
+        .word   0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F

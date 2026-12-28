@@ -1,0 +1,296 @@
+; bdm_host.loom
+; A debug pod for the single-wire background debug interface of the
+; Freescale/NXP HCS08 (the BDC on the BKGD pin; the same serial protocol as
+; the HCS12 BDM): SYNC, which measures the target's BDC clock and sets the
+; bit timing from it, and every command of the HCS08 command table built
+; from the parts of its coding structure (the command byte, a 16-bit word,
+; a write byte, the 16-cycle delay or the ACK pulse, read bytes), which
+; covers BACKGROUND, READ_STATUS, WRITE_CONTROL, READ_BYTE, WRITE_BYTE,
+; ACK_ENABLE and ACK_DISABLE and the rest of the table.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). BKGD is one open-drain wire;
+; the host starts every bit with a fall and the bit time is counted in the
+; target's own BDC clock, which the host learns only from the target's
+; 128-cycle sync pulse. The program uses:
+;   - an open-drain BIDIR pin (OD_MASK), built for I2C: the host only pulls
+;     BKGD low or lets it go; the board's pull-up (the target's own, on a
+;     real HCS08) makes the high level;
+;   - the fractional tick (SEMANTICS 4), built for UART baud rates: after
+;     SYNC one tick is exactly one target BDC cycle, set at run time from
+;     the measured pulse (two times its length in clocks is the tick in
+;     1/256 clocks), so every bit runs in the target's own cycles;
+;   - the deadline-latched pin write (SETP ... D, SEMANTICS 6.10), built
+;     for clock-exact edges (ws2812): every fall and every release lands on
+;     the clock of its tick;
+;   - the bit engine's SHI (SEMANTICS 6.9), built for the clocked serial
+;     protocols, sampling the target's bits MSB first.
+; What the firmware does that no hardware does: the sync request and the
+; measurement of the target's clock, the bit cells, the command structure,
+; the delay or the ACK handshake, the timeouts.
+;
+; Sources: Freescale MC9S08GB/GT Data Sheet Rev. 2.3, chapter 15:
+;   15.3.2 16 BDC cycles a bit, MSB first; the target perceives the host's
+;        fall 0 to 1 cycle late and senses the level 10 cycles later
+;        (Figure 15-2, whose drawing shows a 1 released about cycle 4 and
+;        a 0 about cycle 13); to receive, the host holds the line at least
+;        2 cycles, releases it before the target's speedup pulse at cycle
+;        7 and samples about cycle 10 (Figures 15-3, 15-4); a target 0 is
+;        13 cycles low; 512 cycles between host falls time a command out.
+;   15.3.3 SYNC: the host holds BKGD low at least 128 cycles of the
+;        slowest BDC clock, releases it; the target waits 16 cycles and
+;        answers 128 cycles low. Table 15-1: the coding structures, and
+;        d = a delay of 16 BDC cycles.
+;   NXP S12BDMV4 Block Guide 4.6: a host 1 high again by cycle 8; 4.7 the
+;        ACK pulse, 16 cycles low, no earlier than 32 cycles after the 16th
+;        tick of the last command bit, no upper limit; 4.8 a SYNC aborts a
+;        pending ACK. (Table 15-1 sends ACK to HCS08RMv1, not read.)
+;
+; Timing, in ticks of one BDC cycle, from a host fall F:
+;     a 1       released at F + 4 (latched, exact)
+;     a 0       released at F + 13 (latched, exact)
+;     a read    released at F + 4, sampled by SHI two slots after F + 10
+;               (F + 10 cycles + 2 to 9 clocks: before the target's 0 ends
+;               at 13 down to 8 MHz)
+;     next fall F + 16 after a 1 or a read (the shortest bit the data
+;               sheet allows), F + 17 after a 0: at 5 clocks a tick the
+;               slots after a 0's release cannot stage a fall 3 ticks on
+;     d         16 ticks after the last cell's end
+;     ACK       its fall within ACKTO ticks of the last cell's end, its
+;               rise within 32 ticks of its fall
+; SYNC, on a tick of one clock: BKGD low 24 x 250 = 6,000 clocks (132 us:
+; 128 cycles of any BDC clock down to 0.97 MHz), released; the response's
+; fall within 2,000 clocks of the release, its rise within 8,000 of the
+; fall; its low L in clocks gives the tick, 2L in 1/256 clocks. L < 640
+; (a target above 9.09 MHz) is refused: the deadlines are proved at 5
+; clocks a tick (`.tick 5`); every slower target has longer ticks.
+; Before the first SYNC the tick is 8 MHz's (5 + 174/256 clocks).
+;
+; Host words (FIFO space, thread 0):
+;     0x8000             SYNC.
+;     F CC               a command: CC (7:0) sent first; then the flags F
+;                        (15:8): bit 8 a 16-bit word follows (AAAA or
+;                        WD16, the next host word), bit 9 a write byte
+;                        follows (WD or CC, 7:0 of the next host word),
+;                        bit 10 the d, bit 11 the ACK in place of the d,
+;                        bits 13:12 the number of read bytes (RD, SS).
+;                        READ_BYTE a = 0x15E0, a; WRITE_BYTE a, v = 0x07C0,
+;                        a, v; BACKGROUND 0x0490; READ_STATUS 0x10E4;
+;                        WRITE_CONTROL v = 0x02C4, v; ACK_ENABLE 0x0CD5
+;                        (it is ACKed itself); with ACK on, set bit 11
+;                        on every command with a d.
+; Results (FIFO space read, thread 0):
+;     0x00bb             a read byte, one word each, in order
+;     0x4000             DONE: the command is complete
+;     L                  SYNC: the response's low in clocks (640..8000)
+;     0x8001             NO SYNC: no response fall within 2,000 clocks
+;     0x8002             NO ACK: no ACK fall within ACKTO ticks
+;     0x8003             TOO FAST: L < 640
+;     0x8004             STUCK: the sync or ACK low past its limit
+; After NO SYNC, TOO FAST or STUCK in a SYNC the tick goes back to 8 MHz's.
+; A command's words must all be in INQ before its first bit (INQ holds
+; four), and the PC must keep OUTQ from filling during a read: a stall
+; between two bits of a command longer than 512 BDC cycles times the
+; command out in the target (15.3.2).
+;
+; Not built: the speedup pulses (15.3.1: the target's and the host's brief
+; driven-high pulses). The chip's open-drain pin never drives high, so
+; every rise is the pull-up's: a slow RC rise on a heavily loaded BKGD
+; line would eat into the 1's high time, which a dedicated pod avoids.
+; Reset control (BKGD and RESET together to enter active background mode
+; out of reset) is a second pin the program does not drive.
+;
+; Memory: 154 words: 111 in thread 0's quarter (0x000..0x06E) and 43 (the
+; subroutines) at 0x100, in thread 2's quarter (thread 2 must not be
+; started). With bdm_target.loom (threads 1 and 3) the two load together.
+; Registers: r0 data, r1 the host word, r2 flags, r3 a bit count, r4 r5
+; scratch, r6 a time, r7 results and the `.csr` scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .equ    BKPIN = 0               ; BIDIR0
+        .pins   BK = BKPIN
+        .equ    BKBIT = 1 << BKPIN      ; its bit in OD_MASK
+        .equ    F8MHZ = 174             ; 8 MHz: 5 + 174/256 clocks a cycle
+        .equ    SYNCN = 24              ; the sync request: SYNCN x 250 clocks
+        .equ    TO_RESP = 2000          ; clocks to the response's fall
+        .equ    TO_LOW = 8000           ; clocks to its rise
+        .equ    LMIN = 640              ; the shortest response: 9.09 MHz
+        .equ    ACKTO = 16000           ; ticks to the ACK's fall (2 ms at 8 MHz)
+        .equ    E_NOSYNC = 1
+        .equ    E_NOACK = 2
+        .equ    E_FAST = 3
+        .equ    E_STUCK = 4
+
+; OD_MASK first, read back three slots later (BUGS 14).
+start:  CSRR    r7, OD_MASK
+        ORI     r7, BKBIT
+        CSRW    OD_MASK, r7             ; BKGD open drain
+        NOP
+        NOP
+        CSRR    r7, OD_MASK
+        ANDI    r7, BKBIT
+        BZ      start                   ; lost to another thread's write
+        LDI     r7, 2
+        CSRW    BE_CFG, r7              ; SHI MSB first (DIR), no CRC
+        LDI     r7, BKPIN << 5
+        CSRW    BE_PINS, r7             ; SHI samples BKGD
+        SETP    BK, 1                   ; released: the pull-up holds it high
+nomtck: .csr    TICK_INT, 5             ; 8 MHz until a SYNC; the checker's tick
+        .csr    TICK_FRAC, F8MHZ
+
+cmd:    POP     r1                      ; the next host word (blocks)
+        MOV     r2, r1
+        SHLI    r2, 1                   ; C = bit 15
+        BC      sync
+        MOV     r0, r1
+        SHLI    r0, 8                   ; CC, MSB in bit 15
+        LDI     r3, 8
+        CALL    txb
+        MOV     r2, r1
+        SHRI    r2, 9                   ; C = bit 8: a 16-bit word
+        BNC     c_wd
+        POP     r0
+        LDI     r3, 16
+        CALL    txb
+c_wd:   SHRI    r2, 1                   ; C = bit 9: a write byte
+        BNC     c_d
+        POP     r0
+        SHLI    r0, 8
+        LDI     r3, 8
+        CALL    txb
+c_d:    SHRI    r2, 1                   ; C = bit 10: the d
+        BNC     c_rd
+        SHRI    r2, 1                   ; C = bit 11: the ACK instead
+        BC      c_ack
+        DLY     16                      ; d: 16 cycles, a slot after the cell's end
+        JMP     c_rd
+c_ack:  MOV16   r5, ACKTO
+        CALL    tmo
+        LDI     r7, E_NOACK
+        WAITP   BK, 0, T                ; the ACK's fall
+        BT      err
+        SETD    32
+        LDI     r7, E_STUCK
+        WAITP   BK, 1, T                ; its rise
+        BT      err
+c_rd:   MOV     r2, r1
+        SHRI    r2, 12
+        ANDI    r2, 3                   ; the read bytes
+        BZ      done
+c_rx:   CALL    rxb
+        PUSH    r0                      ; 0x00bb
+        DJNZ    r2, c_rx
+done:   LDI     r7, 0
+        LDIH    r7, 0x40                ; 0x4000 DONE
+        PUSH    r7
+        JMP     cmd
+err:    LDIH    r7, 0x80                ; 0x8000 | the code
+        PUSH    r7
+        JMP     cmd
+
+; SYNC (15.3.3) on a tick of one clock: the request, then the response's
+; low L in clocks; the tick from then on is one BDC cycle, L / 128 clocks,
+; that is 2L in 1/256 clocks. The checker keeps `.tick 5` (header).
+sync:   LDI     r7, 1
+        CSRW    TICK_INT, r7            ; at run time: one clock a tick
+        LDI     r7, 0
+        CSRW    TICK_FRAC, r7
+        SETD    0
+        SETP    BK, 0, D
+        WAITD   12                      ; the request's fall
+        LDI     r3, SYNCN
+s_hold: WAITD   250
+        DJNZ    r3, s_hold
+        SETP    BK, 1                   ; released after 6,000 clocks
+        WAITP   BK, 1                   ; the release, through the synchroniser
+        MOV16   r5, TO_RESP
+        CALL    tmo
+        LDI     r7, E_NOSYNC
+        WAITP   BK, 0, T                ; the response's fall
+        BT      serr
+        CSRR    r6, NOW
+        MOV16   r5, TO_LOW
+        CALL    tmo
+        LDI     r7, E_STUCK
+        WAITP   BK, 1, T                ; its rise
+        BT      serr
+        CSRR    r7, NOW
+        SUB     r7, r7, r6              ; L
+        MOV16   r5, LMIN
+        CMP     r7, r5
+        BC      s_ok                    ; L >= 640
+        LDI     r7, E_FAST
+serr:   LDIH    r7, 0x80
+        PUSH    r7
+        JMP     nomtck                  ; back to 8 MHz
+s_ok:   ADD     r4, r7, r7              ; 2L: the tick in 1/256 clocks
+        MOV     r5, r4
+        SHRI    r5, 8
+        CSRW    TICK_INT, r5
+        SHLI    r4, 8
+        SHRI    r4, 8
+        CSRW    TICK_FRAC, r4
+        PUSH    r7                      ; L
+        JMP     cmd
+
+; ------------------------------------------------ thread 2's quarter (spill)
+; The subroutines, called from the code above only, never from each other,
+; so the return stack holds one entry.
+        .org    0x100
+
+; tmo: TD = NOW + r5, for a WAITP timeout. Uses r4.
+tmo:    CSRR    r4, NOW
+        ADD     r4, r4, r5
+        CSRW    TD, r4
+        RET
+
+; txb: r3 bits from r0, MSB (bit 15) first; the first fall 12 ticks from
+; now. A 1 is released at F + 4 and the next fall is at F + 16; a 0 is
+; released at F + 13 and the next fall is at F + 17 (all latched). The
+; next bit is shifted into C before each fall, so that the release is
+; staged in the slot after it. Returns at the last cell's end, TD there.
+txb:    SETD    0
+        SHLI    r0, 1                   ; C = the first bit
+tx_f1:  SETP    BK, 0, D
+        WAITD   12                      ; F: 16 after a 1's fall
+tx_b:   SETP    BK, 1, D
+        BNC     tx_0
+        WAITD   4                       ; a 1: released at F + 4
+        SHLI    r0, 1                   ; C = the next bit
+        DJNZ    r3, tx_f1
+        WAITD   12
+        RET
+tx_0:   SHLI    r0, 1                   ; C = the next bit
+        WAITD   13                      ; a 0: released at F + 13
+        DJNZ    r3, tx_f0
+        WAITD   4
+        RET
+tx_f0:  SETP    BK, 0, D
+        WAITD   4                       ; F: 17 after a 0's fall
+        SETP    BK, 1, D
+        BNC     tx_0
+        WAITD   4                       ; a 1: released at F + 4
+        SHLI    r0, 1
+        DJNZ    r3, tx_f1
+        WAITD   12
+        RET
+
+; rxb: a byte from the target, MSB first, into r0 (0x00bb). Each bit: the
+; fall, released at F + 4, sampled at F + 10 (the SHI a slot later), the
+; next fall at F + 16. The first fall 6 ticks from now. Returns at the
+; last cell's end. Uses r3.
+rxb:    LDI     r3, 8
+        SETD    0
+rx_f:   SETP    BK, 0, D
+        WAITD   6                       ; F
+        SETP    BK, 1, D
+        WAITD   4                       ; released at F + 4
+        WAITD   6                       ; F + 10
+        SHI                             ; the target's bit
+        DJNZ    r3, rx_f
+        WAITD   6                       ; the cell's end, F + 16
+        STSR    r0
+        SHLI    r0, 8
+        SHRI    r0, 8
+        RET
