@@ -1,0 +1,369 @@
+; flex_tx.loom
+; FLEX paging transmitter, 1600 bit/s 2-level FSK: one frame carrying one
+; standard numeric page to a short address, as NRZ data on OUT0 for an FSK
+; transmitter's data input (1 = the high symbol) and the transmitter's key
+; on OUT1.
+;
+; Written on 2026-12-27, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): FLEX is in no design
+; document. Hardware reused from other jobs: the CRC unit (SEMANTICS 6.9),
+; built for the USB and CAN CRCs, computes the BCH(31,21) check bits:
+; FLEX's generator is POCSAG's, x^10+x^9+x^8+x^6+x^5+x^3+1, a 10-bit "CRC"
+; left-aligned in the 16-bit register (CRC_POLY = 0x369 << 6). FLEX sends a
+; word least significant bit first and data bit 0 is the highest
+; coefficient, so the 21 data bits go through the divider LSB first (SHO
+; to no pin, DIR = 0) and REV (put in for MSB-first serial ports) turns the
+; remainder into check bits 30:21. PAR (put in for UART parity) gives the
+; even parity bit 31. The deadline-latched pin write (SETP ... D, SEMANTICS
+; 6.10, built for WS2812) lands every bit edge on the exact clock of its
+; tick. What the firmware does that no hardware does: the frame (preamble,
+; sync 1, the frame information word, sync 2), the block information,
+; address and vector words, the numeric packing and its checksums, idle
+; fill, and the block interleaver, which it runs on the air: bit b of
+; words 0..7 of a block is read out of the eight stored words with a
+; barrel shift (SHR by a register), so no interleaved copy is kept.
+;
+; Sources (the FLEX standard, ARIB STD-43A / TIA-1074, is not free and was
+; not read; tools/protomodels/flex.py cites every figure by file and line):
+; multimon-ng's decoder demod_flex.c, its newer decoder demod_flex_next.c
+; and its generator gen_flex.c. The frame (1.875 s, 3000 bits): preamble
+; of alternating bits starting with 0; sync 1, the 64 bits
+; 0x870C A6C6AAAA 78F3 most significant bit first and inverted (0x870C is
+; 1600 bit/s 2-level); 16 bits of dotting 0101...; the frame information
+; word (FIW: checksum 3:0, cycle 7:4, frame 14:8); sync 2, 40 bits (0101,
+; 0xED84, 1010, 0x127B, MSB first); 11 blocks of 8 words, interleaved.
+; A word is 21 data bits (bit 0 first on the air), 10 check bits, even
+; parity. Block 0 holds the block information word (BIW 0x000807: address
+; field at word 1, vector field at word 2, no priority, carry or collapse),
+; the address (capcode + 0x8000), the vector (standard numeric, type 3; the
+; message from word 3; words - 1 in 16:14; K3-K0 in 20:17; a 4-bit
+; checksum) and the message words; every other word is idle fill,
+; 0x0AAAAA in even words and 0x155555 in odd ones (gen_flex.c's fill).
+; Numeric digits are 4-bit codes, LSB first, from bit 2 of the first
+; message word (bits 1:0 are K5K4), spaces (0xC) to the end of the last.
+; The preamble is the program's choice of length (see cfg): 32 bits makes
+; the frame 3000 bits, 1.875 s; that figure is derived (3000 - 2968), not
+; read in a standard.
+;
+; Tick (set by the host before RUN): ONE bit, 28406 + 64/256 clocks at
+; 45.45 MHz for 1600 bit/s (exact to 1e-9). Every edge is `SETP TXD, v, D`
+; landed by a WAITD, so every bit is exactly one tick, to the clock. The
+; schedule is proved for ticks of TICKMIN clocks or more.
+;
+; Host words (FIFO space, thread 0), one page:
+;   w0  capcode[15:0]
+;   w1  n (digits, 1 to 25) in 15:8, capcode[20:16] in 4:0. The capcode
+;       must be a short address, 1 to 1933312 (address word 0x8001 to
+;       0x1E0000); the program does not check it.
+;   w2  the FIW fields where the FIW holds them: cycle in 7:4, frame in
+;       14:8 (other bits are ignored; the checksum is computed).
+;   then ceil(n / 4) words of digits, four to a word, the first in bits
+;       3:0; nibbles past the n-th are replaced by spaces.
+; Five message words (25 digits) keep the whole page in block 0, so blocks
+; 1 to 10 are idle. The page is encoded, check bits and all, before the
+; key goes up, so the host may push at any pace. Nothing goes to OUTQ.
+; Between frames the key is down and TXD low.
+;
+; Configuration: `cfg` (data memory, loaded with the image; the host may
+; rewrite it before RUN): preamble bit pairs, 1 to 65535. Reset value 16
+; (32 bits, the 3000-bit frame). Read at every page.
+;
+; Size: 272 words: 243 of code (0x000-0x0F2), the header stream and cfg
+; (0x0F5-0x0FF) and block 0's words with the idle word (0x1EC-0x1FD, at
+; the top, above flex_rx.loom). The code spills from thread 0's quarter
+; into thread 1's and the words sit in thread 3's, so threads 1 and 3
+; must not be started with this image; with flex_rx.loom (thread 2,
+; 0x100-0x1E6) the two run together. `--strict`: 20 deadline pairs, worst
+; slack 8 clocks at the 112-clock tick (a bit of the header stream), no
+; `.bounded`: every POP is in the encoding phase,
+; before the SETD that anchors the air.
+;
+; Registers while encoding: r0 r1 a word's low and high halves (data bits
+; 15:0 and 20:16, then the codeword's 15:0 and 31:16), r2 r6 scratch,
+; r3 digits still to pop, r4 the digit word being sent, r5 the slot
+; pointer, r7 0x8000. On the air: r5 the block's slots (block 0, then the
+; idle block), r4 the half being read (low, then high), r3 the bit within
+; it, r1 the word pointer, r2 words left in this bit, r7 halves left, r6
+; blocks left, r0 the word being read.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TXD = OUT0, TXEN = OUT1
+        .equ    TICKMIN = 112
+        .tick   TICKMIN                 ; the shortest one-bit tick the schedule is proved for
+        .equ    FIWO = 5                ; the FIW's offset in the header stream
+        .equ    HDRBITS = 152           ; sync 1 (64), dotting (16), FIW (32), sync 2 (40)
+        .equ    HDR = 0x0F5             ; the header stream and cfg, below thread 2's quarter
+        .equ    CFG = 0x0FF             ;   (constants, so MOV16 makes one word)
+
+start:  SETP    TXD, 0
+        SETP    TXEN, 0
+        .csr    BE_CFG, 0x200           ; DIR = 0 (LSB first), CRC_EN
+        .csr    BE_PINS, 13             ; SHO shifts to no pin: only the CRC sees the bits
+        .csr    CRC_POLY, 0x369 << 6    ; the BCH generator, left-aligned (CRC_INIT = 0)
+
+; ------------------------------------------------------------ encode a page
+page:   POP     r0                      ; capcode[15:0]
+        POP     r1                      ; n, capcode[20:16]
+        POP     r2                      ; cycle in 7:4, frame in 14:8
+        MOV16   r5, HDR + FIWO
+        ST      r2, r5, 0               ; the FIW's data, checksum later
+        MOV     r3, r1
+        SHRI    r3, 8                   ; n
+        SHLI    r3, 2                   ; r3 = digit bits still to come
+        ANDI    r1, 31
+        MOV16   r7, 0x8000
+        ADD     r0, r0, r7              ; the address word: capcode + 0x8000
+        BNC     ad0
+        ADDI    r1, 1                   ; the carry into bit 16
+ad0:    MOV16   r5, blk
+        ST      r0, r5, 2               ; word 1: the address
+        ST      r1, r5, 3
+        MOV16   r0, 0x0807              ; word 0: the BIW (address field at 1,
+        LDI     r1, 0                   ;   vector field at 2, checksum 7)
+        ST      r0, r5, 0
+        ST      r1, r5, 1
+        ADDI    r5, 6                   ; word 3: the first message word
+        LDI     r6, 0                   ; bits left in r4
+        LDI     r2, 19                  ; word 3 starts with K5K4 (zero for now)
+; Digits LSB first, packed from the top: each bit enters at bit 20 and the
+; 21-bit word shifts right, so the first bit in ends at bit 0. Once the
+; digits are out (at a nibble boundary) spaces follow to the end of the
+; word; the words end with the first word end after the digits.
+mw:     LDI     r0, 0
+        LDI     r1, 0
+mb:     CMPI    r6, 0
+        BNZ     mt
+        MOV16   r4, 0xCCCC              ; four spaces, unless digits are due
+        LDI     r6, 16
+        CMPI    r3, 0
+        BZ      mt
+        POP     r4                      ; four digits (the last word's extra
+mt:     SUBI    r6, 1                   ;   nibbles are never sent)
+        SHRI    r4, 1                   ; C = the next bit
+        BNC     mt0
+        ORI     r1, 32                  ; in at bit 21 ...
+mt0:    SHRI    r0, 1
+        SHRI    r1, 1                   ; ... shifted to bit 20; C = old bit 16
+        BNC     mt1
+        OR      r0, r0, r7              ; to bit 15
+mt1:    CMPI    r3, 0
+        BZ      mt2
+        SUBI    r3, 1
+        BNZ     mt2
+        LDI     r6, 0                   ; the last digit bit: spaces from here
+mt2:    DJNZ    r2, mb
+        ST      r0, r5, 0
+        ST      r1, r5, 1
+        ADDI    r5, 2
+        LDI     r2, 21
+        CMPI    r3, 0
+        BNZ     mw
+        MOV     r4, r5                  ; the slot after the message
+; K: the bytes 7:0, 15:8 and bits 20:16 of every message word summed, mod
+; 256; K = ~(low 6 bits + high 2 bits), 6 bits. r4 = the slot after them.
+        MOV16   r5, blk + 6
+        LDI     r2, 0
+ks:     LD      r0, r5, 0
+        LD      r1, r5, 1
+        ADD     r2, r2, r1              ; bits 20:16
+        MOV     r1, r0
+        SHRI    r1, 8
+        ADD     r2, r2, r1              ; bits 15:8
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ADD     r2, r2, r0              ; bits 7:0
+        ADDI    r5, 2
+        CMP     r5, r4
+        BNZ     ks
+        SHLI    r2, 8
+        SHRI    r2, 8                   ; mod 256
+        MOV     r0, r2
+        SHRI    r0, 6
+        ANDI    r2, 63
+        ADD     r2, r2, r0
+        NOT     r2, r2
+        ANDI    r2, 63                  ; K
+        MOV16   r5, blk + 6
+        LD      r0, r5, 0
+        MOV     r1, r2
+        SHRI    r1, 4
+        OR      r0, r0, r1              ; K5K4 into bits 1:0 of word 3
+        ST      r0, r5, 0
+; Word 2, the vector: type 3 in 6:4, start 3 in 13:7, N - 1 in 16:14,
+; K3-K0 in 20:17, the checksum in 3:0.
+        MOV16   r0, blk + 8
+        SUB     r0, r4, r0
+        SHRI    r0, 1                   ; N - 1
+        MOV     r1, r0
+        SHRI    r1, 2                   ; its bit 2 is bit 16
+        ANDI    r2, 15
+        SHLI    r2, 1
+        OR      r1, r1, r2
+        SHLI    r0, 14
+        MOV16   r2, 3 << 4 | 3 << 7
+        OR      r0, r0, r2
+        CALL    cks
+        MOV16   r5, blk
+        ST      r0, r5, 4
+        ST      r1, r5, 5
+        MOV16   r5, HDR + FIWO          ; the FIW's checksum
+        LD      r0, r5, 0
+        LDI     r1, 0
+        CALL    cks
+        ST      r0, r5, 0
+        ST      r1, r5, 1
+; Idle fill: 0x0AAAAA in even words, 0x155555 (its complement) in odd
+; ones, from the slot after the message to word 7, and word 8: the idle
+; word every later block repeats (the complement of a codeword is a
+; codeword, since x + 1 does not divide the generator, and its parity
+; stays even, so odd idle words are sent as the even one inverted).
+        MOV16   r0, 0xAAAA
+        LDI     r1, 0x0A
+        MOV     r2, r4
+        ANDI    r2, 2                   ; an odd word (blk is a multiple of 4)
+        BZ      fl
+        NOT     r0, r0
+        XORI    r1, 31
+fl:     ST      r0, r4, 0
+        ST      r1, r4, 1
+        NOT     r0, r0
+        XORI    r1, 31
+        ADDI    r4, 2
+        MOV16   r2, blk + 18
+        CMP     r4, r2
+        BNZ     fl
+; Check bits for the FIW and the nine stored words.
+        MOV16   r5, HDR + FIWO
+        CALL    enc
+        MOV16   r5, blk
+        LDI     r4, 9
+en:     CALL    enc
+        DJNZ    r4, en
+
+; ------------------------------------------------------------ the air
+        MOV16   r2, CFG
+        LD      r2, r2, 0               ; preamble bit pairs
+        SETD    0
+        SETP    TXEN, 1, D              ; key up on a tick, one bit before the preamble
+        WAITD   2                       ; (two: the SETD may read NOW just before a tick)
+pre:    SETP    TXD, 0, D               ; alternating, a 0 first
+        WAITD   1
+        SETP    TXD, 1, D
+        WAITD   1
+        DJNZ    r2, pre
+        MOV16   r5, HDR                 ; sync 1, dotting, FIW, sync 2: LSB first
+        LDI     r3, HDRBITS
+hw:     LD      r0, r5, 0
+        ADDI    r5, 1
+        LDI     r2, 16
+hb:     SHRI    r0, 1                   ; C = the bit
+        BC      hb1
+        SETP    TXD, 0, D
+        WAITD   1                       ; it starts
+        JMP     hbn
+hb1:    SETP    TXD, 1, D
+        WAITD   1
+hbn:    SUBI    r3, 1
+        BZ      blocks
+        DJNZ    r2, hb
+        JMP     hw
+; 11 blocks, interleaved: bit b of words 0..7, b = 0..31. Block 0 is read
+; from its eight words (stride 2); blocks 1 to 10 from the idle word
+; alone (stride 0), inverted in odd words (r4 = 1 selects that).
+blocks: MOV16   r5, blk
+        LDI     r7, 2
+        LDI     r4, 0
+        LDI     r6, 11
+bk:     LDI     r3, 0
+bb:     MOV     r1, r3
+        SHRI    r1, 4
+        ADD     r1, r1, r5              ; the low or the high half
+        LDI     r2, 8
+bw:     LD      r0, r1, 0
+        SHR     r0, r0, r3              ; (by b mod 16)
+        TEST    r2, r4                  ; an odd idle word: r2 = 7, 5, 3, 1
+        BZ      bw0
+        XORI    r0, 1
+bw0:    SHRI    r0, 1                   ; C = bit b of this word
+        BC      bw1
+        SETP    TXD, 0, D
+        WAITD   1
+        JMP     bwn
+bw1:    SETP    TXD, 1, D
+        WAITD   1
+bwn:    ADD     r1, r1, r7
+        DJNZ    r2, bw
+        ADDI    r3, 1
+        CMPI    r3, 32
+        BNZ     bb
+        MOV16   r5, blk + 16            ; the idle word
+        LDI     r7, 0
+        LDI     r4, 1
+        DJNZ    r6, bk
+        SETP    TXEN, 0, D              ; key down at the end of the last bit
+        WAITD   1
+        SETP    TXD, 0
+        JMP     page
+
+; ------------------------------------------------------------ subroutines
+; cks: r0 = bits 15:0 (3:0 zero), r1 = bits 20:16; puts the checksum in
+; r0[3:0] so that the nibbles 3:0..19:16 and bit 20 sum to 0xF mod 16.
+cks:    MOV     r2, r1
+        SHRI    r2, 4                   ; bit 20
+        ADD     r2, r2, r1              ; + bits 19:16 (only the sum mod 16 counts,
+        MOV     r6, r0                  ;   so whole shifted values may be added)
+ck1:    ADD     r2, r2, r6              ; + bits 7:4, 11:8, 15:12 (3:0 are zero)
+        SHRI    r6, 4
+        BNZ     ck1
+        NOT     r2, r2                  ; 15 - sum, mod 16
+        ANDI    r2, 15
+        OR      r0, r0, r2
+        RET
+
+; enc: the 21 data bits at r5 (15:0, 20:16) become the codeword in place;
+; r5 += 2. The CRC unit divides them LSB first (SHO to no pin, CNT
+; counting); REV puts the remainder's x^9 coefficient at bit 0, which is
+; check bit 21; PAR makes bit 31 even parity. Needs r7 = 0x8000.
+enc:    LD      r0, r5, 0
+        LD      r1, r5, 1
+        CRCI
+        LDSR    r0
+        LDI     r2, 16
+        CSRW    CNT, r2
+en1:    SHO
+        BNZ     en1
+        LDSR    r1
+        LDI     r2, 5
+        CSRW    CNT, r2
+en2:    SHO
+        BNZ     en2
+        STCRC   r2                      ; the remainder in CRC[15:6]
+        REV     r2, r2                  ; x^9 .. x^0 at bits 0..9
+        SHLI    r2, 5
+        OR      r1, r1, r2              ; check bits 30:21
+        XOR     r2, r0, r1
+        PAR     r2, r2                  ; C = odd so far
+        BNC     en3
+        OR      r1, r1, r7              ; bit 31: even parity
+en3:    ST      r0, r5, 0
+        ST      r1, r5, 1
+        ADDI    r5, 2
+        RET
+
+; ------------------------------------------------------------ data
+; The header stream, LSB first: sync 1 (0x870C A6C6AAAA 78F3, MSB first,
+; inverted), the dotting 0101..., the FIW (built per page), sync 2 (0101,
+; 0xED84, 1010, 0x127B, MSB first; 40 bits, the last word's low 8 used).
+        .org    HDR
+hdr:    .word   0xCF1E, 0x9C9A, 0xAAAA, 0x30E1
+        .word   0xAAAA
+        .word   0, 0
+        .word   0x1B7A, 0x4852, 0x00DE
+cfg:    .word   16                      ; preamble bit pairs: 32 bits (header)
+; At the top of the memory, above flex_rx.loom (0x100 up): block 0's
+; words and the idle word, 0x1EC-0x1FD. blk is a multiple of 4: the idle
+; fill takes a word's parity from bit 1 of its slot address.
+        .org    0x1EC
+blk:    .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; block 0: eight words
+        .word   0, 0                    ; the idle word
