@@ -164,3 +164,4 @@ q85	test_fw	test_fw_insteon	test_insteon_tx_first_packet_at_the_crossing$
 q86	test_fw	test_fw_acars	test_acars_loopback_short$
 q87	test_fw	test_fw_tpms	test_tpms_tx_and_rx_together$
 q88	test_fw	test_fw_daikin	test_daikin_rx_bad_sum_short_frames$
+q90	test_fw	test_fw_flex	test_flex_tx_block0$
