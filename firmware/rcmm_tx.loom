@@ -1,0 +1,152 @@
+; rcmm_tx.loom
+; Philips RC-MM infrared transmitter on OUT0, fed by the host through INQ[0].
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; infrared: there is no PWM and no carrier generator. As ir_nec_tx.loom does,
+; the program makes the 36 kHz carrier itself with two pieces of hardware
+; built for other jobs: the deadline-latched pin write (`SETP pin, v, D`,
+; SEMANTICS 6.10, D-016), built so that WS2812 pulses land on the exact
+; clock, and the fractional tick divider (TICK_FRAC, SEMANTICS 4), built for
+; UART rates. Every carrier edge is a staged write landed by a WAITD on its
+; tick. What the firmware does that no hardware does: the carrier, the
+; header, the 2-bit pulse-distance symbols, the final mark and the 27.778 ms
+; repetition grid. It needs the FIFOs (POP) and the latch, nothing else.
+;
+; RC-MM ("multimedia", Philips; the specification is not public). Sources:
+; SB-Projects' RC-MM page, Linux drivers/media/rc/ir-rcmm-decoder.c and
+; IRremoteESP8266 src/ir_RCMM.cpp, which agree on every time below. Carrier
+; 36 kHz (duty 1:3 or 1:4; this program uses 1:3, as IRremoteESP8266 does).
+; In carrier periods (27.778 us): a header of 15 periods of carrier (416.7 us)
+; and 10 of space (277.8 us), then per 2-bit symbol, most significant first,
+; 6 periods of carrier (166.7 us) and 10, 16, 22 or 28 of space (277.8,
+; 444.4, 611.1, 777.8 us) for 00, 01, 10, 11, then a final 6-period mark.
+; A message is 12, 24 or 32 bits (6, 12 or 16 symbols).
+;
+; Pin: LED = OUT0, push-pull, high = LED on, through a transistor. Idle low.
+;
+; Host command format (FIFO space, thread 0). Bits 15:14 of the first word
+; give the length:
+;   01  12 bits: bits 11:0 the message (mode 11:10, address 9:8, data 7:0)
+;   10  24 bits: bits 7:0 the message bits 23:16; word 2 bits 15:0
+;   11  32 bits: word 2 the message bits 31:16; word 3 bits 15:0
+;   00  not a message: the word is dropped.
+; Bits 13:12 (and 13:8 for 24 bits, 13:0 for 32) of the first word are
+; ignored. The mode, address and customer fields are the message's own top
+; bits: the host writes them in place. Nothing is ever pushed to OUTQ.
+;
+; Repetition. A message starts 1000 carrier periods (27.778 ms, SB-Projects'
+; repetition time and IRremoteESP8266's kRcmmRptLength) after the start of
+; the one before, if the host has queued it by then: exactly when the code
+; from the grid's last WAITD to the SETD below (about 22 slots) fits in one
+; tick, as it does at 45.45 MHz; a few ticks later at a 16-clock tick.
+; Otherwise it starts 2 ticks after its words are in INQ. So the gap after
+; the final mark is never under 27.778 - 16.0 = 11.8 ms, well over the 3.36 ms
+; minimum. A held key is a stream of the same message.
+;
+; Tick (set by the host before RUN, the M2 convention: the clock is the
+; board's): a third of a carrier period, TICK = f_clk / 108 kHz.
+;   45.45 MHz: TICK_INT 420, TICK_FRAC 213: 420.83203 clocks (ideal
+;     420.83333). Carrier 36,000.11 Hz, +3.1 ppm.
+;   1.728 MHz (the RTL tests): TICK_INT 16, TICK_FRAC 0: exactly 36 kHz.
+; The deadline schedule is proved for ticks of 16 clocks or more (.tick).
+;
+; Envelope. A burst of n carrier cycles (one tick high, two low) lasts
+; 3n - 2 ticks from its first rise to its last fall; a burst of n cycles
+; followed by m periods of space puts the next rise exactly 3(n + m) ticks
+; after its first: every start-to-start time is exact in ticks, as the
+; sources count it (n pulses, then the space). The space after the last
+; fall is 3m + 2 ticks.
+;
+; Timing. Each edge is `SETP LED, v, D` and the WAITD that lands it. The
+; burst loop is ir_nec_tx's subroutine. A symbol's space is waited in two
+; parts, 18 ticks per step of the symbol value first, then 30 ticks, so the
+; next symbol is prepared while the deadline after it is long.
+;
+; Registers: r0 the first word, r1 the cycle count, r2 the bits not yet sent
+; (left aligned), r3 the second 16 bits (24 and 32), r4 symbols left in r2,
+; r5 1 while r3 is still to send, r6 periods left to the next start, r7 the
+; symbol value then scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   LED = OUT0
+        .tick   16                      ; the shortest tick the schedule is proved for
+        .equ    HCYC  = 15              ; header carrier cycles
+        .equ    SCYC  = 6               ; symbol and final mark carrier cycles
+        .equ    SSP   = 3 * 10          ; a 10-period space less the burst's 2 ticks
+        .equ    STEP  = 3 * 6           ; each step of the symbol value adds 6 periods
+        .equ    GRID  = 1000 - 25 - 6   ; periods: the grid less the header and the tail
+
+start:  SETP    LED, 0                  ; LED off
+
+; Idle: wait for a message; drop a word with length bits 00.
+idle:   POP     r0                      ; blocks while INQ is empty
+        MOV     r7, r0
+        SHRI    r7, 14                  ; the length code
+        BZ      idle                    ; 00: not a message
+        MOV     r2, r0
+        SHLI    r2, 4                   ; 12 bits, left aligned
+        LDI     r4, 6
+        LDI     r5, 0
+        CMPI    r7, 1
+        BZ      go
+        POP     r3                      ; 24 or 32: the next word
+        MOV     r2, r0
+        SHLI    r2, 8                   ; 24: bits 23:16, left aligned
+        LDI     r4, 4
+        LDI     r5, 1
+        CMPI    r7, 2
+        BZ      go
+        MOV     r2, r3                  ; 32: bits 31:16
+        POP     r3                      ; bits 15:0
+        LDI     r4, 8
+go:     MOV16   r6, GRID
+        LDI     r7, 0                   ; no space steps after the header
+        LDI     r1, HCYC
+        SETD    0                       ; re-anchor after the unbounded POPs
+        CALL    burst                   ; the header rise lands 2 ticks on
+
+; Back from a burst at its last fall. Wait the space's steps (r7 of them),
+; prepare the next symbol, then wait the rest and send its mark.
+next:   TEST    r7, r7
+        BZ      prep
+sp:     WAITD   STEP
+        DJNZ    r7, sp
+prep:   TEST    r4, r4
+        BNZ     have
+        TEST    r5, r5
+        BZ      stop                    ; every symbol is out
+        MOV     r2, r3                  ; the second 16 bits
+        LDI     r4, 8
+        LDI     r5, 0
+have:   MOV     r7, r2
+        SHRI    r7, 14                  ; the symbol, 0..3
+        SHLI    r2, 2
+        DEC     r4
+        SUBI    r6, 16                  ; 6 + 10 periods, plus 6 per step
+        ADD     r1, r7, r7
+        ADD     r1, r1, r7
+        ADD     r1, r1, r1              ; 6 * symbol
+        SUB     r6, r6, r1
+        LDI     r1, SCYC
+        WAITD   SSP                     ; 2 ticks before the mark
+        CALL    burst
+        JMP     next
+
+; The final mark, then the rest of the repetition grid.
+stop:   LDI     r1, SCYC
+        WAITD   SSP
+        CALL    burst
+gl:     WAITD   3                       ; one carrier period
+        DJNZ    r6, gl
+        JMP     idle
+
+; The carrier: r1 cycles, each a rise, one tick high, two ticks low. Entered
+; with TD two ticks before the first rise; returns with TD at the last fall.
+burst:  SETP    LED, 1, D
+        WAITD   2                       ; the rise lands here
+        SETP    LED, 0, D
+        WAITD   1                       ; the fall, one tick later
+        DJNZ    r1, burst
+        RET

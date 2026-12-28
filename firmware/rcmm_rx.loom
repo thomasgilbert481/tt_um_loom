@@ -1,0 +1,283 @@
+; rcmm_rx.loom
+; Philips RC-MM infrared receiver on IN0, for the output of a demodulating
+; receiver module (low while a 36 kHz burst is present), delivering 12-, 24-
+; and 32-bit messages and errors to the host through OUTQ[0].
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; infrared. As ir_nec_rx.loom does, the program measures with the timed waits
+; (`WAITP ... T` against a deadline, SEMANTICS 6.4), built for the timeouts
+; of PS/2 and I2C clock stretching, and restarts its tick grid on every mark
+; it accepts (a `CSRW TICK_INT` clears ACC, SEMANTICS 4), the hard
+; synchronisation built for the UART, CAN and Manchester receivers. New
+; here: it reads `NOW` at that restart and later writes an absolute deadline
+; into `TD` (`CSRW TD`, SEMANTICS 6.6), so a symbol is timed from the start
+; of its mark to the start of the next mark whatever the mark's own length.
+; What the firmware does that no hardware does: the 2-bit pulse-distance
+; decoding, the windows, the glitch filter and telling the three message
+; lengths apart. It needs the FIFOs (PUSH) and nothing else.
+;
+; RC-MM timing (SB-Projects' RC-MM page, Linux ir-rcmm-decoder.c and
+; IRremoteESP8266 ir_RCMM.cpp agree), in 36 kHz carrier periods (27.778 us):
+; a header of 15 periods of mark and 10 of space, then per 2-bit symbol, most
+; significant first, 6 of mark and 10, 16, 22 or 28 of space (00, 01, 10,
+; 11), then a final 6-period mark. 12, 24 or 32 bits: 6, 12 or 16 symbols.
+; The length is not sent: a message is as long as its symbols, so the
+; receiver knows it only when no mark follows the final one (Linux decides
+; the same way, ir-rcmm-decoder.c lines 125-129 and 31-47).
+;
+; Pin: RX = IN0, idle high (the module's output; it has its own pull-up).
+;
+; Result format (FIFO space read, thread 0), the transmitter's input format.
+; Bits 15:14 of the first word give the kind:
+;   01  12 bits: bits 11:0 the message (mode 11:10, address 9:8, data 7:0)
+;   10  24 bits: bits 7:0 the message bits 23:16 (mode 23:20), then a word
+;       with bits 15:0
+;   11  32 bits: then two words, bits 31:16 and bits 15:0
+;   00  an error: bits 13:8 n, the symbols received whole before it; bit 3
+;       in the header; bit 2 a mark-start to mark-start time (0: a mark);
+;       bits 1:0 the fault: 1 too short, 2 too long, 3 the message ended
+;       after n symbols, not 6, 12 or 16 (or a 17th symbol came).
+; A report is never split: the program blocks on a full OUTQ.
+;
+; Tick (set by the host before RUN): one carrier period, f_clk / 36 kHz.
+;   45.45 MHz: TICK_INT 1262, TICK_FRAC 128 (1262.5 clocks, exact).
+;   1.728 MHz (the RTL tests): TICK_INT 48, TICK_FRAC 0 (exact).
+; TICK_INT must be 48 or more: a SETD must run in the tick its grid restart
+; started (about 10 slots), and the glitch filter is TICK_INT / 4 slots.
+;
+; Windows, in periods. The header mark as Linux's decoder, within +-166 us
+; (6 periods) of 15. A symbol or final mark 2 .. 11: wider than Linux's
+; +-83 us (3 periods), because a mark carries no data and a receiver
+; module's output pulse is the burst length within +-5 periods (below).
+; Each symbol is timed from its mark's start to the next mark's start: 16,
+; 22, 28 or 34 periods (mark plus space) within +-3 periods, Linux's +-83 us
+; on the space, so the windows meet; the header's 25 within +-6:
+;   header mark        9 .. 21      header start to start   19 .. 31
+;   symbol mark        2 .. 11      start to start: 13 .. 19 is 00,
+;                                   19 .. 25 01, 25 .. 31 10, 31 .. 37 11
+; Over 37 periods with no mark after a mark: the message has ended. Timing
+; from mark start to mark start, not the space alone, makes the decision
+; immune to the receiver module stretching or shortening its low pulses
+; (a TSOP's output pulse is the burst length within +-5 carrier periods),
+; which moves a mark's end but not its start. A mark shorter than a header
+; on an idle line is noise and is ignored silently; every other violation
+; ends the message with an error word, and the receiver waits for an idle
+; line and a new header.
+;
+; Glitch filter. An edge counts only if the new level is still there one
+; tick (27.8 us) later; a shorter pulse is ignored and the wait goes on
+; against the same deadline. A confirmed fall restarts the tick grid one
+; tick after the edge, so every window edge below is one tick (G) earlier.
+;
+; How a symbol is measured: at a confirmed fall (a mark's start) the grid
+; restarts and r1 = NOW. SETD and two whigh waits check the mark's end; then
+; `CSRW TD` sets TD = r1 + 13 - G, wlow waits against it (too short), and
+; four inline waits against four SETD 6 steps follow; the step in which the
+; next fall comes is the symbol. A timed-out wait completes on its tick and
+; the next SETD follows a slot later in the same tick, so the chain does not
+; drift. There is no WAITD in the program, so the deadline checker has no
+; pair to prove.
+;
+; Measurement error. A mark start is seen 2 to 5 clocks after it (the input
+; synchroniser and the slot grid), or up to 3 slots later if it comes just
+; after a window edge, while the next wait is being set; the grid restart
+; that times the next symbol inherits that. A first version waited the four
+; windows through wlow (6 slots between waits) and misread symbols whose
+; spaces were 2.4 periods off nominal at a 48-clock tick; inline, the error
+; is under 20 clocks: 0.4 period at 48 clocks a tick, 0.016 at 45.45 MHz.
+;
+; Size: 139 words, more than a thread's quarter of 128: run on thread t
+; (0, 1 or 2), it spills 11 words into thread t + 1's quarter, so thread
+; t + 1 must not run a program of its own (rcmm_tx on thread 0 and rcmm_rx
+; on thread 1 fit together).
+;
+; Registers: r0 the item being measured, then the symbol; r1 NOW at the last
+; mark's start; r2:r3 the bits so far (32 bits, shifted in at r3's bottom);
+; r4 symbols received; r5 the glitch-filter delay in slots; r6 = TICK_INT
+; for the restarts; r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0
+        .tick   48                      ; TICK_INT 48 or more (header)
+        .equ    G      = 1              ; glitch filter, ticks
+        .equ    HMMIN  = 9 - G          ; header mark
+        .equ    HMMAX  = 21 - G
+        .equ    HPMIN  = 19 - G         ; header start to start
+        .equ    HPMAX  = 31 - G
+        .equ    MMIN   = 2 - G          ; symbol and final mark
+        .equ    MMAX   = 11 - G
+        .equ    S0     = 13 - G         ; the first symbol window edge
+        .equ    STEP   = 6              ; each symbol window
+        .equ    I_HEAD  = 8             ; item bits of an error word
+        .equ    I_SPACE = 4
+        .equ    E_SHORT = 1             ; fault bits
+        .equ    E_LONG  = 2
+        .equ    E_LEN   = 3
+
+start:  CSRR    r6, TICK_INT            ; P, kept for the restarts
+        MOV     r5, r6
+        SHRI    r5, 2                   ; P / 4 slots = 1 tick: the glitch filter,
+        SUBI    r5, 4                   ; less the 4 other slots of wlow
+
+; Hunt for a header: an idle (high) line first, then a confirmed mark.
+hunt:   LDI     r2, 0
+        LDI     r3, 0
+        LDI     r4, 0                   ; no symbol yet
+        WAITP   RX, 1
+h2:     SETD    255                     ; re-armed every 255 ticks
+        CALL    wlow
+        BT      h2                      ; no mark yet
+        LDI     r0, I_HEAD
+        SETD    HMMIN                   ; the header mark, 9 .. 21 periods
+        CALL    whigh
+        BNT     hunt                    ; too short for a header: noise, ignored
+        SETD    HMMAX - HMMIN
+        CALL    whigh
+        BT      elong                   ; too long
+        ORI     r0, I_SPACE             ; header start to start, 19 .. 31
+        MOV     r7, r1
+        ADDI    r7, HPMIN
+        CSRW    TD, r7
+        CALL    wlow
+        BNT     eshort                  ; too short
+        SETD    HPMAX - HPMIN
+        CALL    wlow
+        BT      elong                   ; too long
+        JMP     mark                    ; the first symbol's mark has started
+
+; A symbol ended at the fall just confirmed: r0 = its value. Enter it and
+; check the new mark, 2 .. 11 periods.
+got:    SETD    MMIN
+        INC     r4
+        CMPI    r4, 17
+        BZ      elen                    ; a 17th symbol: no such message
+        MOV     r7, r3
+        SHRI    r7, 14
+        SHLI    r2, 2
+        OR      r2, r2, r7
+        SHLI    r3, 2
+        OR      r3, r3, r0
+        JMP     mw
+mark:   SETD    MMIN
+mw:     LDI     r0, 0                   ; item: a mark
+        CALL    whigh
+        BNT     eshort                  ; too short
+        SETD    MMAX - MMIN
+        CALL    whigh
+        BT      elong                   ; too long
+
+; The next mark's start, timed from this one's: a symbol in one of four
+; windows, or none within 37 periods: the end of the message.
+        LDI     r0, I_SPACE
+        MOV     r7, r1
+        ADDI    r7, S0
+        CSRW    TD, r7
+        CALL    wlow
+        BNT     eshort                  ; too short
+; The four symbol windows are waited inline, not through wlow: after a
+; window's deadline the next wait starts 2 slots later (BNT, SETD), so a
+; mark that starts just after a window edge is seen at most 3 slots late,
+; and the grid restart that times the next symbol is as late as that.
+        SETD    STEP
+w0:     WAITP   RX, 0, T
+        BNT     f0                      ; 00
+        SETD    STEP
+w1:     WAITP   RX, 0, T
+        BNT     f1                      ; 01
+        SETD    STEP
+w2:     WAITP   RX, 0, T
+        BNT     f2                      ; 10
+        SETD    STEP
+w3:     WAITP   RX, 0, T
+        BNT     f3                      ; 11
+        JMP     end                     ; no mark: the message has ended
+
+; A fall in window k: the glitch filter and the restart of wlow, inline (its
+; CSRW is 4 + r5 slots after the WAITP, as in wlow), then the symbol is k.
+f0:     MOV     r7, r5
+fd0:    DJNZ    r7, fd0
+        JP      RX, 1, w0               ; a glitch: back to the same window
+        CSRW    TICK_INT, r6
+        CSRR    r1, NOW
+        LDI     r0, 0
+        JMP     got
+f1:     MOV     r7, r5
+fd1:    DJNZ    r7, fd1
+        JP      RX, 1, w1
+        CSRW    TICK_INT, r6
+        CSRR    r1, NOW
+        LDI     r0, 1
+        JMP     got
+f2:     MOV     r7, r5
+fd2:    DJNZ    r7, fd2
+        JP      RX, 1, w2
+        CSRW    TICK_INT, r6
+        CSRR    r1, NOW
+        LDI     r0, 2
+        JMP     got
+f3:     MOV     r7, r5
+fd3:    DJNZ    r7, fd3
+        JP      RX, 1, w3
+        CSRW    TICK_INT, r6
+        CSRR    r1, NOW
+        LDI     r0, 3
+        JMP     got
+
+; No mark after the final one: report by length.
+end:    CMPI    r4, 6
+        BZ      r12
+        CMPI    r4, 12
+        BZ      r24
+        CMPI    r4, 16
+        BNZ     elen
+        LDI     r0, 0
+        LDIH    r0, 0xC0                ; 32 bits: three words
+        PUSH    r0                      ; blocks while OUTQ is full
+        PUSH    r2
+        PUSH    r3
+        JMP     hunt
+r24:    MOV     r0, r2                  ; bits 23:16
+        LDIH    r0, 0x80
+        PUSH    r0
+        PUSH    r3
+        JMP     hunt
+r12:    LDI     r7, 0
+        LDIH    r7, 0x40
+        OR      r0, r3, r7              ; bits 11:0
+        PUSH    r0
+        JMP     hunt
+
+; Errors: r0 holds the item; n = r4 symbols were received whole.
+eshort: ORI     r0, E_SHORT
+        JMP     err
+elong:  ORI     r0, E_LONG
+        JMP     err
+elen:   LDI     r0, E_LEN
+err:    MOV     r7, r4
+        SHLI    r7, 8
+        OR      r0, r0, r7
+        PUSH    r0
+        JMP     hunt                    ; which waits for an idle line first
+
+; wlow / whigh: wait until RX is low / high or TD is reached, through the
+; glitch filter. T = 1: TD came first. T = 0: the new level held for r5
+; slots (1 tick). A level that does not hold is a glitch, and the wait goes
+; on against the same TD. A confirmed fall (wlow) restarts the tick grid:
+; its CSRW's X cycle is 4 + r5 slots = P clocks after the WAITP that saw the
+; edge, and r1 takes NOW there. A rise (whigh) restarts nothing.
+wlow:   WAITP   RX, 0, T
+        BT      wlr
+        MOV     r7, r5
+wld:    DJNZ    r7, wld
+        JP      RX, 1, wlow             ; high again: a glitch
+        CSRW    TICK_INT, r6            ; the mark's grid starts here
+        CSRR    r1, NOW
+wlr:    RET
+whigh:  WAITP   RX, 1, T
+        BT      whr
+        MOV     r7, r5
+whd:    DJNZ    r7, whd
+        JP      RX, 0, whigh            ; low again: a glitch
+whr:    RET
