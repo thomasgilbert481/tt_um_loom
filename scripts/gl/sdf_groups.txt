@@ -168,3 +168,4 @@ q89	test_fw	test_fw_sarsat	test_sarsat_tx_sends_the_document_example$
 q90	test_fw	test_fw_flex	test_flex_tx_block0$
 q91	test_fw	test_fw_dpaux	test_dpaux_source_reads_receiver_caps$
 q92	test_fw	test_fw_wol	test_wol_ethertype_0842_unicast_wakes$
+q93	test_fw	test_fw_enocean	test_enocean_tx_sends_a_rocker_press$
