@@ -10,133 +10,52 @@ protocols it was not designed for. The hardware was declared complete on
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
 There are 305 programs written after the hardware froze (304 for
-protocols Loom was not designed for, plus `ps2_device`): 157
-written on fdd16ef's RTL (counted by hand: `tools/counts.py` counts
-the 309 `.loom` files that are not design targets, which include
-`eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, and does not know
-which RTL a program was written on;
-[Counts](VERIFICATION_REPORT.md#counts)) and 10 written the same way on
-the 19a5513 RTL (the submission until 2026-12-15) from 2026-11-24 to 2026-11-26/27 (MFM floppy,
-EPC Gen2 UHF RFID, IEEE 802.15.4 868 MHz, RDS/RBDS and NFC-A, one pair
-each, rows below), which count by the director's decision of
-2026-11-25 because they were written under the same rules and timed the same way as the others;
-19a5513 also runs the 157 unchanged. Three more were written the same way
-on 2026-12-15/16 on the RTL of the submitted build (033939f): `crsf_rx`
-and `crsf_tx` (CRSF) and `spdif_rx` (an S/PDIF receiver). Four more were
-written the same way on 2026-12-16 on the same RTL: `midi_in` and
-`midi_out` (MIDI 1.0) and `iso7816_card` and `iso7816_reader`
-(ISO/IEC 7816-3, T=0). Three more were written the same way on
-2026-12-16 on the same RTL: `sport_sensor` and `sport_poller` (FrSky
-S.Port) and `ps2_device`, the device side of PS/2. PS/2 is a design
-target only from the host side (`ps2_host`, which only listens), so
-`ps2_device` adds a program, not a protocol. Four more were written the
-same way on 2026-12-17 on the same RTL: `cctalk_host` and
-`cctalk_device` (ccTalk, the coin and note acceptor bus) and
-`sio_device` and `sio_computer` (the Atari 8-bit SIO bus). Four more
-were written the same way later on 2026-12-17 on the same RTL:
-`amiga_kbd` and `amiga_host` (the Amiga keyboard link) and
-`mbus_master` and `mbus_meter` (M-Bus, the meter-reading bus of
-EN 13757-2). Three more were written the same way late on 2026-12-17
-(committed on 2026-12-18) on the same RTL: `profibus_master` and
-`profibus_slave` (the data link layer of PROFIBUS DP) and
-`loconet_node` (LocoNet, Digitrax's model-railway bus; one program is
-one node). Four more were written the same way on 2026-12-18 on the
-same RTL: `xt_kbd` and `xt_host` (the IBM PC/XT keyboard link) and
-`mm_central` and `mm_decoder` (Maerklin-Motorola, the older digital
-model-railway track format). Two more were written the same way later
-on 2026-12-18 on the same RTL: `pjon_node` (a node on PJON's
-SoftwareBitBang one-wire bus) and `hart_master` (a HART master over
-Bell 202 FSK). Four more were written the same way late on 2026-12-18
-on the same RTL: `j1850_pwm` (an SAE J1850 PWM node, Ford's OBD-II bus),
-`opentherm_master` and `opentherm_slave` (OpenTherm, the thermostat to
-boiler link) and `tilink_node` (one end of the TI graphing-calculator
-link). Six more were written the same way after midnight on 2026-12-19
-on the same RTL: `asi_master` and `asi_slave` (AS-Interface, the
-actuator-sensor bus), `psx_pad` and `psx_host` (the PlayStation
-controller link) and `pulse_dial_tx` and `pulse_dial_rx` (rotary pulse
-dialing). Four more were written the same way later on 2026-12-19:
-`somfy_tx` and `somfy_rx` (Somfy RTS, at baseband) and `m0110_kbd` and
-`m0110_host` (the Macintosh M0110 keyboard link). Three more were
-written the same way later still on 2026-12-19: `updi_host` (a
-Microchip UPDI programmer; its target is a model only) and `oregon_tx`
-and `oregon_rx` (Oregon Scientific v2.1, at baseband). Three more
-followed at the end of that night: `bell103_orig` and
-`bell103_answer_rx` (Bell 103, the originate band) and `df1_node`
-(Allen-Bradley DF1 full duplex). One more came last: `wwvb_gen` (the
-WWVB time code generator). One more followed it the same day:
-`hpil_device` (an HP-IL loop device), held off `main` until it had been
-checked against HP's specification, then corrected. Six more were
-written the same way on the night of 2026-12-20/21 on the same RTL:
-`ltalk_node` and `ltalk_send` (Apple LocalTalk), `maple_host` and
-`maple_dev` (the Sega Dreamcast Maple bus) and `zwave_tx` and
-`zwave_rx` (Z-Wave, at baseband). Three more followed later that night:
-`sd_host` (an SD memory card host in SD bus mode) and `disk2_write`
-and `disk2_read` (the Apple II Disk II track format). Three more came
-after them: `nexa_tx` and `nexa_rx` (the Nexa / HomeEasy
-self-learning remote, at baseband) and `adsb_rx` (a Mode S / ADS-B
-receiver, at baseband). Four more came last that night: `a717_tx` and
-`a717_rx` (the ARINC 717 flight data recorder link) and
-`c64tape_save` and `c64tape_load` (the Commodore 64 Datasette tape
-format). Five more were written the next night, 2026-12-22, on the
-same RTL: `eth_ping` (an IPv4 station that answers ARP and ping over
-10BASE-T), `fdxb_tag` and `fdxb_reader` (FDX-B animal identification)
-and `gbprinter_dev` and `gbprinter_host` (the Game Boy Printer and the
-console's side of its link). Four more were written on 2026-12-23, on
-the same RTL: `cc608_enc` and `cc608_dec` (closed captions on line 21
-of the composite NTSC picture, and a decoder for them) and `flexray_tx`
-and `flexray_rx` (FlexRay frame coding at 2.5 Mbit/s). Four more were
-written later that night, on the same RTL: `nfcv_card` and
-`nfcv_reader` (an ISO/IEC 15693 vicinity card and reader at baseband)
-and `srxl2_device` and `srxl2_master` (both ends of Spektrum's SRXL2
-receiver link). Two more were written after them, on the same RTL:
-`qspi_flash` (a quad-SPI NOR flash reader) and `usbpd_sink` (a USB
-Power Delivery sink on the CC wire). Three more were written after
-those, on the same RTL: `vitc_enc` (vertical interval time code on
-composite NTSC) and `msf_gen` and `msf_rx` (the UK's MSF time code at
-baseband). Six more were written after those, on the same RTL, on
-2026-12-23 and 2026-12-24: `tpi_host` and `tpi_target` (the AVR Tiny
-Programming Interface), `dxl_servo` and `dxl_master` (ROBOTIS DYNAMIXEL
-Protocol 2.0) and `pt2262_tx` and `pt2262_rx` (the PT2262 and EV1527
-433 MHz remote codes at baseband). Five more were written after those,
-on the same RTL, on 2026-12-24: `canfd_tx` (a CAN FD transmitter with
-bit-rate switching), `qi_rx_tx` and `qi_decode` (the packets of Qi
-wireless charging at baseband) and `wmbus_t_tx` and `wmbus_t_rx`
-(Wireless M-Bus mode T1 at baseband). Five more were written after
-those, on the same RTL, on 2026-12-24: `t5577_writer` and `t5577_tag`
-(the T5577 rewritable 125 kHz RFID tag and its writer), `iebus_node`
-(NEC IEBus as Toyota's AVC-LAN runs it) and `same_enc` and `same_dec`
-(the NOAA Weather Radio SAME / EAS alert headers). Six more were
-written after those, on the same RTL, late on 2026-12-24: `dcs_tx` and
-`dcs_rx` (DCS, the digital squelch of FM two-way radios), `navtex_tx`
-and `navtex_rx` (NAVTEX, SITOR-B, at baseband) and `keeloq_tx` and
-`keeloq_rx` (a KeeLoq code-hopping remote and receiver). Six more were
-written after those, on the same RTL, on 2026-12-25: `cltu_tx` and
-`cltu_rx` (the CCSDS telecommand CLTU), `jjy_gen` and `jjy_rx`
-(Japan's JJY time code at baseband) and `smbus_device` and
-`smbus_host` (SMBus with PEC, the clock-low timeout and ARP). Four more
-were written after those, on the same RTL, later on 2026-12-25:
-`ble_adv_tx` and `ble_adv_rx` (Bluetooth LE advertising at baseband)
-and `oqpsk_tx` and `oqpsk_rx` (the IEEE 802.15.4 O-QPSK PHY of the
-2450 MHz band). Two more came after them the same day, on the same
-RTL: `itm_swo_tx` and `itm_swo_rx` (Arm ITM trace on SWO). One more
-came after those the same day, on the same RTL: `canfd_rx` (a CAN FD
-receiver for the frames `canfd_tx` sends, at a lower data rate). Six
-more were written late on 2026-12-25, on the same RTL: `ais_tx` and
-`ais_rx` (AIS, the ship Automatic Identification System, at baseband),
-`modeac_xpdr` and `modeac_rx` (an SSR Mode A/C transponder and reply
-decoder at baseband) and `dsc_tx` and `dsc_rx` (VHF Digital Selective
-Calling at baseband). Four more were written on 2026-12-26, on the same
-RTL: `sgpio_init` and `sgpio_target` (an SGPIO initiator and target,
-the drive-backplane LED bus of SFF-8485) and `ebus_master` and
-`ebus_slave` (eBUS, the heating-system bus). Six more were written
-later on 2026-12-26, on the same RTL: `ibus_servo_rx` and `ibus_sensor`
-(a FlySky i-BUS servo receiver and sensor), `insteon_tx` and
-`insteon_rx` (INSTEON powerline) and `acars_tx` and `acars_rx` (ACARS,
-the aircraft VHF datalink, at baseband). Four more were written after
-them on 2026-12-26, on the same RTL: `tpms_tx` and `tpms_rx` (a Toyota
-tyre-pressure sensor and its receiver at baseband) and `daikin_tx` and
-`daikin_rx` (Daikin air-conditioner infrared).
-The table has one more row, marked: `hc595_seg7`, the 2026-11-19
+protocols Loom was not designed for, plus `ps2_device`). They were
+counted by hand: `tools/counts.py` counts the 309 `.loom` files that are
+not design targets, which include `eth_tx`, `eth_rx`, `eth_echo` and
+`hc595_seg7`, and does not know which RTL a program was written on
+([Counts](VERIFICATION_REPORT.md#counts)).
+
+- 157 were written on fdd16ef's RTL.
+- 10 were written the same way on the 19a5513 RTL (the submission until
+  2026-12-15). They count by the director's decision of 2026-11-25,
+  because they were written under the same rules and timed the same way
+  as the others. 19a5513 also runs the 157 unchanged.
+- The other 138 were written the same way on the RTL of the submitted
+  build (033939f).
+- PS/2 is a design target only from the host side (`ps2_host`, which
+  only listens), so `ps2_device` adds a program, not a protocol.
+  `spdif_rx` and `canfd_rx` join the S/PDIF and CAN FD rows that
+  `spdif_tx` and `canfd_tx` opened.
+- `hpil_device` was held off `main` until it had been checked against
+  HP's specification, then corrected. `updi_host`'s target is a model
+  only.
+
+The table gives the batches by the date they were written. "Programs
+added" lists each batch's size in the order they were written that day.
+"Protocols added" counts new protocol rows. The running protocol total
+starts from the README's figure for the first 157 (84 protocols) and
+ends at the 165 of [FAMILIES.md](FAMILIES.md). The commit of each batch
+is in the timing table below and in
+[FAMILIES.md](FAMILIES.md#recounting).
+
+| Written | RTL | Programs added | Programs | Protocols added | Programs so far | Protocols so far |
+|---|---|---|---|---|---|---|
+| before 2026-11-13 (D-036) | fdd16ef | 157 | the first 157 | 84 | 157 | 84 |
+| 2026-11-24 to 2026-11-26/27 | 19a5513 | 10, one pair each | MFM floppy, EPC Gen2 UHF RFID, IEEE 802.15.4 868 MHz, RDS/RBDS, NFC-A | 5 | 167 | 89 |
+| 2026-12-15/16 | 033939f | 3, then 4, then 3 | `crsf_rx`, `crsf_tx` (CRSF), `spdif_rx` (S/PDIF receiver); `midi_in`, `midi_out` (MIDI 1.0), `iso7816_card`, `iso7816_reader` (ISO/IEC 7816-3, T=0); `sport_sensor`, `sport_poller` (FrSky S.Port), `ps2_device` | 4 | 177 | 93 |
+| 2026-12-17 | 033939f | 4, then 4, then 3 (late, committed 2026-12-18) | `cctalk_host`, `cctalk_device` (ccTalk), `sio_device`, `sio_computer` (Atari 8-bit SIO); `amiga_kbd`, `amiga_host` (Amiga keyboard link), `mbus_master`, `mbus_meter` (M-Bus, EN 13757-2); `profibus_master`, `profibus_slave` (PROFIBUS DP data link layer), `loconet_node` (LocoNet) | 6 | 188 | 99 |
+| 2026-12-18 | 033939f | 4, then 2, then 4 | `xt_kbd`, `xt_host` (IBM PC/XT keyboard link), `mm_central`, `mm_decoder` (Maerklin-Motorola); `pjon_node` (PJON SoftwareBitBang), `hart_master` (HART over Bell 202 FSK); `j1850_pwm` (SAE J1850 PWM), `opentherm_master`, `opentherm_slave` (OpenTherm), `tilink_node` (TI calculator link) | 7 | 198 | 106 |
+| 2026-12-19 | 033939f | 6 (after midnight), then 4, 3, 3, 1, 1 | `asi_master`, `asi_slave` (AS-Interface), `psx_pad`, `psx_host` (PlayStation controller link), `pulse_dial_tx`, `pulse_dial_rx` (rotary pulse dialing); `somfy_tx`, `somfy_rx` (Somfy RTS), `m0110_kbd`, `m0110_host` (Macintosh M0110 keyboard link); `updi_host` (Microchip UPDI), `oregon_tx`, `oregon_rx` (Oregon Scientific v2.1); `bell103_orig`, `bell103_answer_rx` (Bell 103), `df1_node` (Allen-Bradley DF1); `wwvb_gen` (WWVB); `hpil_device` (HP-IL) | 11 | 216 | 117 |
+| night of 2026-12-20/21 | 033939f | 6, then 3, 3, 4 | `ltalk_node`, `ltalk_send` (Apple LocalTalk), `maple_host`, `maple_dev` (Dreamcast Maple bus), `zwave_tx`, `zwave_rx` (Z-Wave); `sd_host` (SD card host), `disk2_write`, `disk2_read` (Apple II Disk II); `nexa_tx`, `nexa_rx` (Nexa / HomeEasy), `adsb_rx` (Mode S / ADS-B); `a717_tx`, `a717_rx` (ARINC 717), `c64tape_save`, `c64tape_load` (Commodore 64 tape) | 9 | 232 | 126 |
+| 2026-12-22 | 033939f | 5 | `eth_ping` (ARP and ping over 10BASE-T), `fdxb_tag`, `fdxb_reader` (FDX-B), `gbprinter_dev`, `gbprinter_host` (Game Boy Printer) | 3 | 237 | 129 |
+| 2026-12-23 | 033939f | 4, then 4, 2, 3 | `cc608_enc`, `cc608_dec` (line 21 captions), `flexray_tx`, `flexray_rx` (FlexRay at 2.5 Mbit/s); `nfcv_card`, `nfcv_reader` (ISO/IEC 15693), `srxl2_device`, `srxl2_master` (Spektrum SRXL2); `qspi_flash` (quad-SPI flash), `usbpd_sink` (USB Power Delivery sink); `vitc_enc` (VITC), `msf_gen`, `msf_rx` (MSF) | 8 | 250 | 137 |
+| 2026-12-23 and 2026-12-24 | 033939f | 6 | `tpi_host`, `tpi_target` (AVR TPI), `dxl_servo`, `dxl_master` (DYNAMIXEL Protocol 2.0), `pt2262_tx`, `pt2262_rx` (PT2262 and EV1527, 433 MHz codes) | 3 | 256 | 140 |
+| 2026-12-24 | 033939f | 5, then 5, then 6 (late) | `canfd_tx` (CAN FD transmitter), `qi_rx_tx`, `qi_decode` (Qi), `wmbus_t_tx`, `wmbus_t_rx` (Wireless M-Bus T1); `t5577_writer`, `t5577_tag` (T5577, 125 kHz), `iebus_node` (IEBus / AVC-LAN), `same_enc`, `same_dec` (SAME / EAS); `dcs_tx`, `dcs_rx` (DCS squelch), `navtex_tx`, `navtex_rx` (NAVTEX), `keeloq_tx`, `keeloq_rx` (KeeLoq) | 9 | 272 | 149 |
+| 2026-12-25 | 033939f | 6, then 4, 2, 1, 6 (late) | `cltu_tx`, `cltu_rx` (CCSDS CLTU), `jjy_gen`, `jjy_rx` (JJY), `smbus_device`, `smbus_host` (SMBus); `ble_adv_tx`, `ble_adv_rx` (BLE advertising), `oqpsk_tx`, `oqpsk_rx` (802.15.4 O-QPSK, 2450 MHz); `itm_swo_tx`, `itm_swo_rx` (Arm ITM on SWO); `canfd_rx` (CAN FD receiver); `ais_tx`, `ais_rx` (AIS), `modeac_xpdr`, `modeac_rx` (SSR Mode A/C), `dsc_tx`, `dsc_rx` (VHF DSC) | 9 | 291 | 158 |
+| 2026-12-26 | 033939f | 4, then 6, then 4 | `sgpio_init`, `sgpio_target` (SGPIO, SFF-8485), `ebus_master`, `ebus_slave` (eBUS); `ibus_servo_rx`, `ibus_sensor` (FlySky i-BUS), `insteon_tx`, `insteon_rx` (INSTEON), `acars_tx`, `acars_rx` (ACARS); `tpms_tx`, `tpms_rx` (Toyota TPMS), `daikin_tx`, `daikin_rx` (Daikin infrared) | 7 | 305 | 165 |
+
+The timing table below has one more row, marked: `hc595_seg7`, the 2026-11-19
 judge-style trial, which is not one of the 305.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the

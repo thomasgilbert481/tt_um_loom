@@ -8,9 +8,11 @@ or `docs/BUGS.md`, unless a line names another source. Written 2026-11-02
 and completed 2026-11-07. The sections on Thomas's share, scale, prompts
 and the AI judge were added 2026-11-08. Later events were added as they
 happened. The receiver's section was added on 2026-12-15, after it was
-adopted (D-037). The last update is 2026-12-19: the section on the four
+adopted (D-037). The update of 2026-12-19 added the section on the four
 nights after the submission (2026-12-15/16 to 2026-12-18/19), the judge
-passes to 2026-12-20, and the commit count. December's events are from
+passes to 2026-12-20, and the commit count. The last update is
+2026-12-27 (state at `main` df71210): the section on the next six nights
+(2026-12-19/20 to 2026-12-25/26) and the scale figures. December's events are from
 D-037 in `docs/DECISIONS.md`, the director's night log and the
 receiver's records; where a line rests on a record outside the
 repository, it says so.
@@ -489,8 +491,9 @@ protocol written by a person without AI are still listed as his to do.
   came from the director's brief, not from an HP document. It was not merged (branch
   `fw22-hpil`, 4845cd9). A later source check found HP's interface
   specification and four points where the program or its model test
-  disagrees with it, such as a rest between bits that is too short; it
-  is still held while those are fixed.
+  disagrees with it, such as a rest between bits that is too short. It
+  was held until those were fixed, and reached `main` on 2026-12-20
+  (next section).
 - **A claim ahead of the evidence.** From 2026-12-16 the README's
   cell-delay row still said every protocol had a gate-level scenario,
   though the protocols added since had none. The director found it on
@@ -508,6 +511,120 @@ protocol written by a person without AI are still listed as his to do.
   its runs had finished and had to be nudged. The Atari SIO agent found
   a limit in the deadline checker (a loop made of alternating calls has
   no anchor); it worked around it, and the checker was not changed.
+
+## Six more nights of firmware (2026-12-19/20 to 2026-12-25/26)
+
+The chip did not change. At the start of each night and after every
+push, the director session checked that the netlist, GDS and LEF on
+`main` still had the submitted SHA-256 values, and they did. Six nights
+are in the night log (none on 2026-12-21/22), plus one day session on
+2026-12-23. From `docs/PLAN.md`'s session log, `git log` and the night
+log:
+
+**What AI agents did.**
+
+- **New firmware.** 90 programs were added (234 to 324) and 49
+  protocols (126 to 175, which is 10 design targets and 165 others;
+  README.md and `docs/FAMILIES.md`). The director ran 21 firmware
+  batches on five of the nights, two or three agents at a time. The
+  night log names 50 agents in them, each on one protocol in its own
+  git worktree, with a brief and the shared rules file. 49 were merged.
+  One, a CAN FD receiver at the full 2 Mbit/s data rate, did not fit:
+  by its own count it needed about 910 instruction words of the 512.
+  Nothing from it entered the repository. The next agent wrote a
+  one-thread receiver that works up to 541 kbit/s (de56742). The 49th
+  new protocol is the HP-IL device held on the night before: an agent
+  brought it to HP's interface specification and it reached `main` on
+  2026-12-20 (7362eb3). By night: 9 protocols on 2026-12-20/21, from
+  Apple LocalTalk to the Commodore 64 tape; 11 on 2026-12-22/23, from an
+  Ethernet ARP and ping responder to the MSF time code; 9 on
+  2026-12-23/24, from TPI to NOAA SAME; 9 and the CAN FD receiver on
+  2026-12-24/25, from KeeLoq to Arm ITM trace; 10 on 2026-12-25/26, from
+  AIS to a Daikin air conditioner remote.
+- **Other agents.** 26 write-up agents, one after each batch or pair of
+  programs: table rows, sections and counts on every page, recounted
+  with `tools/counts.py`. One agent searched for HP's documents for the
+  held HP-IL program and one fixed it. One renamed duplicate test names
+  (below). One ran the weekly AI judge pass of 2026-12-20.
+- **Gate-level runs.** 58 new groups, q31 to q88 in
+  `scripts/gl/sdf_groups.txt` and `docs/reviews/d037-q-results.txt`,
+  ran on the author's laptop (WSL, Icarus Verilog) from 2026-12-20 to
+  2026-12-26. Each used the submitted netlist and the submitted build's
+  typical-corner cell delays. Each took about 10 to 70 minutes. q31,
+  q32 and q34 to q37 answered the judge pass: the PDM microphone and
+  the Sega pad had no scenario of their own, nor did four bridges. The
+  others cover the new programs. q1 to q30
+  were also run again on 2026-12-20 on the build PDK's cell models
+  (below). All passed. With gate 7 that is 162 groups and 226 runs, and
+  every one of the 175 protocol rows has a passing gate-level scenario
+  (`docs/VERIFICATION.md`).
+- **CI split into parallel jobs.** On 2026-12-23/24 the director found
+  that the test runs on ae376f8 and 2729070 had been cancelled at
+  exactly six hours. That is GitHub's job limit, and the single test job
+  had outgrown it (the run on a103fdc had passed in 4 h 48 min). 1fb9a5e
+  made it seven parallel jobs: one for the hardware tests, and six that
+  each run a sixth of the firmware scenarios (`LOOM_FW_SHARD`). The
+  director checked that the six shares do not overlap and together hold
+  every scenario. The first run passed 7 of 7 jobs; the longest took
+  1 h 21 min. The tools job was taking 2 to 3 hours, so 8d89e15 split it
+  into four. The run on df71210 (51927851039) passed 1,081 of 1,081
+  tests.
+
+**How each program was reviewed before it reached `main`.** No agent
+committed to `main` or pushed. For each program the director read the
+agent's report and ran its own check: `loomasm --strict` on the
+program, pytest on the model tests and the count and build tests, the
+three import checks of `test/test_fw.py` (default, `model_only`, `all`),
+and the RTL scenarios of the new module. It then merged the program
+into an integration branch and ran the batch again there (pytest, the
+three imports, the RTL scenarios of every new module). The program's
+gate-level group ran on the submitted netlist. A write-up agent
+recounted, and the director filled in the gate-level results. Before
+each push it checked that no chip file had changed and scanned the diff
+for personal details. The night log records CI success on every push
+of these nights, except the two runs cut off at six hours, one run
+where GitHub's runner lost contact, and runs cancelled because a newer
+push replaced them.
+
+**What a person did.** The agents wrote the programs, tests and
+documents, and the director session checked them. Thomas did not review
+each program, and no line from these nights is recorded as his. He set
+the rules the nightly runs follow (the work list of 2026-12-15 and the
+hardware freeze), and on 2026-12-23 he agreed to downloading the USB Power Delivery
+specification ("Yes download usb pd"). The video and one protocol
+written by a person without AI are still listed as his to do.
+
+**What went wrong, and what caught it.**
+
+- **Brief constants written from memory.** After HP-IL, the director
+  marked every constant it put in a brief as from memory and unchecked.
+  The agent had to check each against a document, and where they
+  disagreed the document won. The night log records several: the brief
+  had the SGPIO clock edges reversed, said the NFC-V CRC was not the
+  ISO 14443-3 type B one (it is the same CRC under another name), and
+  had the VHF DSC dot pattern wrong. The ARINC 717 sync words came only
+  from the brief; the director found a Holt data sheet with them before
+  the merge.
+- **A merged program broke the standard's timing.** The USB PD sink
+  went to `main` on 2026-12-23 with one timing it could not check. That
+  day Thomas agreed to the specification download. Reading it, the
+  director found two faults: the sink answered 18 to 19 us after the
+  source's frame, shorter than the 25 us gap the standard requires, and
+  it raised its transmit enable 2.4 to 3.9 us before the first edge,
+  where 1 us is allowed. The fix (1ac02ba) added tests that the old
+  program fails (6 of 9 model tests). Its gate-level group was run again
+  and a new one added (q58); both passed. It is not a row in
+  `docs/BUGS.md`, which still has 15.
+- **The director's own merge script.** It listed the ADS-B test module
+  twice in `test/test_fw.py`. The three import checks caught it before
+  the push (767c0f4).
+- **Cell models of unknown origin.** Hashing files for the record showed
+  that q1 to q30 had used cell models that were not the build PDK's.
+  All 30 were run again on gate 7's files and passed.
+- **Duplicate test names.** Loading `test/test_fw.py` with every module
+  (`LOOM_FW_SET=all`) failed on nine duplicate scenario names, older
+  than these nights; `docs/TRY_IT.md` told readers to use that setting.
+  CI's default set was not affected. An agent renamed them (444ef07).
 
 ## Reprogramming for protocols it was not designed for
 
@@ -651,7 +768,7 @@ earlier passes, not only how good it is.
 ## Scale
 
 The first four items were measured on 2026-11-08 by a script over the agents' `PROGRESS.md` files,
-which log Eastern times (W-111 in the working scratch directory: script
+which log Eastern times (an item in the working scratch directory: script
 `scale.py`, per-item table `scale_out.md`). It covers the post-hardware
 items: the two D-035 batches and backlog items W-001 to W-101.
 
@@ -663,7 +780,8 @@ items: the two D-035 batches and backlog items W-001 to W-101.
   6 minutes (a documentation item) to 309 minutes. The first batch
   (2026-10-11) took 104 to 241 minutes per item, the second (2026-10-28)
   48 to 59. Waiting counts: an agent that waited for a long simulation, or
-  for the director, is counted for the whole time.
+  for the director, is counted for the whole time. These hours were
+  measured on 2026-11-08 and have not been measured again since.
 - **Agents at once.** Up to six by rule. The logged intervals overlap
   seven deep at most, because an item counts until its last line.
 - **Sessions.** The nightly routine ran five nights (2026-11-02 to
@@ -672,8 +790,14 @@ items: the two D-035 batches and backlog items W-001 to W-101.
   three nightly sessions (2026-10-24 to 2026-10-29) and one day session
   (2026-10-11). `docs/PLAN.md`'s session log has 34 director entries from
   2026-09-14 to 2026-11-07, some covering two days.
-- **Commits.** 679 reachable from `main` at 77be7cf (2026-12-19), on 63
-  dates; 102 of them came after ab4c70f. Earlier counts: 577 reachable
+- **Programs and protocols.** At `main` df71210 (2026-12-26),
+  `firmware/` has 324 programs and the entry covers 175 protocols: 10
+  design targets and 165 it was not designed for (README.md,
+  `docs/FAMILIES.md`).
+- **Commits.** 855 reachable from `main` at df71210 (2026-12-26), on 70
+  dates; 176 of them came after 77be7cf. Earlier counts: 679 reachable
+  from `main` at 77be7cf (2026-12-19), on 63 dates, 102 of them after
+  ab4c70f; 577 reachable
   from `win` at ab4c70f (2026-12-15, after main 033939f with the
   receiver's branch was merged in), on 59 dates; 466 to 2026-12-07, ca3fa39, on 52 dates; 417 to 2026-11-24, 965f1ca,
   on 40 dates; 372 to 2026-11-14, 2151ec0, on 31 dates. Counted with `git rev-list --count` and the distinct
@@ -687,6 +811,14 @@ items: the two D-035 batches and backlog items W-001 to W-101.
   28 protocols, bringing `firmware/` to 234 programs and the entry to
   126 protocols (README.md), and the director ran 30 gate-level groups.
   Their hours were not measured.
+- **The next six nights (2026-12-19/20 to 2026-12-25/26), counted from
+  the night log, not by the script above.** 50 firmware agents in 21
+  batches, two or three at once, and 30 other agents (26 on the
+  write-up, two on the held HP-IL program, one renaming duplicate test
+  names, one judge pass). They added 90 programs and 49 protocols,
+  bringing `firmware/` to 324 programs and the entry to 175 protocols,
+  and the director ran 58 new gate-level groups (q31 to q88). Their
+  hours were not measured.
 
 Not measured: the director sessions' own hours (the session log gives
 dates, not times), the agent hours before the hardware was complete

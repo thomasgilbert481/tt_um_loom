@@ -10,9 +10,15 @@ program that needed a new idiom and what the later members reused.
 
 ## How these numbers were measured
 
-- Measured on 2026-11-07 (America/New_York) at commit `15c77bd` of branch
-  `win`, from the files in `firmware/*.loom`, not from memory, and checked
-  again at `9c5b468` (no change under `firmware/` between the two).
+- The families and their first members were measured on 2026-11-07
+  (America/New_York) at commit `15c77bd` of branch `win`, from the
+  files in `firmware/*.loom`, not from memory, and checked again at
+  `9c5b468` (no change under `firmware/` between the two).
+- The counts in the summary and the family tables are from 2026-12-26.
+  The last entry under [Recounting](#recounting), at `b38bca8` and
+  `ade48e3`, brings them to 324 files, 320 of them in exactly one row.
+  `python -m tools.counts` at `df71210` (2026-12-26) also counts 324
+  programs.
 - The date of a program is the author date of the commit that added the
   file: `git log --diff-filter=A --format=%aI -- firmware/<p>.loom`. A
   header's "Written on" date can be earlier, because programs were written
@@ -22,42 +28,8 @@ program that needed a new idiom and what the later members reused.
   D-035 (2026-10-11), the protocols the hardware was designed around
   (D-035: "every shipped program was a target"). All fifteen were added
   between 2026-09-17 and 2026-09-24, before the hardware was declared
-  complete (D-032, 2026-09-27). **Post-hardware**: every other program;
-  the 157 written on fdd16ef's RTL were added between 2026-10-12 and
-  2026-11-08, the two MFM and two EPC Gen2 programs on 2026-11-25, the
-  two IEEE 802.15.4 and two RDS programs on 2026-11-26, the two
-  NFC-A programs on 2026-11-27, the two CRSF, one S/PDIF receiver,
-  two MIDI and two ISO/IEC 7816-3 programs on 2026-12-16, and the PS/2
-  device, two FrSky S.Port, two ccTalk, two Atari SIO, two Amiga
-  keyboard link and two M-Bus programs on 2026-12-17, and the two
-  PROFIBUS DP programs, the LocoNet node, two Maerklin-Motorola and two
-  IBM PC/XT keyboard link programs, the PJON node, the HART master, the
-  J1850 PWM node, two OpenTherm programs and the TI link node on
-  2026-12-18, and the two AS-Interface, two PlayStation controller and
-  two pulse dialing, two Somfy RTS and two Macintosh M0110 keyboard
-  link programs, the UPDI programmer, two Oregon Scientific v2.1
-  programs, two Bell 103 programs, the DF1 node, the WWVB
-  generator and the HP-IL loop device on 2026-12-19, and the two
-  LocalTalk, two Maple bus and two Z-Wave programs, the SD card host,
-  two Apple II Disk II programs, two Nexa programs, the ADS-B
-  receiver, two ARINC 717 programs and two Commodore 64 tape programs on
-  2026-12-21, and the ping station `eth_ping`, two FDX-B and two Game
-  Boy Printer programs on 2026-12-22, and two line 21 caption, two
-  FlexRay, two NFC-V and two SRXL2 programs, the quad-SPI flash reader
-  and the USB Power Delivery sink, the VITC encoder and two MSF programs
-  on 2026-12-23, and two TPI, two DYNAMIXEL and two PT2262/EV1527
-  programs, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577,
-  the IEBus node and two SAME
-  programs on 2026-12-24, two DCS, two NAVTEX and two KeeLoq
-  programs late on 2026-12-24, two CCSDS CLTU, two JJY and two
-  SMBus programs on 2026-12-25, two Bluetooth LE advertising and
-  two IEEE 802.15.4 O-QPSK programs later on 2026-12-25, and two Arm
-  ITM trace (SWO) programs after them on 2026-12-25, the CAN FD
-  receiver after those on 2026-12-25, two AIS, two SSR Mode A/C and
-  two VHF DSC programs late on 2026-12-25, two SGPIO and two eBUS
-  programs on 2026-12-26, two FlySky i-BUS, two INSTEON and two
-  ACARS programs later on 2026-12-26, and two Toyota TPMS and two
-  Daikin infrared programs after them on 2026-12-26.
+  complete (D-032, 2026-09-27). **Post-hardware**: every other program.
+  The table after this list gives the dates they were added.
 - A **protocol** is one row in the family tables: a transmitter and its
   receiver, or a master and its device, count once. The bridges and the
   live-reprogramming demonstration are counted as programs, not protocols.
@@ -65,6 +37,30 @@ program that needed a new idiom and what the later members reused.
   program would fit two families (an arbitrating bus that is also pulse
   coded), it is in the family whose idiom it needed most, and the other is
   named in the text.
+
+Post-hardware programs by the date they were added. Where a date has
+more than one batch, "then" separates them in the order they were added.
+"Protocols added" counts new protocol rows: `spdif_rx`, `ps2_device` and
+`canfd_rx` join rows that were already there. The running protocol total
+starts from the README's figure for the first 157 (84 protocols). The
+commits are under [Recounting](#recounting).
+
+| Added | Programs | Programs added | Protocols added | Programs so far | Protocols so far |
+|---|---|---|---|---|---|
+| 2026-10-12 to 2026-11-08 | the 157 written on fdd16ef's RTL | 157 | 84 | 157 | 84 |
+| 2026-11-25 | two MFM, two EPC Gen2 | 4 | 2 | 161 | 86 |
+| 2026-11-26 | two IEEE 802.15.4, two RDS | 4 | 2 | 165 | 88 |
+| 2026-11-27 | two NFC-A | 2 | 1 | 167 | 89 |
+| 2026-12-16 | two CRSF, one S/PDIF receiver, two MIDI, two ISO/IEC 7816-3 | 7 | 3 | 174 | 92 |
+| 2026-12-17 | the PS/2 device, two FrSky S.Port, two ccTalk, two Atari SIO, two Amiga keyboard link, two M-Bus | 11 | 5 | 185 | 97 |
+| 2026-12-18 | two PROFIBUS DP, the LocoNet node, two Maerklin-Motorola, two IBM PC/XT keyboard link, the PJON node, the HART master, the J1850 PWM node, two OpenTherm, the TI link node | 13 | 9 | 198 | 106 |
+| 2026-12-19 | two AS-Interface, two PlayStation controller, two pulse dialing, two Somfy RTS, two Macintosh M0110 keyboard link, the UPDI programmer, two Oregon Scientific v2.1, two Bell 103, the DF1 node, the WWVB generator, the HP-IL loop device | 18 | 11 | 216 | 117 |
+| 2026-12-21 | two LocalTalk, two Maple bus, two Z-Wave, the SD card host, two Apple II Disk II, two Nexa, the ADS-B receiver, two ARINC 717, two Commodore 64 tape | 16 | 9 | 232 | 126 |
+| 2026-12-22 | the ping station `eth_ping`, two FDX-B, two Game Boy Printer | 5 | 3 | 237 | 129 |
+| 2026-12-23 | two line 21 caption, two FlexRay, two NFC-V, two SRXL2, the quad-SPI flash reader, the USB Power Delivery sink, the VITC encoder, two MSF | 13 | 8 | 250 | 137 |
+| 2026-12-24 | two TPI, two DYNAMIXEL, two PT2262/EV1527, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577, the IEBus node, two SAME; then late, two DCS, two NAVTEX, two KeeLoq | 16 + 6 | 9 + 3 | 272 | 149 |
+| 2026-12-25 | two CCSDS CLTU, two JJY, two SMBus; then two Bluetooth LE advertising, two IEEE 802.15.4 O-QPSK; then two Arm ITM trace (SWO); then the CAN FD receiver; then late, two AIS, two SSR Mode A/C, two VHF DSC | 6 + 4 + 2 + 1 + 6 | 3 + 2 + 1 + 0 + 3 | 291 | 158 |
+| 2026-12-26 | two SGPIO, two eBUS; then two FlySky i-BUS, two INSTEON, two ACARS; then two Toyota TPMS, two Daikin infrared | 4 + 6 + 4 | 2 + 3 + 2 | 305 | 165 |
 
 ## Summary
 
