@@ -1,0 +1,389 @@
+; eth_wol.loom
+; A Wake-on-LAN listener: with the host asleep, the chip watches every
+; 10BASE-T frame for AMD's Magic Packet addressed to its station MAC and
+; raises a WAKE pin when it finds one, with no host in the loop.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Hardware: the Ethernet
+; receiver (SEMANTICS 6.13, D-037), built for 10BASE-T framing (clock
+; recovery, preamble and SFD, Manchester, the CRC-32 check), which knows
+; nothing above the MAC header; LD/ST (6.11, built for device emulation)
+; for the pattern table; staged SETP (6.10) for the link pulses. What the
+; firmware does that no hardware does: the address filter, the Magic Packet
+; scan of every octet of the data portion as the words stream in, the check
+; that the pattern ended before the FCS, the WAKE latch, the report, the
+; link pulses that keep a sleeping station's link up, and the host's clear.
+;
+; The Magic Packet (AMD, "Magic Packet Technology", publication 20213 Rev A
+; Amendment/0, November 1995, pages 1 and 2, "Magic Packet Frame
+; Detection"): in a frame addressed to the node (its IEEE address, or a
+; multicast address, broadcast included) with a good CRC, a synchronization
+; stream of 6 bytes of FFh followed by 16 duplications of the node's address
+; with no breaks, anywhere in the packet; page 3 places it in the data
+; portion. The frame type does not matter (page 3, "Routers"): a UDP
+; datagram or an EtherType 0x0842 frame (Wireshark packet-wol.c lines 26-31)
+; wakes alike. Option: the SecureOn password, 6 octets right after the 16th
+; copy (packet-wol.c lines 117-126; not in AMD's paper).
+;
+; What the program applies, per frame:
+;  1. The destination is the station's MAC, or has the I/G bit set (bit 0 of
+;     its first octet): multicast and broadcast. Others are drained unscanned.
+;  2. Octets 14 to the end are scanned (the data portion; octets 6..13 are
+;     the source and the type, skipped). The pattern must end at least four
+;     octets before the end, so it lies outside the FCS.
+;  3. The end word must report a good frame (eth_rx.loom's ERR rule: FCSOK,
+;     no WLOST, CAUSE 0, not LONG, no OVFL or ELOST). A bad FCS never wakes.
+; Then WAKE (OUT2) is set and latched, and a report goes to OUTQ[0]. While
+; WAKE is set, more magic packets are counted but not reported.
+;
+; The scan, octet by octet in effect, two octets a word. IDLE0 looks for an
+; FFh in the high octet only (an FFh low octet followed by a non-FFh high
+; octet starts nothing). SYNC counts the run of FFh octets (r7) and leaves
+; for MATCH when the run is at least 6 and the next octets are the MAC's
+; first (aligned either way). MATCH compares whole words against the table
+; T[n] = P[n] | P[n+1] << 8, P the pattern (sync, 16 copies, the password)
+; and n the octets matched, so either alignment is one compare a word. On a
+; mismatch the run of trailing FFh octets of the word restarts the scan
+; (AMD page 2: the counter is reset when the data does not match). The
+; restart is exact when the MAC's octets and the password hold no FFh: a
+; station address cannot start with FFh (its I/G bit would be set), but an
+; FFh in octets 1..5 of the MAC, or in the password, can make the program
+; miss a pattern that starts inside a failed partial match. Not handled.
+;
+; Setup, INQ[0] at start, in the receiver's byte order (first wire octet in
+; bits 7:0): the MAC as three words (02:40:4C:4F:4F:4D is 0x4002, 0x4F4C,
+; 0x4D4F), then 0 (no password) or 1 followed by the password as three words.
+; INQ[1] (thread 1): 0x4000 | P sets the link pulse period to P units of
+; 4 us (0 stops them; default 4000, 16 ms); 0x8000 clears WAKE.
+;
+; Report, three words in OUTQ[0] when WAKE is set (guarded PUSHes; a word
+; that finds OUTQ full is dropped): N, the frame's number counted from 1 at
+; start over every frame the receiver ended, good or bad; LEN, its octets
+; with the FCS; OFF, the offset in the frame of the pattern's first octet.
+;
+; Board and clock: as eth_rx.loom: 40 MHz; RXD IN0, RXC IN1, the tapped
+; delay on IN2..IN4 (OCT = 1); TD+ OUT0, TD- OUT1 for the link pulses (the
+; serializer is not used); WAKE OUT2.
+;
+; Timing (thread 0: a slot every 4 clocks, a received word every 64 clocks,
+; 16 slots, at 10 Mbit/s; listing counts). Per word: the header 11 slots at
+; most, IDLE0 5, SYNC 7 for FFFFh and 10 otherwise, MATCH 10. The slow
+; paths run once per try: leaving SYNC for MATCH at most 20 slots, a MATCH
+; mismatch about 19. The receiver's FIFO keeps 3 data words (6.13.6), which
+; absorbs them. A full-size frame made of those paths (00 FFh pairs, runs of
+; five FFh, near misses) is kept whole in the tests. The end word to the
+; next frame's first spin is about 55 slots with a report, under the 160 of
+; 802.3's minimum gap plus the next preamble. The table takes about 820
+; slots (82 us) after the setup words arrive.
+;
+; Memory (512 words, code and data in one, 6.11): thread 0's code 0x000 ..
+; 0x07D (126 words) and 0x100 .. 0x15D (94, past thread 1's: the table
+; build and the wake path), 220 in all; thread 1's 0x080 .. 0x0B0 (49); N at
+; 0x17F; the table T at 0x180, 103 words (109 with the password). 269 words
+; of code. Threads 2 and 3 cannot run beside it (their quarters hold the
+; spill and the table).
+
+        .imem   512
+        .pins   TDP = OUT0, TDN = OUT1, WAKE = OUT2
+        .equ    T     = 0x180           ; the pattern table, END + 1 words
+        .equ    NCNT  = 0x17F           ; N, the frames ended since start
+        .equ    SPILL = 0x100           ; thread 0's code past thread 1's
+
+; ------------------------------------------------------------ thread 0
+        .thread 0
+        .equ    CTRL  = 0x03            ; ERX_CTRL: OCT, REN
+        .equ    STK   = 0x0700          ; ERX_STAT FALSC, ELOST, OVFL
+        .equ    FCSOK = 0x0010
+        .equ    EMASK = 0x17F0          ; eth_rx.loom's error bits (FCSOK inverted)
+
+start0: JMP     init                    ; the table and the setup, past thread 1
+
+
+; The header: the destination against the MAC (T + 6, + 8, + 10 hold its
+; words), then the source and the type, skipped. r3 counts the words.
+frame:  LDI     r3, 0
+        MOV     r7, r4
+        ADDI    r7, 1                   ; T + 6
+hdr:    JP      ERX_RDY, 1, hw
+        JP      ERX_END, 0, hdr
+        JMP     fin
+hw:     CSRR    r6, ERX_DATA
+        ADDI    r3, 1
+        LD      r5, r7, 0
+        ADDI    r7, 2
+        CMP     r5, r6
+        BZ      hok
+        CMPI    r3, 2                   ; C = second or third word: not ours
+        BC      drain
+        MOV     r5, r6
+        ANDI    r5, 1                   ; the I/G bit of the first octet
+        BZ      drain
+        JMP     rest                    ; multicast or broadcast
+hok:    CMPI    r3, 3
+        BNC     hdr
+rest:   JP      ERX_RDY, 1, rw
+        JP      ERX_END, 0, rest
+        JMP     fin
+rw:     CSRR    r6, ERX_DATA
+        ADDI    r3, 1
+        CMPI    r3, 7                   ; C = the header's seven words are in
+        BNC     rest
+
+; IDLE0: no FFh run. Only a high FFh octet starts one (r7 = 1, or 2 for FFFFh).
+i0:     JP      ERX_RDY, 1, i0w
+        JP      ERX_END, 0, i0
+        JMP     fin
+i0w:    CSRR    r6, ERX_DATA
+        ADDI    r3, 1
+        CMP     r6, r0                  ; C = high octet FFh
+        BC      i0hi
+        JP      ERX_RDY, 1, i0w
+        JMP     i0
+i0hi:   LDI     r7, 1
+        NOT     r5, r6                  ; Z = FFFFh
+        BNZ     sy
+        LDI     r7, 2
+
+; SYNC: r7 FFh octets in a row. FFFFh adds 2; with r7 >= 5, FFh then the
+; MAC's first octet is n = 7; with r7 >= 6, the MAC's first word is n = 8.
+sy:     JP      ERX_RDY, 1, sw
+        JP      ERX_END, 0, sy
+        JMP     fin
+sw:     CSRR    r6, ERX_DATA
+        ADDI    r3, 1
+        NOT     r5, r6
+        BNZ     snot
+        ADDI    r7, 2
+        JMP     sy
+snot:   CMPI    r7, 5
+        BNC     sres
+        LD      r5, r4, 0               ; T[5] = FFh, M0
+        CMP     r5, r6
+        BZ      go7
+        CMPI    r7, 6
+        BNC     sres
+        LD      r5, r4, 1               ; T[6] = M0, M1
+        CMP     r5, r6
+        BZ      go8
+sres:   LDI     r7, 1
+        CMP     r6, r0                  ; high octet FFh: a run of one
+        BC      sy
+        JMP     i0
+go7:    MOV     r1, r4
+        ADDI    r1, 2                   ; T + 7
+        JMP     m
+go8:    MOV     r1, r4
+        ADDI    r1, 3                   ; T + 8
+
+; MATCH: r1 = T + n. A word equal to T[n] is two more octets.
+m:      JP      ERX_RDY, 1, mw
+        JP      ERX_END, 0, m
+        JMP     fin
+mw:     CSRR    r6, ERX_DATA
+        ADDI    r3, 1
+        LD      r5, r1, 0
+        CMP     r6, r5
+        BNZ     mis
+        ADDI    r1, 2
+        CMP     r1, r2                  ; C = n >= END: found
+        BC      hit
+        JP      ERX_RDY, 1, mw
+        JMP     m
+mis:    XOR     r5, r5, r6
+        SHLI    r5, 8                   ; Z = the low octet matched
+        BNZ     mfall
+        ADDI    r1, 1
+        CMP     r1, r2                  ; C = it was the last octet
+        BNC     mfall
+        ADDI    r1, 1                   ; found at the low octet
+        JMP     hit
+mfall:  LDI     r7, 2                   ; restart on the word's trailing FFh run
+        NOT     r5, r6
+        BZ      sy
+        LDI     r7, 1
+        CMP     r6, r0
+        BC      sy
+        JMP     i0
+
+; Found: r1 = the octets up to the pattern's end, 2 * r3 - (r1 - r2). The
+; rest of the frame is drained and counted; the end word decides.
+hit:    ADD     r5, r3, r3
+        SUB     r5, r5, r1
+        ADD     r1, r5, r2
+hd:     JP      ERX_RDY, 1, hdw
+        JP      ERX_END, 0, hd
+        JMP     finh
+hdw:    CSRR    r6, ERX_DATA
+        ADDI    r3, 1
+        JP      ERX_RDY, 1, hdw
+        JMP     hd
+drain:  JP      ERX_RDY, 1, dw
+        JP      ERX_END, 0, drain
+        JMP     fin
+dw:     CSRR    r6, ERX_DATA
+        JMP     drain
+
+; The end word. Every frame counts in N; a found pattern wakes if the frame
+; is good and the pattern ended before the FCS (r1 <= LEN - 4).
+fin:    LDI     r1, 0                   ; no pattern
+finh:   CSRR    r6, ERX_DATA            ; EW, popped
+        MOV16   r7, NCNT
+        LD      r5, r7, 0
+        ADDI    r5, 1
+        ST      r5, r7, 0
+        CSRR    r5, ERX_STAT
+        .csr    ERX_STAT, STK           ; clear OVFL, ELOST, FALSC (r7)
+        OR      r1, r1, r1
+        BZ      frame
+        JMP     wake                    ; a pattern: past thread 1
+
+; ------------------------------------------------------------ thread 1
+; The link pulses of eth_ping.loom's thread 1 (its comments there and in
+; eth_tx.loom hold the timing arguments), and the host's clear of WAKE.
+        .thread 1
+        .equ    UNIT  = 160             ; 4 us
+        .equ    LEAD  = 10
+        .equ    REM   = UNIT - 16       ; WAITD counts from TD: the tests cost nothing
+        .equ    P0    = 4000            ; 16 ms
+        .equ    PMIN  = 4
+
+start1: .csr    TICK_INT, 1
+        SETP    TDP, 0
+        SETP    TDN, 0
+        SETP    WAKE, 0
+        MOV16   r0, P0
+        SETD    2
+
+arm:    OR      r4, r0, r0              ; P, Z = (P == 0)
+        BZ      quiet
+        SUBI    r4, 1
+wait:   WAITD   UNIT
+        WAITB   INQ_NE, T               ; TD is reached: a test, one slot
+        BNT     cmd
+        DJNZ    r4, wait
+        WAITD   REM
+        SETD    LEAD
+        SETP    TDP, 1, D               ; the NLP rise, staged on TD
+        NOP
+        SETP    TDP, 0                  ; the fall
+        JMP     arm
+
+quiet:  POP     r6                      ; no NLPs: INQ only
+        JMP     cmd1
+cmd:    .bounded "the WAITB INQ_NE, T above completed with T = 0, so INQ held a word in that slot's X cycle; only thread 1 pops INQ[1] (SEMANTICS 6.7)"
+        POP     r6
+cmd1:   MOV16   r7, 0xC000
+        AND     r5, r6, r7
+        MOV16   r7, 0x4000
+        CMP     r5, r7                  ; Z = 0x4000 | P
+        BZ      period
+        MOV16   r7, 0x8000
+        CMP     r5, r7                  ; Z = 0x8000: clear WAKE
+        BNZ     resume
+        SETP    WAKE, 0
+resume: SETD    2                       ; anything else is ignored
+        OR      r5, r0, r0
+        BZ      quiet
+        JMP     wait
+period: MOV16   r7, 0x3FFF
+        AND     r0, r6, r7
+        BZ      pset
+        CMPI    r0, PMIN
+        BC      pset
+        LDI     r0, PMIN
+pset:   SETD    2
+        JMP     arm
+
+; ------------------------------------------------------------ thread 0, past thread 1
+        .thread 0
+        .org    SPILL
+; The table: even n first (sync words, 16 copies of the MAC's three words,
+; the password), T[END] = 0, then each odd n from its two neighbours.
+init:   MOV16   r0, 0xFF00              ; kept: high octet FFh <=> word >= r0
+        MOV16   r4, T + 5               ; kept: T + 5
+        MOV16   r1, T
+        MOV16   r5, 0xFFFF
+        ST      r5, r1, 0
+        ST      r5, r1, 2
+        ST      r5, r1, 4
+        POP     r5                      ; the MAC, three words
+        POP     r6
+        POP     r7
+        ADDI    r1, 6
+        LDI     r3, 16
+copy:   ST      r5, r1, 0
+        ST      r6, r1, 2
+        ST      r7, r1, 4
+        ADDI    r1, 6
+        DJNZ    r3, copy
+        POP     r5                      ; 0: no password, else three words
+        OR      r5, r5, r5
+        BZ      nopw
+        POP     r5
+        ST      r5, r1, 0
+        POP     r5
+        ST      r5, r1, 2
+        POP     r5
+        ST      r5, r1, 4
+        ADDI    r1, 6
+nopw:   MOV     r2, r1                  ; kept: T + END
+        LDI     r5, 0
+        ST      r5, r1, 0               ; P[END] = 0
+        MOV     r1, r4
+        SUBI    r1, 5                   ; T + n - 1, n odd
+odd:    LD      r5, r1, 0
+        LD      r6, r1, 2
+        SHRI    r5, 8
+        SHLI    r6, 8
+        OR      r5, r5, r6
+        ST      r5, r1, 1
+        ADDI    r1, 2
+        CMP     r1, r2                  ; C = (r1 >= T + END)
+        BNC     odd
+        LDI     r5, 0
+        MOV16   r6, NCNT
+        ST      r5, r6, 0
+        .csr    ERX_STAT, STK
+        .csr    ERX_CTRL, CTRL
+        JMP     frame
+
+wake:   SHRI    r5, 8
+        ANDI    r5, 7
+        SHLI    r5, 9                   ; FALSC, ELOST, OVFL to bits 11:9
+        OR      r5, r5, r6              ; EW in bits 8:0
+        XORI    r5, FCSOK               ; 1 = bad
+        MOV16   r7, EMASK
+        TEST    r5, r7                  ; Z = a good frame
+        BNZ     back
+        ADD     r3, r3, r3              ; LEN = 2 * words - ONE
+        SHRI    r6, 4                   ; C = EW bit 3, ONE
+        BNC     even
+        SUBI    r3, 1
+even:   SUBI    r3, 4
+        CMP     r3, r1                  ; C = (LEN - 4 >= r1): before the FCS
+        BNC     back
+        ADDI    r3, 4
+        CSRR    r5, PIN_OUT
+        SHRI    r5, 11                  ; C = PIN_OUT[10], OUT2: WAKE is set
+        BC      back
+        SETP    WAKE, 1
+        SUB     r1, r1, r2              ; OFF = r1 - END
+        ADD     r1, r1, r4
+        SUBI    r1, 5
+        MOV16   r7, NCNT
+        LD      r5, r7, 0
+        SETD    0                       ; TD = now: the WAITBs below are tests
+        WAITB   OUTQ_NF, T
+        BT      back                   ; OUTQ full: dropped
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 0 pushes OUTQ[0]"
+        PUSH    r5                      ; N
+        WAITB   OUTQ_NF, T
+        BT      back
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 0 pushes OUTQ[0]"
+        PUSH    r3                      ; LEN
+        WAITB   OUTQ_NF, T
+        BT      back
+        .bounded "the WAITB OUTQ_NF, T above completed with T = 0, so OUTQ had room in that slot's X cycle; only thread 0 pushes OUTQ[0]"
+        PUSH    r1                      ; OFF
+        JMP     back
+back:   JMP     frame
