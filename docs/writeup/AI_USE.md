@@ -12,7 +12,8 @@ adopted (D-037). The update of 2026-12-19 added the section on the four
 nights after the submission (2026-12-15/16 to 2026-12-18/19), the judge
 passes to 2026-12-20, and the commit count. The last update is
 2026-12-27 (state at `main` df71210): the section on the next six nights
-(2026-12-19/20 to 2026-12-25/26) and the scale figures. December's events are from
+(2026-12-19/20 to 2026-12-25/26) and the scale figures. A short section
+on the night of 2026-12-27/28 was added on 2026-12-28. December's events are from
 D-037 in `docs/DECISIONS.md`, the director's night log and the
 receiver's records; where a line rests on a record outside the
 repository, it says so.
@@ -625,6 +626,32 @@ written by a person without AI are still listed as his to do.
   (`LOOM_FW_SET=all`) failed on nine duplicate scenario names, older
   than these nights; `docs/TRY_IT.md` told readers to use that setting.
   CI's default set was not affected. An agent renamed them (444ef07).
+
+## The night of 2026-12-27/28
+
+The same director session ran the weekly judge pass first. A fresh
+agent read a clean checkout of `main` df71210 and scored it 35/40, and
+this page 6/10, because the page stopped at 2026-12-19. Four agents
+then worked on the judge's items in parallel, each on its own files:
+the README, this page, the family and flexibility tables, and a new
+tool that maps every protocol row to its gate-level scenario. The
+director read every diff, fixed three things (a test that counted rows
+exactly, a scratch reference, and this page's account of what Thomas
+did) and pushed 76510f5.
+
+Then twelve protocol agents ran in four batches. One stopped at its
+first step: SSI already ships inside the BiSS programs, and the
+director's search for duplicates had missed it. The other eleven each
+wrote two programs (one for Wake-on-LAN), a model and a test module.
+The director checked each the same way as on the nights above, ran a
+gate-level group for each on the laptop (q89 to q99, all passed), ran
+an integration check after each merge, and had a write-up agent per
+batch fill the documents. In three cases the sources overruled a
+constant or a behaviour the director had written into a brief from
+memory (DP AUX, PIC ICSP and Wake-on-LAN), and the agents followed the
+sources. Five pushes went to `main`, ending
+at 17ad38c: 345 programs for 186 protocols. Thomas was not involved
+that night.
 
 ## Reprogramming for protocols it was not designed for
 
