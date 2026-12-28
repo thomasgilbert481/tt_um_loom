@@ -1884,4 +1884,13 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   data loop). Gate level q92 to q94, 3 of 3 passed: with gate 7, 168
   groups and 232 scenario runs, and all 181 protocol rows covered.
   Counts at f58f760: 335 programs, 316 written after the hardware, 181
-  protocols. The chip was not touched.
+  protocols. A third batch added Philips RC-MM infrared (the space after
+  each mark carries two bits), a Microchip PIC low-voltage ICSP
+  programmer and device (the programming specification overruled four
+  of the brief's constants; as a device Loom answers 220 ns after the
+  clock edge against an 80 ns limit, a stated finding) and the HCS08
+  single-wire Background Debug Mode host and target (the target keeps up
+  only to a 5 MHz BDC clock, stated). Gate level q95 to q97, 3 of 3
+  passed: with gate 7, 171 groups and 235 scenario runs, and all 184
+  protocol rows covered. Counts at b868795: 341 programs, 322 written
+  after the hardware, 184 protocols. The chip was not touched.

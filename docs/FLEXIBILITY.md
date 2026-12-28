@@ -9,9 +9,9 @@ protocols it was not designed for. The hardware was declared complete on
 2026-11-13 (D-036). Every program below was written after that, with no
 change to `src/`, and all but one for a protocol named in no design
 document (D-035); the one is `ps2_device`, below.
-There are 316 programs written after the hardware froze (315 for
+There are 322 programs written after the hardware froze (321 for
 protocols Loom was not designed for, plus `ps2_device`). They were
-counted by hand: `tools/counts.py` counts the 320 `.loom` files that are
+counted by hand: `tools/counts.py` counts the 326 `.loom` files that are
 not design targets, which include `eth_tx`, `eth_rx`, `eth_echo` and
 `hc595_seg7`, and does not know which RTL a program was written on
 ([Counts](VERIFICATION_REPORT.md#counts)).
@@ -21,7 +21,7 @@ not design targets, which include `eth_tx`, `eth_rx`, `eth_echo` and
   2026-12-15). They count by the director's decision of 2026-11-25,
   because they were written under the same rules and timed the same way
   as the others. 19a5513 also runs the 157 unchanged.
-- The other 149 were written the same way on the RTL of the submitted
+- The other 155 were written the same way on the RTL of the submitted
   build (033939f).
 - PS/2 is a design target only from the host side (`ps2_host`, which
   only listens), so `ps2_device` adds a program, not a protocol.
@@ -35,7 +35,7 @@ The table gives the batches by the date they were written. "Programs
 added" lists each batch's size in the order they were written that day.
 "Protocols added" counts new protocol rows. The running protocol total
 starts from the README's figure for the first 157 (84 protocols) and
-ends at the 171 of [FAMILIES.md](FAMILIES.md). The commit of each batch
+ends at the 174 of [FAMILIES.md](FAMILIES.md). The commit of each batch
 is in the timing table below and in
 [FAMILIES.md](FAMILIES.md#recounting).
 
@@ -54,10 +54,10 @@ is in the timing table below and in
 | 2026-12-24 | 033939f | 5, then 5, then 6 (late) | `canfd_tx` (CAN FD transmitter), `qi_rx_tx`, `qi_decode` (Qi), `wmbus_t_tx`, `wmbus_t_rx` (Wireless M-Bus T1); `t5577_writer`, `t5577_tag` (T5577, 125 kHz), `iebus_node` (IEBus / AVC-LAN), `same_enc`, `same_dec` (SAME / EAS); `dcs_tx`, `dcs_rx` (DCS squelch), `navtex_tx`, `navtex_rx` (NAVTEX), `keeloq_tx`, `keeloq_rx` (KeeLoq) | 9 | 272 | 149 |
 | 2026-12-25 | 033939f | 6, then 4, 2, 1, 6 (late) | `cltu_tx`, `cltu_rx` (CCSDS CLTU), `jjy_gen`, `jjy_rx` (JJY), `smbus_device`, `smbus_host` (SMBus); `ble_adv_tx`, `ble_adv_rx` (BLE advertising), `oqpsk_tx`, `oqpsk_rx` (802.15.4 O-QPSK, 2450 MHz); `itm_swo_tx`, `itm_swo_rx` (Arm ITM on SWO); `canfd_rx` (CAN FD receiver); `ais_tx`, `ais_rx` (AIS), `modeac_xpdr`, `modeac_rx` (SSR Mode A/C), `dsc_tx`, `dsc_rx` (VHF DSC) | 9 | 291 | 158 |
 | 2026-12-26 | 033939f | 4, then 6, then 4 | `sgpio_init`, `sgpio_target` (SGPIO, SFF-8485), `ebus_master`, `ebus_slave` (eBUS); `ibus_servo_rx`, `ibus_sensor` (FlySky i-BUS), `insteon_tx`, `insteon_rx` (INSTEON), `acars_tx`, `acars_rx` (ACARS); `tpms_tx`, `tpms_rx` (Toyota TPMS), `daikin_tx`, `daikin_rx` (Daikin infrared) | 7 | 305 | 165 |
-| 2026-12-27/28 | 033939f | 6, three pairs at once, then 5, three agents at once | `sarsat_tx`, `sarsat_rx` (COSPAS-SARSAT 406 MHz beacon), `flex_tx`, `flex_rx` (FLEX paging, 1600 bit/s), `dpaux_source`, `dpaux_sink` (DisplayPort AUX); `eth_wol` (Wake-on-LAN listener), `enocean_tx`, `enocean_rx` (EnOcean ERP1), `mavlink_node`, `mavlink_gcs` (MAVLink 2) | 6 | 316 | 171 |
+| 2026-12-27/28 | 033939f | 6, three pairs at once, then 5, three agents at once, then 6, three pairs at once | `sarsat_tx`, `sarsat_rx` (COSPAS-SARSAT 406 MHz beacon), `flex_tx`, `flex_rx` (FLEX paging, 1600 bit/s), `dpaux_source`, `dpaux_sink` (DisplayPort AUX); `eth_wol` (Wake-on-LAN listener), `enocean_tx`, `enocean_rx` (EnOcean ERP1), `mavlink_node`, `mavlink_gcs` (MAVLink 2); `rcmm_tx`, `rcmm_rx` (Philips RC-MM infrared), `icsp_prog`, `icsp_device` (PIC ICSP, low-voltage entry), `bdm_host`, `bdm_target` (HCS08 background debug) | 9 | 322 | 174 |
 
 The timing table below has one more row, marked: `hc595_seg7`, the 2026-11-19
-judge-style trial, which is not one of the 316.
+judge-style trial, which is not one of the 322.
 This table records how long each took, from the first line of the
 `.loom` file to its test module passing on both the golden model and the
 RTL.
@@ -390,7 +390,13 @@ then reviewed, integrated and re-verified in `main` by the director.
 | `enocean_rx` | 2026-12-28 | 01:34 | 01:38 | 01:47 (model 01:41), on the RTL rerun after a test fix; the real rate on both | 13 min | 148 | 6821452 |
 | `mavlink_gcs` | 2026-12-28 | about 01:27 | 01:31 | 01:45 (model 01:40); 230400 baud on both, 57600 on the model | about 18 min | 218 code + 93 data | 3cc4f16 |
 | `mavlink_node` | 2026-12-28 | not logged | 01:34 | 01:45 (model 01:40); 230400 baud on both, 57600 on the model | about 15 min (the author's estimate) | 144 code + 45 data | 3cc4f16 |
-| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 316, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
+| `rcmm_tx` | 2026-12-28 | 02:17 | 02:19 | 02:25 (model 02:22); the RTL on a board at 1.728 MHz, the 45.45 MHz tick on the model | about 8 min | 63 | 987608d |
+| `rcmm_rx` | 2026-12-28 | 02:20 | 02:22 | 02:37 (model 02:36, after the window fix); the RTL on a board at 1.728 MHz, the 45.45 MHz tick on the model | about 17 min | 139 | 987608d |
+| `icsp_prog` | 2026-12-28 | 02:17 | 02:19 | 02:29 (model 02:22) | 12 min | 121 | b73e80a |
+| `icsp_device` | 2026-12-28 | 02:24 | 02:26 | 02:37 (model 02:32) | 13 min | 128, its 8-word memory included | b73e80a |
+| `bdm_host` | 2026-12-28 | about 02:20 | 02:24 | 02:28 (model 02:26) | about 8 min | 154 | 07c7b31 |
+| `bdm_target` | 2026-12-28 | 02:29 | 02:40 (the redesign) | 02:52, as its write-up gives it | about 23 min | 185 code + 32 data | 07c7b31 |
+| `hc595_seg7` (judge-style trial, 2026-11-19; not one of the 322, see below) | 2026-11-19 | not logged | not logged | not logged | 303 s from opening the guide to RTL green | 58 then, 60 now | 205ac17 |
 
 Reading the table:
 
@@ -985,6 +991,19 @@ Programs written in later nights are added here as they are integrated.
   thread, which did not fit next to the ground-station parser in 512
   words, and replaced it by the shared parser: together the pair takes
   500 words.
+- Then Philips RC-MM, PIC ICSP and HCS08 BDM (three agents at once,
+  later on 2026-12-28). `rcmm_tx` took about 8 minutes and `rcmm_rx`
+  about 17; `icsp_prog` 12 and `icsp_device` 13; `bdm_host` about 8 and
+  `bdm_target` about 23. The RC-MM receiver's window test found a real
+  defect: waited through a subroutine, the symbol windows ran late and
+  spaces 2.4 periods off nominal were misread; the windows were made
+  inline, and the program grew from 114 to 139 words. The ICSP agent
+  found that the programming specification overruled its work order four
+  times (the key LSb first, 33 entry clocks, no Load PC Address, TENTH
+  250 us), and cut the device's memory to 8 words to fit 128. The BDM
+  agent's first target called its receive and send code as subroutines
+  and missed bits; the redesign decodes the command from its first seven
+  bits and keeps up to a 5 MHz BDC clock, not 6 or 8.
 
 ## Three time measures
 
@@ -1067,7 +1086,7 @@ the late tail was fixed, which made it 60 words. It is not one of the
 157: it was written on the Ethernet RTL, not on fdd16ef's, as a test
 of the guide. The MFM, EPC Gen2, IEEE 802.15.4, RDS and NFC-A pairs
 were written on the same RTL but as timed D-035 items, so they count
-(ten of the 316) and
+(ten of the 322) and
 `hc595_seg7` does not.
 Like every program here, its author was an AI agent.
 
@@ -1076,7 +1095,7 @@ Like every program here, its author was an AI agent.
 Every program in the table above up to `stepper_step_dir` was written
 for the unchanged RTL of fdd16ef; the next ten rows (`mfm_write` to
 `nfca_reader`) and `hc595_seg7` came later, on 19a5513, and the
-CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, O-QPSK, ITM trace, CAN FD receiver, AIS, Mode A/C, DSC, SGPIO, eBUS, i-BUS, INSTEON, ACARS, TPMS, Daikin, COSPAS-SARSAT, FLEX, DP AUX, Wake-on-LAN, EnOcean and MAVLink rows later still (below). D-036 then added
+CRSF, S/PDIF receiver, MIDI, ISO 7816-3, PS/2 device, S.Port, ccTalk, SIO, Amiga keyboard, M-Bus, PROFIBUS DP, LocoNet, Maerklin-Motorola, IBM PC/XT keyboard, PJON, HART, J1850 PWM, OpenTherm, TI link, AS-Interface, PlayStation controller, pulse dialing, Somfy RTS, Macintosh M0110 keyboard, UPDI, Oregon Scientific, Bell 103, DF1, WWVB, HP-IL, LocalTalk, Maple bus, Z-Wave, SD host, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, `eth_ping`, FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V, SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL, PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX, KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, O-QPSK, ITM trace, CAN FD receiver, AIS, Mode A/C, DSC, SGPIO, eBUS, i-BUS, INSTEON, ACARS, TPMS, Daikin, COSPAS-SARSAT, FLEX, DP AUX, Wake-on-LAN, EnOcean, MAVLink, RC-MM, PIC ICSP and HCS08 BDM rows later still (below). D-036 then added
 one block, the Ethernet serializer, and changed
 nothing the programs use. They were re-run on the RTL with the
 serializer: CI's `test` job passed 739 of 739 on branch `eth`
@@ -1130,8 +1149,10 @@ eBUS rows (2026-12-26, commits 5af4b9c and 87a982c), the i-BUS,
 INSTEON and ACARS rows (2026-12-26, commits ddec299, 5bd1255 and
 563efe0), the TPMS and Daikin rows (2026-12-26, commits b38bca8
 and ade48e3), the COSPAS-SARSAT, FLEX and DP AUX rows (2026-12-27/28,
-commits 6a9fcab, 20e876b and c1d87de) and the Wake-on-LAN, EnOcean
+commits 6a9fcab, 20e876b and c1d87de), the Wake-on-LAN, EnOcean
 and MAVLink rows (2026-12-28, commits a9b51ad, 6821452 and 3cc4f16)
+and the RC-MM, PIC ICSP and HCS08 BDM rows (2026-12-28, commits
+987608d, b73e80a and 07c7b31)
 were written on
 that RTL: `src/` at those commits
 is the same as at 033939f.

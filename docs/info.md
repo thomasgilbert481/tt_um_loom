@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-335 programs come with the design (the `.loom` files in `firmware/` at
-f58f760, with the HP-IL loop device and the LocalTalk, Maple bus,
+341 programs come with the design (the `.loom` files in `firmware/` at
+b868795, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
 PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
-KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON, ACARS, Toyota TPMS, Daikin infrared, COSPAS-SARSAT, FLEX, DisplayPort AUX, Wake-on-LAN, EnOcean and MAVLink programs and the CAN FD receiver
+KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON, ACARS, Toyota TPMS, Daikin infrared, COSPAS-SARSAT, FLEX, DisplayPort AUX, Wake-on-LAN, EnOcean, MAVLink, RC-MM, PIC ICSP and HCS08 BDM programs and the CAN FD receiver
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-316 more were written after the hardware was complete: 315 for
+322 more were written after the hardware was complete: 321 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -178,13 +178,16 @@ side of the PS/2 host above). By date and RTL:
   its receiver at baseband (the radio sensor in each tyre that reports
   its pressure), and a Daikin air-conditioner infrared sender and
   receiver (the 35-byte DAIKIN message of ARC433 remotes).
-- 11 more on the night of 2026-12-27/28: a first-generation COSPAS-SARSAT
+- 17 more on the night of 2026-12-27/28: a first-generation COSPAS-SARSAT
   406 MHz distress beacon's message generator and a ground decoder at
   baseband, a FLEX paging transmitter and receiver (1600 bit/s 2-level
   FSK) at baseband, and a DisplayPort AUX channel source and sink; then a
   Wake-on-LAN listener on the 10BASE-T receiver, an EnOcean radio switch
   and receiver (ERP1) at baseband, and a MAVLink 2 flight-controller
-  node and ground-station parser.
+  node and ground-station parser; then a Philips RC-MM infrared sender
+  and receiver, a Microchip PIC programmer by ICSP (low-voltage entry)
+  and a device that plays a PIC, and an HCS08 background debug (BDM)
+  host and target.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -198,9 +201,9 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 316. `eth_wol`, a Wake-on-LAN listener on the receiver, counts the
+the 322. `eth_wol`, a Wake-on-LAN listener on the receiver, counts the
 same way. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 316 (the repository's
+serializer and with the receiver and still pass. Among the 322 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -340,7 +343,19 @@ serializer and with the receiver and still pass. Among the 316 (the repository's
   test state has wrong sums, so it checks timing only; duty 1/3, not
   the source's 50 %; no glitch filter in the receiver; never tried on a
   real unit; the RTL runs scaled ticks, the model also whole messages
-  at the real tick).
+  at the real tick), and Philips RC-MM, which sends two bits a symbol
+  as one of four space lengths after a short 36 kHz burst, a sender and
+  a receiver (Philips's document is not public: written from
+  SB-Projects, Linux's `ir-rcmm-decoder.c` and IRremoteESP8266 with its
+  tests, whose real issue 281 capture is replayed into the receiver;
+  the 12-bit field order and the 32-bit layout are unchecked; the
+  receiver times each symbol from one mark's start to the next, so a
+  receiver module's pulse stretching does not matter; the first
+  receiver misread spaces because its windows, waited through a
+  subroutine, ran late, and inlining them fixed it; the 6-cycle bursts
+  need a receiver module rated for them; the RTL runs a slower board
+  clock with the same timing in microseconds, the model also the real
+  ticks).
 - RC and models: DShot (with bidirectional eRPM telemetry), S.BUS, CRSF,
   FrSky S.Port telemetry, NMRA DCC, CPPM, a LocoNet node (the
   model-railway bus: CSMA/CD with every bit read back, a break and a
@@ -735,7 +750,25 @@ serializer and with the receiver and still pass. Among the 316 (the repository's
   kHz against the 2 MHz maximum; the target follows TPICLK only to about
   260 kHz and its answer can come 220 ns after the falling edge against
   the data sheet's 200 ns; open drain with no collision detection; the
-  target runs alone).
+  target runs alone), a Microchip PIC programmer by In-Circuit Serial
+  Programming with low-voltage entry, and a device that plays a
+  PIC16F1503 (from DS41573C, the free programming specification of the
+  PIC12(L)F1501/PIC16(L)F150X, with the open a-p-prog programmer as a
+  cross-check; the document overruled the brief four times: the key
+  goes LSb first, entry takes 33 clocks, there is no Load PC command,
+  and TENTH is 250 us; as the device, Loom answers 220 ns after the
+  clock's rise against an 80 ns TCO, so a programmer must sample later;
+  the device keeps up to 758 kHz and holds 8 words of program memory),
+  and a host and target for the single-wire background debug of
+  Freescale (now NXP) HCS08 microcontrollers (BDM: the host measures
+  the target's SYNC answer and takes one target clock cycle as its
+  tick; from the MC9S08GB/GT data sheet Rev. 2.3 chapter 15, with the
+  ACK handshake from NXP's S12BDM V4 block guide because the HCS08
+  reference manual could not be fetched; two bit-hold figures read only
+  from a drawing; host 0 bits are 17 cycles because of the deadline
+  checker; no speedup pulses; the target releases its 0s at 11 to 13
+  cycles, keeps up only to a 5 MHz BDC clock, missing bits at 6 and
+  8 MHz, and serves seven commands, the others alias to them).
 - Debug trace: the SWO trace output of an Arm Cortex-M debug port, a
   source that sends ITM packets (synchronization, stimulus writes,
   overflow, local timestamps) in the TPIU's Manchester or NRZ, and a

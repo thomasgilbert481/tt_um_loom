@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 335 programs: the 331 counted on this page, and
+`firmware/` holds 341 programs: the 337 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -15,10 +15,10 @@ program that needed a new idiom and what the later members reused.
   files in `firmware/*.loom`, not from memory, and checked again at
   `9c5b468` (no change under `firmware/` between the two).
 - The counts in the summary and the family tables are from 2026-12-28.
-  The last entry under [Recounting](#recounting), at `a9b51ad`,
-  `6821452` and `3cc4f16`, brings them to 335 files, 331 of them in
-  exactly one row. `python -m tools.counts` at `f58f760` (2026-12-28)
-  also counts 335 programs.
+  The last entry under [Recounting](#recounting), at `987608d`,
+  `b73e80a` and `07c7b31`, brings them to 341 files, 337 of them in
+  exactly one row. `python -m tools.counts` at `b868795` (2026-12-28)
+  also counts 341 programs.
 - The date of a program is the author date of the commit that added the
   file: `git log --diff-filter=A --format=%aI -- firmware/<p>.loom`. A
   header's "Written on" date can be earlier, because programs were written
@@ -61,27 +61,27 @@ commits are under [Recounting](#recounting).
 | 2026-12-24 | two TPI, two DYNAMIXEL, two PT2262/EV1527, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577, the IEBus node, two SAME; then late, two DCS, two NAVTEX, two KeeLoq | 16 + 6 | 9 + 3 | 272 | 149 |
 | 2026-12-25 | two CCSDS CLTU, two JJY, two SMBus; then two Bluetooth LE advertising, two IEEE 802.15.4 O-QPSK; then two Arm ITM trace (SWO); then the CAN FD receiver; then late, two AIS, two SSR Mode A/C, two VHF DSC | 6 + 4 + 2 + 1 + 6 | 3 + 2 + 1 + 0 + 3 | 291 | 158 |
 | 2026-12-26 | two SGPIO, two eBUS; then two FlySky i-BUS, two INSTEON, two ACARS; then two Toyota TPMS, two Daikin infrared | 4 + 6 + 4 | 2 + 3 + 2 | 305 | 165 |
-| 2026-12-28 | two COSPAS-SARSAT, two FLEX, two DisplayPort AUX; then the Wake-on-LAN listener, two EnOcean, two MAVLink | 6 + 5 | 3 + 3 | 316 | 171 |
+| 2026-12-28 | two COSPAS-SARSAT, two FLEX, two DisplayPort AUX; then the Wake-on-LAN listener, two EnOcean, two MAVLink; then two Philips RC-MM, two PIC ICSP, two HCS08 BDM | 6 + 5 + 6 | 3 + 3 + 3 | 322 | 174 |
 
 ## Summary
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
 | F1 | Async start-stop character serial | 55 (4 / 51) | 28 (1 / 27) | `lin_master`, `lin_slave` | 2026-10-25 |
-| F2 | Synchronous serial with a separate clock line | 36 (4 / 32) | 21 (3 / 18) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
+| F2 | Synchronous serial with a separate clock line | 38 (4 / 34) | 22 (3 / 19) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
-| F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
+| F4 | Single-wire open-drain time slots | 16 (0 / 16) | 8 (0 / 8) | `onewire_master`, `onewire_device` | 2026-10-25 |
 | F5 | Self-clocking line codes: Manchester, biphase, NRZI | 65 (2 / 63) | 36 (2 / 34) | `hdlc_loopback` | 2026-10-27 |
-| F6 | Pulse width, pulse distance and pulse position | 53 (1 / 52) | 28 (1 / 27) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
+| F6 | Pulse width, pulse distance and pulse position | 55 (1 / 54) | 29 (1 / 28) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 42 (0 / 42) | 24 (0 / 24) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 19 (1 / 18) | 14 (1 / 13) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **331 (15 / 316)** | **181 (10 / 171)** | | |
+| | **Total** | **337 (15 / 322)** | **184 (10 / 174)** | | |
 
-In one line: **12 families, 181 protocols (171 of them post-hardware), 331
+In one line: **12 families, 184 protocols (174 of them post-hardware), 337
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -336,6 +336,7 @@ recovers timing.
 | AVR Tiny Programming Interface (TPI: UART-like frames on one data wire, clocked by the host) | `tpi_host`, `tpi_target` | 2026-12-24 |
 | CCSDS telecommand CLTU (BCH(63,56) codewords on a bit-clocked line) | `cltu_tx`, `cltu_rx` | 2026-12-25 |
 | SGPIO (SFF-8485), the drive-backplane LED bus: initiator and target | `sgpio_init`, `sgpio_target` | 2026-12-26 |
+| Microchip PIC In-Circuit Serial Programming, low-voltage entry (6-bit commands and 16-clock data words on ICSPCLK and ICSPDAT), programmer and device | `icsp_prog`, `icsp_device` | 2026-12-28 |
 
 - **First post-hardware:** `mdio_manager` and `mdio_phy` (2026-11-03).
 - **Idiom it needed first:** a data line that changes direction inside
@@ -479,6 +480,23 @@ recovers timing.
   and 1 only; an answer that finds OUTQ full is dropped; `sgpio_init`
   spills into thread 1's quarter, so threads 1 and 2 must not run with
   the pair (headers of `sgpio_init.loom` and `sgpio_target.loom`).
+- `icsp_prog` and `icsp_device` (Microchip PIC In-Circuit Serial
+  Programming with low-voltage entry, for the PIC12(L)F1501/PIC16(L)F150X,
+  2026-12-28) are a bus the programmer clocks, like `tpi_host` and
+  `tpi_target`: ICSPCLK from the programmer, ICSPDAT turned round for a
+  Read Data payload, MCLR held low. New: entry by a 32-bit key, "MCHP",
+  sent LSb first with a 33rd clock, then 6-bit commands and 16-clock data
+  words. The programmer lands every ICSPCLK edge with the
+  deadline-latched write at 891 kHz and turns ICSPDAT round with `OEP`;
+  the device follows ICSPCLK's levels with `WAITP`. Written from
+  Microchip DS41573C, with the open a-p-prog programmer as a cross-check.
+  The document overruled the work order four times: the key goes LSb
+  first, entry takes 33 clocks, this family has no Load PC Address
+  command, and TENTH is 250 us. A finding about the chip: as a device,
+  Loom changes a Read Data bit 220 ns after the clock's rise, against a
+  TCO of 80 ns, so a programmer must sample later. The device keeps up
+  to 758 kHz and has 8 words of program memory, cut to fit 128 words
+  (headers of `icsp_prog.loom` and `icsp_device.loom`).
 
 ## F3. Open-drain two-wire clocked bus
 
@@ -597,6 +615,7 @@ slot; the other side answers by holding the line low.
 | Joybus (N64 / GameCube) | `joybus_host`, `joybus_device` | 2026-11-07 |
 | ST SWIM | `swim_host`, `swim_target` | 2026-11-07 |
 | Sony LANC | `lanc_cam`, `lanc_ctrl` | 2026-11-07 |
+| Freescale/NXP HCS08 background debug (BDM/BDC on BKGD), host and target | `bdm_host`, `bdm_target` | 2026-12-28 |
 
 - **First post-hardware:** `onewire_master` and `onewire_device`
   (2026-10-25). No design target is in this family.
@@ -617,6 +636,23 @@ slot; the other side answers by holding the line low.
   `onewire_master`). LANC carries UART-like bytes, but the camera and the
   controller take turns on one open-collector wire inside a frame the
   camera times, which is why it is here and not in F1.
+- `bdm_host` and `bdm_target` (the single-wire background debug of
+  Freescale, now NXP, HCS08 microcontrollers, 2026-12-28) sit beside
+  `swim_host` and `swim_target`, ST's single-wire debug link: one
+  open-drain wire, BKGD, every bit started by the host's fall, and the
+  target answering by holding the line low. New: the bit is counted in
+  the target's own clock. The host asks for a SYNC pulse 128 target
+  cycles long, measures it and writes its fractional tick at run time so
+  that one tick is one target cycle. Written from the MC9S08GB/GT data
+  sheet Rev. 2.3, chapter 15; the ACK handshake comes from NXP's S12BDM
+  V4 block guide, because the HCS08 reference manual could not be
+  fetched, and two bit-hold figures are read only from Figure 15-2's
+  drawing. The target keeps up only to a 5 MHz BDC clock and misses
+  bits at 6 and 8 MHz; it releases its 0s 11 to 13 cycles after the
+  host's fall. The host's 0 bits are 17 cycles, not 16, because of the
+  deadline checker. No speedup pulses. The target serves seven commands;
+  the others alias to one of them (headers of `bdm_host.loom` and
+  `bdm_target.loom`).
 
 ## F5. Self-clocking line codes: Manchester, biphase, NRZI
 
@@ -1104,6 +1140,7 @@ places edges on exact ticks.
 | JJY time code (Japan, NICT, 40 and 60 kHz), at baseband | `jjy_gen`, `jjy_rx` | 2026-12-25 |
 | SSR Mode A/C transponder and reply decoder (1030 MHz interrogation pulses, 1090 MHz reply pulse positions), at baseband | `modeac_xpdr`, `modeac_rx` | 2026-12-25 |
 | Daikin air-conditioner infrared (DAIKIN, the 35-byte message of ARC433 remotes; pulse distance on a 38 kHz carrier) | `daikin_tx`, `daikin_rx` | 2026-12-26 |
+| Philips RC-MM infrared (two bits a symbol by one of four space lengths, on a 36 kHz carrier) | `rcmm_tx`, `rcmm_rx` | 2026-12-28 |
 
 - **First post-hardware:** `ir_nec_tx` and `ir_nec_rx` (2026-10-12), the
   first program written for D-035.
@@ -1335,6 +1372,24 @@ places edges on exact ticks.
   filter (`ir_nec_rx` has one) and reports each frame on its own. No
   real Daikin unit was tried (headers of `daikin_tx.loom` and
   `daikin_rx.loom`).
+- `rcmm_tx` and `rcmm_rx` (Philips RC-MM, the compact infrared format of
+  keyboards, set-top boxes and the Xbox 360 remote, 2026-12-28) sit
+  beside the other infrared pairs and use `ir_nec_tx`'s carrier. New:
+  two bits a symbol. Every burst is the same 6 cycles of 36 kHz, and
+  one of four space lengths carries the two bits; a message is 12, 24 or
+  32 bits and the receiver knows its length only when no burst follows.
+  The receiver times each symbol from one mark's start to the next with
+  an absolute deadline written into `TD`, so a receiver module that
+  stretches its pulses does not change the value. Its first version
+  waited its windows through a subroutine and misread spaces because the
+  windows ran late; the windows are now inline. Philips's document is
+  not public: the times come from SB-Projects, Linux's
+  `ir-rcmm-decoder.c` and IRremoteESP8266 with its tests, and a real
+  remote's capture from that project's issue 281 is replayed into the
+  receiver. The 12-bit field order and the 32-bit layout are unchecked.
+  RC-MM's 6-cycle bursts need a receiver module rated for short bursts.
+  No remote or module was tried (headers of `rcmm_tx.loom` and
+  `rcmm_rx.loom`).
 
 ## F7. Tone, FSK and PSK synthesis and detection
 
@@ -2412,3 +2467,14 @@ on 033939f's. `eth_wol` drives the Ethernet receiver, like `eth_rx`
 and `eth_echo`, but it was written after it, with no change to the RTL,
 for a protocol Loom was not designed for, so it is in the count as
 `eth_ping` is. 335 files, 331 of them in exactly one row.
+
+Added 2026-12-28 at 987608d, b73e80a and 07c7b31 (six programs, three
+new protocols, in the count): `rcmm_tx` and `rcmm_rx` (F6: a Philips
+RC-MM infrared sender and receiver), `icsp_prog` and `icsp_device` (F2:
+a Microchip PIC ICSP programmer with low-voltage entry and Loom as the
+PIC) and `bdm_host` and `bdm_target` (F4: an HCS08 background debug
+host and target on one BKGD wire). Written on 2026-12-28 on the RTL of
+the submission, 033939f (`src/` unchanged at b868795, which holds all
+six), under the same rules as the 157, so they count: 322
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 155
+on 033939f's. 341 files, 337 of them in exactly one row.

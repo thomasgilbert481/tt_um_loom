@@ -234,6 +234,9 @@
 - [Wake-on-LAN: eth_wol.loom](#wake-on-lan-eth_wolloom)
 - [EnOcean radio telegrams (ERP1): enocean_tx.loom and enocean_rx.loom](#enocean-radio-telegrams-erp1-enocean_txloom-and-enocean_rxloom)
 - [MAVLink 2: mavlink_node.loom and mavlink_gcs.loom](#mavlink-2-mavlink_nodeloom-and-mavlink_gcsloom)
+- [Philips RC-MM infrared: rcmm_tx.loom and rcmm_rx.loom](#philips-rc-mm-infrared-rcmm_txloom-and-rcmm_rxloom)
+- [Microchip PIC In-Circuit Serial Programming, low-voltage entry: icsp_prog.loom and icsp_device.loom](#microchip-pic-in-circuit-serial-programming-low-voltage-entry-icsp_progloom-and-icsp_deviceloom)
+- [HCS08 background debug (BDM/BDC): bdm_host.loom and bdm_target.loom](#hcs08-background-debug-bdmbdc-bdm_hostloom-and-bdm_targetloom)
 
 </details>
 
@@ -610,6 +613,12 @@ own from the bit rate it measures on every sync byte.
 | `enocean_rx.loom` | RX = IN1 (from an ASK receiver module's data output; 1 = high power) | 148: thread 1, 0x080-0x0FF (128), and 0x100-0x113 (20) in thread 2's quarter, data 0x140-0x17C; fits beside the sender, not with a thread-2 program | a quarter bit (TICK_INT 90, TICK_FRAC 230 at 45.45 MHz: 90.898 clocks) | no WAITD, so no deadline pair; no `.bounded` | real rate: a rocker press decoded; a wrong complement bit and a wrong HASH reported; three identical subtelegrams reported once, then a different one reported (RTL and model); bits 8 and 5 % short and 5 and 7 % long, a 4BS with CRC and a 16-byte VLD; a 22-byte frame and a 7-byte frame refused for length; the window running out (model); three subtelegrams from the sender reported once (model) |
 | `mavlink_node.loom` | TX = OUT0 (UART 8N1, idle high); its receiver is `mavlink_gcs` on thread 2 (IN0) | 189: thread 1, 144 code and 45 data; code 0x080-0x0FF and 0x02D-0x03C, data 0x000-0x02C (the two frames, the seq and the heartbeat period); with `mavlink_gcs` 500 of 512, so threads 0 and 3 must not be started | one bit, from the host (TICK_INT 197, TICK_FRAC 73 at 45.45 MHz: 230400 baud); proved down to 197 clocks | 149 clocks (3 pairs); no `.bounded` | 230400 baud: the first HEARTBEAT and a COMMAND_LONG answered with a COMMAND_ACK, byte for byte, every edge within 4 clocks of the bit grid (RTL and model); seven command cases, the heartbeat period, node and GCS at 57600 baud (model) |
 | `mavlink_gcs.loom` | RX = IN0 (UART 8N1, idle high) | 311: thread 2, 218 code and 93 data; code 0x100-0x17F, 0x180-0x1C6 and 0x042-0x054, data: buffers 0x055-0x07F and 0x1D5-0x1FF, counters 0x1CE-0x1D4 | a quarter bit, from the host (TICK_INT 49, TICK_FRAC 82 at 45.45 MHz: 230400 baud); proved down to 49 clocks | 0 clocks at the 49-clock floor (11 pairs; 1 `.bounded`) | 230400 baud: the node's frames received byte for byte and published; a bad CRC dropped and a truncated COMMAND_ACK filled with zeros in a buffer of garbage (RTL and model); noise, a MAVLink 1 frame, an unknown msgid and a signed frame dropped; sequence gaps over two senders; a bad CRC ending in 0xFD restarting; a framing error; four frames back to back; senders 2 % fast and slow (model) |
+| `rcmm_tx.loom` | LED = OUT0 (push-pull, high = LED on, through a transistor) | 63: thread 0, 0x000-0x03E | a third of a carrier period, from the host (TICK_INT 420, TICK_FRAC 213 at 45.45 MHz: 420.83 clocks, 36,000.11 Hz); proved down to 16 clocks | 8 clocks at the 16-clock floor (13 pairs, every staged edge exact) | IRremoteESP8266's 32-bit test message burst for burst (RTL and model); its 12-, 24- and 32-bit messages on the 27.778 ms grid, scaled, and a 12-bit and a 32-bit message at the real tick (model); into `rcmm_rx` through a receiver-module model (RTL and model) |
+| `rcmm_rx.loom` | RX = IN0 (a receiver module's output, idle high) | 139: thread 0, 0x000-0x08A (spills 11 words into thread 1's quarter) | one carrier period, from the host (TICK_INT 1262, TICK_FRAC 128 at 45.45 MHz: 1262.5 clocks); no `WAITD` (timed `WAITP` against `SETD` and `CSRW TD`) | none (no deadline pair) | a 12-bit and a 32-bit message, and spaces out of tolerance (RTL and model); the 24-bit test vector, an OEM message, IRremoteESP8266's Issue 281 capture replayed, the window margins, receiver-module distortion, a glitch, and the real tick (model) |
+| `icsp_prog.loom` | ICSPCLK = OUT0, MCLR = OUT1, ICSPDAT = BIDIR0 (push-pull, released by `OEP` for a Read Data payload; board pull-up); level shifters for a 5 V PIC | 121: thread 0, 0x000-0x078 | a third of an ICSPCLK cycle (17 clocks: 891 kHz at 45.45 MHz) | 5 clocks (15 pairs, no `.bounded`, every staged edge exact) | MCLR low, TENTH, the key bit for bit with its 33rd clock, the device ID at 8006h; Reset Address and four reads, Row Erase, two Load Data, Begin Internally Timed, the read-back; one key bit spoiled on the board, then a clean entry (RTL and model); into `icsp_device` on thread 1 (RTL and model) |
+| `icsp_device.loom` | ICSPCLK = IN0, MCLR = IN1, ICSPDAT = BIDIR1 (driven only for a Read Data payload; board pull-up) | 128: thread 1, 0x080-0x0FF, the 8-word memory 0x0F8-0x0FF included | none (it follows ICSPCLK's levels; up to 758 kHz, 30 clocks high and 30 low) | no pairs | at 568 kHz: the key, the device ID, three reads, exit, a wrong key; Load Data and Begin (a write clears bits only), Row Erase, a Begin in configuration space ignored (RTL and model); at 758 kHz with TDLY's minimum rest (model); from `icsp_prog` on thread 0 (RTL and model) |
+| `bdm_host.loom` | BKGD = BIDIR0, open drain (`OD_MASK`; board pull-up) | 154: 111 in thread 0, 0x000-0x06E, and 43 (the subroutines) at 0x100-0x12A in thread 2's quarter (thread 2 must not run) | one target BDC cycle, set at run time from SYNC; before SYNC 8 MHz's (5 + 174/256 clocks); proved at 5 clocks (a 9.09 MHz target, the fastest it accepts) | 8 clocks (19 pairs, no `.bounded`, every staged edge exact) | SYNC to an 8 MHz target, WRITE_CONTROL, BACKGROUND, READ_STATUS, WRITE_BYTE and READ_BYTE bit for bit; the ACK handshake; no target (RTL and model); targets at 4 and 1 MHz, a missing ACK, a 12 MHz target refused (model) |
+| `bdm_target.loom` | BKGD = BIDIR1, open drain | 217: 128 in thread 1, 0x080-0x0FF, 57 at 0x180-0x1B8 and 32 data words at 0x1E0-0x1FF, in thread 3's quarter (thread 3 must not run) | one BDC cycle of the clock the PC gives (first host word; 4 MHz: 0x0B5D); proved at 5 clocks | 37 clocks (12 pairs, no `.bounded`) | a model pod at 4 MHz: SYNC and six commands, reads inside and outside its memory; host and target together on threads 0 and 1 with ACK (RTL and model); the ACK handshake, 1, 2 and 5 MHz, the 512-cycle time-out and a SYNC that aborts a read (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -2814,7 +2823,8 @@ repeat grid. One program sends both; the protocol is a bit of each frame.
   sent, so an RC-6 frame can follow an RC-5 one on its slot.
 - **Size**: 128 words, the whole of thread 0's quarter.
 - **Not done**: RC-6 modes other than 0 (mode 6A, the 32-bit "MCE" frames,
-  would need a longer bit word and a different leader rule); RC-MM. The
+  would need a longer bit word and a different leader rule); RC-MM, which
+  now has its own programs ([Philips RC-MM infrared](#philips-rc-mm-infrared-rcmm_txloom-and-rcmm_rxloom)). The
   thread is busy for the whole frame, as in `ir_nec_tx`.
 
 ## ir_rc_rx.loom: RC-5 and RC-6 mode 0 infrared receiver
@@ -24457,3 +24467,475 @@ Not done: no flight controller, ground station or telemetry radio was
 used; no signing; three messages and one command; HEARTBEAT checked
 against the model, not pymavlink; the baud rates are common settings, not
 figures from a document.
+
+## Philips RC-MM infrared: rcmm_tx.loom and rcmm_rx.loom
+
+Written on 2026-12-28, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). RC-MM ("multimedia") is
+Philips's compact infrared format for keyboards, mice, game pads and
+set-top boxes. Where RC-5 and NEC send one bit per pulse, RC-MM sends two:
+every symbol is the same short burst of 36 kHz carrier, and the length of
+the space after it (one of four) carries two bits. A message is 12, 24 or
+32 bits, most significant first. The length is not sent: a receiver knows
+it only when no burst follows the last one. `rcmm_tx` sends a message the
+host gives, with its carrier; `rcmm_rx` decodes a receiver module's output
+and tells the three lengths apart. They sit beside the NEC, RC-5/RC-6,
+SIRC, LEGO Power Functions and Daikin infrared pairs.
+
+- **Sources**: Philips's specification is not public. Three open sources,
+  read on 2026-12-28, agree on every time: San Bergmans's SB-Projects
+  page "Philips RC-MM Protocol" (36 kHz, duty 1:3 or 1:4; a header of
+  416.7 us of carrier, 15 cycles, and 277.8 us of space, 10 periods; each
+  symbol 166.7 us of carrier, 6 cycles, then 277.8, 444.4, 611.1 or
+  777.8 us, 10, 16, 22 or 28 periods, for 00, 01, 10, 11; MSB first; the
+  12-bit mode, address and data fields, the 24-bit and OEM modes; 27.778 ms
+  repetition); Linux `drivers/media/rc/ir-rcmm-decoder.c` (lines 9-14 the
+  times, line 82 the header mark within +-166 us, line 104 a symbol mark
+  within +-83 us, lines 114-123 each space within +-83 us, lines 125-129
+  and 31-47 the length decided when a space matches no symbol, lines
+  186-198 the encoder with its final mark); and IRremoteESP8266
+  `src/ir_RCMM.cpp` (lines 17-37 the same times, 10 % tolerance, a 3.36 ms
+  minimum gap and a 27.778 ms repeat; line 47 36 kHz at 33 % duty).
+  Unchecked: the order of the 12-bit fields (mode, address, data from the
+  top) is the order the SB-Projects text lists them in; its figure could
+  not be read. No source gives a field layout for 32-bit messages; both
+  programs treat them as 32 raw bits (Linux reads bit 15 as a toggle).
+- **Test vectors**: IRremoteESP8266's `test/ir_RCMM_test.cpp`. The model
+  reproduces the expected sender output for 0xE0A600 (24 bits, lines
+  15-21) and 0x28E0A600 (32 bits, lines 24-30) pulse for pulse, and the
+  12-bit message 0x600 (line 105). `DebugIssue281` is a real remote's
+  32-bit capture (lines 242-245, decoding to 0x26702610); it is replayed
+  into `rcmm_rx` at its measured widths. These are tests in the repository.
+- **Hardware reused**: `rcmm_tx` makes the carrier as `ir_nec_tx` does,
+  with the deadline-latched `SETP ... D` (D-016, built for exact edges
+  such as WS2812) on a fractional tick of a third of a carrier period
+  (built for UART rates). `rcmm_rx` uses the timed waits (`WAITP ... T`,
+  built for PS/2 and I2C timeouts) and restarts its tick grid at every
+  accepted mark (`CSRW TICK_INT`, built for the UART, CAN and Manchester
+  receivers). New among the infrared receivers, it reads `NOW` there and
+  later writes an absolute deadline into `TD` (`CSRW TD`). So a symbol is
+  timed from its mark's start to the next mark's start, and the mark's own
+  end is checked in between. No bit-engine feature is used: a 2-bit
+  pulse-distance code has no shift-register shape, and RC-MM has no check
+  sum.
+- **What the firmware does that no hardware does**: the carrier, the
+  header, the two-bit symbols and the final mark; the 27.778 ms repetition
+  grid; on the receiving side, the four-way space decision, the glitch
+  filter, and telling 12-, 24- and 32-bit messages apart by where they
+  stop.
+- **Host words** (`rcmm_tx`, thread 0 INQ): bits 15:14 of the first word
+  give the length. `01`: 12 bits, the message in bits 11:0 (mode 11:10,
+  address 9:8, data 7:0). `10`: 24 bits, bits 23:16 of the message in bits
+  7:0, then a word with bits 15:0. `11`: 32 bits, then two words, bits
+  31:16 and 15:0. `00`: not a message, dropped. Nothing comes back.
+- **Reports** (`rcmm_rx`, OUTQ): the same words as the transmitter's input,
+  so a received message can be pushed straight back out. An error is one
+  word with bits 15:14 = 00: bits 13:8 the symbols received whole, bit 3
+  in the header, bit 2 a mark-start to mark-start time (0: a mark), bits
+  1:0 the fault (1 too short, 2 too long, 3 the message stopped after a
+  number of symbols that is not 6, 12 or 16, or a 17th came). A mark
+  shorter than a header on an idle line is noise and is not reported.
+- **Timing, measured on the pin** (`rcmm_tx`, ticks of a third of a
+  carrier period, 9.259 us; nominal values are the sources'):
+
+  | Item | Program | Nominal | Error |
+  |---|---|---|---|
+  | header burst | 15 cycles, start to next start 75 ticks, 694.4 us | 15 + 10 periods, 694.4 us | 0 |
+  | symbol burst and final mark | 6 cycles | 6 cycles, 166.7 us | 0 |
+  | symbol 00 / 01 / 10 / 11, start to start | 48 / 66 / 84 / 102 ticks: 444.4 / 611.1 / 777.8 / 944.4 us | 6 + 10 / 16 / 22 / 28 periods | 0 |
+  | start of message to the next | 3000 ticks, 27.778 ms | 27.778 ms | 0 at 45.45 MHz; +6 ticks (+0.2 %) at a 16-clock tick |
+  | carrier | 3 ticks, 36,000.11 Hz at 45.45 MHz | 36 kHz | +3.1 ppm |
+
+  The tests count the cycles in every burst, hold every start-to-start
+  time to 0.2 % of nominal, the carrier to 0.1 % and the duty to 1/3
+  within 0.01, and decode each message by Linux's rules. At the RTL's
+  16-clock tick a message on the grid starts 6 ticks late, because 27
+  slots of code run between the grid's last deadline and the `SETD` that
+  anchors the header; at 45.45 MHz they fit inside one tick and the grid
+  is exact.
+- **Receiver windows** (`rcmm_rx`, in carrier periods; one tick is one
+  period): header mark 9 to 21 (Linux's +-166 us), header start to start
+  19 to 31; a symbol or final mark 2 to 11 (wider than Linux's +-83 us,
+  because a receiver module's output pulse is the burst length within +-5
+  periods, and the mark carries no data); symbol start to start 13 to 19
+  is 00, 19 to 25 01, 25 to 31 10, 31 to 37 11 (Linux's +-83 us on the
+  space); over 37 with no mark ends the message. A one-tick (27.8 us)
+  glitch filter.
+- **Findings**: (1) The receiver times each symbol from mark start to mark
+  start, so a receiver module that stretches its pulses does not change
+  the value. The test lengthens every mark by 4 periods and shortens each
+  space by as much, and every symbol is still right. (2) The first
+  receiver misread spaces. It waited the four windows through a
+  subroutine, so a mark that started just after a window edge was seen 6
+  slots late, and the next symbol's timing inherited the delay: spaces 2.4
+  periods off nominal were misread at a 48-clock tick. The windows are now
+  waited inline, and the error is under 20 clocks. The receiver grew from
+  114 to 139 words.
+- **Time scale**: at 45.45 MHz a 32-bit message is about 730 k clocks. The
+  RTL scenarios run both programs on a board clocked at 1.728 MHz, where
+  the ticks are exactly 16 and 48 clocks: the same waveform in
+  microseconds, 26.3 times fewer clocks. The 45.45 MHz ticks run on the
+  model (`test_rcmm_tx_45mhz`, `test_rcmm_rx_45mhz`).
+- **Words**: `rcmm_tx` 63; `rcmm_rx` 139, more than a thread's 128: on
+  thread t it spills 11 words into thread t + 1's quarter, which must then
+  run nothing. `rcmm_tx` on thread 0 and `rcmm_rx` on thread 1 fit
+  together (the loopback test does this).
+- **Weaker than a dedicated part**: the transmitter's thread is busy for
+  the whole message and its grid; the receiver reports a 32-bit message as
+  raw bits and leaves the 12-bit field split to the host. RC-MM's 6-cycle
+  bursts are shorter than many receiver modules accept (the TSOP382..
+  sheet asks for 10 cycles), so a real board needs a module rated for
+  short bursts.
+- **`--strict`**: `rcmm_tx` 13 deadline pairs, 0 unbounded, 0 infeasible,
+  worst slack 8 clocks, 0 late staged edges; `rcmm_rx` no deadline pairs.
+  No diagnostic.
+- **Tests** (`tools/tests/test_fw_rcmm.py`): 10 under pytest (one, the
+  model's check against the sources, has no backend), all pass; 4 run on
+  the RTL, all pass, 6.31 ms simulated in all: `test_rcmm_tx_32bit`,
+  `test_rcmm_rx_12_and_32`, `test_rcmm_rx_space_outside_tolerance` and
+  `test_rcmm_loopback_12bit`.
+- **Gate-level (PHY-GL-SDF)**: `test_rcmm_loopback_12bit`: a 12-bit
+  message from `rcmm_tx` (thread 0) through a receiver-module model into
+  `rcmm_rx` (thread 1), at the 1.728 MHz board's ticks: 1,551,585 ns
+  simulated on the RTL. Gate-level run: group q95 in
+  `scripts/gl/sdf_groups.txt`, passed (1,551,585 ns simulated, 1,238.58 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (63 and 139 words), 33 Python tests passed, the three
+  import checks pass, and the RTL 4 of 4 (122 s).
+- **Timestamps** (Eastern, 2026-12-28): `rcmm_tx` first line 02:17,
+  assembled clean 02:19, green on both backends 02:25 (about 8 minutes);
+  `rcmm_rx` first line 02:20, assembled clean 02:22, green on the model
+  02:36 after the window fix, on the RTL 02:37 (about 17 minutes).
+
+Not done: no RC-MM remote, receiver module or set-top box was used; the
+Issue 281 capture was replayed into the receiver from its measured widths,
+not received from the air; 24-bit messages and the real ticks ran on the
+model only; the 12-bit field order and the 32-bit layout are unchecked
+against Philips's document, which is not public.
+
+## Microchip PIC In-Circuit Serial Programming, low-voltage entry: icsp_prog.loom and icsp_device.loom
+
+Written on 2026-12-28, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Microchip's PIC
+microcontrollers are programmed over two wires, ICSPCLK and ICSPDAT, while
+MCLR holds the part in Program/Verify mode. The enhanced mid-range parts
+can enter that mode without high voltage: with MCLR held low, the
+programmer clocks in a 32-bit key, "MCHP". After that it sends 6-bit
+commands and 16-clock data words (a Start bit, 14 bits, a Stop bit), all
+LSb first, and the device answers a Read Data on the same wire.
+`icsp_prog` is the programmer; `icsp_device` is Loom as the PIC, a small
+model of one.
+
+**Family chosen: PIC12(L)F1501/PIC16(L)F150X.** Its programming
+specification is free, short and complete. It uses the classic 6-bit
+command set of the enhanced mid-range parts, with entry by key and 14-bit
+words. The newer families (PIC16F152xx, PIC16F18xxx) use 8-bit commands
+MSb first with 24-bit payloads and a different key order; one family keeps
+the program and the tests exact.
+
+**Sources.** Microchip, "PIC12(L)F1501/PIC16(L)F150X Memory Programming
+Specification", DS41573C (2011), read in full: 3.1 and 3.2 (p. 8, the
+device ID word at 8006h with DEV<8:0> in bits 13:5 and REV<4:0> in 4:0);
+Table 3-1 (p. 9, PIC16F1503: 0x2CE0 | REV); 4.0 (p. 14, LSb first, data
+changing on the rising edge and latched on the falling edge); 4.2 (p. 14,
+the key with "the LSb of the Least Significant nibble" first, and a note
+that this differs from other parts); 4.3 and Table 4-1 (p. 15, the ten
+6-bit commands, TDLY between a command and its data, the 16-clock
+payload); 4.3.1 to 4.3.10 (pp. 15-20); Table 4-2 (p. 20); 5.0 (p. 21);
+Table 8-1 (p. 33, TENTS 100 ns, TENTH 250 us, TCKL and TCKH 100 ns, TDS
+and TDH 100 ns, TCO 80 ns, TDLY 1.0 us, TERAB 5 ms, TERAR 2.5 ms, TPINT
+2.5 ms and 5 ms for Configuration Words); and Figure 8-8 (p. 36, entry
+with 33 clocks). Cross-checked with an open programmer,
+jaromir-sukuba/a-p-prog, `fw/pp/pp.ino` at commit 6cc12aa:
+`enter_progmode` (lines 662-673) pulls MCLR low, waits 300 us, sends 0x50,
+0x48, 0x43, 0x4D each LSb first and one more clock with data 0;
+`isp_read_pgm` (lines 411-420) sends 04h, reads 16 bits and sends 06h;
+`isp_read_14s` (lines 527-534) keeps bits 14:1.
+
+**Where the document overruled the brief.** The brief the programs were
+written from was wrong or silent four times, and the document won each
+time. The key goes LSb first for this family, not MSb first. Entry takes
+33 clocks, the key and one more. This family has no "Load PC Address"
+command (that is the 8-bit command set): the device ID is reached with
+Load Configuration (00h, address 8000h) and six Increment Address (06h).
+TENTH, the wait after MCLR falls, is 250 us. All four are in the programs.
+
+### icsp_prog.loom: the programmer
+
+Built from what Loom already has: the bit engine's `SHO` and `SHI` with CNT
+as the bit counter (built for the clocked serial protocols), the
+deadline-latched pin write for every ICSPCLK edge (built for WS2812), and
+`OEP` for the turn of ICSPDAT (built for the SWD and JTAG turnarounds).
+Nothing in Loom was built for ICSP. The firmware supplies the entry (both
+lines low, then MCLR low, then TENTH, then the key and the 33rd clock), the
+command and payload formats, the rest after every command, the
+turnaround, and a read-and-increment loop.
+
+Host words (INQ[0]): `0x0000|c` sends command c; `0x2000|n` sends
+Increment Address n times; `0x4000|c` sends command c with the next host
+word as its payload; `0x6000|n` does n times Read Data, push the word,
+Increment Address; `0x8000|v` sets MCLR (low: TENTH, 6 x 128 ticks,
+287 us); `0xA000` sends the key; `0xC000|n` waits n x 128 ticks (47.9 us
+each: 53 for TPINT or TERAR, 105 for TERAB); `0xE000` pushes 0xE000 when
+all before it is done. OUTQ[0] carries each word read (0x0000-0x3FFF).
+
+Timing at 45.45 MHz: one ICSPCLK cycle is 3 ticks of 17 clocks, high for
+2 (748 ns) and low for 1 (374 ns), every edge exact on its tick (891 kHz).
+ICSPDAT changes 6 to 9 clocks after the rise, so the device sees at least
+25 clocks (550 ns) of setup before the fall and 23 (506 ns) of hold after
+it, against TDS and TDH of 100 ns. A read samples 23 to 26 clocks after
+the rise. After every command and payload the clock rests low for 119
+clocks (2.62 us) or more, against TDLY of 1.0 us.
+
+Weaker than a dedicated programmer: no high-voltage entry (MCLR is a
+logic-level pin, so a part whose LVP bit is 0 needs a VIHH driver on the
+board). The device's busy times are the host's to wait out with the
+delay word: the specification gives only maximums and puts no busy flag
+on the wire. A PIC at 5 V needs level shifters. The key goes out in three
+calls (16 bits, 16 bits, the 33rd clock) with a rest between them, which
+the device sees only as a long low phase (TCKL has no maximum).
+
+### icsp_device.loom: Loom as the PIC
+
+Built from level waits on input pins (`WAITP`) and pin tests (`JP`),
+built for the clocked slaves; the bit engine's `SHI` and `SHO`; `OEP`; and
+`LD`/`ST` for its memory. The firmware supplies the key check, the command
+decoder, the address counter, the turn of ICSPDAT for Read Data, and the
+flash rules (a write clears bits only; an erase sets them).
+
+It is a small model of a PIC16F1503, not all of one. It was cut to fit
+128 words, its memory image included. Program memory is 8 words
+(0000h-0007h), and program addresses alias it. In configuration space
+8006h reads the device ID 0x2CE2 (REV 2 is the program's choice), every
+other address reads 0x3FFF, and writes there are ignored. There is one
+data latch, not sixteen. Row Erase and Bulk Erase erase all 8 words. The
+address does not wrap at 7FFFh.
+
+Findings, measured on the model at 45.45 MHz:
+
+- A finding about the chip: as a device, Loom answers a Read Data bit on
+  the pin 10 clocks (220 ns) after the rise, against TCO of 80 ns (3.6
+  clocks). Firmware cannot answer an ICSPCLK edge within 80 ns, so a
+  programmer must sample later, 11 clocks or more after the rise.
+  `icsp_prog` samples 23 to 26 clocks after it.
+- A bit is taken about 10 clocks after the fall, so the programmer must
+  hold ICSPDAT that long, against TDH of 100 ns. A programmer that changes
+  data only at the rise, as section 4.0 says and `icsp_prog` does, holds
+  it for the whole low phase.
+- It keeps up with ICSPCLK at 30 clocks high and 30 low (758 kHz) with a
+  48-clock rest after each command (TDLY plus 2 clocks). At 30 high and 20
+  low it loses the key at the boundary between its two halves. A faster
+  programmer must slow down.
+- After Begin Programming or an erase it spends up to 40 slots (160
+  clocks) writing and does not follow the clock meanwhile. The TPINT or
+  TERAR wait that the specification requires covers that many times over.
+
+### Tests: ICSP
+
+`tools/tests/test_fw_icsp.py`, 11 tests: 7 scenarios on the model under
+pytest; 6 of them also run on the RTL under cocotb (14.5 ms simulated).
+The device model is `tools/protomodels/icsp.py`'s `IcspDevice`, a
+PIC16F1503 written from DS41573C. It answers at the specification's worst
+TCO (80 ns), checks TENTH, TCKL, TCKH, TDS, TDH, TDLY and clocks sent
+while it is busy, and records every violation. `IcspHost` is the
+specification's programmer. Clock times are measured on the pins.
+
+- Static: both programs assemble with `--strict` and no diagnostic
+  (`icsp_prog` 121 words, 15 pairs, worst slack 5 clocks; `icsp_device`
+  128 words, no pairs). The two models against each other, with no chip:
+  the ID, reads, a write, a wrong key.
+- `test_icsp_enters_with_the_key_bit_for_bit_and_reads_the_device_id`
+  (RTL and model): MCLR falls, TENTH passes, then the 33 bits latched at
+  the falls are 0x4D434850 LSb first and a 0. Every command is checked on
+  the wire bit for bit, and so is the device's payload: Start, the word
+  0x2CE2, Stop. Every rest is 119 clocks or more. No contention.
+- `test_icsp_reads_program_memory_then_a_row_erase_and_a_write` (RTL and
+  model): four reads; Row Erase; two Load Data; Begin Internally Timed;
+  the waits for TERAR and TPINT; the read-back. The device saw no clock
+  while busy.
+- `test_icsp_a_wrong_key_leaves_the_device_in_reset` (RTL and model): key
+  bit 4 is pulled low on the board, the device stays in Reset and a read
+  takes the pull-up 0x3FFF; a clean second entry reads the ID.
+- `test_icsp_device_answers_the_key_the_id_and_reads` (RTL and model):
+  Loom as the PIC at 568 kHz: the ID, three reads, exit, a wrong key.
+- `test_icsp_device_writes_and_erases` (RTL and model): the write clears
+  bits only, Row Erase sets them, and a Begin in configuration space
+  changes nothing.
+- `test_icsp_programmer_and_device_on_two_threads` (RTL and model): both
+  programs on one Loom (121 + 128 words in quarters 0 and 1), the board
+  wiring OUT0 to IN0, OUT1 to IN1 and BIDIR0 to BIDIR1: the ID, the
+  memory image, and a write read back. The two threads never drove
+  ICSPDAT at once.
+- `test_icsp_device_keeps_up_with_a_758_khz_programmer` (model only): 30
+  clocks high, 30 low, and a 48-clock rest.
+
+Checks made only while writing, not tests in the repository: the a-p-prog
+cross-check (key byte order, the 33rd clock, the 04h/06h read loop and the
+bits kept), and a clock sweep of the device program on the model (30/20
+and 26/26 clocks lose the key; 30/30 with a 48-clock rest and 40/20 keep
+up).
+
+- **Gate-level (PHY-GL-SDF)**:
+  `test_icsp_enters_with_the_key_bit_for_bit_and_reads_the_device_id`:
+  the entry, the key, nine commands, one payload each way and the ICSPDAT
+  turnaround: 1,146,605 ns simulated on the RTL. Gate-level run: group
+  q96 in `scripts/gl/sdf_groups.txt`, passed (1,146,605 ns simulated, 1,005.90 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (121 and 128 words), 34 Python tests passed, the three
+  import checks pass, and the RTL 6 of 6 (260 s).
+- **Timestamps** (Eastern, 2026-12-28): `icsp_prog` first line 02:17,
+  assembled clean 02:19, green on the model 02:22 and on the RTL 02:29
+  (12 minutes); `icsp_device` first line 02:24, assembled clean 02:26,
+  green on the model 02:32 and on the RTL 02:37 (13 minutes).
+
+Not done: no PIC, programmer or level shifter was used; no high-voltage
+entry; one family (the 6-bit command set), not the newer 8-bit one; the
+device is cut to 8 words of program memory and one data latch, and
+answers later than TCO.
+
+## HCS08 background debug (BDM/BDC): bdm_host.loom and bdm_target.loom
+
+Written on 2026-12-28, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). The Freescale (now NXP) HCS08
+microcontrollers are debugged and programmed over one open-drain wire,
+BKGD, by the background debug controller (BDC); the HCS12 BDM uses the
+same serial protocol. There is no clock line: the host starts every bit
+with a falling edge, and the bit is 16 cycles of the target's own BDC
+clock, which the host learns by asking for a SYNC pulse 128 of those
+cycles long. `bdm_host` is the debug pod: it measures the target, takes
+the target's cycle as its own tick, and sends any command of the HCS08
+command table. `bdm_target` is Loom as the target: it answers SYNC and
+serves BACKGROUND, READ_STATUS, WRITE_CONTROL, READ_BYTE, WRITE_BYTE,
+ACK_ENABLE and ACK_DISABLE from 32 bytes of data memory.
+
+- **Sources**: Freescale MC9S08GB/GT Data Sheet, Rev. 2.3, chapter 15
+  "Development Support" (read from NXP's site): 15.3.1 (BKGD a
+  pseudo-open-drain pin with an on-chip pull-up; every bit started by the
+  host's fall; MSB first), 15.3.2 (16 BDC cycles a bit; 512 cycles
+  between host falls abort a command; Figure 15-2: the target senses the
+  level 10 cycles after the fall; Figure 15-3: the target's speedup pulse;
+  Figure 15-4: a target 0 is 13 cycles low), 15.3.3 and Table 15-1 (the
+  SYNC request, at least 128 cycles of the slowest clock; the target's
+  answer 16 cycles after the request's rise, 128 cycles low; the command
+  codes and coding structures), 15.5.1.1 (BDCSCR), and chapter 1 (the
+  alternate BDC clock, about 8 MHz). Table 15-1 refers ACK_ENABLE and
+  ACK_DISABLE to the HCS08 Family Reference Manual (HCS08RMv1), which
+  could not be fetched. The ACK handshake is taken from NXP's S12BDM V4
+  Block Guide, the same protocol on the HCS12: 4.6 (a host 1 high again by
+  cycle 8), 4.7 (the ACK pulse: 16 cycles low, no earlier than 32 cycles
+  after the command's last bit; ACK_ENABLE is ACKed, ACK_DISABLE is not)
+  and 4.8 (a SYNC aborts a pending ACK). Two figures come only from Figure
+  15-2's drawing, not from the text: a host 1 is released about 4 cycles
+  after its fall and a 0 about 13 (the S12 guide's "high by cycle 8"
+  bounds the first). No open pod source was used as a check.
+- **Hardware reused**: the open-drain mode of a BIDIR pin (`OD_MASK`,
+  built for I2C); the fractional tick (built for UART baud rates), here
+  written at run time so that one tick is exactly one target BDC cycle;
+  deadline-latched pin writes (`SETP ... D`, built for WS2812 edges) for
+  every host edge and for the target's 0s, sync answer and ACK; the bit
+  engine's `SHI` (built for the clocked serial protocols) for every
+  sampled bit; `WAITE` with time-outs (built for PS/2 and I2C) for the
+  target's bit starts; data memory (`LD`/`ST`, built for device emulation)
+  for the target's 32 bytes.
+- **What the firmware does that no hardware does**: the SYNC request, the
+  measurement of the target's clock and the tick it sets; the bit cells
+  in target cycles; the command structure (command byte, 16-bit word,
+  write byte, the 16-cycle delay or the ACK, read bytes); the time-outs.
+  In the target: each bit's start found on the host's fall, the sample at
+  10 cycles, the 0s, telling a SYNC request from a bit, the sync answer,
+  the command decoder, BDCSCR and the memory, the ACK pulse, the 512-cycle
+  time-out.
+- **Host words** (`bdm_host`, thread 0 INQ): 0x8000 is SYNC. Any other
+  word is a command: bits 7:0 the command byte, sent first; bit 8 a
+  16-bit word follows, the next host word; bit 9 a write byte follows, in
+  bits 7:0 of the next host word; bit 10 the 16-cycle delay; bit 11 the
+  ACK in place of the delay; bits 13:12 the number of read bytes. So
+  READ_BYTE a is `0x15E0, a`, WRITE_BYTE a, v is `0x07C0, a, v`,
+  BACKGROUND `0x0490`, READ_STATUS `0x10E4`, WRITE_CONTROL v `0x02C4, v`,
+  ACK_ENABLE `0x0CD5`. Every command of Table 15-1 fits this form; only the
+  seven above were tested. A command's words must all be in INQ before its
+  first bit (INQ holds four; WRITE_BYTE uses three).
+- **Reports** (`bdm_host`, OUTQ): each read byte as 0x00bb, then 0x4000
+  when the command is done; SYNC gives L, the sync answer's low in clocks
+  (640 to 8,000); 0x8001 NO SYNC (no answer within 2,000 clocks), 0x8002
+  NO ACK (none within 16,000 ticks, 2 ms at 8 MHz), 0x8003 TOO FAST (a
+  target above 9.09 MHz), 0x8004 STUCK (a sync or ACK low past its limit).
+  After a failed SYNC the tick returns to 8 MHz's.
+- **The target** (`bdm_target`): its first host word is the tick, one BDC
+  cycle in 1/256 clocks (4 MHz at 45.45 MHz: 0x0B5D). BDCSCR starts at its
+  normal reset, 0x00; BACKGROUND sets BDMACT only with ENBDM. Its memory
+  is 0x0080-0x009F, 32 bytes; a READ_BYTE elsewhere reads 0x00 and a
+  WRITE_BYTE elsewhere is ignored. Reports on OUTQ: 0x2000 a SYNC
+  answered, 0x3000 a command timed out.
+- **Timing, measured on the line** (45.45 MHz): the host's lows are exact
+  in the target's measured cycles (within a clock): a 1 or a read slot 4
+  cycles, a 0 13. The next fall comes 16 cycles after a 1 or a read slot
+  and 17 after a 0: the data sheet's shortest bit is 16, but at the
+  5-clock tick the deadline checker proves, the slots after a 0's release
+  cannot stage a fall 3 ticks later, so the host's 0 bits are 17 cycles.
+  The SYNC request is 6,000 clocks (132 us). SYNC measures the model
+  target's 128 cycles as 728 clocks at 8 MHz (727.2 exact), 1,456 at
+  4 MHz (1,454.4) and 5,820 at 1 MHz (5,817.6): within 0.3 %. The target's
+  sync answer is 128 cycles exactly, 16 after the request's rise (within
+  2); its 0s end 11 to 13 cycles after the host's fall; its ACKs are 16
+  cycles, at least 32 after the command's last bit.
+- **Findings**: (1) The target keeps up only to a 5 MHz BDC clock against
+  a pod that keeps the data sheet's shortest bit; at 6 and 8 MHz it misses
+  bits, measured on the model. Between a 0's end (cycle 13) and the next
+  fall (cycle 16) there are 3 cycles, 17 clocks at 8 MHz, four slots: not
+  enough to see the end, take the next bit and arm the wait for the next
+  fall. The program already decodes the command from its first seven bits
+  in the eighth bit's window, arms every wait right after the sample, and
+  releases its own 0s at 11 to 13 cycles after the host's fall, where the
+  data sheet's HCS08 holds 13, all to win slots. A real HCS08 does this in
+  logic. (2) The target needs the host to hold each bit's low 11 clocks:
+  2 cycles, the data sheet's minimum, are 22.7 clocks at 4 MHz but only
+  11.4 at 8 MHz. (3) No speedup pulses: the open-drain pin never drives
+  high, so every rise is the pull-up's; on a heavily loaded BKGD line a
+  slow rise would eat into a 1's high time, which a pod's speedup pulse
+  avoids. (4) The host waits one bit time after the sync answer and after
+  an ACK before its next fall; the documents give no minimum.
+- **Weaker than a dedicated pod or BDC**: the host has no RESET pin
+  handling (entering active background mode out of reset needs BKGD and
+  RESET together). The target serves seven commands of the table; the
+  others alias to one of them by the five bits its decoder reads. It
+  stores BDCSCR's breakpoint, wait/stop and clock bits without acting on
+  them. Its 512-cycle time-out applies while it receives, not while it
+  sends read data.
+- **Words**: `bdm_host` 154 (111 in thread 0's quarter, 43 subroutine
+  words in thread 2's, which must not run); `bdm_target` 217 (128 in
+  thread 1's quarter, 57 code words and 32 data words in thread 3's, which
+  must not run). Together they load on threads 0 and 1.
+- **`--strict`**: `bdm_host` 19 deadline pairs, 0 unbounded, 0 infeasible,
+  worst slack 8 clocks, 0 with a late staged edge; `bdm_target` 12 pairs,
+  0 unbounded, 0 infeasible, worst slack 37 clocks; no diagnostic; both
+  at `.tick 5`. The target's tightest timing, arming `WAITE` before the
+  host's next fall, is not a deadline pair; the clock sweep measures it.
+- **Tests** (`tools/tests/test_fw_bdm.py`): 14 under pytest on the golden
+  model; 5 of them on the RTL, 9.14 ms simulated in all
+  (`test_bdm_host_syncs_then_reads_and_writes`,
+  `test_bdm_host_ack_handshake`, `test_bdm_host_reports_no_target`,
+  `test_bdm_target_answers_sync_and_serves_reads_and_writes`,
+  `test_bdm_host_and_target_together`); model only: the host against 4
+  and 1 MHz targets, the missing ACK and the 12 MHz target, the target's
+  ACK handshake, its 1, 2 and 5 MHz runs, and its time-out and SYNC abort.
+  Checks made only while writing: the two reference models against each
+  other at 8, 4 and 1 MHz, and the target swept at 1, 2, 4, 5, 6 and
+  8 MHz (right up to 5 MHz).
+- **Gate-level (PHY-GL-SDF)**: `test_bdm_host_and_target_together`: both
+  programs, SYNC, five commands and an ACKed read across the two pads:
+  2,977,325 ns simulated on the RTL. Gate-level run: group q97 in
+  `scripts/gl/sdf_groups.txt`, passed (2,977,325 ns simulated, 1,386.09 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (154 and 217 words), 37 Python tests passed, the three
+  import checks pass, and the RTL 5 of 5 (172 s).
+- **Timestamps** (Eastern, 2026-12-28): `bdm_host` first line about
+  02:20, assembled clean 02:24, green on both backends 02:28 (about 8
+  minutes); `bdm_target` first line 02:29, its redesign assembled clean
+  02:40, green on both backends 02:52 (about 23 minutes). The first target
+  design used called subroutines and a compare chain and missed bits; the
+  redesign decodes the command inside the eighth bit.
+
+Not done: no HCS08, HCS12 or pod hardware was used; the target serves
+seven commands, not the whole table (the host can send them all); no
+speedup pulses; no RESET-pin sequence; the target stops at 5 MHz.
