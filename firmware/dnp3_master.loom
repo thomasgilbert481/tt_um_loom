@@ -1,0 +1,306 @@
+; dnp3_master.loom
+;
+; The primary (master) station of the DNP3 serial data link layer, the
+; SCADA link of North American electric and water utilities over RS-232 or
+; RS-485. On the host's word it sends REQUEST LINK STATUS, RESET LINK STATES
+; or a CONFIRMED USER DATA frame with the host's bytes, waits for the
+; outstation's answer with a time-out, sends the same frame again after a
+; time-out, and reports the answer's CONTROL byte (ACK, NACK, LINK STATUS)
+; to the host. It keeps the frame count bit (FCB): 1 after an ACKed RESET
+; LINK STATES, toggled by every ACKed CONFIRMED USER DATA, unchanged by a
+; repeat. Link layer only: the transport and application layers are not
+; built; the host's bytes are sent as given.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core (pins,
+; deadlines, timed waits, the FIFOs), LD/ST of slice B (SEMANTICS 6.11,
+; built for the I2C EEPROM's array) for the frame buffers, and the bit
+; engine in manual mode (SEMANTICS 6.9): SHO sends each data bit and SHI
+; samples it, and its CRC unit, built for USB's data CRC16, runs DNP3's
+; polynomial 0x3D65 on the bits as they cross the pin. Bits go LSB first, so
+; the register holds the bit-reverse of the reflected CRC: REV and NOT give
+; CRC-16/DNP (poly 0x3D65 reflected, init 0, complemented; check 0xEA82 in
+; the RevEng catalogue), and a block followed by its own CRC leaves a
+; register whose REV is the catalogue's residue 0x66C5. No hardware knows
+; DNP3 or a UART: the characters, the 05 64 start, the header, the 16-byte
+; blocks and which bytes each CRC covers, the addresses, the FCB, the
+; time-out and the retries are all firmware.
+;
+; Sources: IEEE 1815 could not be read (its IEEE Xplore page served no
+; document), so no clause is cited. The rules follow opendnp3 (branch
+; release: cpp/lib/src/link/LinkLayerConstants.h, LinkHeader.cpp,
+; LinkFrame.cpp, CRC.cpp, gen/LinkFunction.h, SecLinkLayerStates.cpp) and
+; Wireshark's packet-dnp.c, cited by file and function in
+; tools/protomodels/dnp3.py, the reference model.
+;
+; Pins: RX = IN0, TX = OUT0 (idle high: mark). Both move with --pin.
+; Character: 8N1, LSB first (the program's choice for RS-232; not checked
+; against IEEE 1815). Rate: eight ticks a bit; the host sets TICK_INT and
+; TICK_FRAC to one eighth of a bit before RUN: at 45.45 MHz, 19200 baud is
+; TICK_INT 295, TICK_FRAC 230 (295.90 clocks, 0.002 % slow). The pairs are
+; proved for ticks of 32 clocks or more (.tick below): up to 177 kbaud.
+;
+; Memory: 187 words of code, 0x000 .. 0x0BA, spilling into thread 1's
+; quarter, then B = data (0x0BB), 56 words of settings and buffers, up to
+; 0x0F2. Thread 1 must not run. dnp3_outstation.loom runs beside it on
+; thread 2.
+; The host loads the settings with the image, before RUN:
+;     B + 0    the master's own address (16 bits)
+;     B + 1    the outstation's address (16 bits)
+;     B + 2    answer time-out, in units of 64 ticks (eight bit times), 1 .. 65535
+;     B + 3    retries: how often a frame with no answer is sent again
+; and the program keeps B + 4 the retries left, B + 5 the user data count,
+; B + 6 the FCB (0x20 or 0), B + 8 .. B + 15 the answer's header from its
+; LENGTH byte, B + 16 .. B + 23 the header being sent from its 05 64, and
+; B + 24 .. B + 55 the user data being sent (32 bytes: two blocks).
+;
+; Host words (INQ), one request at a time:
+;     0x0000 | f      a frame with no user data and function f (0 RESET
+;                     LINK STATES, 9 REQUEST LINK STATUS), FCV 0
+;     0x8000 | n      CONFIRMED USER DATA, then n words (1 .. 32), one byte
+;                     each (bits 7:0): FCV 1 and the FCB
+; Report (OUTQ), PUSH, which waits for room:
+;     0xC000 | c      the answer's CONTROL byte c: function ACK 0, NACK 1,
+;                     LINK STATUS 11 (bit 4 is DFC)
+;     0xD000          no answer after the retries
+; An answer counts when its header CRC passes, its LENGTH is 5, it is from
+; a secondary (PRM 0), its DEST is the master and its SOURCE the outstation;
+; anything else is ignored while the time-out runs. Every frame has DIR 1.
+;
+; Weaker than a dedicated DNP3 interface: one thread sends and receives, so
+; it does not listen while it sends; it holds one frame of at most 32 user
+; data bytes (DNP3 allows 250); it hunts 05 64 again after any byte that
+; breaks a start, so 05 05 64 is missed (the time-out and the retry recover
+; it); stop bits are not checked (a damaged character fails a CRC). What
+; to do after a NACK (a new RESET LINK STATES) is left to the host.
+;
+; Registers: r0 the byte, r1 counts and scratch, r2 a buffer pointer, r3 the
+; user data left to send, r4 scratch, r6 the time-out left in 64-tick
+; units, r7 B.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0, TX = OUT0
+        .tick   32                      ; the shortest tick the pairs are proved for
+        .equ    OVS = 8                 ; ticks per bit
+        .equ    CHUNK = 64              ; the time-out unit, in ticks
+        .equ    BLOCK = 16              ; user data bytes per block
+        .equ    MADDR = 0               ; B + 0 .. 6: settings and state
+        .equ    OADDR = 1
+        .equ    TOUT = 2
+        .equ    RETRY = 3
+        .equ    LEFT = 4
+        .equ    COUNT = 5
+        .equ    FCBS = 6
+        .equ    ANS = 8                 ; the answer: LENGTH CONTROL DEST SOURCE CRC
+        .equ    HDR = 16                ; the header sent: 05 64 LENGTH CONTROL DEST SOURCE
+        .equ    UDATA = 24              ; the user data sent, 32 bytes
+
+start:  SETP    TX, 1                   ; mark
+        .csr    BE_PINS, (pin(RX) << 5) | pin(TX)
+        .csr    BE_CFG, 0x200           ; NRZ, LSB first, CRC_EN
+        .csr    CRC_POLY, 0x3D65        ; DNP3's polynomial (CRC_INIT: 0 from reset)
+        MOV16   r7, data                ; B
+        LDI     r0, 0x05                ; the start bytes
+        ST      r0, r7, HDR
+        LDI     r0, 0x64
+        ST      r0, r7, HDR + 1
+        LD      r0, r7, OADDR           ; DEST: the outstation, low byte first
+        SHRI    r0, 8
+        ST      r0, r7, HDR + 5
+        LD      r0, r7, OADDR
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; bytes, so the answer's can be compared
+        ST      r0, r7, HDR + 4
+        LD      r0, r7, MADDR           ; SOURCE: the master
+        SHRI    r0, 8
+        ST      r0, r7, HDR + 7
+        LD      r0, r7, MADDR
+        SHLI    r0, 8
+        SHRI    r0, 8
+        ST      r0, r7, HDR + 6
+        LDI     r0, 0
+        ST      r0, r7, FCBS            ; FCB 0 until a RESET LINK STATES is ACKed
+
+; ------------------------------------------------------------- a request
+; The host's word: a function with no user data, or CONFIRMED USER DATA
+; and its bytes. The CONTROL byte and LENGTH go into the header.
+idle:   POP     r1
+        MOV     r0, r1
+        SHLI    r0, 1                   ; C = bit 15
+        BC      udata
+        ANDI    r1, 0x0F
+        LDI     r0, 0xC0                ; DIR 1, PRM 1, FCB 0, FCV 0
+        OR      r0, r0, r1
+        LDI     r3, 0
+        JMP     hdr
+udata:  ANDI    r1, 63                  ; n (1 .. 32)
+        MOV     r3, r1
+        MOV     r2, r7
+        ADDI    r2, UDATA
+load:   POP     r0
+        ST      r0, r2, 0
+        INC     r2
+        DJNZ    r1, load
+        LD      r0, r7, FCBS
+        LDI     r1, 0xD3                ; DIR 1, PRM 1, FCV 1, CONFIRMED USER DATA
+        OR      r0, r0, r1
+hdr:    ST      r0, r7, HDR + 3         ; CONTROL
+        ST      r3, r7, COUNT
+        ADDI    r3, 5                   ; LENGTH: CONTROL, DEST, SOURCE and the data
+        ST      r3, r7, HDR + 2
+        LD      r0, r7, RETRY
+        ST      r0, r7, LEFT
+
+; Send the frame: the 8 header bytes and their CRC, then the user data in
+; blocks of 16, each with its CRC (low byte first). HDR + 8 is UDATA, so
+; one pointer walks both. CRCI starts each block's CRC.
+send:   LD      r3, r7, COUNT
+        MOV     r2, r7
+        ADDI    r2, HDR
+        LDI     r1, 8
+        SETD    1
+blk:    CRCI
+bbyte:  LD      r0, r2, 0
+        INC     r2
+        CALL    txbyte
+        DJNZ    r1, bbyte
+        STCRC   r0
+        REV     r0, r0
+        NOT     r0, r0                  ; CRC-16/DNP of the block
+        MOV     r4, r0
+        CALL    txbyte                  ; low byte
+        MOV     r0, r4
+        SHRI    r0, 8
+        CALL    txbyte                  ; high byte
+        MOV     r1, r3                  ; the next block: min(16, what is left)
+        CMPI    r3, BLOCK
+        BNC     last
+        LDI     r1, BLOCK
+last:   SUB     r3, r3, r1
+        TEST    r1, r1
+        BNZ     blk
+
+; ------------------------------------------------------------ the answer
+; Hunt 05 64 (CRCI before each candidate 05, so the header CRC covers both
+; start bytes), take the next 8 bytes (LENGTH .. the CRC), then check: the
+; REV of the register is the residue 0x66C5, LENGTH 5, DEST the master,
+; SOURCE the outstation, PRM 0. Anything else: hunt on, inside the time-out.
+        LD      r6, r7, TOUT
+hunt:   CRCI
+        CALL    rxbyte
+        BZ      tmo
+        CMPI    r0, 0x05
+        BNZ     hunt
+        CALL    rxbyte
+        BZ      tmo
+        LDI     r1, 0x64
+        CMP     r0, r1
+        BNZ     hunt
+        MOV     r2, r7
+        ADDI    r2, ANS
+        LDI     r1, 8
+abyte:  CALL    rxbyte
+        BZ      tmo
+        ST      r0, r2, 0
+        INC     r2
+        DJNZ    r1, abyte
+        STCRC   r0
+        REV     r0, r0
+        MOV16   r1, 0x66C5              ; CRC-16/DNP's residue
+        CMP     r0, r1
+        BNZ     hunt
+        LD      r0, r7, ANS             ; LENGTH
+        CMPI    r0, 5
+        BNZ     hunt
+        LD      r0, r7, ANS + 2         ; DEST = the master's address
+        LD      r1, r7, HDR + 6
+        CMP     r0, r1
+        BNZ     hunt
+        LD      r0, r7, ANS + 3
+        LD      r1, r7, HDR + 7
+        CMP     r0, r1
+        BNZ     hunt
+        LD      r0, r7, ANS + 4         ; SOURCE = the outstation's
+        LD      r1, r7, HDR + 4
+        CMP     r0, r1
+        BNZ     hunt
+        LD      r0, r7, ANS + 5
+        LD      r1, r7, HDR + 5
+        CMP     r0, r1
+        BNZ     hunt
+        LD      r0, r7, ANS + 1         ; CONTROL
+        LDI     r1, 0x40
+        TEST    r0, r1
+        BNZ     hunt                    ; PRM 1: not an answer
+        MOV     r4, r0
+        LDIH    r4, 0xC0                ; the report
+        ANDI    r0, 0x0F
+        BNZ     rep                     ; not an ACK: the FCB stays
+        LD      r1, r7, HDR + 3
+        ANDI    r1, 0x0F                ; the function that was ACKed
+        BZ      wasrst
+        CMPI    r1, 3
+        BNZ     rep
+        LD      r1, r7, FCBS            ; CONFIRMED USER DATA: toggle
+        XORI    r1, 0x20
+        JMP     setf
+wasrst: LDI     r1, 0x20                ; RESET LINK STATES: the next FCB is 1
+setf:   ST      r1, r7, FCBS
+rep:    PUSH    r4
+        JMP     idle
+
+; No answer in time: the same frame again (same FCB), if retries are left.
+tmo:    LD      r1, r7, LEFT
+        TEST    r1, r1
+        BZ      fail
+        SUBI    r1, 1
+        ST      r1, r7, LEFT
+        JMP     send
+fail:   LDI     r4, 0
+        LDIH    r4, 0xD0
+        PUSH    r4
+        JMP     idle
+
+; ------------------------------------------------------------ characters
+; rxbyte: wait up to r6 periods of CHUNK ticks for a start bit, then
+; receive one character into r0, bits 15:8 zero; Z = 1 on return when none
+; came. WAITP finds the start bit (a level, so one that came while the last
+; byte was being handled is not lost), SETD 0 anchors on it and SHI samples
+; each bit OVS / 2 ticks into it, through the CRC. The stop bit is not
+; checked: a damaged character fails a CRC.
+rxbyte: SETD    CHUNK
+        WAITP   RX, 0, T
+        BNT     rxgo
+        DJNZ    r6, rxbyte
+        TEST    r6, r6                  ; Z = 1: timed out
+        RET
+rxgo:   SETD    0                       ; anchor on the start edge
+        WAITD   OVS / 2                 ; the middle of the start bit
+        JP      RX, 1, rxbyte           ; high again: not a start bit
+        LDI     r0, 8
+        CSRW    CNT, r0
+rxbit:  WAITD   OVS
+        SHI                             ; a data bit into SR and the CRC
+        BNZ     rxbit
+        STSR    r0
+        SHRI    r0, 8                   ; the byte (SR 15:8)
+        WAITD   OVS                     ; the middle of the stop bit
+        TEST    r6, r6                  ; Z = 0: a byte (r6 >= 1)
+        RET
+
+; txbyte: one character of the byte in bits 7:0 of r0, its start bit OVS
+; ticks after TD; the data bits go through SHO, so into the CRC. Clobbers r0.
+txbyte: LDSR    r0
+        LDI     r0, 8
+        CSRW    CNT, r0
+        WAITD   OVS
+        SETP    TX, 0                   ; start bit
+tbit:   WAITD   OVS
+        SHO                             ; a data bit, LSB first, into the CRC
+        BNZ     tbit
+        WAITD   OVS
+        SETP    TX, 1                   ; the stop bit
+        RET
+
+data:                                   ; B: 56 words of settings and buffers

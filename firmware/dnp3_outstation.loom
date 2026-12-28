@@ -1,0 +1,328 @@
+; dnp3_outstation.loom
+;
+; The secondary (outstation) station of the DNP3 serial data link layer,
+; the SCADA link of North American electric and water utilities over
+; RS-232 or RS-485. It hunts each frame's 05 64 start, checks the header
+; CRC and every user data block's CRC, and for a frame from a primary
+; addressed to it: answers REQUEST LINK STATUS with LINK STATUS; answers
+; RESET LINK STATES with ACK and expects FCB 1 next; answers CONFIRMED USER
+; DATA with ACK and reports the data to the host when its FCB is the one
+; expected (then toggles it), or ACKs it without a report when it is a
+; repeat; answers TEST LINK STATES with ACK when its FCB is the one
+; expected; reports UNCONFIRMED USER DATA without an answer. Before a reset
+; CONFIRMED USER DATA and TEST LINK STATES are ignored, as in opendnp3.
+; Link layer only: the transport and application layers are not built; the
+; host gets the user data bytes as they came.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core (pins,
+; deadlines, timed waits, the FIFOs), LD/ST of slice B (SEMANTICS 6.11,
+; built for the I2C EEPROM's array) for the frame buffers, and the bit
+; engine in manual mode (SEMANTICS 6.9): SHI samples each data bit and SHO
+; sends it, and its CRC unit, built for USB's data CRC16, runs DNP3's
+; polynomial 0x3D65 on the bits as they cross the pin. Bits go LSB first, so
+; a block followed by its own CRC leaves a register whose bit-reverse (REV)
+; is CRC-16/DNP's residue 0x66C5 (RevEng catalogue), and REV and NOT of the
+; register after a block give the CRC to send. No hardware knows DNP3 or a
+; UART: the characters, the start, the header, the 16-byte blocks, the
+; addresses, the functions and the FCB are all firmware.
+;
+; Sources: IEEE 1815 could not be read (its IEEE Xplore page served no
+; document), so no clause is cited. The rules follow opendnp3 (branch
+; release: cpp/lib/src/link/LinkLayerConstants.h, LinkHeader.cpp,
+; LinkFrame.cpp, CRC.cpp, gen/LinkFunction.h, SecLinkLayerStates.cpp,
+; LinkContext.h) and Wireshark's packet-dnp.c, cited by file and function
+; in tools/protomodels/dnp3.py, the reference model.
+;
+; Pins: RX = IN1, TX = OUT1 (idle high: mark). Both move with --pin.
+; Character: 8N1, LSB first (the program's choice for RS-232; not checked
+; against IEEE 1815). Rate: eight ticks a bit; the host sets TICK_INT and
+; TICK_FRAC to one eighth of a bit before RUN: at 45.45 MHz, 19200 baud is
+; TICK_INT 295, TICK_FRAC 230. The pairs are proved for ticks of 32 clocks
+; or more (.tick below): up to 177 kbaud.
+;
+; Memory: 212 words of code, 0x100 .. 0x1D3 on thread 2, spilling into
+; thread 3's quarter, then B = data (0x1D4), 44 words of settings and
+; buffers, up to 0x1FF. Thread 3 must not run.
+; dnp3_master.loom runs beside it on thread 0. The host loads the settings
+; with the image, before RUN:
+;     B + 0    the outstation's own address (16 bits)
+;     B + 1    character time-out inside a frame, in units of 64 ticks
+;              (eight bit times), 1 .. 65535: a frame that stops for longer
+;              is dropped
+; and the program keeps B + 2 not 0 after a RESET LINK STATES, B + 3 the FCB
+; expected (0x20 or 0), B + 5 the user data count, B + 8 .. B + 15 the
+; header received from its LENGTH byte, B + 16 .. B + 23 the answer's
+; header from its 05 64, and B + 24 .. B + 43 the user data received (20
+; bytes: a whole block and part of a second; the memory is full).
+;
+; Report (OUTQ), PUSH, which waits for room; the host must drain it:
+;     0x8000 | n, then n bytes    CONFIRMED USER DATA delivered (ACKed)
+;     0x9000 | n, then n bytes    UNCONFIRMED USER DATA delivered
+;     0xA000                      a repeated CONFIRMED USER DATA (ACKed again)
+;     0xE000                      a header for it with a bad block CRC: dropped
+; Answers go to the request's SOURCE with DIR 0, PRM 0, DFC 0; the answer's
+; first start bit follows the request's last stop bit by a few bit times.
+;
+; Weaker than a dedicated DNP3 interface: one thread receives and answers,
+; so it does not listen while it answers; it takes at most 20 user data
+; bytes (DNP3 allows 250): a longer frame is ignored and its bytes are
+; hunted through; it hunts 05 64 again after any byte that breaks a start
+; (05 05 64 is missed); broadcast addresses (0xFFFD .. 0xFFFF) are not
+; handled; stop bits are not checked (a damaged character fails a CRC); a
+; bad header CRC is dropped without a report.
+;
+; Registers: r0 the byte, r1 counts and scratch, r2 a buffer pointer, r3 the
+; user data left, r4 the FCB test, r5 the report kind, r6 the time-out left
+; in 64-tick units, r7 B.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 2
+        .pins   RX = IN1, TX = OUT1
+        .tick   32                      ; the shortest tick the pairs are proved for
+        .equ    OVS = 8                 ; ticks per bit
+        .equ    CHUNK = 64              ; the time-out unit, in ticks
+        .equ    BLOCK = 16              ; user data bytes per block
+        .equ    MAXUD = 20              ; the user data buffer
+        .equ    OWN = 0                 ; B + 0 .. 5: settings and state
+        .equ    TOUT = 1
+        .equ    RST = 2
+        .equ    EXP = 3
+        .equ    COUNT = 5
+        .equ    RH = 8                  ; received: LENGTH CONTROL DEST SOURCE CRC
+        .equ    TH = 16                 ; the answer: 05 64 05 CONTROL DEST SOURCE
+        .equ    UDATA = 24              ; the user data received, 20 bytes
+
+start:  SETP    TX, 1                   ; mark
+        .csr    BE_PINS, (pin(RX) << 5) | pin(TX)
+        .csr    BE_CFG, 0x200           ; NRZ, LSB first, CRC_EN
+        .csr    CRC_POLY, 0x3D65        ; DNP3's polynomial (CRC_INIT: 0 from reset)
+        MOV16   r7, data                ; B
+        LDI     r0, 0x05                ; the answer's start and LENGTH
+        ST      r0, r7, TH
+        ST      r0, r7, TH + 2
+        LDI     r0, 0x64
+        ST      r0, r7, TH + 1
+        LD      r0, r7, OWN             ; SOURCE: this outstation, low byte first
+        SHRI    r0, 8
+        ST      r0, r7, TH + 7
+        LD      r0, r7, OWN
+        SHLI    r0, 8
+        SHRI    r0, 8                   ; bytes, so a DEST can be compared
+        ST      r0, r7, TH + 6
+        LDI     r0, 0
+        ST      r0, r7, RST             ; not reset
+        ST      r0, r7, EXP
+
+; ------------------------------------------------------------- a frame
+; Hunt 05 64 (CRCI before each candidate 05: the header CRC covers both),
+; take the next 8 bytes (LENGTH .. the CRC) and check the residue and
+; LENGTH (5 .. 5 + 20); r5 = 0 when DEST is this outstation.
+hunt:   LD      r6, r7, TOUT
+        CRCI
+        CALL    rxbyte
+        BZ      hunt
+        CMPI    r0, 0x05
+        BNZ     hunt
+        CALL    rxbyte
+        BZ      hunt
+        LDI     r1, 0x64
+        CMP     r0, r1
+        BNZ     hunt
+        MOV     r2, r7
+        ADDI    r2, RH
+        LDI     r1, 8
+hbyte:  CALL    rxbyte
+        BZ      hunt
+        ST      r0, r2, 0
+        INC     r2
+        DJNZ    r1, hbyte
+        STCRC   r0
+        REV     r0, r0
+        MOV16   r1, 0x66C5              ; CRC-16/DNP's residue
+        CMP     r0, r1
+        BNZ     hunt                    ; a bad header: dropped
+        LD      r3, r7, RH              ; LENGTH
+        SUBI    r3, 5                   ; n; C = LENGTH >= 5
+        BNC     hunt
+        CMPI    r3, MAXUD + 1
+        BC      hunt                    ; more than the buffer holds
+        ST      r3, r7, COUNT
+        LD      r0, r7, RH + 2          ; DEST
+        LD      r1, r7, TH + 6
+        XOR     r5, r0, r1
+        LD      r0, r7, RH + 3
+        LD      r1, r7, TH + 7
+        XOR     r0, r0, r1
+        OR      r5, r5, r0              ; 0: for this outstation
+        MOV     r2, r7
+        ADDI    r2, UDATA
+
+; The user data: blocks of min(16, what is left), each with its CRC.
+ublk:   TEST    r3, r3
+        BZ      whole
+        MOV     r1, r3
+        CMPI    r3, BLOCK
+        BNC     ulast
+        LDI     r1, BLOCK
+ulast:  SUB     r3, r3, r1
+        CRCI
+ubyte:  CALL    rxbyte
+        BZ      hunt
+        ST      r0, r2, 0
+        INC     r2
+        DJNZ    r1, ubyte
+        CALL    rxbyte                  ; its CRC, low byte
+        BZ      hunt
+        CALL    rxbyte                  ; high byte
+        BZ      hunt
+        STCRC   r0
+        REV     r0, r0
+        MOV16   r1, 0x66C5
+        CMP     r0, r1
+        BZ      ublk
+        TEST    r5, r5                  ; a bad block: reported if for us
+        BNZ     hunt
+        LDI     r0, 0
+        LDIH    r0, 0xE0
+        PUSH    r0
+        JMP     hunt
+
+; ------------------------------------------------------------ the rules
+; A whole frame with good CRCs, for this outstation, from a primary: the
+; rules of opendnp3's SecLinkLayerStates.cpp. r4 = 0 when its FCB is the
+; one expected; r5 the report after the answer: 0 none, 0x80 or 0x90 the
+; user data, 0xA0 a repeat.
+whole:  TEST    r5, r5
+        BNZ     hunt                    ; for another station
+        LD      r0, r7, RH + 1          ; CONTROL
+        LDI     r1, 0x40
+        TEST    r0, r1
+        BZ      hunt                    ; PRM 0: not a request
+        LDI     r5, 0
+        MOV     r4, r0
+        ANDI    r4, 0x20                ; its FCB
+        LD      r1, r7, EXP
+        XOR     r4, r4, r1
+        ANDI    r0, 0x0F                ; the function
+        BZ      reset
+        CMPI    r0, 9
+        BZ      status
+        CMPI    r0, 4
+        BZ      unconf
+        LD      r1, r7, RST
+        TEST    r1, r1
+        BZ      hunt                    ; not reset: ignored
+        CMPI    r0, 3
+        BZ      conf
+        CMPI    r0, 2
+        BNZ     hunt                    ; other functions: ignored
+        TEST    r4, r4                  ; TEST LINK STATES: the FCB expected?
+        BNZ     hunt
+toggle: LD      r1, r7, EXP
+        XORI    r1, 0x20
+        ST      r1, r7, EXP
+        JMP     ack
+conf:   LDI     r5, 0xA0                ; CONFIRMED USER DATA
+        TEST    r4, r4
+        BNZ     ack                     ; a repeat: ACK, no report of the data
+        LDI     r5, 0x80
+        JMP     toggle
+unconf: LDI     r5, 0x90                ; UNCONFIRMED USER DATA: no answer
+        JMP     report
+reset:  LDI     r1, 0x20                ; RESET LINK STATES: reset (not 0),
+        ST      r1, r7, RST
+        ST      r1, r7, EXP             ; and the next FCB expected is 1
+ack:    LDI     r0, 0x00                ; ACK
+        JMP     answer
+status: LDI     r0, 0x0B                ; LINK STATUS
+
+; The answer: 05 64 05, CONTROL (DIR 0, PRM 0, DFC 0), DEST = the request's
+; SOURCE, SOURCE = this outstation, and the header CRC (low byte first).
+answer: ST      r0, r7, TH + 3
+        LD      r0, r7, RH + 4
+        ST      r0, r7, TH + 4
+        LD      r0, r7, RH + 5
+        ST      r0, r7, TH + 5
+        MOV     r2, r7
+        ADDI    r2, TH
+        LDI     r1, 8
+        SETD    1
+        CRCI
+abyte:  LD      r0, r2, 0
+        INC     r2
+        CALL    txbyte
+        DJNZ    r1, abyte
+        STCRC   r0
+        REV     r0, r0
+        NOT     r0, r0                  ; CRC-16/DNP of the header
+        MOV     r4, r0
+        CALL    txbyte                  ; low byte
+        MOV     r0, r4
+        SHRI    r0, 8
+        CALL    txbyte                  ; high byte
+
+; The report: 0xA000 alone for a repeat, else the kind, n and the bytes.
+report: TEST    r5, r5
+        BZ      rdone
+        MOV     r0, r5
+        SHLI    r0, 8
+        LDI     r1, 0x20
+        TEST    r5, r1                  ; bit 5: only 0xA0
+        BNZ     ronly
+        LD      r1, r7, COUNT
+        OR      r0, r0, r1
+        PUSH    r0
+        TEST    r1, r1
+        BZ      rdone
+        MOV     r2, r7
+        ADDI    r2, UDATA
+rloop:  LD      r0, r2, 0
+        INC     r2
+        PUSH    r0
+        DJNZ    r1, rloop
+        JMP     hunt
+ronly:  PUSH    r0
+rdone:  JMP     hunt
+; ------------------------------------------------------------ characters
+; rxbyte: wait up to r6 periods of CHUNK ticks for a start bit, then
+; receive one character into r0, bits 15:8 zero; Z = 1 on return when none
+; came. WAITP finds the start bit (a level, so one that came while the last
+; byte was being handled is not lost), SETD 0 anchors on it and SHI samples
+; each bit OVS / 2 ticks into it, through the CRC. The stop bit is not
+; checked: a damaged character fails a CRC.
+rxbyte: SETD    CHUNK
+        WAITP   RX, 0, T
+        BNT     rxgo
+        DJNZ    r6, rxbyte
+        TEST    r6, r6                  ; Z = 1: timed out
+        RET
+rxgo:   SETD    0                       ; anchor on the start edge
+        WAITD   OVS / 2                 ; the middle of the start bit
+        JP      RX, 1, rxbyte           ; high again: not a start bit
+        LDI     r0, 8
+        CSRW    CNT, r0
+rxbit:  WAITD   OVS
+        SHI                             ; a data bit into SR and the CRC
+        BNZ     rxbit
+        STSR    r0
+        SHRI    r0, 8                   ; the byte (SR 15:8)
+        WAITD   OVS                     ; the middle of the stop bit
+        TEST    r6, r6                  ; Z = 0: a byte (r6 >= 1)
+        RET
+
+; txbyte: one character of the byte in bits 7:0 of r0, its start bit OVS
+; ticks after TD; the data bits go through SHO, so into the CRC. Clobbers r0.
+txbyte: LDSR    r0
+        LDI     r0, 8
+        CSRW    CNT, r0
+        WAITD   OVS
+        SETP    TX, 0                   ; start bit
+tbit:   WAITD   OVS
+        SHO                             ; a data bit, LSB first, into the CRC
+        BNZ     tbit
+        WAITD   OVS
+        SETP    TX, 1                   ; the stop bit
+        RET
+
+data:                                   ; B: 44 words of settings and buffers
