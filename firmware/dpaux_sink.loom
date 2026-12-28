@@ -1,0 +1,363 @@
+; dpaux_sink.loom
+;
+; A DisplayPort AUX channel sink (replier): it answers native AUX reads and
+; writes from a small DPCD held in data memory, the receiver capability
+; field at 00000h and the link configuration at 00100h.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): DisplayPort is in no design
+; document. Hardware reused: the M2 core (pins, deadlines, timed waits,
+; NOW, the run-time tick divider, the shared flags), data memory (slice B)
+; for the DPCD and the buffer, and the bit engine's Manchester encoder
+; (slice A, SEMANTICS 6.9.1, ENC = 2), built for the Manchester loopback of
+; L3-MANCH, sending AUX with INV set (AUX's 0 is low then high). What no
+; hardware does: the receiver (the UI measured on each request's preamble,
+; then every bit timed from its own middle edge), the request's decoding,
+; the DPCD's rules, the pre-charge, sync and STOP of the reply. The
+; transmitter, the receiver and their timing are dpaux_source's; its header
+; gives the timing argument and the measured receive range (0.36 to 0.75 us
+; a UI on the model, against 0.4 to 0.6 in table 3-3).
+;
+; Source: VESA DisplayPort Standard 1.1a (2008), sections 2.4 (syntax and
+; commands), 2.4.2 (300 us), 3.4 (line code, sync, STOP), table 2-52 (the
+; DPCD); figures in tools/protomodels/dpaux.py.
+;
+; Pins: TX = OUT2, DE = OUT3, RX = IN1, as dpaux_source's TX, DE and RX
+; (data, driver enable, receiver; the line reads 0 when nobody drives), so
+; that the two programs run side by side; --pin moves them.
+;
+; What it answers (2.4.1.2, 2.4.4):
+;   native read (1001)   AUX_ACK and LEN + 1 bytes; an address it does not
+;                        hold reads 0 (the standard says a sink must ACK
+;                        with zeros, not NACK, for an unsupported read)
+;   native write (1000)  each byte to its address while the address is
+;                        writable (00100h..00103h); AUX_ACK when all are
+;                        written, else AUX_NACK and M, the bytes written
+;                        (M = 0 for a read-only or unsupported address)
+;   any request while the host's busy flag (SFLAGS bit 0) is set: AUX_DEFER
+;   I2C-over-AUX (COMM bit 3 = 0): AUX_NACK (this sink holds no I2C bus)
+;   anything not well formed (not whole bytes, under 4 bytes, a write whose
+;   data is not LEN + 1 bytes, a read with data, reserved native commands):
+;   no reply, so the source times out.
+; The reply starts after the request's STOP has ended (its fall and 4 UI
+; low) and well inside the 300 us of 2.4.2: on the model 8 us after a
+; 1-byte read, 18 us after a 4-byte write, 33 us after a 16-byte read.
+;
+; DPCD (table 2-52), 16 words at 0x0DD, one byte a word: 00000h..0000Bh
+; read only (DPCD 1.1, 2.7 Gbit/s, four lanes with enhanced framing,
+; 0.5 % down-spread, one receiver port, no branch, 8B/10B), then
+; 00100h..00103h (LINK_BW_SET, LANE_COUNT_SET, TRAINING_PATTERN_SET,
+; TRAINING_LANE0_SET), written by the source. The host loads other values
+; with the image and reads the table back through the IMEM space.
+;
+; Memory: 246 words of code, thread 2 from 0x100 to 0x1F5 (it spills into
+; thread 3's quarter: thread 3 must not be started), the DPCD at
+; 0x0DD..0x0EC and the buffer at 0x0ED..0x0FF (the request, two bytes a
+; word, then the reply, one a word), in thread 1's quarter beside
+; dpaux_source's buffer. With dpaux_source on thread 0, threads 1 and 3
+; must not be started.
+;
+; Weaker than a real sink: no I2C-over-AUX (so no EDID), no link training
+; behind the registers (they are only stored), no HPD; a DEFER only on the
+; host's flag; the reply UI is fixed at 0.528 us at the signed-off clock.
+
+        .imem   512
+        .thread 2
+        .pins   TX = OUT2, DE = OUT3, RX = IN1
+        .tick   24                      ; the transmit tick, 24 clocks a UI
+        .equ    TXCFG = (1 << 7) | (2 << 3) | (1 << 1)  ; INV, Manchester, MSB first
+        .equ    RXCFG = (1 << 7) | (1 << 1)             ; INV, NRZ, MSB first
+        .equ    UI = 24                 ; clocks a UI when sending
+        .equ    H = 16                  ; receive: hold-off, 1 UI after the anchor
+        .equ    TO = 20                 ; receive: 1.25 UI more for the next edge
+        .equ    H0 = 64                 ; sync fall to the first hold-off end, 4 UI
+        .equ    MAXW = 10               ; a request is at most 20 bytes, 10 words
+        .equ    ERR = 0x0800
+
+start:  SETP    TX, 0
+        .equ    TABLE = 0x0DD           ; the DPCD: 00000h..0000Bh, then 00100h..00103h
+        .equ    BUF = 0x0EE             ; buffer 0x0ED..0x0FF (0x0ED: a dummy store)
+        SETP    DE, 0                   ; listen: the line is released
+        .csr    BE_PINS, (pin(RX) << 5) | pin(TX)
+
+; ------------------------------------------------------- wait for a request
+idle:   LDI     r7, 1
+        CSRW    TICK_INT, r7            ; tick = 1 clock (a register: the checker keeps 24)
+        LDI     r7, 0
+        CSRW    TICK_FRAC, r7
+        .csr    BE_CFG, RXCFG, r7
+        WAITE   RX, RISE                ; the first zero of a request
+        CALL    rx
+        TEST    r2, r2
+        BNZ     idle                    ; not a transaction: no reply
+        CMPI    r4, 4
+        BNC     idle                    ; shorter than a request: no reply
+        MOV16   r5, BUF
+        LD      r0, r5, 0               ; COMM3:0|ADDR19:16, ADDR15:8
+        LD      r1, r5, 1               ; ADDR7:0, LEN
+        CSRR    r7, SFLAGS
+        ANDI    r7, 1
+        BNZ     defer                   ; the host's busy flag: AUX_DEFER
+        MOV     r2, r0
+        SHRI    r2, 12                  ; r2 = COMM3:0
+        CMPI    r2, 8
+        BNC     i2c                     ; bit 3 clear: I2C-over-AUX
+        MOV     r3, r1
+        SHLI    r3, 8
+        SHRI    r3, 8
+        INC     r3                      ; r3 = LEN + 1 bytes
+        SHLI    r0, 4
+        SHRI    r0, 4                   ; ADDR19:8
+        CMPI    r0, 2
+        BC      adr                     ; above 001FFh: nothing held, r1 = 8000h
+        SWAP    r0, r0
+        SHRI    r1, 8
+        OR      r1, r1, r0              ; r1 = the address (0 .. 01FFh)
+        JMP     adr2
+adr:    MOV16   r1, 0x8000
+adr2:   CMPI    r2, 9
+        BZ      read
+        CMPI    r2, 8
+        BNZ     idle                    ; a reserved native command: no reply
+
+; ---------------------------------------------- a write: LEN + 1 data bytes
+; Bytes 4.. of the request are BUF words 2.., two to a word. Each byte goes
+; to its address if the address is writable; the first that is not ends
+; the write with AUX_NACK and M, the bytes written (2.4.4.1).
+write:  MOV     r7, r3
+        ADDI    r7, 4
+        CMP     r4, r7
+        BNZ     idle                    ; not LEN + 1 bytes of data: no reply
+        LDI     r6, 0                   ; i
+wloop:  MOV     r0, r6
+        ADDI    r0, 4
+        SHRI    r0, 1
+        ADD     r0, r0, r5
+        LD      r0, r0, 0               ; the word holding byte 4 + i
+        MOV     r7, r6
+        ANDI    r7, 1
+        BZ      whi                     ; even i: the high byte
+        SHLI    r0, 8                   ; odd i: the low byte
+whi:    SHRI    r0, 8
+        ADD     r2, r1, r6
+        CALL    look
+        BZ      wnack                   ; not held,
+        BNC     wnack                   ; or read only: NACK
+        ST      r0, r7, 0
+        INC     r6
+        CMP     r6, r3
+        BNZ     wloop
+        LDI     r0, 0                   ; AUX_ACK: all written
+        LDI     r4, 1
+        JMP     send0
+wnack:  ST      r6, r5, 1               ; M = i
+        LDI     r0, 0x10                ; AUX_NACK
+        LDI     r4, 2
+        JMP     send0
+
+; ------------------------------------------------ a read: LEN + 1 bytes back
+; Unsupported addresses read 0 (2.4.1.2: ACK with zeros, never NACK).
+read:   CMPI    r4, 4
+        BNZ     idle                    ; a read carries no data: no reply
+        LDI     r6, 0
+rloop:  ADD     r2, r1, r6
+        CALL    look
+        LDI     r0, 0
+        BZ      rzero
+        LD      r0, r7, 0
+rzero:  INC     r6
+        ADD     r7, r5, r6
+        ST      r0, r7, 0               ; reply byte 1 + i
+        CMP     r6, r3
+        BNZ     rloop
+        LDI     r0, 0                   ; AUX_ACK
+        MOV     r4, r3
+        INC     r4
+        JMP     send0
+defer:  LDI     r0, 0x20                ; AUX_DEFER
+        LDI     r4, 1
+        JMP     send0
+i2c:    LDI     r0, 0x10                ; I2C-over-AUX is not held: AUX_NACK
+        LDI     r4, 1
+send0:  ST      r0, r5, 0               ; reply byte 0
+        ADD     r7, r5, r4
+        LDI     r0, 0
+        ST      r0, r7, 0               ; the word after the last (preloaded)
+        JMP     send
+
+; look: r2 an address (0..01FFh, or from 8000h: none held). Returns r7 its
+; table word with Z = 0, C = 1 if writable, C = 0 if read only; or Z = 1
+; when the address is not held. Uses r4.
+look:   CMPI    r2, 12
+        BC      lk1
+        MOV16   r7, TABLE
+        ADD     r7, r7, r2              ; Z = 0, C = 0: read only
+        RET
+lk1:    MOV16   r4, 0x100
+        SUB     r7, r2, r4              ; C = (address >= 00100h)
+        BNC     lkno
+        CMPI    r7, 4
+        BC      lkno
+        MOV16   r4, TABLE + 12
+        ADD     r7, r7, r4
+        CMPI    r7, 0                   ; Z = 0, C = 1: writable
+        RET
+lkno:   LDI     r7, 0
+        ADDI    r7, 0                   ; Z = 1
+        RET
+
+; ------------------------------------------------------- ----- the reply, sent
+; One tick is one UI; every SHO and SETP below is the first slot after its
+; WAITD, so every edge is the same 1 to 3 clocks after its tick.
+send:   .csr    BE_CFG, TXCFG, r7       ; also clears HALF and FIRST (6.9.1)
+        .csr    TICK_INT, UI, r7        ; (also restarts the tick grid)
+        LDI     r7, 0
+        CSRW    TICK_FRAC, r7
+        LDSR    r7                      ; zeros
+        LDI     r6, 8
+        LD      r1, r5, 0               ; byte 0
+        INC     r5
+        SWAP    r1, r1                  ; into SR[15:8]
+        LDI     r0, 32                  ; 16 pre-charge zeros, 16 sync zeros
+        SETP    DE, 1                   ; drive (TX is low: the line stays low)
+        SETD    1
+pz:     WAITD   1
+        SHO                             ; a 0: low,
+        WAITD   1
+        SHO                             ; then high
+        DJNZ    r0, pz
+        WAITD   5                       ; the sync end: high for 4 UI more,
+        SETP    TX, 0
+        WAITD   3                       ; then low for 4 UI (the 4th is below)
+byte:   LDSR    r1
+        CSRW    CNT, r6
+        WAITD   1
+        SHO                             ; bit 7, first half
+        LD      r1, r5, 0               ; the next byte
+        INC     r5
+        SWAP    r1, r1
+        WAITD   1
+        SHO                             ; bit 7, second half
+bit:    WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        BNZ     bit                     ; Z = (CNT == 0) after the 8th bit
+        DJNZ    r4, byte
+        WAITD   1
+        SETP    TX, 1                   ; STOP: high for 4 UI,
+        WAITD   4
+        SETP    TX, 0                   ; low for 4 UI,
+        WAITD   4
+        SETP    DE, 0                   ; then release
+        JMP     idle
+
+; ------------------------------------------------------ rx: one transaction
+; Entered on the first rising edge of a preamble (a zero's middle) with the
+; tick at 1 clock. Returns r4 the bytes stored at BUF, two to a word, first
+; byte in bits 15:8 (an odd last byte is alone in bits 15:8), and r2 0, or
+; ERR with r4 0. Uses r0..r7 and the bit engine (BE_CFG = RXCFG).
+;
+; 1. The UI: 8 more rising edges are 8 bit periods, 16 UI, in clocks; the
+;    tick becomes UI/16 (TICK_INT = m >> 8, TICK_FRAC = m & 255).
+rx:     LDI     r2, 8
+        CSRR    r1, NOW
+rm:     SETD    80                      ; 80 clocks: more than 2 UI of 0.6 us
+        WAITE   RX, RISE, T
+        BT      rbad
+        DJNZ    r2, rm
+        CSRR    r0, NOW
+        SUB     r1, r0, r1
+        MOV     r0, r1
+        SHRI    r0, 8
+        CSRW    TICK_INT, r0
+        CSRW    TICK_FRAC, r1           ; (truncated to 8 bits)
+; 2. The sync: zeros are high for 1 UI, the sync end for 5 (the last
+;    zero's second half and 4 UI more). Its falling edge F is the anchor.
+sy:     SETD    40
+        WAITE   RX, RISE, T
+        BT      rbad
+        SETD    24
+        WAITE   RX, FALL, T
+        BNT     sy                      ; fell within 1.5 UI: a zero
+        SETD    64                      ; the fall is 3.5 UI away
+        WAITE   RX, FALL, T             ; F, 5 UI after the rise
+        SETD    H0                      ; the first bit's middle is F + 5 UI
+        BT      rbad
+        LDI     r5, BUF - 1
+        LDI     r3, MAXW + 1
+        LDI     r6, 13
+        JMP     rB
+; 3. The bits. Every bit: wait for its middle edge (WAITE ANY, T: SETD TO
+;    gave up 1.25 UI after the hold-off), anchor there (SETD H), sample the
+;    level after it (SHI: low is a 1), and hold off to 1 UI after the
+;    anchor (WAITD 0) so that a bit-boundary edge passes unseen. Four
+;    copies spread a word's bookkeeping over its bits 16, 1, 2 and 3, at
+;    most two slots in any one of them (header: timing).
+rA:     WAITD   0
+        SETD    TO
+        WAITE   RX, ANY, T
+        SETD    H
+        BT      rend
+        SHI
+        BNZ     rA
+        STSR    r0                      ; bit 16: a whole word
+rB:     WAITD   0
+        SETD    TO                      ; bit 1
+        WAITE   RX, ANY, T
+        SETD    H
+        BT      rendw
+        SHI
+        ST      r0, r5, 0               ; the word before (dummy at BUF-1)
+        WAITD   0
+        SETD    TO                      ; bit 2
+        WAITE   RX, ANY, T
+        SETD    H
+        BT      rbad
+        SHI
+        INC     r5
+        DJNZ    r3, rD
+        JMP     rbad                    ; longer than MAXW words
+rD:     WAITD   0
+        SETD    TO                      ; bit 3
+        WAITE   RX, ANY, T
+        SETD    H
+        BT      rbad
+        SHI
+        CSRW    CNT, r6                 ; bits 4..16 end the word on Z
+        JMP     rA
+; 4. The end: no middle edge (the STOP's 4 UI high). Whole bytes only.
+rendw:  ST      r0, r5, 0               ; the end of a word
+        LDI     r7, 2
+        JMP     rcount
+rend:   CSRR    r7, CNT                 ; 8 left: one byte of this word
+        CMPI    r7, 8
+        BNZ     rbad
+        STSR    r0
+        SHLI    r0, 8
+        ST      r0, r5, 0
+        LDI     r7, 1
+rcount: LDI     r4, BUF
+        SUB     r4, r5, r4
+        SHLI    r4, 1
+        ADD     r4, r4, r7
+        LDI     r2, 0
+        SETD    48                      ; the STOP: its fall within 3 UI,
+        WAITE   RX, FALL, T
+        SETD    64                      ; then 4 UI low: the line is free
+        WAITD   0
+        RET
+rbad:   MOV16   r2, ERR
+        LDI     r4, 0
+        RET
+
+; ---------------------------------------------------------------- the DPCD
+; Table 2-52: a DPCD 1.1 sink at 2.7 Gbit/s on four lanes with enhanced
+; framing and 0.5 % down-spread, one receiver port, no branch, 8B/10B.
+; The host may load other values with the image, or read them back (the
+; link configuration a source wrote) through the IMEM space.
+        .org    TABLE
+        .word   0x11, 0x0A, 0x84, 0x01  ; DPCD_REV, MAX_LINK_RATE, MAX_LANE_COUNT, MAX_DOWNSPREAD
+        .word   0x00, 0x00, 0x01, 0x00  ; NORP, DOWNSTREAMPORT_PRESENT, MAIN_LINK_CHANNEL_CODING, DOWN_STREAM_PORT_COUNT
+        .word   0x00, 0x00, 0x00, 0x00  ; RECEIVE_PORT0_CAP_0/1, RECEIVE_PORT1_CAP_0/1
+        .word   0x00, 0x00, 0x00, 0x00  ; LINK_BW_SET, LANE_COUNT_SET, TRAINING_PATTERN_SET, TRAINING_LANE0_SET

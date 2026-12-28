@@ -241,6 +241,7 @@ from tools.tests import test_fw_tpms                              # noqa: E402
 from tools.tests import test_fw_daikin                            # noqa: E402
 from tools.tests import test_fw_sarsat                            # noqa: E402
 from tools.tests import test_fw_flex                              # noqa: E402
+from tools.tests import test_fw_dpaux                             # noqa: E402
 from tools.tests.fw_backend import scenarios                      # noqa: E402
 
 MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
@@ -321,7 +322,8 @@ MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
            test_fw_tpms,
            test_fw_daikin,
            test_fw_sarsat,
-           test_fw_flex)
+           test_fw_flex,
+           test_fw_dpaux)
 
 
 def _make(scenario):

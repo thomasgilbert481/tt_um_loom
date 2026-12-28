@@ -1,0 +1,325 @@
+; dpaux_source.loom
+;
+; A DisplayPort AUX channel source (requester): it sends the native AUX
+; read or write request the host gives it and decodes the sink's reply:
+; AUX_ACK, AUX_NACK or AUX_DEFER and the data, or no reply in 400 us.
+;
+; Written on 2026-12-27, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): DisplayPort is in no design
+; document. Hardware reused: the M2 core (pins, deadlines, timed waits,
+; NOW, the run-time tick divider, the FIFOs), data memory (slice B) and the
+; bit engine's Manchester encoder (slice A, SEMANTICS 6.9.1, ENC = 2),
+; built for the Manchester loopback of L3-MANCH and here sending AUX at
+; 0.528 us a UI with INV set, because AUX's 0 is low then high, the
+; opposite of IEEE 802.3. What no hardware does: the pre-charge and sync
+; zeros, the sync end and the STOP (Manchester violations, written with
+; SETP), the request bytes, the 400 us reply time-out, and the whole
+; receiver. The receiver does not use the engine's Manchester decoder:
+; SHI samples on the thread's fixed tick, and a reply may come at any UI
+; from 0.4 to 0.6 us. It measures the UI on the reply's preamble, sets
+; the tick to UI/16 at run time, and then times every bit from its own
+; middle edge (below).
+;
+; Source: VESA DisplayPort Standard 1.1a (2008), sections 1.6.1.2, 2.4,
+; 3.4 and table 3-3; tools/protomodels/dpaux.py quotes each figure and the
+; two open implementations it was checked against.
+;
+; Pins: TX = OUT0 to a differential AUX transceiver's data input (1 = AUX+
+; above AUX-), DE = OUT1 to its driver enable (1 = drive), RX = IN0 from
+; its receiver. The line reads 0 when nobody drives (the source's 100 kohm
+; pull-down on AUX+, 3.4; the transceiver's fail-safe level must agree).
+; DE is 0 out of reset and after every request, so the line is released.
+;
+; Host command (INQ[0]): word 1 bits 15:8 COMM3:0|ADDR19:16, bits 7:0
+; ADDR15:8; word 2 bits 15:8 ADDR7:0, bits 7:0 LEN (bytes - 1); for a write
+; (COMM bit 0 = 0) LEN + 1 more words, one data byte each in bits 7:0. A
+; read (COMM bit 0 = 1) sends no data. Native 1000 and 1001 are the
+; commands meant; an I2C-over-AUX command is sent as given, but there is no
+; address-only request.
+; Report (OUTQ[0]): a status word, bits 15:12 the reply's COMM3:0 (bits
+; 13:12 native: 0 ACK, 1 NACK, 2 DEFER), bits 4:0 the reply's bytes after
+; its first; then the reply as received, two bytes a word, its first byte
+; (COMM3:0|0000) in bits 15:8 of the first word, an odd last byte alone in
+; bits 15:8. Or one word: TOUT (0x0400) when no reply started in 400 us,
+; or ERR (0x0800) for a reply that was not whole bytes, or had no sync or
+; no data, or was longer than 17 bytes.
+;
+; Timing (DisplayPort 1.1a; the figures in tools/protomodels/dpaux.py):
+;   send     UI 24 clocks = 0.528 us at 45.45 MHz (table 3-3: 0.4 to 0.6
+;            us). 24 is a multiple of the 4-clock slot, so every edge is
+;            the same 1 to 3 clocks after its tick and the UI does not vary
+;            at all (limit 0.04 UI = 24 ns; a 22.7-clock tick for 0.5 us
+;            would dither by 66 ns). The host does not set the tick: the
+;            program writes TICK_INT 24 itself. 16 pre-charge and 16 sync
+;            zeros (3.4.1: 10 to 16, then 16), the sync end high 4 UI and
+;            low 4 UI, the bytes MSB first, the STOP high 4 UI and low 4
+;            UI, then DE = 0 at once.
+;   wait     400 us from the end of the STOP for the reply's first zero
+;            (2.4.2), counted at a tick of 1 clock.
+;   receive  the UI from 8 bit periods of the preamble (16 UI, in clocks,
+;            each edge 2 to 5 clocks after it is on the pin, so within
+;            0.2 clock a UI); the tick becomes UI/16. The sync end is the
+;            first high longer than 1.5 UI; its falling edge anchors the
+;            first bit. Every bit: WAITE for its middle edge, SETD H at
+;            once (2 to 5 clocks after the edge, plus the SETD's slot),
+;            SHI the level after it, WAITD 0 to 1 UI after the anchor,
+;            SETD TO (give up 1.25 UI later), WAITE again. The SETD TO slot
+;            must see the bit-boundary edge (at the middle + 1 UI) and not
+;            the next middle edge (+2 UI): it lands 9 + UI to 16 + UI
+;            clocks after the middle edge, and at most 33 clocks after it
+;            on the four paths that carry a word's bookkeeping (five slots
+;            from SETD H to WAITD 0) when 1 UI is under 20 clocks. At
+;            0.4 us the window is 21 to 38 clocks, at 0.6 us 30 to 56. On
+;            the model the receiver reads every byte pattern from 0.36 to
+;            0.75 us a UI. A time-out after whole bytes is the STOP; the
+;            program then waits for the STOP's fall and 4 UI more.
+; The receive loop has no deadline pair (its WAITD is WAITD 0, a hold-off,
+; not an edge); the transmit pairs are proved at the 24-clock tick.
+;
+; Memory: 198 words, thread 0 from 0x000 to 0x0C5: it spills into thread
+; 1's quarter, so thread 1 must not be started. Buffer 0x0C7..0x0DC (the
+; request, one byte a word, then the reply, two a word). Runs beside
+; dpaux_sink on thread 2 (code from 0x100, data at 0x0DD..0x0FF).
+;
+; Weaker than a dedicated AUX controller: no I2C-over-AUX address-only
+; request and no retry (the host retries a DEFER); the transmit UI is fixed
+; at 0.528 us at the signed-off clock (it scales with the clock); the
+; receiver needs at least 9 zeros left after the reply's first edge to
+; measure the UI and find the sync (the standard gives 26 to 32).
+
+        .imem   512
+        .thread 0
+        .pins   TX = OUT0, DE = OUT1, RX = IN0
+        .tick   24                      ; the transmit tick, 24 clocks a UI
+        .equ    TXCFG = (1 << 7) | (2 << 3) | (1 << 1)  ; INV, Manchester, MSB first
+        .equ    RXCFG = (1 << 7) | (1 << 1)             ; INV, NRZ, MSB first
+        .equ    UI = 24                 ; clocks a UI when sending
+        .equ    WAITREPLY = 18180       ; 400 us in clocks at 45.45 MHz
+        .equ    H = 16                  ; receive: hold-off, 1 UI after the anchor
+        .equ    TO = 20                 ; receive: 1.25 UI more for the next edge
+        .equ    H0 = 64                 ; sync fall to the first hold-off end, 4 UI
+        .equ    MAXW = 9                ; a reply is at most 17 bytes, 9 words
+        .equ    BUF = 0x0C8             ; buffer 0x0C7..0x0DC (0x0C7: a dummy store)
+        .equ    TOUT = 0x0400           ; status flags
+        .equ    ERR = 0x0800
+
+start:  SETP    TX, 0
+        SETP    DE, 0                   ; listen: the line is released
+        .csr    BE_PINS, (pin(RX) << 5) | pin(TX)
+
+; ------------------------------------------------- a command from the host
+cmd:    POP     r0                      ; byte 0 (COMM3:0|ADDR19:16), byte 1
+        MOV16   r5, BUF
+        MOV     r1, r0
+        SHRI    r1, 8
+        ST      r1, r5, 0
+        ST      r0, r5, 1               ; (only the low byte is sent)
+        POP     r0                      ; byte 2, LEN
+        MOV     r2, r0
+        SHRI    r2, 8
+        ST      r2, r5, 2
+        ST      r0, r5, 3
+        LDI     r4, 4                   ; bytes to send
+        LDI     r7, 0x10
+        TEST    r1, r7                  ; COMM bit 0: 1 = read, 0 = write
+        BNZ     cmdend
+        SHLI    r0, 8
+        SHRI    r0, 8
+        INC     r0                      ; a write: LEN + 1 data bytes follow
+        ADD     r4, r4, r0
+        MOV     r7, r5
+        ADDI    r7, 4
+cmdw:   POP     r1                      ; a data byte in bits 7:0
+        ST      r1, r7, 0
+        INC     r7
+        DJNZ    r0, cmdw
+cmdend: ADD     r7, r5, r4
+        LDI     r0, 0
+        ST      r0, r7, 0               ; the word after the last (preloaded)
+
+; ------------------------------------------------------- the request, sent
+; One tick is one UI; every SHO and SETP below is the first slot after its
+; WAITD, so every edge is the same 1 to 3 clocks after its tick.
+        .csr    BE_CFG, TXCFG, r7       ; also clears HALF and FIRST (6.9.1)
+        .csr    TICK_INT, UI, r7        ; (also restarts the tick grid)
+        LDI     r7, 0
+        CSRW    TICK_FRAC, r7
+        LDSR    r7                      ; zeros
+        LDI     r6, 8
+        LD      r1, r5, 0               ; byte 0
+        INC     r5
+        SWAP    r1, r1                  ; into SR[15:8]
+        LDI     r0, 32                  ; 16 pre-charge zeros, 16 sync zeros
+        SETP    DE, 1                   ; drive (TX is low: the line stays low)
+        SETD    1
+pz:     WAITD   1
+        SHO                             ; a 0: low,
+        WAITD   1
+        SHO                             ; then high
+        DJNZ    r0, pz
+        WAITD   5                       ; the sync end: high for 4 UI more,
+        SETP    TX, 0
+        WAITD   3                       ; then low for 4 UI (the 4th is below)
+byte:   LDSR    r1
+        CSRW    CNT, r6
+        WAITD   1
+        SHO                             ; bit 7, first half
+        LD      r1, r5, 0               ; the next byte
+        INC     r5
+        SWAP    r1, r1
+        WAITD   1
+        SHO                             ; bit 7, second half
+bit:    WAITD   1
+        SHO
+        WAITD   1
+        SHO
+        BNZ     bit                     ; Z = (CNT == 0) after the 8th bit
+        DJNZ    r4, byte
+        WAITD   1
+        SETP    TX, 1                   ; STOP: high for 4 UI,
+        WAITD   4
+        SETP    TX, 0                   ; low for 4 UI,
+        WAITD   4
+        SETP    DE, 0                   ; then release
+
+; ----------------------------------------------------- the reply, received
+; The reply time-out runs in clocks: tick = 1 clock from here until the
+; preamble has been measured.
+        LDI     r7, 1
+        CSRW    TICK_INT, r7            ; a register, so the checker keeps 24
+        LDI     r7, 0
+        CSRW    TICK_FRAC, r7
+        CSRR    r7, NOW
+        MOV16   r0, WAITREPLY
+        ADD     r7, r7, r0
+        CSRW    TD, r7                  ; 400 us after the end of the STOP
+        .csr    BE_CFG, RXCFG, r7
+        WAITE   RX, RISE, T             ; the first zero of the reply
+        BT      tout
+        CALL    rx
+        JMP     report
+
+; ------------------------------------------------------------- the report
+; r4 the bytes received, r2 0 or ERR (from rx).
+report: TEST    r4, r4
+        BNZ     rep1
+        MOV16   r2, ERR                 ; a sync and nothing after it
+rep1:   TEST    r2, r2
+        BNZ     repbad
+        MOV16   r5, BUF
+        LD      r0, r5, 0
+        SHRI    r0, 12
+        SHLI    r0, 12                  ; COMM3:0 of the reply, in bits 15:12
+        ADD     r0, r0, r4
+        DEC     r0                      ; bits 4:0: the data bytes after it
+        PUSH    r0
+        INC     r4
+        SHRI    r4, 1                   ; the words received
+repw:   LD      r0, r5, 0
+        PUSH    r0
+        INC     r5
+        DJNZ    r4, repw
+        JMP     cmd
+repbad: PUSH    r2
+        JMP     cmd
+tout:   MOV16   r2, TOUT
+        JMP     repbad
+
+; ------------------------------------------------------ rx: one transaction
+; Entered on the first rising edge of a preamble (a zero's middle) with the
+; tick at 1 clock. Returns r4 the bytes stored at BUF, two to a word, first
+; byte in bits 15:8 (an odd last byte is alone in bits 15:8), and r2 0, or
+; ERR with r4 0. Uses r0..r7 and the bit engine (BE_CFG = RXCFG).
+;
+; 1. The UI: 8 more rising edges are 8 bit periods, 16 UI, in clocks; the
+;    tick becomes UI/16 (TICK_INT = m >> 8, TICK_FRAC = m & 255).
+rx:     LDI     r2, 8
+        CSRR    r1, NOW
+rm:     SETD    80                      ; 80 clocks: more than 2 UI of 0.6 us
+        WAITE   RX, RISE, T
+        BT      rbad
+        DJNZ    r2, rm
+        CSRR    r0, NOW
+        SUB     r1, r0, r1
+        MOV     r0, r1
+        SHRI    r0, 8
+        CSRW    TICK_INT, r0
+        CSRW    TICK_FRAC, r1           ; (truncated to 8 bits)
+; 2. The sync: zeros are high for 1 UI, the sync end for 5 (the last
+;    zero's second half and 4 UI more). Its falling edge F is the anchor.
+sy:     SETD    40
+        WAITE   RX, RISE, T
+        BT      rbad
+        SETD    24
+        WAITE   RX, FALL, T
+        BNT     sy                      ; fell within 1.5 UI: a zero
+        SETD    64                      ; the fall is 3.5 UI away
+        WAITE   RX, FALL, T             ; F, 5 UI after the rise
+        SETD    H0                      ; the first bit's middle is F + 5 UI
+        BT      rbad
+        LDI     r5, BUF - 1
+        LDI     r3, MAXW + 1
+        LDI     r6, 13
+        JMP     rB
+; 3. The bits. Every bit: wait for its middle edge (WAITE ANY, T: SETD TO
+;    gave up 1.25 UI after the hold-off), anchor there (SETD H), sample the
+;    level after it (SHI: low is a 1), and hold off to 1 UI after the
+;    anchor (WAITD 0) so that a bit-boundary edge passes unseen. Four
+;    copies spread a word's bookkeeping over its bits 16, 1, 2 and 3, at
+;    most two slots in any one of them (header: timing).
+rA:     WAITD   0
+        SETD    TO
+        WAITE   RX, ANY, T
+        SETD    H
+        BT      rend
+        SHI
+        BNZ     rA
+        STSR    r0                      ; bit 16: a whole word
+rB:     WAITD   0
+        SETD    TO                      ; bit 1
+        WAITE   RX, ANY, T
+        SETD    H
+        BT      rendw
+        SHI
+        ST      r0, r5, 0               ; the word before (dummy at BUF-1)
+        WAITD   0
+        SETD    TO                      ; bit 2
+        WAITE   RX, ANY, T
+        SETD    H
+        BT      rbad
+        SHI
+        INC     r5
+        DJNZ    r3, rD
+        JMP     rbad                    ; longer than MAXW words
+rD:     WAITD   0
+        SETD    TO                      ; bit 3
+        WAITE   RX, ANY, T
+        SETD    H
+        BT      rbad
+        SHI
+        CSRW    CNT, r6                 ; bits 4..16 end the word on Z
+        JMP     rA
+; 4. The end: no middle edge (the STOP's 4 UI high). Whole bytes only.
+rendw:  ST      r0, r5, 0               ; the end of a word
+        LDI     r7, 2
+        JMP     rcount
+rend:   CSRR    r7, CNT                 ; 8 left: one byte of this word
+        CMPI    r7, 8
+        BNZ     rbad
+        STSR    r0
+        SHLI    r0, 8
+        ST      r0, r5, 0
+        LDI     r7, 1
+rcount: LDI     r4, BUF
+        SUB     r4, r5, r4
+        SHLI    r4, 1
+        ADD     r4, r4, r7
+        LDI     r2, 0
+        SETD    48                      ; the STOP: its fall within 3 UI,
+        WAITE   RX, FALL, T
+        SETD    64                      ; then 4 UI low: the line is free
+        WAITD   0
+        RET
+rbad:   MOV16   r2, ERR
+        LDI     r4, 0
+        RET
