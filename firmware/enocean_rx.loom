@@ -1,0 +1,261 @@
+; enocean_rx.loom
+;
+; An EnOcean radio receiver (EnOcean Radio Protocol 1, ERP1, 868.3 MHz ASK,
+; 125 kbit/s) at baseband: RX is the data output of an ASK receiver module
+; (1 = high power). The program finds the preamble and start of frame,
+; decodes the 8/12 code and checks every complement and sync bit, checks
+; the HASH (the sum, or the CRC-8 if STATUS bit 7 is set), drops a
+; subtelegram equal to the last one it reported while the receive window
+; is open (ERP1's redundant subtelegrams), and reports the telegram's bytes.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; EnOcean or for an 8/12 code. The program samples each bit at its middle
+; on the tick (a bit is four ticks) and re-anchors the sample point at
+; every edge with an any-edge wait that times out on the deadline (`WAITE
+; RX, ANY, T`, SEMANTICS 6.4, built for the I2C and SPI slaves' clock
+; lines); the bit engine's CRC unit (SEMANTICS 6.9, built for USB and CAN)
+; computes the CRC-8, fed by `SHO` to the unwritable pin index 31; and data
+; memory (`LD`/`ST`, SEMANTICS 6.11) holds the received subtelegram and the
+; last one reported, as two buffers swapped by one XOR. What the firmware
+; does that no hardware does: the preamble and SOF search, the 8/12
+; decoding with its complement and sync checks, the EOF, the HASH choice
+; and the sum, and the repeat filter.
+;
+; Sources (the reference is tools/protomodels/enocean.py, which cites them
+; by section and page): EnOcean, "EnOcean Radio Protocol 1" V1.2 (2020),
+; pp. 5-13.
+;
+; Pin: RX = IN1.
+;
+; Air format (ERP1 pp. 6-10; the transmitter's header has it in full):
+; inverted on the air (a logical 1 is low power, RX low); preamble
+; 10101010, start of frame 1001, then each byte as 12 bits b7 b6 b5 !b5 b4
+; b3 b2 !b2 b1 b0 S !S, S = 1 on the last byte (EOF). The program looks
+; for the 12 bits 1010 1010 1001 in the last 12 samples (SOF variant 2;
+; variant 1, a code violation of old transmitters, is not recognised).
+; After it, each 12 samples are one byte: the three complement bits are
+; checked at once (the code XORed with itself shifted by one, masked to
+; bits 8, 4 and 0, must be all ones), the byte is stored, and S ends the
+; frame. A wrong complement or sync bit is reported as a sync error.
+;
+; Tick (set by the host before RUN): one tick is a quarter of a bit.
+;   45.45 MHz (22 ns): TICK_INT 90, TICK_FRAC 230: 90.898 clocks (a bit of
+;     363.59 clocks, 8.000 us).
+; An edge sets the next sample two ticks (half a bit) after it; with no
+; edge the next sample is four ticks after the last. The 8/12 code has an
+; edge at least every four bits, so the sample point stays near the middle
+; of the bit for a rate a few per cent off: tested on the model, bits 8 %
+; and 5 % short and 5 % and 7 % long decode (8 % long and 10 % either way
+; do not); ERP1 asks receivers for 5 %. An edge that comes
+; while a sample is being handled is not seen (WAITE looks for a change
+; since the previous slot); the longest handling, at a byte's end, is 41
+; slots, 164 clocks, under the half bit (182 clocks) from the middle of a
+; bit to its end.
+;
+; Host command (FIFO space, thread 1), one word before anything else: the
+; receive window in bits (12500 = ERP1's 100 ms RX maturity at 125
+; kbit/s). A good subtelegram equal to the last one reported (length and
+; every byte) and received before the window, counted in samples from that
+; report, has run out is dropped; the window is not restarted by a
+; repeat. Samples are not counted while a frame is being checked or a
+; report waits for room, so the window is a little longer in time.
+;
+; Report (OUTQ, thread 1):
+;   word 1  bit 15 an error, bits 14:12 its kind (1 a complement or sync
+;           bit wrong, 2 the HASH wrong, 3 the length outside 8 to 21
+;           bytes), bits 4:0 n, the bytes received (RORG .. HASH; for a
+;           sync error the bytes before the bad one).
+;   then, without an error, the n bytes two per word, high byte first
+;   (RORG in bits 15:8 of word 2; an odd n's last low byte is 0).
+; An error report is one word. OUTQ holds four words: the host takes them
+; as they come (the program waits on a full OUTQ, and a frame that starts
+; meanwhile is missed). After a frame, the program spends about 25 slots a
+; byte checking it (about 2.2 us a byte at 45.45 MHz; with the repeat
+; comparison and the report, a few tens of us for an 8-byte subtelegram)
+; before it hunts again.
+;
+; Memory: 148 instruction words, 128 in thread 1's quarter (128..255) and
+; 20 at 256..275 in thread 2's quarter; the data block also in thread 2's
+; quarter: W (320, the window), LASTN (321, the last report's n), buffer
+; A at 328..348 and buffer B at 360..380 (A XOR B = 32, so one XORI swaps
+; them), each byte stored as byte << 8. It runs with enocean_tx (threads 0
+; and 1), not with a program on thread 2.
+;
+; Registers: r7 the samples, newest in bit 0; r6 the pattern 0xAA90 while
+; hunting, scratch after; r5 samples left in a byte (0 while hunting), the
+; sum after; r4 the next byte's address; r3 the window left in bits; r2
+; the receiving buffer (the other holds the last reported); r1 bytes
+; received, scratch; r0 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 1
+        .org    128
+        .pins   RX = IN1
+        .equ    MEMR = 320              ; W, LASTN
+        .equ    BUFA = 0x148            ; buffer A; buffer B = BUFA ^ 32
+
+start:  LDI     r0, 0x02
+        LDIH    r0, 0x02                ; BE_CFG: DIR (MSB first), CRC_EN
+        CSRW    BE_CFG, r0
+        LDI     r0, 31
+        CSRW    BE_PINS, r0             ; SHO writes nowhere
+        LDI     r0, 0
+        CSRW    CRC_INIT, r0            ; init 0
+        LDIH    r0, 0x07
+        CSRW    CRC_POLY, r0            ; 0x07, left-aligned
+        LDI     r1, lo8(MEMR)
+        LDIH    r1, hi8(MEMR)
+        POP     r0                      ; the window in bits
+        ST      r0, r1, 0
+        LDI     r3, 0                   ; nothing reported yet
+        LDI     r2, lo8(BUFA)
+        LDIH    r2, hi8(BUFA)
+
+; Hunt: r5 = 0, the samples all ones (idle, low power), the pattern in r6.
+hunt:   LDI     r6, 0x90
+        LDIH    r6, 0xAA                ; 1010 1010 1001 << 4
+        LDI     r7, 0xFF
+        LDIH    r7, 0xFF
+        LDI     r5, 0
+smp:    SETD    4                       ; the next sample a bit later
+wt:     WAITE   RX, ANY, T
+        BT      tmo
+        SETD    2                       ; an edge: sample half a bit after it
+        JMP     wt
+
+; A sample: the logical bit (RX low = 1) into r7.
+tmo:    SETD    4
+        CMPI    r3, 0
+        BZ      a0
+        SUBI    r3, 1                   ; the window runs down
+a0:     SHLI    r7, 1
+        JP      RX, 1, s0
+        ORI     r7, 1
+s0:     CMPI    r5, 0
+        BNZ     data
+        MOV     r0, r7
+        SHLI    r0, 4
+        CMP     r0, r6
+        BNZ     wt
+        LDI     r5, 12                  ; preamble and SOF found
+        MOV     r4, r2
+        JMP     wt
+data:   DJNZ    r5, wt
+
+; A byte's 12 samples in r7's bits 11:0: the complements, then the byte.
+        MOV     r0, r7
+        SHRI    r0, 1
+        XOR     r0, r0, r7
+        LDI     r1, 0x11
+        LDIH    r1, 0x01
+        AND     r0, r0, r1
+        CMP     r0, r1                  ; bits 8, 4, 0 differ from 9, 5, 1
+        BNZ     esync
+        MOV     r0, r7
+        SHRI    r0, 2
+        ANDI    r0, 3                   ; b1 b0
+        MOV     r1, r7
+        SHRI    r1, 5
+        ANDI    r1, 7
+        SHLI    r1, 2
+        OR      r0, r0, r1              ; b4 b3 b2
+        MOV     r1, r7
+        SHRI    r1, 9
+        ANDI    r1, 7
+        SHLI    r1, 5
+        OR      r0, r0, r1              ; b7 b6 b5
+        SHLI    r0, 8
+        ST      r0, r4, 0
+        ADDI    r4, 1
+        MOV     r1, r4
+        SUB     r1, r1, r2              ; bytes so far
+        MOV     r0, r7
+        ANDI    r0, 2
+        BNZ     eof                     ; S = 1
+        CMPI    r1, 21
+        BC      elen                    ; 21 bytes and no EOF
+        LDI     r5, 12
+        JMP     wt
+
+esync:  MOV     r1, r4
+        SUB     r1, r1, r2
+        LDI     r0, 0
+        LDIH    r0, 0x90                ; error, kind 1
+        JMP     erep
+elen:   LDI     r0, 0
+        LDIH    r0, 0xB0                ; error, kind 3
+erep:   OR      r0, r0, r1
+        PUSH    r0
+        JMP     hunt
+
+; EOF: n = r1 bytes. The sum (in r5's high byte) and the CRC over RORG ..
+; STATUS at once; STATUS (the last byte loaded) bit 7 picks; then HASH.
+eof:    CMPI    r1, 8
+        BNC     elen                    ; under 8 bytes
+        CRCI
+        MOV     r4, r2
+        MOV     r7, r1
+        SUBI    r7, 1
+        LDI     r5, 0
+hl:     LD      r0, r4, 0
+        ADD     r5, r5, r0
+        LDSR    r0
+        LDI     r6, 8
+hb:     SHO
+        DJNZ    r6, hb
+        ADDI    r4, 1
+        DJNZ    r7, hl
+        SHLI    r0, 1                   ; C = STATUS bit 7
+        BNC     hs
+        STCRC   r5                      ; the CRC-8 in bits 15:8
+hs:     LD      r0, r4, 0               ; HASH << 8
+        CMP     r0, r5
+        BZ      hok
+        LDI     r0, 0
+        LDIH    r0, 0xA0                ; error, kind 2
+        JMP     erep
+
+; A repeat (the window open, the same n and bytes as the last report) is
+; dropped.
+hok:    LDI     r6, lo8(MEMR)
+        LDIH    r6, hi8(MEMR)
+        CMPI    r3, 0
+        BZ      acc
+        LD      r0, r6, 1               ; LASTN
+        CMP     r0, r1
+        BNZ     acc
+        MOV     r4, r2
+        MOV     r7, r1
+cmp:    LD      r0, r4, 0
+        MOV     r5, r4
+        XORI    r5, 32
+        LD      r6, r5, 0
+        CMP     r0, r6
+        BNZ     acc0
+        ADDI    r4, 1
+        DJNZ    r7, cmp
+        JMP     hunt                    ; a repeat
+acc0:   LDI     r6, lo8(MEMR)
+        LDIH    r6, hi8(MEMR)
+
+; The report: n, then the bytes two per word; the window restarts and the
+; buffers swap.
+acc:    PUSH    r1
+        MOV     r4, r2
+        MOV     r7, r1
+rp:     LD      r0, r4, 0
+        ADDI    r4, 1
+        DJNZ    r7, rp2
+        PUSH    r0                      ; an odd n's last byte
+        JMP     rpd
+rp2:    LD      r5, r4, 0
+        ADDI    r4, 1
+        SHRI    r5, 8
+        OR      r0, r0, r5
+        PUSH    r0
+        DJNZ    r7, rp
+rpd:    LD      r3, r6, 0               ; the window, W
+        ST      r1, r6, 1               ; LASTN
+        XORI    r2, 32
+        JMP     hunt

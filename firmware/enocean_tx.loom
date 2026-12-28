@@ -1,0 +1,254 @@
+; enocean_tx.loom
+;
+; An EnOcean radio transmitter (EnOcean Radio Protocol 1, ERP1, 868.3 MHz
+; ASK, 125 kbit/s) at baseband: TX drives the data input of an ASK
+; transmitter module (1 = high power) and EN its enable. The host gives a
+; telegram's bytes from RORG to STATUS (an F6-02-01 rocker-switch RPS
+; telegram, a 4BS data telegram, or any other ERP1 type) and how many
+; subtelegrams to send; the program adds the HASH (the sum, or the CRC-8 if
+; STATUS bit 7 is set), the preamble and start of frame, codes every byte
+; 8/12 with its sync bits, sends the frame at the real bit rate, and sends
+; it again as the second and third subtelegram in pseudo-random slots of
+; ERP1's subtelegram timing.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). Nothing in Loom was built for
+; EnOcean or for an 8/12 code. The program uses the deadline-latched pin
+; write (`SETP pin, v, D`, SEMANTICS 6.10, D-016, built so that WS2812
+; pulses land on the exact clock) with the fractional tick divider
+; (TICK_FRAC, SEMANTICS 4, built for UART rates), so every bit edge lands
+; on its exact clock; the bit engine's CRC unit (SEMANTICS 6.9), built for
+; USB's and CAN's CRCs, computes the CRC-8 (isa.yaml's preset smbus8 is
+; ERP1's polynomial x^8 + x^2 + x + 1 with init 0), fed by `SHO` to the
+; unwritable pin index 31 so that no pin moves; and data memory (`LD`/`ST`,
+; SEMANTICS 6.11) holds the frame so it can be sent three times. What the
+; firmware does that no hardware does: the HASH choice and the sum, the
+; 8/12 code with its complement and sync bits, the preamble and start of
+; frame, the air inversion, and the subtelegram timing.
+;
+; Sources (the reference is tools/protomodels/enocean.py, which cites them
+; by section and page): EnOcean, "EnOcean Radio Protocol 1" V1.2 (2020),
+; the physical layer pp. 6-10, the data link layer pp. 11-13; EnOcean
+; Alliance, "EnOcean Equipment Profiles" 2.6.7 (2017), F6-02-01 pp. 15-16.
+;
+; Pins: TX = OUT0 (ASK data, 1 = high power), EN = OUT1 (transmitter
+; enable), push-pull, both idle low.
+;
+; Air format (ERP1 pp. 6-10). ERP1 is inverted on the air: a logical 1 is
+; sent as low power (TX low), a 0 as high power (TX high). Each byte is
+; sent MSB first as 12 bits: b7 b6 b5 !b5 b4 b3 b2 !b2 b1 b0 S !S, where S
+; is 0 if another byte follows and 1 after the last (the EOF). The
+; preamble 10101010 and the start of frame 1001 (variant 2, the one new
+; transmitters use) together are exactly the 12-bit code of the byte 0xB6
+; with S = 0, so this program sends the frame as the bytes 0xB6, RORG ..
+; STATUS, HASH through one loop: three times three data bits and a
+; complement, S being the ninth data bit. One subtelegram of n bytes
+; (RORG to HASH) is 12 * (n + 1) bits: 108 bits, 864 us, for an RPS.
+; EN rises two bits before the first preamble bit (the pre-preamble
+; emission of 8 to 48 us at the power of a 1: 16 us here, TX low) and
+; falls one bit after TX returns low at the end of the last bit.
+;
+; Subtelegram timing (ERP1 p. 12, Table 2, an original telegram): the
+; first subtelegram in slot 0, the second in slots 1 to 9, the third in 20
+; to 39, of 1 ms each, counted from the first subtelegram's start (here
+; EN's rise). Each command draws a 16-bit Galois LFSR step (taps 0xB400):
+; the second starts at slot 1 + (r & 7) (1 to 8), the third at slot 20 +
+; ((r >> 3) & 15) (20 to 35), both inside Table 2's ranges. A subtelegram
+; starts no earlier than two bits after the previous one ended ("may only
+; start if the previous subtelegram transmission has been completed"),
+; which only a frame longer than the slot can reach. The slot length comes
+; from the host in bits (125 at 125 kbit/s); listen before talk is not
+; done (optional in ERP1 4.4, and a batteryless switch does not).
+;
+; Host command (FIFO space, thread 0):
+;   word 1  bits 9:8 the number of subtelegrams, 1 to 3 (0 sends one);
+;           bits 4:0 m, the bytes RORG .. STATUS, 2 to 20.
+;   word 2  the slot length in bits (125 = 1 ms at 125 kbit/s).
+;   words 3 .. the m bytes, two per word, high byte first (RORG in word
+;           3's bits 15:8); an odd m's last low byte is ignored.
+; For an F6-02-01 press of button AI by id 0x01A2B3C4: 0x0307, 125,
+; 0xF610, 0x01A2, 0xB3C4, 0x30xx. Nothing is pushed to OUTQ.
+;
+; Tick (set by the host before RUN): one tick is one bit.
+;   45.45 MHz (22 ns): TICK_INT 363, TICK_FRAC 154: 363.60 clocks, 8.000 us
+;     (125.00 kbit/s; ERP1 allows 124.875 to 125.125).
+; Every edge is `SETP pin, v, D` and the WAITD that lands it, on the exact
+; clock edge of its tick (.tick: the schedule is proved for 128 clocks).
+;
+; Memory: 135 instruction words, 109 in thread 0's quarter (0..108) and
+; the HASH block, 26 words, at 448..473; the data block MEM = 480..506:
+; BASE (MEM + 0, the TD one tick before the first EN rise), LFSR (+1),
+; OFF2 and OFF3 (+2, +3: the second and third subtelegram's start in bits
+; after the first), TOTAL (+4, m + 2), BUF (+5..+26: 0xB6, the m bytes and
+; HASH, each as byte << 8, HASH with S at bit 7). So the top of thread 3's
+; quarter (448..511) is this program's: it runs with programs on threads
+; 1 and 2 (enocean_rx on thread 1), not with one on thread 3.
+;
+; Registers while sending: r7 the bits being sent, from bit 15 (the byte,
+; then S at bit 7); r0 data bits left in a group; r1 groups left; r5 the
+; next byte's address; r3 bytes left; r4 subtelegrams left; r2 the
+; subtelegram's number (1 to 3); r6 MEM.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   TX = OUT0, EN = OUT1
+        .tick   128                     ; the shortest tick the schedule is proved for
+        .equ    MEM = 480               ; the data block: OFF2, OFF3, BASE, LFSR, TOTAL, BUF
+        .equ    BUF = 5                 ; its offset in the block
+        .equ    DUMMY = 31              ; an unwritable pin index (SEMANTICS 6.3)
+
+
+start:  SETP    TX, 0
+        SETP    EN, 0
+        LDI     r0, 0x02
+        LDIH    r0, 0x02                ; BE_CFG: DIR (MSB first), CRC_EN
+        CSRW    BE_CFG, r0
+        LDI     r0, DUMMY
+        CSRW    BE_PINS, r0             ; SHO writes nowhere
+        LDI     r0, 0
+        CSRW    CRC_INIT, r0            ; init 0
+        LDIH    r0, 0x07
+        CSRW    CRC_POLY, r0            ; 0x07, left-aligned
+        LDI     r6, lo8(MEM)
+        LDIH    r6, hi8(MEM)
+        LDI     r0, 0xE1
+        LDIH    r0, 0xAC
+        ST      r0, r6, 1               ; the LFSR's seed
+
+; A command: the count and the slot length, the slots drawn, then the m
+; bytes stored after 0xB6, each as byte << 8 (the HASH adds S at bit 7).
+idle:   POP     r1                      ; count << 8 | m
+        POP     r2                      ; the slot length in bits
+        MOV     r4, r1
+        SHRI    r4, 8
+        ANDI    r4, 3                   ; subtelegrams
+        BNZ     cnt
+        LDI     r4, 1
+cnt:    ANDI    r1, 31                  ; m
+        MOV     r3, r1
+        LD      r0, r6, 1
+        SHRI    r0, 1                   ; one Galois step
+        BNC     lf
+        LDI     r7, 0
+        LDIH    r7, 0xB4
+        XOR     r0, r0, r7
+lf:     ST      r0, r6, 1
+        MOV     r7, r0
+        ANDI    r7, 7
+        ADDI    r7, 1                   ; the second's slot, 1..8
+        LDI     r5, 0
+mul2:   ADD     r5, r5, r2
+        DJNZ    r7, mul2
+        ST      r5, r6, 2               ; OFF2
+        SHRI    r0, 3
+        ANDI    r0, 15
+        ADDI    r0, 20                  ; the third's slot, 20..35
+        LDI     r5, 0
+mul3:   ADD     r5, r5, r2
+        DJNZ    r0, mul3
+        ST      r5, r6, 3               ; OFF3
+        MOV     r5, r6
+        ADDI    r5, BUF
+        LDI     r0, 0
+        LDIH    r0, 0xB6                ; preamble and SOF as a byte
+        ST      r0, r5, 0
+        MOV     r7, r1
+rd:     POP     r2
+        MOV     r0, r2
+        SHRI    r0, 8
+        SHLI    r0, 8
+        ADDI    r5, 1
+        ST      r0, r5, 0
+        DJNZ    r7, rdlo
+        JMP     hash
+rdlo:   MOV     r0, r2
+        SHLI    r0, 8
+        ADDI    r5, 1
+        ST      r0, r5, 0
+        DJNZ    r7, rd
+        JMP     hash
+
+; A later subtelegram, number r2: EN rises one tick after BASE + its
+; offset, or three ticks after the previous EN fall (the TD here) if that
+; is later, through `CSRW TD`.
+sub:    LD      r0, r6, 0               ; BASE
+        ADD     r7, r6, r2
+        LD      r1, r7, 0               ; OFF2 or OFF3, at MEM + r2
+        ADD     r0, r0, r1
+        CSRR    r1, TD                  ; the previous EN fall
+        SUB     r7, r0, r1
+        SUBI    r7, 2
+        SHLI    r7, 1
+        BNC     go                      ; at least two ticks ahead
+        MOV     r0, r1
+        ADDI    r0, 2
+go:     CSRW    TD, r0
+en:     SETP    EN, 1, D
+        WAITD   1                       ; EN up: the subtelegram's start
+        LD      r3, r6, 4               ; bytes to send: TOTAL
+        MOV     r5, r6
+        ADDI    r5, BUF
+        WAITD   1                       ; the pre-preamble emission, TX low
+
+; A byte: r7 = byte << 8 | S << 7, sent as three groups of three data bits
+; and the complement of the third. C keeps the last bit sent through the
+; bookkeeping (DJNZ, JMP, WAITD and SETP set no flags). A logical 1 is TX
+; low.
+byte:   LD      r7, r5, 0
+        ADDI    r5, 1
+        LDI     r1, 3
+grp:    LDI     r0, 3
+dbit:   SHLI    r7, 1                   ; C = the bit
+        BC      d1
+        SETP    TX, 1, D                ; a 0: high power
+        JMP     dw
+d1:     SETP    TX, 0, D                ; a 1: low power
+dw:     WAITD   1
+        DJNZ    r0, dbit
+        BC      c0
+        SETP    TX, 0, D                ; the complement of a 0
+        JMP     cw
+c0:     SETP    TX, 1, D                ; the complement of a 1
+cw:     WAITD   1
+        DJNZ    r1, grp
+        DJNZ    r3, byte
+
+; After the EOF's last bit: TX low at its end, EN down a bit later.
+        SETP    TX, 0, D
+        WAITD   1
+        SETP    EN, 0, D
+        WAITD   1
+        ADDI    r2, 1
+        DJNZ    r4, sub
+        JMP     idle
+
+; HASH over RORG .. STATUS: the sum in r1's high byte and the CRC in the CRC
+; unit, both at once; STATUS (the last byte, in r0) bit 7 picks. This
+; block lies in thread 3's quarter, below the data block.
+        .org    448
+hash:   MOV     r5, r6
+        ADDI    r5, BUF + 1
+        CRCI
+        LDI     r1, 0
+        MOV     r7, r3
+hl:     LD      r2, r5, 0
+        ADD     r1, r1, r2
+        LDSR    r2
+        LDI     r2, 8
+hb:     SHO
+        DJNZ    r2, hb
+        ADDI    r5, 1
+        DJNZ    r7, hl
+        SHLI    r0, 1                   ; C = STATUS bit 7
+        BNC     hsum
+        STCRC   r1                      ; the CRC-8 in bits 15:8
+hsum:   LDI     r2, 0x80
+        OR      r1, r1, r2              ; S = 1: the last byte
+        ST      r1, r5, 0               ; HASH
+        ADDI    r3, 2
+        ST      r3, r6, 4               ; TOTAL
+        LDI     r2, 1
+        SETD    1                       ; re-anchor after the unbounded POPs
+        CSRR    r0, TD
+        ST      r0, r6, 0               ; BASE, the tick before EN rises
+        JMP     en
