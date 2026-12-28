@@ -167,3 +167,4 @@ q88	test_fw	test_fw_daikin	test_daikin_rx_bad_sum_short_frames$
 q89	test_fw	test_fw_sarsat	test_sarsat_tx_sends_the_document_example$
 q90	test_fw	test_fw_flex	test_flex_tx_block0$
 q91	test_fw	test_fw_dpaux	test_dpaux_source_reads_receiver_caps$
+q94	test_fw	test_fw_mavlink	test_mavlink_gcs_bad_crc_and_truncated_payload$
