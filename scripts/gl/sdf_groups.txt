@@ -170,3 +170,4 @@ q91	test_fw	test_fw_dpaux	test_dpaux_source_reads_receiver_caps$
 q92	test_fw	test_fw_wol	test_wol_ethertype_0842_unicast_wakes$
 q93	test_fw	test_fw_enocean	test_enocean_tx_sends_a_rocker_press$
 q94	test_fw	test_fw_mavlink	test_mavlink_gcs_bad_crc_and_truncated_payload$
+q98	test_fw	test_fw_g3ruh	test_g3ruh_rx_locks_from_wrong_state$
