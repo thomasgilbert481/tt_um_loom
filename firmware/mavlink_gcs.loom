@@ -1,0 +1,386 @@
+; mavlink_gcs.loom
+; A MAVLink 2 receiver for a ground station, on one thread: every frame
+; on IN0 is parsed, its CRC (with CRC_EXTRA) is checked for the messages
+; it knows, a good frame is published in data memory (header and payload,
+; a truncated payload filled with zeros) and reported to the host through
+; OUTQ[2], sequence gaps are counted, and frames with an unknown msgid, a
+; bad CRC or an incompat flag are dropped and counted. It also raises
+; shared flag 1 at every good frame, so mavlink_node.loom uses it as the
+; flight controller's receiver: the same parser serves both ends.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): MAVLink is in no design
+; document. It uses the M2 core (pins, deadlines, a timed WAITP, a FIFO
+; for the status words, a shared flag), the thread's bit engine in manual
+; mode (SHI and SHO, SEMANTICS 6.9, built for the synchronous serial
+; programs) and its CRC unit (built for USB's CRC5/CRC16 and CAN's
+; CRC15), and LD/ST to data memory (6.11, built so device emulators can
+; keep a register file). The CRC unit computes MAVLink's CRC-16/MCRF4XX
+; (polynomial 0x1021, initial 0xFFFF, reflected in and out, no final
+; XOR) with CRC_POLY 0x1021 and CRC_INIT 0xFFFF fed least significant
+; bit first: a reflected CRC fed LSB first into the unit's MSB-first
+; register leaves the bit-reversed CRC there, and REV turns it round. The
+; UART sends LSB first, so SHI feeds the CRC in line order for nothing,
+; and CRC_EXTRA, which is never on the wire, is folded in by eight SHO to
+; pin index 31, which no write reaches (6.3). No hardware knows MAVLink
+; or a UART: the 8N1 framing, the parser, the CRC_EXTRA table, the zero
+; fill, the sequence-gap count and the double buffer are firmware.
+;
+; The protocol (tools/protomodels/mavlink.py cites the sources): UART
+; 8N1, idle high. A frame is 0xFD, len, incompat_flags, compat_flags,
+; seq, sysid, compid, msgid (24 bits, low byte first), len payload bytes,
+; and the CRC-16/MCRF4XX of everything after 0xFD and then the message's
+; CRC_EXTRA byte, low byte first. MAVLink 2 senders strip trailing zero
+; payload bytes; the receiver fills them with zeros up to the message's
+; length (the C library's memset). Known messages: HEARTBEAT (0,
+; CRC_EXTRA 50), COMMAND_LONG (76, 152), COMMAND_ACK (77, 143). The drop
+; rules are the C library's (mavlink_helpers.h): bytes other than 0xFD
+; between frames are skipped (so MAVLink 1 frames, 0xFE, are noise); a
+; frame with any incompat flag is dropped at that byte and the search for
+; 0xFD resumes at the next one (signing, flag 0x01, is not supported); a
+; frame with an unknown msgid is read to its end and dropped, since its
+; CRC cannot be checked; a bad CRC drops the frame, and if its last byte
+; is 0xFD that byte starts a new frame. There is no frame time-out (the C
+; library has none either).
+;
+; Rate: the host sets TICK_INT/TICK_FRAC to a quarter bit before RUN: at
+; 45.45 MHz (the signed-off clock, 22 ns) 230400 baud is 49 + 82/256 and
+; 57600 baud 197 + 73/256. The deadline pairs are proved for ticks of 49
+; clocks or more (.tick below), so the receiver meets its timing at 230400
+; baud and any slower rate at 45.45 MHz. No MAVLink document fixes a baud
+; rate (57600 and 230400 are common settings, unchecked).
+;
+; A byte. WAITP finds the start bit, SETD 0 anchors on it, the start bit
+; must still be low at its middle, SHI takes the 8 data bits at their
+; middles (CNT = 8, LSB first, so SR 15:8 holds the byte), the stop bit
+; is sampled at its middle. The work fits the setup window (the start
+; bit's middle to the first data bit's, 4 ticks) and the stop window (the
+; last data bit's middle to the stop bit's, 4 ticks); a decided frame's
+; counter and status word are written just after its last stop bit's
+; middle, inside the half bit before the next start bit can come.
+;
+; A frame. At 0xFD the CRC starts (CRCI, CRC_EN on). Every byte from len
+; on is stored at the staging buffer + its index (bytes past index 42
+; are checked but not kept). At len the zero fill starts at
+; the first index past the payload and stores 4 zeros a byte (2 in each
+; window) up to index 42, so the buffer is filled before the checksum
+; comes, whatever the length. At seq, sysid and compid the gap against
+; the last good frame (in the published buffer) is worked out; at msgid
+; the CRC_EXTRA is looked up (a msgid above 255 is unknown). In the first
+; checksum byte's setup window CRC_EXTRA is folded in and the CRC is
+; turned off for the checksum bytes. At the second checksum byte the
+; frame is decided. A good frame's buffer is published by one store of
+; its address to CUR, and the other buffer becomes the staging buffer, so
+; the host never reads a half-written frame through CUR.
+;
+; Status word (OUTQ[2]), one a frame, if OUTQ has room (else dropped; the
+; counters keep everything):
+;     bits 7:0    msgid bits 7:0 (0 for an incompat drop)
+;     bits 9:8    0 good, 1 bad CRC, 2 unknown msgid, 3 incompat flag
+; Sequence gaps: for a good frame from the same sysid and compid as the
+; last good frame, LOST grows by (seq - its seq - 1) mod 256 (one sender
+; is tracked: the program's choice; pymavlink tracks each sender).
+;
+; Data memory (the host reads it through IMEM space):
+;     BUFA 0x055 .. 0x07F  a frame buffer, index i at BUFA + i (index 0,
+;                          the 0xFD, is not stored; 1 .. 42 are)
+;     GOOD 0x1CE, BCRC 0x1CF, UNK 0x1D0, INCOMPAT 0x1D1, FERR 0x1D2,
+;     LOST 0x1D3  16-bit counters, 0 at load (GOOD + reason counts)
+;     CUR  0x1D4  the published buffer's address (BUFA at load)
+;     BUFB 0x1D5 .. 0x1FF  the other frame buffer (staging at load)
+; Pins: RX = IN0, from the sender's TX (3.3 V logic, idle high).
+; Words: 311 (218 code, 93 data). Code 0x100 .. 0x17F (thread 2's
+; quarter: everything a bit's timing depends on), 0x180 .. 0x1C6 in
+; thread 3's quarter (the header bytes' handling, which one branch
+; reaches inside the stop window, and the 0xFD start), and 0x042 .. 0x054
+; in thread 0's quarter (the framing error and the restart): threads 0
+; and 3 must not be started with this image. Thread 1's quarter is left
+; for mavlink_node.loom; the two together take 500 of the 512 words.
+;
+; Timing at the floor (a tick of 49 clocks): the longest stop-window
+; path is 49 slots of the 49 the window has (slack 0, proved). A good
+; frame's counter, LOST and status word take 26 slots after its last
+; stop bit's middle, so a start bit that follows at once (half a bit,
+; 24.6 slots, later) is found up to about 9 clocks late (a bit is
+; 197), and every sample of that byte with it: tested back to back with
+; senders 2 % fast and slow.
+;
+; Weaker than a hardware UART and a C parser: a start edge is found to
+; within a slot but the samples sit on a quarter-bit grid from it, not a
+; UART's sixteenth; one sender is tracked for sequence gaps; payload
+; bytes past index 42 (longer than COMMAND_LONG's 33) are checked but
+; not kept; OUTQ holds four status words, and the host must pop them
+; (a word that finds OUTQ full is dropped, the counters still count).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   RX = IN0
+        .equ    OVS = 4                 ; ticks a bit
+        .equ    NOPIN = 31              ; SHO's pin for CRC_EXTRA: no write reaches it
+        .equ    CFG_ON = 0x200          ; LSB first, CRC_EN
+        .equ    CFG_OFF = 0             ; LSB first, CRC off
+        .equ    MAGIC = 0xFD
+        .equ    BUFN = 43               ; a buffer holds frame indices 0 .. 42
+        .equ    BUFA = 0x055            ; data memory (header)
+        .equ    GOOD = 0x1CE            ; GOOD + reason: the counters
+        .equ    FERR = GOOD + 4
+        .equ    LOST = GOOD + 5
+        .equ    CUR = GOOD + 6
+        .equ    BUFB = CUR + 1
+        .equ    RCRC = 1                ; the reasons
+        .equ    RUNK = 2
+        .equ    RINC = 3
+        .equ    FL_FRAME = 1            ; shared flag: a good frame is published
+
+; Registers: r0 = 0, r1 the byte's index in the frame (0xFFFF between
+; frames), r2 the first checksum byte's index, 10 + len (0xFFFF before
+; len), r3 the gap in bits 15:8 and the CRC_EXTRA in bits 7:0 (0: unknown
+; msgid), r4 the zero fill's next address (0xFFFF: none; the checksum's
+; low byte, inverted, once the fill is done), r5 the staging buffer,
+; r6 scratch, r7 the byte.
+        .thread 2
+        .tick   49                      ; 230400 baud at 45.45 MHz; proved from here up
+        .csr    BE_PINS, (pin(RX) << 5) | NOPIN ; SHI reads RX, SHO writes nothing
+        JMP     init
+
+hunt:   WAITP   RX, 0                   ; a start bit (low)
+        SETD    0                       ; anchor on the start edge
+        WAITD   OVS / 2                 ; the middle of the start bit
+        JP      RX, 1, hunt             ; high again: a glitch
+        INC     r1                      ; this byte's index
+        CMP     r1, r2
+        BNZ     nofold
+        LDSR    r3                      ; the first checksum byte: CRC_EXTRA in
+        SHO                             ; SR 7:0, eight bits LSB first into the
+        SHO                             ; CRC and to no pin
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        SHO
+        LDI     r6, CFG_OFF
+        CSRW    BE_CFG, r6              ; the checksum bytes are not fed
+nofold: LDI     r6, 8
+        CSRW    CNT, r6                 ; eight data bits
+        CALL    zero2                   ; two zeros in the setup window
+bit:    WAITD   OVS                     ; the middle of the next data bit
+        SHI                             ; sample (and CRC); Z on the eighth
+        BNZ     bit
+
+; The stop window: the byte is acted on before the stop bit's middle.
+        STSR    r7
+        SHRI    r7, 8                   ; the byte
+        TEST    r1, r1
+        BZ      magic0
+        CMP     r1, r2
+        BC      tail                    ; a checksum byte
+        CMPI    r1, BUFN
+        BC      zf                      ; past the buffer: not kept
+        ADD     r6, r5, r1
+        ST      r7, r6, 0               ; staging buffer + index
+        CMPI    r1, 10
+        BNC     hdr                     ; a header byte (thread 3's quarter)
+zf:     CALL    zero2                   ; two zeros in the stop window
+stop:   WAITD   OVS                     ; the middle of the stop bit
+        JP      RX, 0, fst              ; low: a framing error
+        JMP     hunt
+fst:    JMP     ferr
+magic0: JMP     magic
+
+; Two zeros at r4 while it is inside the staging buffer.
+zero2:  MOV     r6, r5
+        ADDI    r6, BUFN
+        CMP     r4, r6
+        BC      zret                    ; zero fill done (or none)
+        ST      r0, r4, 0
+        INC     r4
+        CMP     r4, r6
+        BC      zret
+        ST      r0, r4, 0
+        INC     r4
+zret:   RET
+
+; The checksum bytes.
+tail:   BNZ     dec                     ; (flags of CMP r1, r2) the second
+        NOT     r4, r7                  ; the first: kept, inverted (the fill is
+                                        ; done, and 0xFFxx stops zero2)
+        JMP     stop
+dec:    SWAP    r7, r7
+        NOT     r4, r4
+        OR      r7, r7, r4              ; the checksum received
+        LD      r6, r5, 7               ; msgid bits 7:0
+        MOV16   r4, GOOD
+        LDI     r1, RUNK
+        MOV     r2, r3
+        SHLI    r2, 8
+        BZ      stopr                   ; no CRC_EXTRA: unknown msgid
+        STCRC   r2
+        REV     r2, r2                  ; the CRC computed
+        LDI     r1, RCRC
+        CMP     r2, r7
+        BNZ     dbad
+        LD      r2, r4, CUR - GOOD      ; good: publish the staging buffer
+        ST      r5, r4, CUR - GOOD
+        MOV     r5, r2                  ; and stage in the other one
+        SIG     FL_FRAME
+        WAITD   OVS                     ; the middle of the stop bit
+        JP      RX, 0, fst2
+        LD      r2, r4, LOST - GOOD     ; LOST += the gap
+        SHRI    r3, 8
+        ADD     r2, r2, r3
+        ST      r2, r4, LOST - GOOD
+        LDI     r1, 0
+        JMP     report
+dbad:   SHRI    r7, 8
+        LDI     r2, MAGIC
+        CMP     r7, r2
+        BNZ     stopr
+        LDI     r3, 1                   ; a bad CRC ending in 0xFD: that byte
+                                        ; starts a frame, after the report
+stopr:  WAITD   OVS                     ; the middle of the stop bit
+        JP      RX, 0, fst2
+        CALL    rep
+        CMPI    r3, 1                   ; (never 1 otherwise: a CRC_EXTRA is not 1)
+        BNZ     rend
+        JMP     restart
+report: CALL    rep
+rend:   NOT     r1, r0                  ; between frames
+        NOT     r4, r0
+        JMP     hunt
+fst2:   JMP     ferr
+
+; Count the frame (r1 the reason, r4 = GOOD) and report it (r6 its msgid
+; bits 7:0) if OUTQ has room; TD is reached wherever this is called.
+rep:    ADD     r2, r4, r1
+        LD      r7, r2, 0
+        INC     r7
+        ST      r7, r2, 0               ; GOOD + reason += 1
+        SWAP    r1, r1                  ; the reason in bits 9:8
+        OR      r6, r6, r1
+        WAITB   OUTQ_NF, T              ; TD reached: T = 1 only if OUTQ is full
+        BT      repx
+        .bounded "guarded by the WAITB above (TD reached); only the host pops OUTQ"
+        PUSH    r6
+repx:   RET
+
+init:   .csr    CRC_POLY, 0x1021        ; CRC-16/MCRF4XX, fed LSB first
+        .csr    CRC_INIT, 0xFFFF
+        LDI     r0, 0
+        MOV16   r5, BUFB                ; staging: not the buffer CUR publishes
+        LDI     r3, 0
+        NOT     r1, r0
+        NOT     r2, r0
+        NOT     r4, r0
+        WAITP   RX, 1                   ; the line idle first
+        JMP     hunt
+
+; The rest is in thread 3's quarter, where no deadline pair starts.
+        .org    0x180
+
+; Header bytes 1 .. 9 (stop window, one JMP away).
+zf3:    JMP     zf
+hdr:    CMPI    r1, 4
+        BC      hseq                    ; 4 .. 9
+        CMPI    r1, 2
+        BZ      hinc
+        BNC     hlen                    ; 1 (3, compat_flags, is ignored)
+        JMP     zf
+hlen:   MOV     r2, r7
+        ADDI    r2, 10                  ; the first checksum byte's index
+        ADD     r4, r5, r2              ; the zero fill starts past the payload
+        JMP     zf
+hinc:   TEST    r7, r7
+        BZ      zf3
+        LDI     r1, RINC                ; an incompat flag: dropped here
+        LDI     r6, 0
+        MOV16   r4, GOOD
+        JMP     stopr
+hseq:   BNZ     hsrc                    ; (flags of CMPI r1, 4)
+        MOV16   r6, CUR                 ; seq: the gap after the last good frame
+        LD      r6, r6, 0
+        LD      r6, r6, 4
+        SUB     r3, r7, r6
+        DEC     r3
+        SHLI    r3, 8                   ; in bits 15:8 (bits 7:0 are 0)
+        JMP     zf
+hsrc:   CMPI    r1, 7
+        BC      hmsg                    ; 7 .. 9
+        MOV16   r6, CUR                 ; 5, 6: the same sender as the last
+        LD      r6, r6, 0               ; good frame, or no gap is counted
+        ADD     r6, r6, r1
+        LD      r6, r6, 0
+        CMP     r6, r7
+        BZ      zf3
+        LDI     r3, 0
+        JMP     zf
+hmsg:   BNZ     mhigh                   ; (flags of CMPI r1, 7)
+        TEST    r7, r7                  ; HEARTBEAT (LDI keeps the flags)
+        LDI     r6, 50
+        BZ      mknown
+        LDI     r6, 76                  ; COMMAND_LONG
+        CMP     r7, r6
+        LDI     r6, 152
+        BZ      mknown
+        LDI     r6, 77                  ; COMMAND_ACK
+        CMP     r7, r6
+        LDI     r6, 143
+        BNZ     zf3                      ; unknown: bits 7:0 stay 0
+mknown: OR      r3, r3, r6              ; the CRC_EXTRA in bits 7:0
+        JMP     zf
+mhigh:  TEST    r7, r7
+        BZ      zf3
+        SHRI    r3, 8                   ; msgid > 255: unknown
+        SHLI    r3, 8
+        JMP     zf
+
+; Index 0: 0xFD starts a frame, any other byte is skipped.
+magic:  LDI     r6, MAGIC
+        CMP     r7, r6
+        BNZ     idle
+minit:  CRCI                            ; the CRC starts with len
+        MOV16   r6, CFG_ON
+        CSRW    BE_CFG, r6
+        LDI     r1, 0
+        NOT     r2, r0
+        NOT     r4, r0
+        LDI     r3, 0
+        JMP     stop
+idle:   NOT     r1, r0                  ; the next byte is index 0 again
+        JMP     stop
+
+
+
+; Code in thread 0's quarter (not started with this image): the
+; framing error and the restart after a bad CRC ending in 0xFD.
+        .org    BUFA - 19
+; A low stop bit: the frame, if any, is dropped and counted.
+ferr:   MOV16   r6, FERR
+        LD      r7, r6, 0
+        INC     r7
+        ST      r7, r6, 0
+        NOT     r1, r0
+        NOT     r2, r0
+        NOT     r4, r0
+        WAITP   RX, 1                   ; wait out the break
+        JMP     hunt
+restart: CRCI                           ; 0xFD: a new frame, as minit does
+        MOV16   r6, CFG_ON
+        CSRW    BE_CFG, r6
+        LDI     r1, 0
+        NOT     r2, r0
+        NOT     r4, r0
+        LDI     r3, 0
+        JMP     hunt
+
+; The counters and the buffers, as the header lays them out.
+        .org    GOOD
+        .word   0, 0, 0, 0, 0, 0        ; GOOD, BCRC, UNK, INCOMPAT, FERR, LOST
+        .word   BUFA                    ; CUR
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; BUFB
+        .thread 0                       ; data only: thread 0 is not started
+        .org    BUFA
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; BUFA

@@ -1,0 +1,262 @@
+; mavlink_node.loom
+; A MAVLink 2 flight-controller node: thread 1 sends a HEARTBEAT every
+; HBK x 256 bit times on OUT0 and answers each COMMAND_LONG addressed to
+; it with a COMMAND_ACK. Its receiver is mavlink_gcs.loom on thread 2,
+; the same parser a ground station uses: that program checks every frame
+; (CRC with CRC_EXTRA, the drop rules), publishes a good one and raises
+; shared flag 1, and this thread reads the published frame. The one
+; command carried out is MAV_CMD_COMPONENT_ARM_DISARM (400): param1 1.0
+; arms, 0.0 disarms (MAV_RESULT_ACCEPTED; HEARTBEAT base_mode bit 7,
+; SAFETY_ARMED, follows), any other param1 is MAV_RESULT_DENIED ("Values
+; not equal to 0 or 1 are invalid"), any other command
+; MAV_RESULT_UNSUPPORTED.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): MAVLink is in no design
+; document. It uses the M2 core (pins, deadlines, a WAITS with a time-out
+; for the heartbeat schedule, a shared flag from the receiving thread),
+; the thread's bit engine in manual mode (SHO, SEMANTICS 6.9, built for
+; the synchronous serial programs) and its CRC unit (built for USB's
+; CRC5/CRC16 and CAN's CRC15), and LD/ST to data memory (6.11, built so
+; device emulators can keep a register file). The CRC unit computes
+; MAVLink's CRC-16/MCRF4XX (polynomial 0x1021, initial 0xFFFF, reflected
+; in and out, no final XOR) with CRC_POLY 0x1021 and CRC_INIT 0xFFFF fed
+; least significant bit first, by SHO to pin index 31, which no write
+; reaches (6.3): a reflected CRC fed LSB first into the unit's MSB-first
+; register leaves the bit-reversed CRC there, and REV turns it round. No
+; hardware knows MAVLink or a UART: the 8N1 framing, the CRC_EXTRA, the
+; truncation, the sequence numbers, the command and the heartbeat
+; schedule are firmware.
+;
+; The protocol (tools/protomodels/mavlink.py cites the sources): UART
+; 8N1, idle high. A frame is 0xFD, len, incompat_flags, compat_flags,
+; seq, sysid, compid, msgid (24 bits, low byte first), len payload bytes,
+; and the CRC-16/MCRF4XX of everything after 0xFD and then the message's
+; CRC_EXTRA byte, low byte first. MAVLink 2 senders strip trailing zero
+; payload bytes but never the first. HEARTBEAT is id 0, 9 bytes,
+; CRC_EXTRA 50; COMMAND_LONG 76, 33 bytes, 152; COMMAND_ACK 77, 10 bytes
+; with its extensions, 143. No signing: this node never sets an incompat
+; flag, and the receiver drops frames that carry one.
+;
+; Rate: the host sets TICK_INT/TICK_FRAC to one bit before RUN: at
+; 45.45 MHz (the signed-off clock, 22 ns) 230400 baud is 197 + 73/256
+; (197.3 clocks) and 57600 baud 789 + 36/256; mavlink_gcs.loom's tick is
+; a quarter of that. The deadline pairs are proved for ticks of 197
+; clocks or more (.tick below), so the node meets its timing at 230400
+; baud and any slower rate at 45.45 MHz. No MAVLink document fixes a
+; baud rate: 57600 is the common telemetry-radio rate and 230400 a rate
+; flight stacks offer (both unchecked).
+;
+; Sending. Frames are kept whole in data memory (HBF, ACKF). To send
+; one: the next seq is written in (one counter for both messages;
+; only bits 7:0 of a stored byte are ever sent), trailing zero payload
+; bytes are trimmed (the ACK never ends in zero unless the sender's
+; compid is 0, which MAVLink forbids, but the trim is there), the CRC is
+; computed over len .. payload and CRC_EXTRA and written after the
+; payload, then each byte goes out as a 10-bit pattern (start, 8 data
+; LSB first, stop) by SHO on OUT0, one bit a tick, back to back: every
+; edge is the SHO right after its WAITD 1, 0 to 3 clocks after its tick
+; on the slot grid (SEMANTICS 2), so within 4 clocks of the bit grid.
+;
+; Schedule. Between frames the thread waits on flag 1 with a time-out at
+; the next multiple of 256 bit times (an absolute schedule kept in r4),
+; and sends a HEARTBEAT every HBK of them, HBK x 256 bit times apart,
+; the first one unit after RUN (HBK = 225 is 1 s at 57600 baud, the rate
+; the heartbeat service calls typical; tests write a small HBK). A frame
+; takes at most 22 bytes, 220 bit times, less than a unit, so a reply
+; never delays a heartbeat by more than its own length. On flag 1 the
+; thread reads the published frame (it stays put until the frame after
+; next, the parser's double buffer): a COMMAND_LONG whose target_system
+; is this node's and whose target_component is its own or 0 is answered,
+; others are ignored. The ACK goes to the sender (target_system and
+; target_component are its sysid and compid), with progress and
+; result_param2 0.
+;
+; Data memory (the host may read and write it through IMEM space):
+;     HBF   0x000 .. 0x014  the HEARTBEAT frame (0xFD .. CRC); sysid 1,
+;                           compid 1 at HBF + 5, HBF + 6; payload at
+;                           HBF + 10: custom_mode 0, type 2 (quadrotor),
+;                           autopilot 0 (generic), base_mode at HBF + 16,
+;                           system_status 3 (standby), mavlink_version 3
+;     ACKF  0x015 .. 0x02A  the COMMAND_ACK frame
+;     SEQ   0x02B           the next seq
+;     HBK   0x02C           heartbeat period in units of 256 bit times
+; Words: 189 (144 code, 45 data). Code 0x080 .. 0x0FF (thread 1's
+; quarter, full) and 0x02D .. 0x03C (the command's last part, in thread
+; 0's quarter). Pins: TX = OUT0. Run with mavlink_gcs.loom (thread 2,
+; RX = IN0); together they take 500 of the 512 words, and neither thread
+; 0 nor thread 3 may be started with them (their reset vectors hold data
+; and code).
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   TX = OUT0
+        .equ    NOPIN = 31              ; SHO's pin for CRC work: no write reaches it
+        .equ    CFG_ON = 0x200          ; LSB first, CRC_EN
+        .equ    MAGIC = 0xFD
+        .equ    SYS = 1                 ; this node's sysid and compid (HBF, ACKF)
+        .equ    COMP = 1
+        .equ    CMD = 400               ; MAV_CMD_COMPONENT_ARM_DISARM
+        .equ    ARMED = 128             ; MAV_MODE_FLAG_SAFETY_ARMED
+        .equ    UNIT = 256              ; bit times in a heartbeat unit
+        .equ    HBF = 0x000             ; data memory (header)
+        .equ    ACKF = HBF + 21
+        .equ    SEQ = ACKF + 22
+        .equ    HBK = SEQ + 1
+        .equ    SPILL = HBK + 1         ; code that does not fit thread 1's quarter
+        .equ    GCS_CUR = 0x1D4         ; mavlink_gcs.loom's CUR (its header)
+        .equ    FL_FRAME = 1            ; mavlink_gcs.loom: a good frame is published
+
+; Registers: r0 heartbeat units left, r4 the next unit's deadline
+; (absolute, in bit ticks), r1 the frame being sent, r2 its CRC_EXTRA,
+; r3 r5 r6 r7 scratch.
+        .thread 1
+        .tick   197                     ; 230400 baud at 45.45 MHz; proved from here up
+        .csr    CRC_POLY, 0x1021        ; CRC-16/MCRF4XX, fed LSB first
+        .csr    CRC_INIT, 0xFFFF
+        .csr    BE_CFG, CFG_ON          ; LSB first, CRC on (CRCI before each frame)
+        SETP    TX, 1                   ; idle: high
+        LDI     r0, 1                   ; the first heartbeat after one unit
+        CSRR    r4, NOW
+wait:   MOV16   r6, UNIT
+        ADD     r4, r4, r6              ; the next unit
+sched:  CSRW    TD, r4
+        WAITS   FL_FRAME, T             ; a frame for us, or the unit's end
+        BNT     frame
+        DJNZ    r0, wait
+        MOV16   r6, HBK
+        LD      r0, r6, 0               ; the next period
+        MOV16   r1, HBF
+        LDI     r2, 50                  ; HEARTBEAT's CRC_EXTRA
+        CALL    send
+        JMP     wait
+
+; Build and send the frame at r1 (CRC_EXTRA r2): seq, truncation, CRC.
+send:   .csr    BE_PINS, NOPIN          ; SHO feeds the CRC only
+        MOV16   r6, SEQ
+        LD      r3, r6, 0
+        ST      r3, r1, 4               ; seq
+        INC     r3                      ; (bits above 7 are never sent)
+        ST      r3, r6, 0
+        LD      r5, r1, 1               ; len
+trim:   CMPI    r5, 2
+        BNC     trimd                   ; never below one byte
+        ADD     r6, r1, r5
+        LD      r7, r6, 9               ; the last payload byte
+        TEST    r7, r7
+        BNZ     trimd
+        DEC     r5
+        JMP     trim
+trimd:  ST      r5, r1, 1
+        CRCI
+        MOV     r6, r1
+        INC     r6                      ; len first
+        MOV     r3, r5
+        ADDI    r3, 9                   ; len .. the payload's last byte
+crcb:   LD      r7, r6, 0
+        CALL    crc8
+        INC     r6
+        DJNZ    r3, crcb
+        MOV     r7, r2
+        CALL    crc8                    ; CRC_EXTRA, never sent
+        STCRC   r7
+        REV     r7, r7                  ; CRC-16/MCRF4XX
+        ST      r7, r6, 0               ; low byte (bits above 7 are never sent),
+        SHRI    r7, 8
+        ST      r7, r6, 1               ; then high
+        ADDI    r5, 12                  ; bytes on the wire
+        .csr    BE_PINS, pin(TX)        ; SHO drives TX
+        MOV16   r6, 0x200               ; the stop bit
+        SETD    1
+byte:   LD      r7, r1, 0
+        INC     r1
+        SHLI    r7, 1                   ; the start bit, 0
+        OR      r7, r7, r6
+        LDSR    r7
+        LDI     r7, 10
+        CSRW    CNT, r7                 ; ten bits
+bit1:   WAITD   1                       ; the bit's tick
+        SHO                             ; every edge: the slot after its WAITD
+        BNZ     bit1
+        DJNZ    r5, byte
+        WAITD   1                       ; the last stop bit is out
+        RET
+
+; Eight bits of r7 into the CRC, LSB first.
+crc8:   LDSR    r7
+        LDI     r7, 8
+        CSRW    CNT, r7
+crcl:   SHO
+        BNZ     crcl
+        RET
+
+; A good frame from mavlink_gcs.loom: a COMMAND_LONG for this node? Then
+; fill ACKF and send it. The published buffer stays put until the frame
+; after next (the parser's double buffer).
+frame:  MOV16   r6, GCS_CUR
+        LD      r6, r6, 0               ; the published frame, index i at r6 + i
+        LD      r7, r6, 7               ; msgid bits 7:0 (the parser publishes
+        LDI     r3, 76                  ; known messages only: 76 is COMMAND_LONG)
+        CMP     r7, r3
+        BNZ     sched
+        MOV16   r1, ACKF
+        LD      r7, r6, 5
+        ST      r7, r1, 18              ; target_system: the sender's sysid
+        LD      r7, r6, 6
+        ST      r7, r1, 19              ; target_component: its compid
+        ADDI    r6, 10                  ; the payload
+        LD      r7, r6, 30              ; target_system
+        CMPI    r7, SYS
+        BNZ     sched                   ; not for this system: no answer
+        LD      r7, r6, 31              ; target_component: this one or 0
+        TEST    r7, r7
+        BZ      forus
+        CMPI    r7, COMP
+        BNZ     sched
+forus:  LDI     r7, 10
+        ST      r7, r1, 1               ; len before truncation
+        LD      r7, r6, 28
+        ST      r7, r1, 10              ; command, low byte
+        LD      r3, r6, 29
+        ST      r3, r1, 11              ; command, high byte
+        SHLI    r3, 8
+        OR      r3, r3, r7
+        MOV16   r5, CMD
+        LDI     r2, 3                   ; MAV_RESULT_UNSUPPORTED
+        CMP     r3, r5
+        BNZ     res
+        LDI     r2, 2                   ; MAV_RESULT_DENIED unless param1 is
+        LD      r7, r6, 0               ; exactly 1.0 (0x3F800000) or 0.0
+        LD      r5, r6, 1
+        OR      r7, r7, r5
+        BNZ     res
+        JMP     cmd2                    ; out of this quarter
+res:    ST      r2, r1, 12              ; result
+        LDI     r2, 143                 ; COMMAND_ACK's CRC_EXTRA
+        CALL    send
+        JMP     sched
+
+        .org    SPILL
+cmd2:   LD      r7, r6, 2
+        LD      r5, r6, 3
+        SHLI    r5, 8
+        OR      r7, r7, r5
+        LDI     r3, 0                   ; 0.0: disarm
+        TEST    r7, r7
+        BZ      setarm
+        MOV16   r5, 0x3F80
+        CMP     r7, r5
+        BNZ     res0
+        LDI     r3, ARMED               ; 1.0: arm
+setarm: MOV16   r5, HBF
+        ST      r3, r5, 16              ; HEARTBEAT base_mode
+        LDI     r2, 0                   ; MAV_RESULT_ACCEPTED
+res0:   JMP     res
+
+; The frames, as the header lays them out.
+        .org    HBF
+        .word   MAGIC, 9, 0, 0, 0, SYS, COMP, 0, 0, 0   ; HEARTBEAT header
+        .word   0, 0, 0, 0, 2, 0, 0, 3, 3, 0, 0         ; payload, CRC
+        .word   MAGIC, 10, 0, 0, 0, SYS, COMP, 77, 0, 0 ; COMMAND_ACK header
+        .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0      ; payload, CRC
+        .word   0                       ; SEQ
+        .word   225                     ; HBK: 1 s at 57600 baud
