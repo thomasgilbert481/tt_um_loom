@@ -1893,4 +1893,12 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   only to a 5 MHz BDC clock, stated). Gate level q95 to q97, 3 of 3
   passed: with gate 7, 171 groups and 235 scenario runs, and all 184
   protocol rows covered. Counts at b868795: 341 programs, 322 written
-  after the hardware, 184 protocols. The chip was not touched.
+  after the hardware, 184 protocols. A fourth batch added the DNP3
+  serial data link layer, master and outstation (CRC-16/DNP after every
+  16-byte block; opendnp3's published frames matched byte for byte; IEEE
+  1815 could not be read) and 9600 baud G3RUH packet radio carrying
+  AX.25 (the scrambler runs on its own thread and the receiver's
+  unscrambler locks by itself after 17 bits). Gate level q98 and q99,
+  2 of 2 passed: with gate 7, 173 groups and 237 scenario runs, and all
+  186 protocol rows covered. Counts at a54a5b0: 345 programs, 326
+  written after the hardware, 186 protocols. The chip was not touched.

@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-341 programs come with the design (the `.loom` files in `firmware/` at
-b868795, with the HP-IL loop device and the LocalTalk, Maple bus,
+345 programs come with the design (the `.loom` files in `firmware/` at
+a54a5b0, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
 PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
-KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON, ACARS, Toyota TPMS, Daikin infrared, COSPAS-SARSAT, FLEX, DisplayPort AUX, Wake-on-LAN, EnOcean, MAVLink, RC-MM, PIC ICSP and HCS08 BDM programs and the CAN FD receiver
+KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON, ACARS, Toyota TPMS, Daikin infrared, COSPAS-SARSAT, FLEX, DisplayPort AUX, Wake-on-LAN, EnOcean, MAVLink, RC-MM, PIC ICSP, HCS08 BDM, G3RUH and DNP3 programs and the CAN FD receiver
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-322 more were written after the hardware was complete: 321 for
+326 more were written after the hardware was complete: 325 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -178,7 +178,7 @@ side of the PS/2 host above). By date and RTL:
   its receiver at baseband (the radio sensor in each tyre that reports
   its pressure), and a Daikin air-conditioner infrared sender and
   receiver (the 35-byte DAIKIN message of ARC433 remotes).
-- 17 more on the night of 2026-12-27/28: a first-generation COSPAS-SARSAT
+- 21 more on the night of 2026-12-27/28: a first-generation COSPAS-SARSAT
   406 MHz distress beacon's message generator and a ground decoder at
   baseband, a FLEX paging transmitter and receiver (1600 bit/s 2-level
   FSK) at baseband, and a DisplayPort AUX channel source and sink; then a
@@ -187,7 +187,9 @@ side of the PS/2 host above). By date and RTL:
   node and ground-station parser; then a Philips RC-MM infrared sender
   and receiver, a Microchip PIC programmer by ICSP (low-voltage entry)
   and a device that plays a PIC, and an HCS08 background debug (BDM)
-  host and target.
+  host and target; then a 9600 baud packet radio (G3RUH) sender and
+  receiver at baseband, and a DNP3 serial data link layer master and
+  outstation.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -201,9 +203,9 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 322. `eth_wol`, a Wake-on-LAN listener on the receiver, counts the
+the 326. `eth_wol`, a Wake-on-LAN listener on the receiver, counts the
 same way. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 322 (the repository's
+serializer and with the receiver and still pass. Among the 326 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -309,7 +311,16 @@ serializer and with the receiver and still pass. Among the 322 (the repository's
   the eleventh; the receiver locks on each packet's sync, not the
   crossing, and does not check consecutive crossings; thread 1 must not
   run with the transmitter; the RTL runs a scaled line, the model also
-  the real 60 and 50 Hz).
+  the real 60 and 50 Hz), and the DNP3 serial data link layer, the
+  SCADA link of North American utilities, a master and an outstation
+  (link layer only: no transport or application layer; the CRC-16/DNP
+  check value and residue of the RevEng catalogue are tested; opendnp3
+  read by file and function, no line numbers, and Wireshark agrees;
+  IEEE 1815 could not be read; opendnp3's published reset, user-data
+  and ACK frames match byte for byte; before a reset CONFIRMED USER
+  DATA is ignored, not NACKed, as opendnp3 does; the outstation holds
+  20 bytes of user data; the two fill 499 of the 512 words; the RTL
+  runs a scaled bit, the model also 19200 baud).
 - Networks: a PJON node on its SoftwareBitBang one-wire multi-master
   bus (PJDL mode 1, CRC8 packets with the synchronous acknowledgement;
   no random back-off, so two Loom nodes ready together collide; one node
@@ -689,7 +700,18 @@ serializer and with the receiver and still pass. Among the 322 (the repository's
   bit-for-bit checks are against the coding table; the preamble and
   start of frame turn out to be the code of the byte 0xB6, so one loop
   sends the whole frame; no SOF variant 1, no PTM 6-byte frame, no
-  listen before talk; the RTL and the model run the real rate).
+  listen before talk; the RTL and the model run the real rate), and
+  9600 baud packet radio, G3RUH style, a sender and a receiver of AX.25
+  frames whose NRZI line is scrambled by 1 + x^12 + x^17 and sent as
+  baseband (the 1988 paper gives the polynomial and the 17-bit lock but
+  never mentions NRZI, so the order, NRZI first and then the scrambler,
+  comes from Direwolf, cited by file and function, lines unchecked; the
+  scrambler runs on its own thread and reads the NRZI line back from the
+  pin; junk octets before the receiver locks and on a dead line are
+  closed by abort or bad-FCS reports, never a good one; the receiver
+  took about 3 % slow to 5 % fast, measured while writing, not a test in
+  the repository; no analog modem half; no PTT pin; the RTL runs a
+  scaled bit, the model also 9600 bit/s).
 - Space: the CCSDS telecommand CLTU, sender and receiver (BCH(63,56)
   codewords with parity from the CRC unit, the randomizer, one error a
   codeword corrected; from CCSDS 231.0-B-4, whose tail drawing disagrees

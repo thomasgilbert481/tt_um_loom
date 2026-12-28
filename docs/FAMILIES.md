@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 341 programs: the 337 counted on this page, and
+`firmware/` holds 345 programs: the 341 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -15,10 +15,10 @@ program that needed a new idiom and what the later members reused.
   files in `firmware/*.loom`, not from memory, and checked again at
   `9c5b468` (no change under `firmware/` between the two).
 - The counts in the summary and the family tables are from 2026-12-28.
-  The last entry under [Recounting](#recounting), at `987608d`,
-  `b73e80a` and `07c7b31`, brings them to 341 files, 337 of them in
-  exactly one row. `python -m tools.counts` at `b868795` (2026-12-28)
-  also counts 341 programs.
+  The last entry under [Recounting](#recounting), at `e0226c0`
+  and `505ae91`, brings them to 345 files, 341 of them in
+  exactly one row. `python -m tools.counts` at `a54a5b0` (2026-12-28)
+  also counts 345 programs.
 - The date of a program is the author date of the commit that added the
   file: `git log --diff-filter=A --format=%aI -- firmware/<p>.loom`. A
   header's "Written on" date can be earlier, because programs were written
@@ -61,17 +61,17 @@ commits are under [Recounting](#recounting).
 | 2026-12-24 | two TPI, two DYNAMIXEL, two PT2262/EV1527, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577, the IEBus node, two SAME; then late, two DCS, two NAVTEX, two KeeLoq | 16 + 6 | 9 + 3 | 272 | 149 |
 | 2026-12-25 | two CCSDS CLTU, two JJY, two SMBus; then two Bluetooth LE advertising, two IEEE 802.15.4 O-QPSK; then two Arm ITM trace (SWO); then the CAN FD receiver; then late, two AIS, two SSR Mode A/C, two VHF DSC | 6 + 4 + 2 + 1 + 6 | 3 + 2 + 1 + 0 + 3 | 291 | 158 |
 | 2026-12-26 | two SGPIO, two eBUS; then two FlySky i-BUS, two INSTEON, two ACARS; then two Toyota TPMS, two Daikin infrared | 4 + 6 + 4 | 2 + 3 + 2 | 305 | 165 |
-| 2026-12-28 | two COSPAS-SARSAT, two FLEX, two DisplayPort AUX; then the Wake-on-LAN listener, two EnOcean, two MAVLink; then two Philips RC-MM, two PIC ICSP, two HCS08 BDM | 6 + 5 + 6 | 3 + 3 + 3 | 322 | 174 |
+| 2026-12-28 | two COSPAS-SARSAT, two FLEX, two DisplayPort AUX; then the Wake-on-LAN listener, two EnOcean, two MAVLink; then two Philips RC-MM, two PIC ICSP, two HCS08 BDM; then two G3RUH packet radio, two DNP3 | 6 + 5 + 6 + 4 | 3 + 3 + 3 + 2 | 326 | 176 |
 
 ## Summary
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 55 (4 / 51) | 28 (1 / 27) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 57 (4 / 53) | 29 (1 / 28) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 38 (4 / 34) | 22 (3 / 19) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 16 (0 / 16) | 8 (0 / 8) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 65 (2 / 63) | 36 (2 / 34) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 67 (2 / 65) | 37 (2 / 35) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 55 (1 / 54) | 29 (1 / 28) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
 | F7 | Tone, FSK and PSK synthesis and detection | 42 (0 / 42) | 24 (0 / 24) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
@@ -79,9 +79,9 @@ commits are under [Recounting](#recounting).
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 19 (1 / 18) | 14 (1 / 13) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **337 (15 / 322)** | **184 (10 / 174)** | | |
+| | **Total** | **341 (15 / 326)** | **186 (10 / 176)** | | |
 
-In one line: **12 families, 184 protocols (174 of them post-hardware), 337
+In one line: **12 families, 186 protocols (176 of them post-hardware), 341
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -122,6 +122,7 @@ receiver times every bit from that edge. No clock line.
 | ROBOTIS DYNAMIXEL Protocol 2.0 (8N1 on one half-duplex wire, a four-byte header, byte stuffing, CRC-16/UMTS) | `dxl_servo`, `dxl_master` | 2026-12-24 |
 | FlySky i-BUS (115200 baud 8N1): the servo stream and the half-duplex sensor bus | `ibus_servo_rx`, `ibus_sensor` | 2026-12-26 |
 | MAVLink 2 over a UART (8N1; CRC-16/MCRF4XX with CRC_EXTRA), a flight-controller node and a ground-station parser | `mavlink_node`, `mavlink_gcs` | 2026-12-28 |
+| DNP3 serial data link layer (8N1; a CRC after the header and after every 16-byte block), master and outstation | `dnp3_master`, `dnp3_outstation` | 2026-12-28 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -307,6 +308,24 @@ receiver times every bit from that edge. No clock line.
   not installed, so the HEARTBEAT is checked against the model. The baud
   rates, 230400 and 57600, are common settings that no document fixes
   (headers of `mavlink_node.loom` and `mavlink_gcs.loom`).
+- `dnp3_master` and `dnp3_outstation` (the DNP3 serial data link layer,
+  the SCADA link of North American utilities, 2026-12-28) sit beside
+  `modbus_client`, `modbus_server` and `df1_node`: 8N1 characters, a
+  frame with a check, an answer or a retry. New: a CRC after the header
+  and after every 16-byte block. The CRC unit, built for USB's CRC16, is
+  loaded with DNP3's polynomial 0x3D65 and fed by `SHO` and `SHI`; a
+  block followed by its own CRC leaves the catalogue's residue, so both
+  programs check every CRC without keeping the received bytes. Link
+  layer only: no transport or application layer. The CRC-16/DNP check
+  value 0xEA82 and residue 0x66C5 of the RevEng catalogue are tested.
+  IEEE 1815 could not be read, so the rules follow opendnp3, read by
+  file and function with no line numbers, and Wireshark's `packet-dnp.c`
+  agrees; opendnp3's published reset, user-data and ACK frames match
+  byte for byte. Before a reset the outstation ignores CONFIRMED USER
+  DATA rather than NACK it, as opendnp3 does. The outstation holds 20
+  bytes of user data and the master 32; together they fill 499 of the
+  512 words, with threads 1 and 3 stopped (headers of
+  `dnp3_master.loom` and `dnp3_outstation.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -700,6 +719,7 @@ on transitions.
 | COSPAS-SARSAT 406 MHz distress beacon, first generation (biphase-L at 400 bps with two BCH codes), at baseband | `sarsat_tx`, `sarsat_rx` | 2026-12-28 |
 | DisplayPort AUX channel (Manchester-II at about 1 Mbit/s, native AUX reads and writes), source and sink | `dpaux_source`, `dpaux_sink` | 2026-12-28 |
 | EnOcean ERP1 radio telegrams (125 kbit/s ASK, an 8/12 code with complement bits), switch and receiver, at baseband | `enocean_tx`, `enocean_rx` | 2026-12-28 |
+| 9600 baud packet radio, G3RUH style (AX.25 HDLC on NRZI, scrambled by 1 + x^12 + x^17), at baseband | `g3ruh_tx`, `g3ruh_rx` | 2026-12-28 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -1103,6 +1123,25 @@ on transitions.
   not trained on the training sequence; threads 1 and 2 must not run
   with `ais_tx`; the receiver accepts a sender from 3 % slow to 2 % fast
   on the model (headers of `ais_tx.loom` and `ais_rx.loom`).
+- `g3ruh_tx` and `g3ruh_rx` (9600 baud packet radio, G3RUH style, at
+  baseband, 2026-12-28) are AX.25's HDLC on NRZI, as `ais_tx` and
+  `ais_rx` are, with James Miller G3RUH's self-synchronising scrambler,
+  1 + x^12 + x^17, after the NRZI; `ax25_tx` and `ax25_rx` (F7) put the
+  same frames on Bell 202 tones instead. The transmitter's thread 0 is
+  `ax25_tx`'s link layer at one tick a bit. New: the scrambler runs on
+  its own thread and reads the NRZI line back from the pin through the
+  PIN_OUT view, because no unit scrambles and the engine's NRZI encoder
+  must come first; it stages each bit with the deadline-latched write.
+  The receiver re-centres its 1/16-bit clock on every edge with one
+  `WAITP` and a timeout, unscrambles, NRZI-decodes and runs `ax25_rx`'s
+  HDLC logic; it locks by itself after 17 bits. Written from G3RUH's 1988
+  paper, which gives the polynomial and the 17-bit lock but never
+  mentions NRZI; the NRZI-then-scramble order comes from Direwolf, cited
+  by file and function, lines unchecked. Junk octets before the lock and
+  on a dead line are closed by abort or bad-FCS reports, never a good
+  one. The receiver took about 3 % slow to 5 % fast, measured while
+  writing and not a test in the repository. No analog modem half and no
+  PTT pin (headers of `g3ruh_tx.loom` and `g3ruh_rx.loom`).
 
 ## F6. Pulse width, pulse distance and pulse position
 
@@ -2000,12 +2039,13 @@ timing; `vga_bars` adds the colour picture. `callerid_gen` and
 `callerid_rx` are Bell 202 FSK with a message layer on top, the oscillator
 copied from `bell202_mod`; `kcs_enc` and `kcs_dec` are the same edge-timed
 FSK at other tones. `ax25_tx` and `ax25_rx` compose HDLC with Bell 202 on
-two threads. `ir_sirc_tx`, `lego_pf_tx` and `ir_rc_tx` reuse the NEC
+two threads, and `g3ruh_tx` and `g3ruh_rx` keep their link layer and HDLC
+logic and add a scrambler. `ir_sirc_tx`, `lego_pf_tx` and `ir_rc_tx` reuse the NEC
 carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
 `hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
 `bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
 design targets, `uart_hello` is the M1 acceptance program and repeats
-`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus, PROFIBUS DP, UPDI, DF1)
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus, PROFIBUS DP, UPDI, DF1, DNP3)
 is the same UART bit timing with a different frame and link layer above
 it: real protocols with their own timing rules (silences, breaks, a
 ninth bit), but not a new line discipline.
@@ -2478,3 +2518,13 @@ the submission, 033939f (`src/` unchanged at b868795, which holds all
 six), under the same rules as the 157, so they count: 322
 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 155
 on 033939f's. 341 files, 337 of them in exactly one row.
+
+Added 2026-12-28 at e0226c0 and 505ae91 (four programs, two new
+protocols, in the count): `g3ruh_tx` and `g3ruh_rx` (F5: a 9600 baud
+packet radio sender and receiver, G3RUH style, at baseband) and
+`dnp3_master` and `dnp3_outstation` (F1: a DNP3 serial data link layer
+master and outstation). Written on 2026-12-28 on the RTL of the
+submission, 033939f (`src/` unchanged at a54a5b0, which holds all
+four), under the same rules as the 157, so they count: 326
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 159
+on 033939f's. 345 files, 341 of them in exactly one row.

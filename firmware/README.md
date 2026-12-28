@@ -237,6 +237,8 @@
 - [Philips RC-MM infrared: rcmm_tx.loom and rcmm_rx.loom](#philips-rc-mm-infrared-rcmm_txloom-and-rcmm_rxloom)
 - [Microchip PIC In-Circuit Serial Programming, low-voltage entry: icsp_prog.loom and icsp_device.loom](#microchip-pic-in-circuit-serial-programming-low-voltage-entry-icsp_progloom-and-icsp_deviceloom)
 - [HCS08 background debug (BDM/BDC): bdm_host.loom and bdm_target.loom](#hcs08-background-debug-bdmbdc-bdm_hostloom-and-bdm_targetloom)
+- [9600 baud packet radio (G3RUH): g3ruh_tx.loom and g3ruh_rx.loom](#9600-baud-packet-radio-g3ruh-g3ruh_txloom-and-g3ruh_rxloom)
+- [DNP3 serial data link layer: dnp3_master.loom and dnp3_outstation.loom](#dnp3-serial-data-link-layer-dnp3_masterloom-and-dnp3_outstationloom)
 
 </details>
 
@@ -619,6 +621,10 @@ own from the bit rate it measures on every sync byte.
 | `icsp_device.loom` | ICSPCLK = IN0, MCLR = IN1, ICSPDAT = BIDIR1 (driven only for a Read Data payload; board pull-up) | 128: thread 1, 0x080-0x0FF, the 8-word memory 0x0F8-0x0FF included | none (it follows ICSPCLK's levels; up to 758 kHz, 30 clocks high and 30 low) | no pairs | at 568 kHz: the key, the device ID, three reads, exit, a wrong key; Load Data and Begin (a write clears bits only), Row Erase, a Begin in configuration space ignored (RTL and model); at 758 kHz with TDLY's minimum rest (model); from `icsp_prog` on thread 0 (RTL and model) |
 | `bdm_host.loom` | BKGD = BIDIR0, open drain (`OD_MASK`; board pull-up) | 154: 111 in thread 0, 0x000-0x06E, and 43 (the subroutines) at 0x100-0x12A in thread 2's quarter (thread 2 must not run) | one target BDC cycle, set at run time from SYNC; before SYNC 8 MHz's (5 + 174/256 clocks); proved at 5 clocks (a 9.09 MHz target, the fastest it accepts) | 8 clocks (19 pairs, no `.bounded`, every staged edge exact) | SYNC to an 8 MHz target, WRITE_CONTROL, BACKGROUND, READ_STATUS, WRITE_BYTE and READ_BYTE bit for bit; the ACK handshake; no target (RTL and model); targets at 4 and 1 MHz, a missing ACK, a 12 MHz target refused (model) |
 | `bdm_target.loom` | BKGD = BIDIR1, open drain | 217: 128 in thread 1, 0x080-0x0FF, 57 at 0x180-0x1B8 and 32 data words at 0x1E0-0x1FF, in thread 3's quarter (thread 3 must not run) | one BDC cycle of the clock the PC gives (first host word; 4 MHz: 0x0B5D); proved at 5 clocks | 37 clocks (12 pairs, no `.bounded`) | a model pod at 4 MHz: SYNC and six commands, reads inside and outside its memory; host and target together on threads 0 and 1 with ACK (RTL and model); the ACK handshake, 1, 2 and 5 MHz, the 512-cycle time-out and a SYNC that aborts a read (model) |
+| `g3ruh_tx.loom` | TX = OUT0 (scrambled baseband, high = 1), LINE = OUT1 (the NRZI line before the scrambler, debug) | 165: thread 0 138 (0x000-0x046 and 0x0A0-0x0E2, as `ax25_tx`), thread 1 27 (0x080-0x09A); buffer 0x100-0x17F (thread 2's quarter); start threads 0 and 1 only | one bit, from the host (TICK_INT 4734, TICK_FRAC 96 at 45.45 MHz: 9600 bit/s exactly); proved down to 120 clocks | 4 clocks at 120 (22 pairs; 2 `.bounded`, the guarded POPs inherited from `ax25_tx`) | 9600 bit/s at 45.45 MHz: a UI frame with stuff bits, TX the scrambler of LINE bit for bit, every edge within one clock of the bit grid, decoded by the reference and by `g3ruh_rx` (model); the shortest UI frame the same way at a 512-clock bit, TX to RX on one chip (RTL and model) |
+| `g3ruh_rx.loom` | RX = IN0 (sliced baseband, high = 1), RXD = OUT2 (each data bit, debug) | 116: thread 3, 0x180-0x1F3 | 1/16 bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz); the bit must be over 464 clocks (hand count) | no deadline pair (`WAITP ... T` times the samples) | 512-clock bit: locks from a random sender scrambler state within four flags (RTL and model); 9600 bit/s at 45.45 MHz, sender 1 % fast and slow with 5 % edge jitter; bad FCS with a shared flag; abort (model) |
+| `dnp3_master.loom` | RX = IN0, TX = OUT0 (8N1, idle high) | 243: code 0x000-0x0BA (187 words), settings and buffers 0x0BB-0x0F2 (56 words); thread 1's quarter, so thread 1 must not run | an eighth of a bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz for 19200 baud: 295.90 clocks, 0.002 % slow); proved down to 32 clocks | 96 clocks (11 pairs); no `.bounded`; no late staged edge | 19200 baud at 45.45 MHz: a reset and opendnp3's published CONFIRMED USER DATA frame byte for byte, every edge on the 19200 grid (model); a scaled bit of 256 clocks: REQUEST LINK STATUS alone (the gate-level scenario); REQUEST LINK STATUS, RESET LINK STATES and CONFIRMED USER DATA (opendnp3's frames byte for byte), LINK STATUS and ACK reported; a lost ACK, the repeat with the same FCB (RTL and model); two blocks, the FCB alternating, a NACK reported and the FCB kept, the retries given up, the time-out against the header (model) |
+| `dnp3_outstation.loom` | RX = IN1, TX = OUT1 (8N1, idle high) | 256: code 0x100-0x1D3 (212 words), settings and buffers 0x1D4-0x1FF (44 words); thread 3's quarter, so thread 3 must not run | as the master's; proved down to 32 clocks | 96 clocks (11 pairs); no `.bounded`; no late staged edge | a scaled bit of 256 clocks: a bad second-block CRC dropped and reported, the good frame then delivered; master and outstation on threads 0 and 2 (RTL and model); LINK STATUS, ACK for a reset (opendnp3's ACK frame byte for byte), the published CONFIRMED USER DATA frame delivered, the same frame again ACKed as a repeat and not delivered; the rules before a reset, another address, a bad header CRC, TEST LINK STATES, UNCONFIRMED USER DATA, a frame too long for the buffer; 19200 baud (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -24939,3 +24945,295 @@ ACK_ENABLE and ACK_DISABLE from 32 bytes of data memory.
 Not done: no HCS08, HCS12 or pod hardware was used; the target serves
 seven commands, not the whole table (the host can send them all); no
 speedup pulses; no RESET-pin sequence; the target stops at 5 MHz.
+
+## 9600 baud packet radio (G3RUH): g3ruh_tx.loom and g3ruh_rx.loom
+
+Written on 2026-12-28, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Amateur packet radio at 9600
+baud, and many small satellites' downlinks, use James Miller G3RUH's
+modem. The TNC's AX.25 HDLC bit stream, already NRZI coded, passes
+through a self-synchronising scrambler, 1 + x^12 + x^17, and the result
+drives an FM transmitter's modulator directly, with no tones. Loom
+already speaks AX.25 at 1200 baud over Bell 202 tones (`ax25_tx`,
+`ax25_rx`); this pair replaces the tones with G3RUH's baseband.
+`g3ruh_tx` sends a UI frame the host gives; `g3ruh_rx` recovers the bit
+clock, unscrambles, decodes and reports each frame.
+
+- **Sources**: G3RUH, "9600 Baud Packet Radio Modem Design", ARRL 7th
+  Computer Networking Conference, October 1988 (a text copy): the
+  section on the transmit randomiser/scrambler (polynomial
+  1 + X^12 + X^17; the sent bit is the data bit EXOR the bits sent 12
+  and 17 bits earlier; a 17-bit shift register and three EXOR gates) and
+  the unscrambler section (the received bit EXOR those received 12 and
+  17 bits earlier; 17 bits to synchronise). The paper does not mention
+  NRZI. The order, NRZI first and then the scrambler, is Direwolf's
+  (`src/hdlc_send.c` `send_bit_nrzi` feeding `src/gen_tone.c`
+  `tone_gen_put_bit`; `src/demod_9600.h` `descramble`; `src/hdlc_rec.c`
+  `hdlc_rec_bit_new` unscrambles, then NRZI-decodes), cited by file and
+  function; line numbers were not read and are unchecked. AX.25 2.2 for
+  the frame, as `ax25_tx` cites it. The work order's figures from memory
+  (polynomial, order, 9600 baud, CRC-16/X.25) all matched the documents.
+- **Hardware reused**: in the transmitter, thread 0 is `ax25_tx`'s link
+  layer unchanged except for its bit time (one tick a bit instead of
+  132): the FCS-16 in the CRC unit (built for USB, CAN and CRC-8) and
+  NRZI in the bit engine's encoder (built for USB), onto LINE. Thread 1
+  reads LINE through the PIN_OUT view (built so a program can read back
+  what it drives) and stages each scrambled bit with the
+  deadline-latched `SETP ... D` (built for exact edges) on a fractional
+  tick (built for UART rates); the shared flags (built for thread
+  handshakes) start the two tick grids one clock apart. The receiver
+  waits with one `WAITP` and a timeout (built for bus handshakes with a
+  time limit) for either the next edge or the next bit centre, moves TD
+  as a CSR, and feeds the bit engine's shift register, bit counter and
+  CRC unit with `SHI` from the PIN_OUT view of RXD.
+- **What the firmware does that no hardware does**: the scrambler and
+  the unscrambler (a 17-bit history in one register and a bit of
+  another, one bit computed in software every bit time); in the
+  transmitter, the AX.25 address field, UI control and PID, HDLC's
+  zero-bit insertion and flags, as `ax25_tx`; in the receiver, the bit
+  clock, NRZI decoding, and `ax25_rx`'s flag, abort and stuff-bit logic
+  and report, unchanged. No Loom unit scrambles, and the engine's NRZI
+  encoder cannot drive the scrambled line itself, because the scrambler
+  must come after NRZI. So the work splits into two threads that meet on
+  one pin, as a TNC and a modem meet on one wire.
+- **The transmitter**: thread 1 ticks one clock after thread 0, reads
+  the current NRZI bit x on LINE, forms s = x ^ s[-12] ^ s[-17] and
+  stages s on TX for its next tick. So TX carries LINE's bit n,
+  scrambled, from the next tick: a latency of exactly one bit. Host
+  words are exactly `ax25_tx`'s.
+- **The receiver**: one thread with a tick of 1/16 bit. An edge
+  re-centres the clock (`SETD 8`, half a bit on); a timeout is a sample,
+  and TD moves on 16 ticks. Because `WAITP` tests the level, not an
+  edge, an edge that arrives while a sample is being worked is not lost,
+  only seen late. The unscrambler starts at zeros. From any other sender
+  state the first 17 unscrambled bits may be wrong, and the NRZI bit
+  after them; every bit after that is right.
+- **Findings**: (1) The scrambler has to sit on its own thread, reading
+  the NRZI line back from the pin, because no unit scrambles and the
+  NRZI encoder must come first. (2) Junk octets before the unscrambler
+  locks, and on a line that stops, are closed by an abort or a bad-FCS
+  report, never a good one. The tests end their lines in idle flags; the
+  header of `g3ruh_rx.loom` says what a held line does. (3) The
+  receiver re-centres on every edge but does not track frequency, so a
+  run of k bits without an edge drifts k times the rate error. Measured
+  on the model while writing (scaled bit, 5 % edge jitter, three seeds
+  each), it received every case from 3 % slow to 5 % fast, two of three
+  at 5 % slow and at 7 % fast, and none at 10 % off. That sweep is not a
+  test in the repository. G3RUH modems are crystal-controlled, so the
+  window is ample; a frequency term, as `bell202_demod`'s DPLL has, would
+  widen it.
+- **Limits**: a sample's longest work is 58 slots (232 clocks: 22 for
+  the unscrambler and NRZI, then a frame-closing flag and its report),
+  counted by hand from the listing. It must end before the next edge half
+  a bit later, so the receiver needs a bit of more than 464 clocks: at
+  45.45 MHz that is any rate up to about 98 kbit/s, ten times G3RUH's.
+  The deadline checker proves nothing for the receiver (it has no
+  `WAITD` pair). `PUSH` blocks while OUTQ is full, so the host drains
+  OUTQ within four octets (3.3 ms at 9600 bit/s). The transmitter has no
+  PTT pin (idle flags run until the threads stop) and sends two
+  addresses only, as `ax25_tx`. The analog half of the modem (G3RUH's
+  transmit filter, the FM deviation, the receive filter and slicer) is
+  not modelled: the tests run on the logic-level baseband.
+- **Words**: `g3ruh_tx` 165 (thread 0 138, thread 1 27; its buffer is
+  0x100-0x17F, thread 2's quarter); `g3ruh_rx` 116 at 0x180-0x1F3 on
+  thread 3. Together 281 words; start threads 0, 1 and 3 only.
+- **`--strict`**: `g3ruh_tx` 0 errors and 0 warnings: thread 0 20
+  deadline pairs, worst slack 4 clocks at `.tick 120` (2 `.bounded`, the
+  guarded POPs inherited from `ax25_tx`), thread 1 2 pairs with slack 56,
+  no late staged edge; `g3ruh_rx` no diagnostic and no deadline pair.
+- **Tests** (`tools/tests/test_fw_g3ruh.py`, 12 bodies on the model, 2
+  on the RTL). The references first: the model's scrambler equals a
+  separate shift-register construction of G3RUH's description (17
+  stages, three EXOR gates) from a random state; with no data it is a
+  maximal-length sequence of period 2^17 - 1 (computed, not assumed);
+  from any wrong state the unscrambler is right from bit 17 on, and a
+  state wrong in one stage gives wrong bits at exactly 11 and 16; one
+  flipped line bit corrupts exactly three unscrambled bits (k, k + 12,
+  k + 17) and the frame then fails its FCS; the inverted line decodes
+  too. At 9600 bit/s and 45.45 MHz (`test_g3ruh_loopback_real_rate`,
+  model) a UI frame with 0xFF 0xFF 0x7E 0x3E (stuff bits) and text goes
+  out with every TX edge within one clock of one ideal 4734.375-clock
+  grid, TX equal bit for bit to the scrambler (from zeros) of LINE
+  delayed one bit, the reference receiver finding the frame with its
+  stuff bits where AX.25 3.6 puts them, and thread 3 delivering it. The
+  two RTL scenarios run a scaled bit of 512 clocks (the same programs
+  with a shorter tick, because a frame at the real rate is over a million
+  clocks): `test_g3ruh_loopback_short_frame` (the same checks on the
+  shortest UI frame, TX wired to RX on one chip) and
+  `test_g3ruh_rx_locks_from_wrong_state` (the receiver alone, the
+  sender's scrambler in a random state, only four flags before the
+  frame). On the model only: the sender 1 % fast and slow with every bit
+  boundary moved up to 5 % of a bit, at the real rate; a bad FCS on a
+  frame whose closing flag opens the next; an abort.
+- **Gate-level (PHY-GL-SDF)**: `test_g3ruh_rx_locks_from_wrong_state`:
+  the receiver alone, image load included: 2,941,005 ns simulated on the
+  RTL. Gate-level run: group q98 in `scripts/gl/sdf_groups.txt`,
+  passed (2,941,005 ns simulated, 1,839.30 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (165 and 116 words), 35 Python tests passed, the three
+  import checks pass, and the RTL 2 of 2 (108 s).
+- **Timestamps** (Eastern, 2026-12-28): `g3ruh_tx` first line 03:20,
+  assembled clean 03:21, green on the model 03:25, on the RTL 03:31
+  (about 11 minutes); `g3ruh_rx` first line 03:21, assembled clean
+  03:22, green on the model 03:25, on the RTL 03:31 (about 10 minutes);
+  test fixes until 03:45.
+
+Not done: no radio, modem or TNC was used; the analog half of the modem
+is not built or modelled; no PTT pin; the rate window was measured only
+while writing; the real 9600 bit/s ran on the model only.
+
+## DNP3 serial data link layer: dnp3_master.loom and dnp3_outstation.loom
+
+Written on 2026-12-28, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). DNP3 is the SCADA protocol
+of North American electric and water utilities. Over RS-232 or RS-485
+its data link layer frames start 05 64, carry a header with its own
+CRC, and then the user data in blocks of 16 bytes, each followed by its
+own CRC. `dnp3_master` sends a master's link frames and handles the
+answers; `dnp3_outstation` answers as a secondary station. They sit
+beside the Modbus RTU and DF1 programs.
+
+This is the link layer only. The transport layer (the one-byte segment
+header) and the application layer (function codes, objects,
+confirmations) are not built: the master sends the host's bytes as
+given, and the outstation gives the host the bytes it received.
+
+- **Sources**: IEEE 1815 (the DNP3 standard) could not be read: its IEEE
+  Xplore page served no document, so whether IEEE's free program offers
+  it could not be checked, and no clause of it is cited. The rules and
+  constants follow opendnp3 (github.com/dnp3/opendnp3, branch release),
+  read by file and function, not by line (the reader that fetched the
+  files gave no line numbers): `cpp/lib/src/link/LinkLayerConstants.h`
+  (minimum LENGTH 5, maximum 255, header 10 bytes, blocks of 16, CRC 2
+  bytes; the CONTROL masks DIR 0x80, PRM 0x40, FCB 0x20, FCV 0x10,
+  function 0x0F), `LinkHeader.cpp` (LENGTH = 5 + the user data bytes;
+  the addresses little endian; the header CRC over bytes 0 to 7),
+  `LinkFrame.cpp` (each block followed by its CRC, the last block short;
+  FCV set only for CONFIRMED USER DATA and TEST LINK STATES), `CRC.cpp`
+  (init 0, the result complemented, written low byte first),
+  `gen/LinkFunction.h` (RESET LINK STATES 0, TEST LINK STATES 2,
+  CONFIRMED USER DATA 3, UNCONFIRMED USER DATA 4, REQUEST LINK STATUS 9;
+  ACK 0, NACK 1, LINK STATUS 11, NOT SUPPORTED 15),
+  `SecLinkLayerStates.cpp` and `LinkContext.h` (the secondary rules; the
+  expected FCB set to 1 by a reset), and the frames of
+  `cpp/tests/unit/TestLinkFrame.cpp` and `utils/LinkHex.cpp`.
+  Wireshark's `epan/dissectors/packet-dnp.c` gives the same CONTROL bits
+  and function codes. The CRC is CRC-16/DNP of the RevEng catalogue
+  (poly 0x3D65, reflected, init 0, xorout 0xFFFF), tested against its
+  check value 0xEA82 and its residue 0x66C5. All the work order's
+  figures from memory agreed with these sources. The physical layer (8
+  data bits, no parity, one stop bit, 19200 baud in the tests) is the
+  programs' choice and was not checked against IEEE 1815.
+- **Published frames, byte for byte** (tests in the repository):
+  opendnp3's RESET LINK STATES (05 64 05 C0 01 00 00 04 E9 21) and
+  CONFIRMED USER DATA with FCB 1 and 15 bytes (header CRC 0A 3B, block
+  CRC 9A 12) are what the master sends for master 1024 and outstation 1;
+  opendnp3's ACK (05 64 05 00 00 04 01 00 19 A6) is what the outstation
+  sends. opendnp3's REQUEST LINK STATUS example has DIR 0 (CONTROL 0x49),
+  so it checks the model, and the master's DIR 1 frame is checked against
+  the model.
+- **Hardware reused**: the M2 core (pins, the deadline grid, timed waits,
+  the FIFOs); `LD`/`ST` (built for the I2C EEPROM's array) for the frame
+  buffers; and the bit engine in manual mode: `SHO` and `SHI` move each
+  data bit, and the CRC unit, built for USB's data CRC16 (polynomial
+  0x8005), is loaded with DNP3's polynomial 0x3D65 and computes the CRC
+  on the bits as they cross the pin. The bits go LSB first, so the
+  register holds the bit-reverse of the reflected CRC: `REV` and `NOT`
+  give the CRC-16/DNP value sent, and a block followed by its own CRC
+  leaves a register whose `REV` is the catalogue's residue 0x66C5. That
+  is how both programs check every CRC without keeping the received CRC
+  bytes.
+- **What the firmware does that no hardware does**: the 8N1 characters,
+  the 05 64 hunt, the header and LENGTH, the 16-byte blocks and which
+  bytes each CRC covers (`CRCI` starts each block), the 16-bit
+  little-endian addresses, the functions, the FCB on both sides, the
+  master's time-out and retries, and the outstation's rules.
+- **The master**: on the host's word it sends REQUEST LINK STATUS, RESET
+  LINK STATES or CONFIRMED USER DATA (up to 32 bytes, so two blocks), all
+  with DIR 1 and PRM 1; waits for an answer from the outstation's address
+  with LENGTH 5 and PRM 0; sends the same frame again, same FCB, after a
+  time-out; and reports the answer's CONTROL byte (ACK 0xC000, NACK
+  0xC001, LINK STATUS 0xC00B, the DFC bit included) or 0xD000 when the
+  retries run out. Its FCB is 1 after an ACKed reset and toggles with
+  each ACKed CONFIRMED USER DATA.
+- **The outstation** follows opendnp3's secondary rules: LINK STATUS for
+  REQUEST LINK STATUS in any state; ACK for RESET LINK STATES, after
+  which it expects FCB 1; for CONFIRMED USER DATA after a reset, ACK
+  always, and the data reported (and the expected FCB toggled) only when
+  the FCB is the one expected, otherwise a repeat (0xA000); ACK and a
+  toggle for TEST LINK STATES with the expected FCB; UNCONFIRMED USER
+  DATA reported without an answer; frames for other addresses, from a
+  secondary, with a bad header CRC, or with other functions ignored; a
+  frame for it with a bad block CRC dropped and reported (0xE000).
+- **Finding against the work order**: before a reset, opendnp3's
+  outstation does not NACK CONFIRMED USER DATA; it ignores it (no
+  answer). The program does the same. Whether IEEE 1815 asks for a NACK
+  there could not be checked.
+- **Not built, said plainly**: long frames: the master holds 32 user
+  data bytes and the outstation 20, where DNP3 allows 250. A longer frame
+  is ignored by the outstation and its bytes are hunted through. Full
+  duplex inside the chip: each program sends and receives on one thread,
+  so it does not listen while it sends. The hunt restarts after any byte
+  that breaks 05 64, so 05 05 64 is missed; the master's time-out and
+  retry recover it. Broadcast addresses (0xFFFD to 0xFFFF), DFC (the
+  outstation always sends 0), NOT SUPPORTED answers, and what a master
+  does after a NACK (a new reset) are left out or left to the host. Stop
+  bits are not checked; a damaged character fails a CRC. A bad header
+  CRC is dropped without a report. While a program pushes a report to
+  OUTQ it waits for room: the host must drain it.
+- **Words**: the master is 187 words of code and 56 of settings and
+  buffers, 0x000-0x0F2 on thread 0, spilling into thread 1's quarter;
+  the outstation is 212 words of code and 44 of settings and buffers,
+  0x100-0x1FF on thread 2, spilling into thread 3's quarter. Together
+  they fill 499 of the 512 words; threads 1 and 3 must stay stopped. The
+  outstation's buffer was cut from 32 bytes to 20 so that its data fits
+  below 0x200.
+- **`--strict`**: both 0 errors and 0 warnings; 11 deadline pairs each,
+  worst slack 96 clocks, 0 unbounded, no `.bounded`, no late staged
+  edge.
+- **Timing, measured on the pins** (model): at 19200 baud and 45.45 MHz
+  every edge the master sends lies within -3.1 and +3.3 clocks of its
+  2367.19-clock grid, the outstation's within -1.6 and +3.3 (the tests
+  allow 7 clocks and 1 % of a bit); characters go back to back, 10 bits
+  apart; the outstation's answer starts 0.62 bit after the request's
+  last stop bit ends. At the scaled bit of 256 clocks every edge is on
+  the grid to the clock; the answer starts 1.49 bits after the request
+  ends; the master's repeat starts 260 ticks after the frame's last stop
+  bit ends, for a time-out of 4 x 64 = 256 ticks (the header: the
+  time-out, then `SETD 1` and one bit at most). The 19200-baud and
+  answer-gap figures were measured while writing; the edge grid and the
+  time-out window are checked by tests.
+- **Tests** (`tools/tests/test_fw_dnp3.py`, 45.45 MHz throughout): 12
+  under pytest on the golden model. On the RTL too, at the scaled bit of
+  256 clocks (a tick of 32 clocks, the programs' floor: 177.5 kbaud),
+  because 19200 baud is 2367 clocks a bit: `test_dnp3_master_link_status`,
+  `test_dnp3_master_status_reset_and_data`,
+  `test_dnp3_master_repeats_a_frame_after_silence`,
+  `test_dnp3_outstation_drops_a_bad_block_crc` and
+  `test_dnp3_master_and_outstation_on_two_threads`. Model only:
+  `test_dnp3_crc_and_frames_from_the_sources` (no chip),
+  `test_dnp3_master_two_blocks_nack_and_fcb`,
+  `test_dnp3_master_at_19200_baud`,
+  `test_dnp3_master_time_out_from_the_header`,
+  `test_dnp3_outstation_rules`, `test_dnp3_outstation_at_19200_baud`,
+  and `test_dnp3_outstation_status_reset_data_and_repeat`. The author ran
+  that last one on the RTL too (7.19 ms simulated, passed); the director
+  moved it to model-only to keep the CI budget. Its outstation CRC check
+  and answers still run on the RTL in the bad-block and two-thread
+  scenarios.
+- **Gate-level (PHY-GL-SDF)**: `test_dnp3_master_link_status`, the
+  shortest exchange (REQUEST LINK STATUS out, LINK STATUS back):
+  2,171,085 ns simulated on the RTL. Gate-level run: group q99 in
+  `scripts/gl/sdf_groups.txt`, passed (2,171,085 ns simulated, 1,401.53 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (187 and 212 words), 35 Python tests passed, the three
+  import checks pass, and the RTL 5 of 5 (378 s).
+- **Timestamps** (Eastern, 2026-12-28): `dnp3_master` first line 03:21,
+  assembled clean 03:22, green on the model 03:26 and on the RTL 03:30
+  (9 minutes); `dnp3_outstation` first line 03:27, assembled clean 03:29,
+  green on the model 03:32 and on the RTL 03:40 (13 minutes).
+
+Not done: no DNP3 master, outstation, RS-485 transceiver or utility
+equipment was used; no transport or application layer; IEEE 1815 was
+not read; frames are cut to 32 user data bytes (master) and 20
+(outstation); 19200 baud ran on the model only.
