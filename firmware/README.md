@@ -228,6 +228,9 @@
 - [ACARS, the aircraft VHF datalink, at baseband: acars_tx.loom and acars_rx.loom](#acars-the-aircraft-vhf-datalink-at-baseband-acars_txloom-and-acars_rxloom)
 - [Toyota tyre-pressure sensor (PMV-C210): tpms_tx.loom and tpms_rx.loom](#toyota-tyre-pressure-sensor-pmv-c210-tpms_txloom-and-tpms_rxloom)
 - [Daikin air-conditioner infrared: daikin_tx.loom and daikin_rx.loom](#daikin-air-conditioner-infrared-daikin_txloom-and-daikin_rxloom)
+- [COSPAS-SARSAT 406 MHz distress beacon: sarsat_tx.loom and sarsat_rx.loom](#cospas-sarsat-406-mhz-distress-beacon-sarsat_txloom-and-sarsat_rxloom)
+- [FLEX paging at 1600 bit/s, 2-level, at baseband: flex_tx.loom and flex_rx.loom](#flex-paging-at-1600-bits-2-level-at-baseband-flex_txloom-and-flex_rxloom)
+- [DisplayPort AUX channel: dpaux_source.loom and dpaux_sink.loom](#displayport-aux-channel-dpaux_sourceloom-and-dpaux_sinkloom)
 
 </details>
 
@@ -594,6 +597,12 @@ own from the bit rate it measures on every sync byte.
 | `tpms_rx.loom` | RX = IN1 (from an FSK receiver module's data output; 1 = the upper tone) | 112: thread 1, 0x080-0x0EF (fits beside the sender) | an eighth of a half (TICK_INT 284, TICK_FRAC 23 at 45.45 MHz, -3.8 ppm); RTL at 16 clocks (a 128-clock half) | no WAITD, so no deadline pair; no `.bounded` | tick 16: a burst recorded from a real sensor (rtl_433_tests) decoded to rtl_433's fields, a CRC error (RTL and model); both recorded bursts at the real tick, a failed pressure check, a burst cut off after 40 bits, a coding violation, halves of 44, 48, 52 and 55 us decoded, 42 and 58 us refused (model) |
 | `daikin_tx.loom` | LED = OUT0 (push-pull, high = LED on, through a transistor) | 121: thread 0, 0x000-0x078 (86 code, 35 data: the 35-byte state, one byte a word, loaded with IRremoteESP8266's default state) | a third of a carrier period, from the host (TICK_INT 398, TICK_FRAC 175 at 45.45 MHz: 398.68 clocks, 38,000.06 Hz); proved down to 16 clocks | 8 clocks at the 16-clock floor (13 pairs; every staged edge exact) | a whole message frame for frame at the real tick with field edits to IRremoteESP8266's MessageConstuction state (model); the leader and frame 1 into `daikin_rx` through a receiver-module model, scaled (16-clock tick; RTL and model); the whole RealExample message into `daikin_rx`, scaled (model) |
 | `daikin_rx.loom` | RX = IN0 (a TSOP-style receiver module's output, idle high) | 86: thread 0, 0x000-0x055 | one carrier period, from the host (TICK_INT 1196, TICK_FRAC 13 at 45.45 MHz: 1196.05 clocks); no `WAITD` (timed `WAITP` against `SETD`) | none (no deadline pair) | two short frames, one with a bad sum, the gate-level candidate (RTL and model); the loopback from `daikin_tx` (RTL and model); the same short frames at the real tick, ToniA's times, every time 30 % short or long, noise and a pulse out of its window (model) |
+| `sarsat_tx.loom` | DATA = OUT0 (to the beacon's phase modulator; 1 = +1.1 rad), MOD = OUT1 (modulation on; 0 = unmodulated carrier), KEY = OUT2 (the 406 MHz transmitter on) | 126: thread 0, 0x000-0x07D; a 15-word table at 0x1E0-0x1FD (thread 3's quarter) | one 1.25 ms half bit, from the host (TICK_INT 56818, TICK_FRAC 47 at 45.45 MHz, +0.03 ppm); proved down to 64 clocks | 16 clocks (9 pairs); no `.bounded`; no late staged edge | 45.45 MHz at the real tick: C/S T.001 Annex B1's worked message, every half and the carrier in real milliseconds (model); a scaled tick of 64 clocks: Annex B1's message with the firmware's BCH-1 equal to the document's, the gate-level candidate, and a long self-test message with BCH-2 from the CRC unit, repeated with no new command after the host's period to the clock (RTL and model); the randomised period from the LFSR (model); into the receiver on thread 1 (RTL and model) |
+| `sarsat_rx.loom` | RX = IN0 (from a phase demodulator's data output; 1 = +1.1 rad) | 127: thread 1, 0x080-0x0FE (fits beside the sender); its buffer at 0x1C0-0x1C7 | an eighth of a bit (TICK_INT 14204, TICK_FRAC 140 at 45.45 MHz, +0.1 ppm); RTL at 32 clocks (a 256-clock bit) | no WAITD, so no deadline pair; no `.bounded` | tick 32: Annex B1's message in self-test told apart and decoded (country 366), a long message with a bit flipped in PDF-1 and in PDF-2 reported as two BCH failures, a burst cut off after bit 60 reported as lost (RTL and model); bursts 1 and 15 percent off 400 bps decoded, 30 percent slow and 40 percent fast refused (model) |
+| `flex_tx.loom` | TXD = OUT0 (NRZ into an FSK transmitter's data input; 1 = the high symbol), TXEN = OUT1 (its key) | 272: thread 0, 243 of code 0x000-0x0F2, the header stream and cfg 0x0F5-0x0FF, block 0's words and the idle word 0x1EC-0x1FD (threads 1 and 3 must not be started) | one bit, from the host (TICK_INT 28406, TICK_FRAC 64 at 45.45 MHz: 1600 bit/s exact); proved down to 112 clocks | 8 clocks at the 112-clock floor (20 pairs, no `.bounded`, no late staged edge) | the first 504 bits at 112 clocks a bit, the gate-level candidate (RTL and model); the whole 3000-bit frame (model); 300 bits at the real 28,406.25 clocks (model); 25 and 1 digits (model); into flex_rx (RTL and model) |
+| `flex_rx.loom` | RXD = IN0 (a receiver's data slicer; 1 = the high symbol) | 231: thread 2, 0x100-0x1E6 (213 code, 18 data; thread 3 must not be started) | 1/16 bit, from the host (TICK_INT 1775, TICK_FRAC 100 at 45.45 MHz); proved down to 20 clocks | 12 clocks at the 20-clock floor (1 pair) | two bit errors reported (RTL and model); a clean model frame at 320 clocks a bit and a 25-digit page (model); from flex_tx (RTL and model) |
+| `dpaux_source.loom` | TX = OUT0 (an AUX transceiver's data input, 1 = AUX+ high), DE = OUT1 (its driver enable, 1 = drive), RX = IN0 (its receiver; reads 0 when nobody drives) | 198: thread 0, 0x000-0x0C5 (thread 0's quarter and 70 words of thread 1's, so thread 1 must not run); buffer 0x0C7-0x0DC | sending: 1 UI, set by the program (TICK_INT 24: 0.528 us at 45.45 MHz); receiving: 1 clock while it waits and measures, then UI/16 of the reply, set at run time | 0 clocks (14 pairs, all in the transmitter, at the 24-clock tick); the receiver has no deadline pair (`WAITD 0` hold-offs) | a read of the receiver capabilities checked bit for bit, the gate-level candidate; a read from a sink at 0.4 us a UI; a write ACKed and one NACKed; a DEFER; no reply (TOUT, the next request 400 us later) (RTL and model); a sink at 0.6 us a UI, a reply 290 us late (model) |
+| `dpaux_sink.loom` | TX = OUT2, DE = OUT3, RX = IN1, as the source's | 262: 246 of code, thread 2, 0x100-0x1F5 (thread 3 must not run); the DPCD, 16 words at 0x0DD-0x0EC, and its buffer 0x0ED-0x0FF, in thread 1's quarter beside the source's buffer | as the source | as the source | the receiver capabilities read by a model source; writes ACKed, NACKed past 00103h and at 00000h, reads of held and unheld addresses; DEFER on the host's flag; a source at 0.4 us a UI; source and sink together on threads 0 and 2 (RTL and model); a source at 0.6 us a UI (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -23520,3 +23529,468 @@ by `daikin_tx` through a model of the receiver module, not received
 from the air; the receiver does not join the three frames into a
 state; the RTL ran scaled ticks (the leader and frame 1 through both
 programs, and two short frames), whole messages only on the model.
+
+## COSPAS-SARSAT 406 MHz distress beacon: sarsat_tx.loom and sarsat_rx.loom
+
+Written on 2026-12-27, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). Every ship's EPIRB, aircraft
+ELT and hiker's PLB of the first generation sends the same digital burst on
+406 MHz: 160 ms of unmodulated carrier, then 112 or 144 bits at 400 bps,
+biphase-L, phase modulated +-1.1 rad, about every 50 s. Satellites relay it
+to ground stations that locate the beacon and decode its identity (country,
+vessel or aircraft, serial) and, for location protocols, its position. The
+message carries two BCH codes: BCH(82,61) over the first protected field
+(the identity) and, in long messages, BCH(38,26) over the second (the
+position). This pair is the beacon's digital message generator (the input
+of its phase modulator) and a ground decoder fed from a demodulator's bit
+stream.
+
+**Source.** C/S T.001, "Specification for COSPAS-SARSAT 406 MHz Distress
+Beacons", Issue 4 Rev. 7, March 2021, a free document of the Cospas-Sarsat
+Secretariat (read from the copy the Thai mission control centre publishes;
+the copy's body numbers the digital-message subsections 2.2.8.x where its
+table of contents says 2.2.4.x, and the table of contents' numbers are
+cited). The reference model `tools/protomodels/sarsat.py` cites by section
+and page: 2.2.1 (repetition period, mean 50 s, uniform on 47.5 to 52.5 s),
+2.2.2 (440 or 520 ms in all), 2.2.3 (160 ms of carrier), 2.2.4 (400 bps
++-1 percent; fifteen 1s; frame sync 000101111, or 011010000 in self-test;
+bit 25 the format flag), 2.3.5 and Figure 2.5 (biphase-L: a 1 is +1.1 rad
+then -1.1 rad), 3.1 (the fields), A1.2 (country code bits 27-36), A3.3.4.3
+(the user-location protocol's PDF-2) and Annex B. Annex B has a worked
+example for each code: B1 a short user-protocol serial message (country
+366) with its BCH-1 001011001010101001001, B2 a user-location PDF-2
+(43 deg 32' N, 1 deg 28' E) with its BCH-2 0001 0101 0001. The model
+reproduces both bit for bit, rebuilds B2's PDF-2 from the position, and
+checks each generator polynomial against the product of the factors the
+document prints. No open decoder was used as a cross-check; the
+document's own examples are the check.
+
+**Hardware used.** Nothing in Loom was built for distress beacons, BCH
+codes or biphase-L.
+
+- **sarsat_tx** sends the bits with the bit engine's Manchester encoder
+  (slice A, ENC = 2, built for the Manchester loopback of L3-MANCH) with
+  INV set: IEEE 802.3 Manchester (a 0 high then low) inverted is
+  biphase-L (a 1 high then low). It computes BCH-2 on the bit engine's CRC
+  unit (built for USB, CAN and HDLC CRCs) as a 12-bit polynomial divider,
+  shifting the 26 bits into pin index 31, which is not a pad, so nothing
+  reaches the pins. The burst is a table of segments (word, bit count) in
+  data memory, so one loop sends bit sync, frame sync, PDF-1, BCH-1 and the
+  tail. KEY's rise is a deadline-latched pin write; the half bit is a
+  fractional tick.
+- **sarsat_rx** takes each bit with `SHI` and INV (the level just after a
+  mid-bit edge, inverted, is the bit), checks BCH-2 on the CRC unit by its
+  zero remainder over bits 107-144, and re-times every bit on its own
+  mid-bit edge with an any-edge wait with a timeout and the TICK_INT
+  restart. The engine's Manchester decoder is not used: it samples on a
+  fixed grid, and a beacon may be 1 percent off 400 bps, more than a bit
+  over 144 bits.
+
+What the firmware does that no hardware does: BCH(82,61) both ways (a
+21-bit polynomial division held left-aligned in two registers, too wide
+for the 16-bit CRC unit), the frame layout and its two syncs, the format's
+bit counts, the carrier and burst framing, the randomised repetition (a
+16-bit LFSR), and on the ground side the bit-sync and frame-sync search,
+the biphase-L tracking, the country code and the report.
+
+### sarsat_tx.loom: the beacon
+
+Thread 0, DATA = OUT0, MOD = OUT1, KEY = OUT2, all idle low. The host
+queues nine words: a control word (bit 0: self-test frame sync), PDF-1
+(bits 25-85, MSB first, in four words), the tail (bits 107-112 of a short
+message, or PDF-2, bits 107-132, of a long one, in two words), the
+repetition period's base in halves (KEY rise to KEY rise; 38000 for
+47.5 s) and a jitter mask. The program reads the format from bit 25,
+computes BCH-1 in software and BCH-2 on the CRC unit, and sends: KEY up,
+128 halves (160 ms) of carrier, MOD up one slot before the first half,
+then the 112 or 144 bits, each two halves (a 1 high then low), then MOD,
+KEY and DATA down: 440 or 520 ms in all. It then waits base + j halves
+from KEY's rise, j = (L & mask) - ((L & mask) >> 5) with L a 16-bit Galois
+LFSR (taps 0xB400, seed 0xACE1) stepped once a burst, and sends the same
+burst again, until a new command is queued (taken at the end of a gap).
+With base 38000 and mask 0x0FFF the intervals run from 47.5 to 52.46 s in
+3969 steps of 1.25 ms, inside 2.2.1's 47.5 to 52.5 s. The draw skips every
+32nd value, so it is only nearly uniform (a rejection loop would be
+uniform but cannot be bounded by the deadline checker). Mask 0 gives a
+fixed period. The program accepts any protocol's bits: the host builds
+PDF-1 and the tail, the program adds the codes and the syncs. Nothing is
+reported.
+
+KEY rises on its tick to the clock; DATA's edges are the encoder's `SHO`
+writes, two slots after each tick (a constant 8 to 11 clocks), so at the
+real tick (56818.18 clocks) every half is a whole number of ticks within
+3 clocks (66 ns), and on the 64-clock RTL tick exactly. At the real rate
+the model checks the carrier (160 ms) and the burst (440 ms) inside
+T.001's +1 percent and the bit rate at 400 bps within 0.01 percent (T.001
+allows 1 percent).
+
+### sarsat_rx.loom: the ground decoder
+
+Thread 1, RX = IN0, a demodulator's data output (1 = +1.1 rad). The
+program waits for a fall (the middle of a 1), then tracks bit to bit: from
+each mid-bit edge it waits 6 eighths of a bit (an edge at the bit's end
+passes meanwhile) and takes the next edge up to 10 eighths after it as the
+next bit's middle; the bit is the level after that edge, inverted. At
+least 12 of the 15 1s must come before the first 0 (the program's choice:
+a demodulator may lose the first bits while it settles); the first 0 and
+the next eight bits must be 000101111 (normal) or 011010000 (self-test).
+Bits 25 onwards are taken, 88 or 120 by the format flag, BCH-1 checked in
+software as they come (zero remainder over bits 25-106) and BCH-2 on the
+CRC unit over bits 107-144. The report is a status word (bit 15
+self-test, bit 14 long, bit 13 BCH-1 failed, bit 12 BCH-2 failed, bits 9:0
+the country code), then bits 25 onwards, MSB first, 16 a word (6 or 8
+words; the last word's low eight bits are 0). A missing mid-bit edge after
+frame sync is reported as one word, bit 11 set, with the count of bits
+after bit 24 received. Errors are detected and reported, not corrected
+(the codes would correct three and two). Re-timed every bit, the window
+takes bursts 15 percent off 400 bps (tested on the model at 1 and 15
+percent both ways); 30 percent slow and 40 percent fast are refused.
+
+### Limits
+
+- The RTL ran scaled ticks (a half of 64 clocks for the transmitter, 128
+  in the loopback; an eighth of a bit of 32 clocks for the receiver), 887.8
+  and 443.9 times faster than the real rate, stated in the test module: a
+  real long burst is 23.6 M clocks. One model scenario runs the
+  transmitter at the real tick (6.5 minutes on the model); the receiver
+  has no real-rate scenario (a burst would take as long), but its windows
+  are in eighths of a bit and the same at any tick.
+- The phase shaping of 2.3.6 (150 +- 100 us rise and fall, modulation
+  symmetry) belongs to the modulator, which this program only feeds.
+- Not covered: second-generation beacons (C/S T.018, spread spectrum),
+  ELT(DT) burst schedules and the cancellation message, the 121.5 MHz
+  homing signal, error correction.
+- The tables share thread 3's quarter (0x1C0-0x1C7 and 0x1E0-0x1FD):
+  thread 3 must not run a program that uses those words (its reset vector
+  0x180 holds nothing of this pair). Together the pair is 253 words of
+  code in threads 0 and 1 and 23 data words; thread 2's quarter is free.
+
+`--strict`: `sarsat_tx` 126 words of code and 15 table words, 9 deadline
+pairs at the .tick of 64 clocks, worst slack 16 clocks, none unbounded, no
+`.bounded`, no late staged edge, no diagnostic; `sarsat_rx` 127 words, no
+WAITD and so no deadline pair, nothing unbounded, no diagnostic.
+
+Tests: `tools/tests/test_fw_sarsat.py`, 17 on the model; 6 run on the RTL
+(the document's example sent, a long self-test message and its repeats,
+the self-test example decoded, BCH errors reported, a broken burst
+reported, sender into receiver), 10,394,990 ns simulated in all; the rest
+(the randomised period, the real rate, the off-rate bursts) on the model
+only. Gate-level (PHY-GL-SDF): `test_sarsat_tx_sends_the_document_example`
+(1,411,085 ns simulated on the RTL: Annex B1's message sent, its BCH-1
+computed by the firmware and checked against the document's printed code,
+every half on the tick to the clock). Gate-level run: group q89 in
+`scripts/gl/sdf_groups.txt`, passed on the submitted netlist on
+2026-12-28 (902.52 s, 05:10:52 to 05:27:18 UTC).
+
+The director's check after the merge: both programs assemble clean
+under `--strict` (141 and 127 words with data), 40 Python tests passed,
+the three import checks pass, and the RTL 6 of 6 (154 s).
+
+Time from first line to green on both backends: sarsat_tx 5 minutes
+(first line 23:42 ET, assembled clean 23:44, green on the model 23:45 and
+on the RTL 23:47), sarsat_rx 7 minutes (first line 23:47, assembled clean
+23:49, green on the model 23:50 and on the RTL 23:54), 2026-12-27.
+
+Not done: no beacon, modulator or demodulator was used;
+the only check against the standard is its two Annex B examples; no
+second-generation, ELT(DT) or 121.5 MHz signal; errors are reported, not
+corrected; the RTL ran scaled ticks, the real rate only on the model and
+only for the transmitter.
+
+## FLEX paging at 1600 bit/s, 2-level, at baseband: flex_tx.loom and flex_rx.loom
+
+Written on 2026-12-27, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035): FLEX, Motorola's paging
+protocol that replaced POCSAG on most paging networks (still used by
+hospitals and fire services), is in no design document. Only the
+1600 bit/s, 2-level FSK mode is done, one frame carrying one standard
+numeric page to one short address. The pins are logic-level baseband: what
+an FSK transmitter's data input takes and a receiver's data slicer gives.
+
+**Sources.** The standard (ARIB STD-43A, TIA-1074) is not free and was not
+read. Every figure comes from multimon-ng (master, fetched 2026-12-27):
+its decoder `demod_flex.c` (adapted from GNU Radio's gr-pager), its newer
+decoder `demod_flex_next.c` (which cites ARIB STD-43A by section; the
+sections were not read), its own generator `gen_flex.c` and its `bch.c`.
+`tools/protomodels/flex.py` cites each figure by file and line. While it
+was written, the model decoded multimon-ng's generated test sample
+`test/samples/bch_reference/flex_clean.raw` (capcode 123456): sync 1, the
+FIW, the interleaver, the BCH check bits and the address matched bit for
+bit. That sample was read from multimon-ng's repository and is not copied
+into this one, so it is not a test here: no test in this repository
+decodes it. It also leaves the parity bit at 0 in every word (an older
+generator; the current `gen_flex.c` sets even parity, as the program
+does), so it does not check bit 31. Figures that only one source gives
+are marked unchecked: the 32-bit preamble (derived: a 1.875 s frame is
+3000 bits, the rest takes 2968), the sync 2 pattern (`gen_flex.c` and
+`demod_flex_next.c`, the same project), the idle words 0x0AAAAA and
+0x155555 (`gen_flex.c`), the BIW checksum rule (taken to be the FIW's
+and the vector's; `gen_flex.c` leaves the BIW checksum at 0).
+
+The frame: preamble (alternating, a 0 first); sync 1, the 64 bits
+`870C A6C6AAAA 78F3` (0x870C is the 1600 bit/s 2-level mode); 16 bits of
+dotting; the frame information word (FIW: checksum, cycle, frame); sync 2,
+40 bits (25 ms); then 11 blocks of 8 words, 1760 ms. A word is 21 data
+bits sent LSB first, 10 BCH(31,21) check bits and an even parity bit; the
+interleaver sends bit b of a block's 8 words, then bit b + 1. Block 0
+carries the block information word (BIW: address field at word 1, vector
+field at word 2), the address (capcode + 0x8000), the vector (standard
+numeric: the message's first word, its length, the K checksum's low bits,
+a 4-bit checksum) and the message: 4-bit digits LSB first from bit 2 of
+the first word (bits 1:0 are K's high bits), spaces (0xC) to the end of
+the last word.
+
+A finding on the way: sync 1 goes on the air MSB first and inverted, the
+opposite of the data words, which go LSB first and as they are. Both
+programs follow multimon-ng in this.
+
+**Can the CRC engine do FLEX's BCH code? Yes, unchanged, as for POCSAG.**
+FLEX's generator is POCSAG's (the model builds it from GF(2^5) the way
+multimon-ng's `bch.c` does, and checks it). FLEX sends a word LSB first and
+data bit 0 is the highest coefficient, so the transmitter shifts the 21
+data bits through the CRC unit LSB first (SHO to no pin, DIR = 0) and REV
+turns the remainder into check bits 30:21; the receiver keeps each word in
+arrival order and divides bits 0-30 with SHO MSB first, a zero remainder
+being a codeword. PAR gives and checks the parity bit. The interleaver is
+done without an interleaved copy: the transmitter reads bit b of each of
+the eight stored words on the air with a barrel shift (`SHR` by a
+register), and blocks 1 to 10, all idle, are read from a single stored
+word: the odd words' idle pattern is the even one's complement, and since
+x + 1 does not divide the generator the complement of a codeword is a
+codeword with the same parity, so odd words are sent inverted.
+
+### flex_tx.loom: the transmitter
+
+Thread 0. The host pushes the capcode, the digit count with the capcode's
+top bits, the FIW fields (cycle, frame) and the digits, four to a word.
+The program builds the nine words it needs before the key goes up (BIW,
+address, vector, the message, idle fill to word 7, and the idle word),
+computes the K checksum, the FIW and vector checksums and every word's
+check bits and parity, then keys the transmitter one bit before the
+preamble and sends the frame: the preamble (cfg bit pairs, 16 by default,
+so the frame is 3000 bits, 1.875 s), the 152-bit header stream (sync 1,
+dotting, the FIW, sync 2) and the 11 interleaved blocks. Every edge is a
+staged `SETP TXD, v, D` landed by a WAITD: every bit is exactly one tick.
+The key drops at the end of the last bit. Up to 25 digits (five message
+words) keep the page in block 0.
+
+### flex_rx.loom: the receiver
+
+Thread 2. The bit clock is recovered from the data as in `pocsag_rx.loom`
+(a tick is a sixteenth of a bit; every edge restarts the tick grid and
+puts the next sample half a bit later). The program searches bit by bit
+for the sync marker, checks the 1600 bit/s 2-level mode word, skips the
+dotting, takes the FIW, skips sync 2 and de-interleaves block 0 (bit n to
+word n mod 8). Then it checks the nine words' BCH code and parity, reads
+the BIW, the first address and its vector, and reports: the FIW, a status
+word (one failure bit per word, bit 15 when no numeric page lies wholly in
+block 0), the capcode, the message length, and the digits four to a word
+as the transmitter takes them.
+
+### Limits
+
+- One mode (1600 bit/s, 2-level) and one page type (standard numeric) to
+  one short address. No alphanumeric, tone-only, long addresses, 3200 bit/s
+  or 4-level modes, no fragmented messages, no cycle or collapse handling:
+  the host decides which frame to send, and gives its cycle and frame.
+- The receiver de-interleaves block 0 only (the other 80 words go by
+  unread while it reports), decodes only the first address of the address
+  field, and detects errors without correcting them (multimon-ng's
+  `demod_flex.c` corrects up to two per word with the same code). Sync 1
+  must match exactly (multimon-ng accepts up to 3 errors in the marker and
+  in the mode word). The K checksum is not checked by the receiver; the
+  model checks it, and the host has the bits.
+- The transmitter does not check the capcode's range (1 to 1933312 for a
+  short address) or the digit count (1 to 25).
+- Whole digits only: the report carries the D = (21 n - 2) / 4 whole
+  digits of the n message words; the 1 to 3 fill bits after them are not
+  reported.
+- The receiver blocks on a full OUTQ: the host must read a report before
+  the next frame's sync 1, 1.65 s later at 1600 bit/s.
+- No FLEX rate tolerance is given in the open sources, so none is claimed.
+- The RTL ran scaled ticks (a bit of 112 clocks for the transmitter alone,
+  320 with the receiver; 254 and 89 times faster than the real 28,406.25);
+  the real rate ran on the model for the first 300 bits.
+- The FSK modulation, its deviation and which tone is a 1 belong to the
+  radio; Loom sees only baseband. The polarity used is multimon-ng's (a
+  data 1 is the high symbol; `gen_flex.c` drives it positive).
+
+`--strict`: `flex_tx` 272 words, 20 deadline pairs at the .tick of 112
+clocks, worst slack 8 clocks, none unbounded or infeasible, no `.bounded`,
+no late staged edge, no diagnostic; `flex_rx` 231 words, 1 deadline pair
+at the .tick of 20 clocks, worst slack 12 clocks, no `.bounded`, no
+diagnostic. Together they take 503 of the 512 words and run as threads 0
+and 2; threads 1 and 3 must not be started with them.
+
+Tests: `tools/tests/test_fw_flex.py`, 8 bodies, 9 cases, all on the model;
+3 run on the RTL: `test_flex_tx_block0` (the first 504 bits at 112 clocks
+a bit, preamble to the first 64 bits of block 1, bit-exact, every edge on
+the grid; 3,884,365 ns), `test_flex_rx_bch_error_reported` (one error in
+the address's check bits and one in a message digit bit: status bits 1
+and 4; 4,402,765 ns) and `test_flex_tx_to_rx_loopback` (`flex_tx` on OUT0
+wired to `flex_rx` on IN0 at 320 clocks a bit, the receiver's report equal
+to the model's; 5,960,845 ns), 14,247,975 ns in all. Model only: the whole
+3000-bit frame, the longest and shortest pages, the real rate, a model
+frame into the receiver and the 25-digit page. Gate-level (PHY-GL-SDF):
+`test_flex_tx_block0` (most of its time is the host loading the image; it
+is the shortest scenario that sends an interleaved block). Gate-level run:
+group q90 in `scripts/gl/sdf_groups.txt`, passed on 2026-12-28 (3,884,365 ns simulated, 2,084.10 s).
+
+The director's check after the merge: both programs assemble clean
+under `--strict` (272 and 231 words), 32 Python tests passed, the three
+import checks pass, and the RTL 3 of 3 (186 s).
+
+Time from first line to green on both backends (Eastern, 2026-12-27/28):
+flex_tx 12 minutes (first line 23:42, assembled clean 23:46, green on the
+model 23:50 and on the RTL 23:54), flex_rx 12 minutes (first line 23:55,
+assembled clean 23:57, green on the model 23:58 and on the RTL 00:07).
+The model was started at 23:39. The RTL set was then cut to fit the
+simulation budget and ran green again at 00:14.
+
+Not done: the standard was not read; no pager, radio or recorded FLEX
+signal was used, and multimon-ng's sample was decoded only by the model
+while it was written, not by a test here; one mode and one page type; the
+receiver reads block 0 only and does not correct errors; the RTL ran
+scaled ticks only.
+
+## DisplayPort AUX channel: dpaux_source.loom and dpaux_sink.loom
+
+Written on 2026-12-27 (`dpaux_source`) and 2026-12-28 (`dpaux_sink`),
+after the hardware was complete (D-032), as a protocol Loom was not
+designed for (D-035). Every DisplayPort link has a slow half-duplex side
+channel beside its video lanes, the AUX channel, on which the graphics
+source reads the monitor's capabilities (the DPCD registers, and EDID over
+I2C-over-AUX) and runs link training. It is a differential pair carrying
+Manchester-II at about 1 Mbit/s, each transaction opened by pre-charge
+zeros and a sync pattern that breaks the Manchester rule and closed by a
+STOP that breaks it again. `dpaux_source` is the requester: it sends the
+native read or write the host gives it and decodes the reply.
+`dpaux_sink` is the replier: it answers from a small DPCD in data memory.
+Loom drives the line through a board's differential transceiver as a
+single-ended data, direction and receive triple.
+
+- **Source**: the VESA DisplayPort Standard, Version 1, Revision 1a
+  (11 January 2008), the last revision VESA gave away, read from a public
+  mirror: 1.6.1.2 (p.27, AUX is sent most significant bit first), 2.4 to
+  2.4.4 (p.95-100: the request COMM3:0|ADDR19:16, ADDR15:8, ADDR7:0,
+  LEN, data; the reply COMM3:0|0000, data; at most 16 data bytes; native
+  write 1000 and read 1001; reply ACK 00, NACK 01, DEFER 10 in bits 1:0;
+  a NACKed write followed by M, the bytes written; an unsupported read
+  ACKed with zeros, an unsupported write NACKed with M = 0), 2.4.2 (p.98:
+  the replier starts within 300 us, the requester waits 400 us), 3.4 and
+  3.4.1 (p.149-150: a Manchester 0 is low then high; 10 to 16 pre-charge
+  zeros, 16 sync zeros, 26 to 32 in all; the sync end and the STOP high
+  for two bit periods and low for two; the line released at once, parked
+  at least 10 ns before the reply), table 3-3 (p.151: the UI, a half-bit,
+  0.4 to 0.6 us, 0.5 nominal; at most 0.04 UI of variation inside a
+  transaction at a transmitter), table 2-52 (p.120-123, the receiver
+  capability field). Cross-checked with Linux
+  `include/drm/display/drm_dp.h` (master, read 2026-12-27: the payload
+  limit, the commands, the reply codes and the DPCD addresses agree) and
+  with Mike Field's open FPGA core hamsternz/DisplayPort_Verilog,
+  `src/auxch/aux_interface.v` (a 0.5 us half-bit, a 0 as low then high,
+  the sync end and STOP as half-bits 1111 0000, bits MSB first; it sends
+  only 16 zeros before the sync end, fewer than the standard's 26).
+  Figures found in the standard only: the 300 and 400 us time-outs, the
+  pre-charge count, the UI window and its variation limit.
+- **Unheld addresses**: a read of a DPCD address the sink does not hold is
+  answered with AUX_ACK and zeros, not with AUX_NACK, because 2.4.1.2 says
+  so; only writes to such addresses are NACKed.
+- **Hardware reused**: the bit engine's Manchester encoder (slice A,
+  `ENC = 2`, built for the Manchester loopback of L3-MANCH) sends every
+  data bit, with `INV` set because AUX's 0 is low then high, the opposite
+  of IEEE 802.3, and `DIR` for most significant bit first; `SHI` samples
+  every received bit (NRZ, `INV`, MSB first, two bytes collected in `SR`
+  and counted by `CNT`); data memory (slice B, built for device
+  emulation) holds the request, the reply and the sink's DPCD; the tick
+  divider, written at run time, becomes a clock of 1/16 of the measured
+  reply UI; the timed waits (`WAITE ... T` against `SETD`, built for PS/2
+  and I2C time-outs) find every middle edge and the end of a transaction;
+  the shared flags carry the host's busy flag to the sink.
+- **What the firmware does that no hardware does**: the pre-charge and
+  sync zeros, the sync end and the STOP (Manchester violations, written
+  with `SETP` between engine bits); the request and reply syntax; the
+  400 us reply time-out; the whole receiver; the DPCD's rules (read-only
+  and writable addresses, zeros for unheld reads, NACK with M); DEFER.
+  The engine's Manchester decoder is not used: `SHI` samples on the
+  thread's fixed tick, and a reply may come at any UI from 0.4 to 0.6 us.
+  The receiver measures 8 bit periods of the preamble at a tick of one
+  clock, writes `TICK_INT = m >> 8` and `TICK_FRAC = m & 255` so that a
+  tick is UI/16, finds the sync end as the first high longer than 1.5 UI,
+  and then times every bit from its own middle edge: `WAITE` for the
+  edge, `SETD 16` at once, `SHI` (the level after the edge is the inverse
+  of the bit), `WAITD 0` until 1 UI after the anchor, so that a
+  bit-boundary edge is passed unseen, `SETD 20` to give up 1.25 UI later,
+  and `WAITE` again. A time-out after whole bytes is the STOP. A word's
+  bookkeeping (`STSR`, the store, the pointer and length guard, the `CNT`
+  reload) is spread over four copies of the bit code, at most two slots in
+  any one, because at 0.4 us a UI there are only four or five slots between
+  the boundary edge and the next middle edge.
+- **Host words** (`dpaux_source`, thread 0 INQ): word 1 bits 15:8
+  COMM3:0|ADDR19:16 and bits 7:0 ADDR15:8; word 2 bits 15:8 ADDR7:0 and
+  bits 7:0 LEN (bytes - 1); for a write, LEN + 1 more words with a data
+  byte each in bits 7:0. A DPCD read of 00000h to 0000Bh is `0x9000
+  0x000B`.
+- **Reports** (`dpaux_source`, OUTQ): a status word, bits 15:12 the
+  reply's COMM3:0 (13:12 native: 0 ACK, 1 NACK, 2 DEFER) and bits 4:0 the
+  bytes after its first, then the reply two bytes a word with its first
+  byte in bits 15:8; or 0x0400 (TOUT, no reply in 400 us) or 0x0800 (ERR,
+  a reply that was not whole bytes, had no sync or no data, or was over 17
+  bytes). The receiver capabilities read gives `0x000C`, then `0x0011
+  0x0A84 0x0100 0x0001 0x0000 0x0000 0x0000`.
+- **The sink** (`dpaux_sink`, no host words in normal use): the DPCD is 16
+  words at 0x0DD, one byte a word: 00000h to 0000Bh read only (DPCD 1.1,
+  2.7 Gbit/s, four lanes with enhanced framing, 0.5 % down-spread, one
+  receiver port, no branch, 8B/10B) and 00100h to 00103h (LINK_BW_SET,
+  LANE_COUNT_SET, TRAINING_PATTERN_SET, TRAINING_LANE0_SET) writable. The
+  host loads other values with the image and reads the table back through
+  the IMEM space (the tests read what a source wrote). SFLAGS bit 0, set
+  by the host, makes it answer AUX_DEFER. I2C-over-AUX requests get
+  AUX_NACK; requests that are not well formed get no reply.
+- **Timing, measured on the line** (45.45 MHz): every run of every
+  transaction either program sends is a whole number of 24-clock UI with
+  no variation (0.528 us; window 0.4 to 0.6 us, variation limit 0.04 UI),
+  with 32 zeros before the sync end (26 to 32); 24 clocks is a multiple of
+  the 4-clock slot, so every edge has the same lateness. A finding about
+  the chip: a UI of exactly 0.5 us (22.7 clocks) would need a fractional
+  tick, whose edges dither by up to 3 clocks, 66 ns, against the 24 ns
+  the standard allows. This is why the UI is fixed at 24 clocks and the
+  programs send at 0.528 us. The sink's reply starts 8 us (after a 1-byte
+  read) to 33 us (after a 16-byte read) after the end of the request's
+  STOP, against 300 us. With no reply the source's next request starts
+  more than 400 us after its STOP. The receiver reads a transaction at
+  0.4 us a UI on both backends, at 0.6 us on the model, and on the model
+  every byte pattern from 0.36 to 0.75 us a UI (it fails at 0.33).
+- **Weaker than a dedicated AUX controller**: no I2C-over-AUX
+  address-only request in the source and no I2C bus behind the sink (so
+  no EDID); no link training (the link registers are only stored); no
+  retry (the host retries a DEFER); no HPD; the transmit UI is fixed at
+  0.528 us at the signed-off clock (it scales with the clock); the
+  receiver needs 9 zeros after the first edge it sees (the standard gives
+  26 to 32). Both programs spill into the next quarter (198 and 246 words
+  of code) because each holds a whole Manchester transmitter and an
+  adaptive receiver; together they run as threads 0 and 2, and threads 1
+  and 3 must not be started.
+- **`--strict`**: both programs "14 deadline pairs, 0 unbounded, 0
+  infeasible, worst slack 0 clocks, 0 with a late staged edge", no
+  diagnostic. `dpaux_source` 198 words, `dpaux_sink` 262 (246 code, 16
+  DPCD).
+- **Tests** (`tools/tests/test_fw_dpaux.py`): 14 under pytest on the
+  golden model (13 bodies with a backend, plus the memory-map check); 10
+  of them on the RTL, 18.09 ms simulated in all; three model only (the
+  0.6 us UI case of each program, and a reply 290 us late).
+- **Gate-level (PHY-GL-SDF)**: `test_dpaux_source_reads_receiver_caps`,
+  1,388,365 ns simulated on the RTL, image load included: the request,
+  the 13-byte reply and the report. Gate-level run: group q91 in
+  `scripts/gl/sdf_groups.txt`, passed on 2026-12-28 (1,388,365 ns simulated, 1,093.97 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (198 and 262 words), 37 Python tests passed, the three
+  import checks pass, and the RTL 10 of 10 (221 s).
+- **Written**: `dpaux_source` from its first line (about 23:52 ET on
+  2026-12-27) to green on both backends (00:06 on 2026-12-28) in about 15
+  minutes; `dpaux_sink` in about 12 minutes (about 00:04 to 00:16).
+
+Not done: no DisplayPort source, monitor or AUX transceiver was used; no
+I2C-over-AUX, so no EDID read; no link training and no HPD; the transmit
+UI is 0.528 us, not the nominal 0.5 us; the 0.6 us UI cases ran on the
+model only.

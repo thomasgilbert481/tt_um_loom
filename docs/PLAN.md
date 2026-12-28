@@ -1851,3 +1851,27 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   at 92343e5: 324 programs, 305 written after the hardware, 175
   protocols.
   The chip was not touched.
+- 2026-12-27/28 (night): the weekly AI judge pass on a clean checkout of
+  main df71210 scored 35/40 (flexibility 9, protocols 9, architecture 8,
+  verification 9) and the AI-use page 6/10, because that page stopped at
+  2026-12-19. Its top items were applied in 76510f5: the README's
+  gate-level cell went from 8,325 characters to three sentences (the
+  night-by-night log moved to docs/VERIFICATION.md L5), the 58-line
+  protocol paragraph and the Protocols cell were cut to counts, the CI
+  test run on df71210 is cited (51927851039, 1,081 of 1,081 passed in
+  seven jobs), docs/writeup/AI_USE.md covers the nights to 2026-12-26,
+  FAMILIES and FLEXIBILITY give their history as tables, and a new tool,
+  `python -m tools.gl_coverage`, maps every row of the protocol table to
+  the gate-level group and scenario that passed for it
+  (docs/reviews/gl-coverage.md). Then three more protocols Loom was not
+  designed for: the COSPAS-SARSAT 406 MHz distress beacon message (C/S
+  T.001; the model reproduces the document's two worked BCH examples),
+  FLEX paging at 1600 bit/s (from multimon-ng; the ARIB/TIA standard was
+  not read) and the DisplayPort AUX channel, source and sink (VESA
+  DisplayPort 1.1a; a finding: an exact 0.5 us UI would vary by up to
+  66 ns on a 4-clock slot, so the UI is 24 clocks, 0.528 us). A fourth,
+  SSI, turned out to ship already inside the BiSS programs. Gate level
+  on the submitted netlist: q89 to q91, 3 of 3 passed, so with gate 7
+  there are 165 groups and 229 scenario runs and all 178 protocol rows
+  are covered. Counts at a79f1b0: 330 programs, 311 written after the
+  hardware, 178 protocols. The chip was not touched.

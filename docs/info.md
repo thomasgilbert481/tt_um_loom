@@ -71,13 +71,13 @@ and receive 10 Mbit Ethernet (10BASE-T).
   two internal status pins: `pin_in(15)` is high when a data word is at
   the head of the FIFO, and `pin_in(22)` when the end word is.
 
-324 programs come with the design (the `.loom` files in `firmware/` at
-92343e5, with the HP-IL loop device and the LocalTalk, Maple bus,
+330 programs come with the design (the `.loom` files in `firmware/` at
+a79f1b0, with the HP-IL loop device and the LocalTalk, Maple bus,
 Z-Wave, SD card, Disk II, Nexa, ADS-B, ARINC 717, C64 tape, ping
 (`eth_ping`), FDX-B, Game Boy Printer, line 21 caption, FlexRay, NFC-V,
 SRXL2, quad-SPI flash, USB Power Delivery, VITC, MSF, TPI, DYNAMIXEL,
 PT2262/EV1527, CAN FD, Qi, Wireless M-Bus, T5577, IEBus, SAME, DCS, NAVTEX,
-KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON, ACARS, Toyota TPMS and Daikin infrared programs and the CAN FD receiver
+KeeLoq, CCSDS CLTU, JJY, SMBus, Bluetooth LE, 802.15.4 O-QPSK, ITM trace, AIS, SSR Mode A/C, VHF DSC, SGPIO, eBUS, FlySky i-BUS, INSTEON, ACARS, Toyota TPMS, Daikin infrared, COSPAS-SARSAT, FLEX and DisplayPort AUX programs and the CAN FD receiver
 merged; its `src/` is the submitted 033939f's), each with a test whose bodies run both
 on the golden model and on the RTL through the real SPI pads. Thirteen
 were written with the hardware (besides two small UART demos from the
@@ -86,7 +86,7 @@ master, a 24C02-style I2C EEPROM, WS2812, PS/2 host, JTAG (IDCODE read),
 SWD (DPIDR read), a CAN 2.0A node, a USB low-speed HID mouse (enumeration
 and an interrupt IN endpoint) and a Manchester loopback.
 
-305 more were written after the hardware was complete: 304 for
+311 more were written after the hardware was complete: 310 for
 protocols Loom was not designed for, plus the PS/2 device (the keyboard
 side of the PS/2 host above). By date and RTL:
 
@@ -178,6 +178,10 @@ side of the PS/2 host above). By date and RTL:
   its receiver at baseband (the radio sensor in each tyre that reports
   its pressure), and a Daikin air-conditioner infrared sender and
   receiver (the 35-byte DAIKIN message of ARC433 remotes).
+- 6 more on the night of 2026-12-27/28: a first-generation COSPAS-SARSAT
+  406 MHz distress beacon's message generator and a ground decoder at
+  baseband, a FLEX paging transmitter and receiver (1600 bit/s 2-level
+  FSK) at baseband, and a DisplayPort AUX channel source and sink.
 
 Everything from the 2026-12-15/16 line on was written on the submitted RTL.
 
@@ -191,8 +195,8 @@ back with the addresses swapped, with no host in the loop. The last,
 of the porting guide. `eth_ping` also drives both Ethernet blocks, but it
 was written after them, on the submitted RTL with no change, for ARP and
 ICMP echo, protocols Loom was not designed for (D-035), so it is one of
-the 305. The 157 were re-run on the RTL with the
-serializer and with the receiver and still pass. Among the 305 (the repository's
+the 311. The 157 were re-run on the RTL with the
+serializer and with the receiver and still pass. Among the 311 (the repository's
 `docs/FLEXIBILITY.md` lists them all):
 
 - Avionics and automotive: ARINC 429, MIL-STD-1553B (bus controller and
@@ -405,6 +409,17 @@ serializer and with the receiver and still pass. Among the 305 (the repository's
   gap between bytes, the per-byte time-out, the busy and print times and
   the compression are unchecked; the RTL runs a scaled clock with
   one-tile packets, the model also the real 8192 Hz).
+- Displays: the DisplayPort AUX channel, the side channel on which a
+  graphics source reads a monitor's capabilities, a source that sends
+  native AUX reads and writes and a sink that answers from a small DPCD
+  (from VESA DisplayPort 1.1a sections 2.4 and 3.4, checked against
+  Linux's `drm_dp.h` and the hamsternz DisplayPort_Verilog AUX module;
+  Manchester-II from the bit engine's encoder with INV; the receiver
+  measures each reply's UI and re-times every bit; the UI is fixed at 24
+  clocks, 0.528 us, because an exact 0.5 us UI would vary by up to 66 ns
+  against the 24 ns allowed, a finding about the chip; reads of DPCD
+  addresses the sink does not hold are answered ACK with zeros, as
+  2.4.1.2 says; no I2C-over-AUX, so no EDID; no link training).
 - Telephone: rotary pulse dialing, a dial and the exchange's side
   (break limits from CEPT T/CS 49-02; no source read gives the pause
   between digits or a bounce figure; one break ran at the real 1 ms
@@ -620,7 +635,19 @@ serializer and with the receiver and still pass. Among the 305 (the repository's
   full 2 Mchip/s on three threads, the Q rail 23 clocks behind the I
   rail against a half chip of 22.73 clocks; the receiver correlates in
   firmware, so it runs at about a tenth of the chip rate, and it does
-  not check the FCS; no pulse shaping or RF).
+  not check the FCS; no pulse shaping or RF), and FLEX, the paging
+  protocol that replaced POCSAG on most paging networks, at 1600 bit/s
+  2-level FSK, a transmitter of one numeric page to a short address and
+  its receiver (the standard, ARIB STD-43A / TIA-1074, is not free and
+  was not read: written from multimon-ng's `demod_flex.c`, `gen_flex.c`
+  and `bch.c`, and figures found in only one source are marked
+  unchecked; the BCH(31,21) words are made on the CRC unit unchanged, as
+  for POCSAG; sync 1 is sent inverted, unlike the data words; the
+  receiver de-interleaves block 0 only and detects errors without
+  correcting them; the model decoded multimon-ng's `flex_clean.raw`
+  sample while it was written, but that sample is not a test in the
+  repository; the RTL runs scaled ticks, the model also 300 bits at the
+  real rate).
 - Space: the CCSDS telecommand CLTU, sender and receiver (BCH(63,56)
   codewords with parity from the CRC unit, the randomizer, one error a
   codeword corrected; from CCSDS 231.0-B-4, whose tail drawing disagrees
@@ -730,6 +757,16 @@ serializer and with the receiver and still pass. Among the 305 (the repository's
   a zero-crossing receiver, not a weak-signal decoder; the link layer
   above one block is the host's; threads 2 and 3 must not run with the
   transmitter; the RTL runs a scaled half-bit, the model also the real
+  rate), and the first-generation COSPAS-SARSAT 406 MHz distress beacon
+  of ships, aircraft and hikers, a message generator on three pins
+  (data, modulation on, transmitter key) and a ground decoder (from C/S
+  T.001 Issue 4 Rev. 7, a free document, whose two Annex B worked BCH
+  examples the model reproduces bit for bit; biphase-L from the bit
+  engine's Manchester encoder with INV; BCH(82,61) in firmware and
+  BCH(38,26) on the CRC unit; errors reported, not corrected; the
+  repetition period's jitter only nearly uniform, every 32nd value
+  skipped; no second-generation beacons, ELT(DT) or 121.5 MHz homing;
+  the RTL runs scaled ticks, the model also the transmitter at the real
   rate).
 - Coin and note acceptors: ccTalk, host and device, on one
   open-collector line (from secondary sources: the specification itself

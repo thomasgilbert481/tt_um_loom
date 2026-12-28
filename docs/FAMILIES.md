@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 324 programs: the 320 counted on this page, and
+`firmware/` holds 330 programs: the 326 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -14,11 +14,11 @@ program that needed a new idiom and what the later members reused.
   (America/New_York) at commit `15c77bd` of branch `win`, from the
   files in `firmware/*.loom`, not from memory, and checked again at
   `9c5b468` (no change under `firmware/` between the two).
-- The counts in the summary and the family tables are from 2026-12-26.
-  The last entry under [Recounting](#recounting), at `b38bca8` and
-  `ade48e3`, brings them to 324 files, 320 of them in exactly one row.
-  `python -m tools.counts` at `df71210` (2026-12-26) also counts 324
-  programs.
+- The counts in the summary and the family tables are from 2026-12-28.
+  The last entry under [Recounting](#recounting), at `6a9fcab`,
+  `20e876b` and `c1d87de`, brings them to 330 files, 326 of them in
+  exactly one row. `python -m tools.counts` at `a79f1b0` (2026-12-28)
+  also counts 330 programs.
 - The date of a program is the author date of the commit that added the
   file: `git log --diff-filter=A --format=%aI -- firmware/<p>.loom`. A
   header's "Written on" date can be earlier, because programs were written
@@ -61,6 +61,7 @@ commits are under [Recounting](#recounting).
 | 2026-12-24 | two TPI, two DYNAMIXEL, two PT2262/EV1527, the CAN FD transmitter, two Qi, two Wireless M-Bus, two T5577, the IEBus node, two SAME; then late, two DCS, two NAVTEX, two KeeLoq | 16 + 6 | 9 + 3 | 272 | 149 |
 | 2026-12-25 | two CCSDS CLTU, two JJY, two SMBus; then two Bluetooth LE advertising, two IEEE 802.15.4 O-QPSK; then two Arm ITM trace (SWO); then the CAN FD receiver; then late, two AIS, two SSR Mode A/C, two VHF DSC | 6 + 4 + 2 + 1 + 6 | 3 + 2 + 1 + 0 + 3 | 291 | 158 |
 | 2026-12-26 | two SGPIO, two eBUS; then two FlySky i-BUS, two INSTEON, two ACARS; then two Toyota TPMS, two Daikin infrared | 4 + 6 + 4 | 2 + 3 + 2 | 305 | 165 |
+| 2026-12-28 | two COSPAS-SARSAT, two FLEX, two DisplayPort AUX | 6 | 3 | 311 | 168 |
 
 ## Summary
 
@@ -70,17 +71,17 @@ commits are under [Recounting](#recounting).
 | F2 | Synchronous serial with a separate clock line | 36 (4 / 32) | 21 (3 / 18) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 14 (0 / 14) | 7 (0 / 7) | `onewire_master`, `onewire_device` | 2026-10-25 |
-| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 58 (2 / 56) | 32 (2 / 30) | `hdlc_loopback` | 2026-10-27 |
+| F5 | Self-clocking line codes: Manchester, biphase, NRZI | 62 (2 / 60) | 34 (2 / 32) | `hdlc_loopback` | 2026-10-27 |
 | F6 | Pulse width, pulse distance and pulse position | 53 (1 / 52) | 28 (1 / 27) | `ir_nec_tx`, `ir_nec_rx` | 2026-10-12 |
-| F7 | Tone, FSK and PSK synthesis and detection | 40 (0 / 40) | 23 (0 / 23) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
+| F7 | Tone, FSK and PSK synthesis and detection | 42 (0 / 42) | 24 (0 / 24) | `bell202_mod`, `bell202_demod` | 2026-11-07 |
 | F8 | Video and display scan timing | 8 (0 / 8) | 6 (0 / 6) | `hub75` | 2026-11-07 |
 | F9 | Parallel strobe and handshake | 6 (0 / 6) | 4 (0 / 4) | `hd44780_4bit` | 2026-11-07 |
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 19 (1 / 18) | 14 (1 / 13) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **320 (15 / 305)** | **175 (10 / 165)** | | |
+| | **Total** | **326 (15 / 311)** | **178 (10 / 168)** | | |
 
-In one line: **12 families, 175 protocols (165 of them post-hardware), 320
+In one line: **12 families, 178 protocols (168 of them post-hardware), 326
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -641,6 +642,8 @@ on transitions.
 | Arm ITM trace on SWO (Manchester or NRZ; the probe takes Manchester) | `itm_swo_tx`, `itm_swo_rx` | 2026-12-25 |
 | AIS, the ship Automatic Identification System (HDLC with NRZI at 9,600 bit/s in TDMA slots), at baseband | `ais_tx`, `ais_rx` | 2026-12-25 |
 | Toyota tyre-pressure sensor (Pacific Industrial PMV-C210; differential Manchester at 10 kbit/s with a CRC-8), at baseband | `tpms_tx`, `tpms_rx` | 2026-12-26 |
+| COSPAS-SARSAT 406 MHz distress beacon, first generation (biphase-L at 400 bps with two BCH codes), at baseband | `sarsat_tx`, `sarsat_rx` | 2026-12-28 |
+| DisplayPort AUX channel (Manchester-II at about 1 Mbit/s, native AUX reads and writes), source and sink | `dpaux_source`, `dpaux_sink` | 2026-12-28 |
 
 - **First post-hardware:** `hdlc_loopback` (2026-10-27).
 - **Idiom it needed first:** a stuffing rule the hardware does not know.
@@ -777,6 +780,46 @@ on transitions.
   recordings show one, and one is sent. The enable lead of one half
   before the first half is the program's choice. The receiver has no
   glitch filter (headers of `tpms_tx.loom` and `tpms_rx.loom`).
+- `sarsat_tx` and `sarsat_rx` (the first-generation COSPAS-SARSAT
+  406 MHz distress beacon of EPIRBs, ELTs and PLBs, at baseband, written
+  2026-12-27 and added 2026-12-28) sit beside the other biphase codes:
+  160 ms of carrier, then 112 or 144 bits biphase-L at 400 bps. The bit
+  engine's Manchester encoder (built for the Manchester loopback) makes
+  biphase-L with INV set, since IEEE 802.3 Manchester inverted is
+  biphase-L. New: two BCH codes in one message. BCH(38,26) fits the CRC
+  unit as a 12-bit divider; BCH(82,61) needs a 21-bit division, too wide
+  for the 16-bit unit, so it is firmware in two registers. The burst
+  repeats after a randomised period from a 16-bit LFSR, nearly uniform
+  (every 32nd value is skipped, because a rejection loop cannot be
+  bounded by the deadline checker). The receiver does not use the
+  engine's Manchester decoder: it re-times every bit on its own mid-bit
+  edge, because a beacon may be 1 percent off 400 bps, more than a bit
+  over a burst; it reports BCH errors and does not correct them. Written
+  from C/S T.001 Issue 4 Rev. 7, a free document, whose two Annex B
+  worked BCH examples the model reproduces bit for bit. Three pins
+  (DATA, MOD, KEY); no second-generation beacons, ELT(DT) schedules or
+  121.5 MHz homing; the phase shaping belongs to the modulator (headers
+  of `sarsat_tx.loom` and `sarsat_rx.loom`).
+- `dpaux_source` and `dpaux_sink` (the DisplayPort AUX channel, written
+  2026-12-27 and 2026-12-28, added 2026-12-28) sit beside
+  `manchester_loopback` and MIL-STD-1553B: Manchester-II at about
+  1 Mbit/s, opened by a sync and closed by a STOP that break the
+  Manchester rule. The bit engine's encoder sends every data bit with
+  INV (AUX's 0 is low then high) and the violations are written with
+  `SETP` between engine bits. New: a receiver that measures the other
+  end's rate. A reply may come at any UI from 0.4 to 0.6 us, so the
+  receiver times 8 bit periods of the preamble at a tick of one clock,
+  sets the tick to UI/16 at run time and times every bit from its own
+  middle edge; on the model it reads 0.36 to 0.75 us a UI. A finding
+  about the chip: an exact 0.5 us UI would need a fractional tick whose
+  edges vary by up to 66 ns, against the 24 ns DisplayPort allows, so
+  the UI is fixed at 24 clocks, 0.528 us, with no variation. Written
+  from VESA DisplayPort 1.1a sections 2.4 and 3.4, checked against
+  Linux's `drm_dp.h` and the hamsternz DisplayPort_Verilog AUX module.
+  Reads of DPCD addresses the sink does not hold are answered ACK with
+  zeros, as 2.4.1.2 says. No I2C-over-AUX, so no EDID, and no link
+  training; threads 1 and 3 must not run with the pair (headers of
+  `dpaux_source.loom` and `dpaux_sink.loom`).
 - `hpil_device` (HP-IL, the Hewlett-Packard Interface Loop, 2026-12-19)
   is one device in the loop. Each bit carries its own timing: a 1 is a
   positive pulse then a negative one, a 0 the reverse, about 1 us each,
@@ -1268,6 +1311,7 @@ Loom has no oscillator, no DAC and no PWM unit.
 | VHF Digital Selective Calling (ITU-R M.493, 1,200 bit/s AFSK at 1,300/2,100 Hz), at baseband | `dsc_tx`, `dsc_rx` | 2026-12-25 |
 | INSTEON powerline (131.65 kHz BPSK, one 24-bit packet at each mains zero crossing) | `insteon_tx`, `insteon_rx` | 2026-12-26 |
 | ACARS, the aircraft VHF datalink (2400 bit/s MSK at 1200/2400 Hz), at baseband | `acars_tx`, `acars_rx` | 2026-12-26 |
+| FLEX paging (1600 bit/s 2-level FSK, one numeric page to a short address), at baseband | `flex_tx`, `flex_rx` | 2026-12-28 |
 
 - **First post-hardware:** `bell202_mod` and `bell202_demod`
   (2026-11-07, 02:47). No design target is in this family.
@@ -1477,6 +1521,26 @@ Loom has no oscillator, no DAC and no PWM unit.
   does not have. It does not check the FCS. Written from IEEE Std
   802.15.4-2006; pulse shaping and RF are off chip (headers of
   `oqpsk_tx.loom` and `oqpsk_rx.loom`).
+- `flex_tx` and `flex_rx` (FLEX paging at 1600 bit/s, 2-level FSK, at
+  baseband, written 2026-12-27 and added 2026-12-28) sit beside
+  `pocsag_tx` and `pocsag_rx`, for the same reason: NRZ for an FSK
+  transmitter's data input, here for its radio framing. FLEX's BCH(31,21)
+  generator is POCSAG's, so the CRC unit makes and checks the words
+  unchanged, with REV for FLEX's LSB-first order and `PAR` for parity;
+  the receiver recovers the clock as `pocsag_rx` does. New: a block
+  interleaver. The transmitter runs it on the air, reading bit b of the
+  eight stored words with a barrel shift, so it keeps no interleaved
+  copy, and sends the ten idle blocks from one stored word, odd words
+  inverted. Sync 1 goes out MSB first and inverted, unlike the data
+  words (a finding). The receiver de-interleaves block 0 only, decodes
+  one numeric page to one short address and detects errors without
+  correcting them. The standard (ARIB STD-43A / TIA-1074) is not free
+  and was not read: written from multimon-ng's `demod_flex.c`,
+  `gen_flex.c` and `bch.c`; figures found in only one source are marked
+  unchecked. The model decoded multimon-ng's `flex_clean.raw` sample
+  while it was written; that sample is not a test in this repository.
+  Together the pair takes 503 of the 512 words (headers of
+  `flex_tx.loom` and `flex_rx.loom`).
 
 ## F8. Video and display scan timing
 
@@ -2266,3 +2330,15 @@ receiver). Written on 2026-12-26 on the RTL of the submission, 033939f
 rules as the 157, so they count: 305 post-hardware programs, 157 on
 fdd16ef's RTL, ten on 19a5513's and 138 on 033939f's. 324 files, 320 of
 them in exactly one row.
+
+Added 2026-12-28 at 6a9fcab, 20e876b and c1d87de (six programs, three
+new protocols, in the count): `sarsat_tx` and `sarsat_rx` (F5: a
+first-generation COSPAS-SARSAT distress beacon's message generator and a
+ground decoder at baseband), `flex_tx` and `flex_rx` (F7: a FLEX paging
+transmitter and receiver at baseband) and `dpaux_source` and
+`dpaux_sink` (F5: a DisplayPort AUX channel source and sink). Written on
+2026-12-27 and 2026-12-28 on the RTL of the submission, 033939f (`src/`
+unchanged at a79f1b0, which holds all six), under the same rules as the
+157, so they count: 311 post-hardware programs, 157 on fdd16ef's RTL,
+ten on 19a5513's and 144 on 033939f's. 330 files, 326 of them in exactly
+one row.
