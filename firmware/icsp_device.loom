@@ -1,0 +1,216 @@
+; icsp_device.loom
+; Loom as a PIC16F1503 in low-voltage In-Circuit Serial Programming: it
+; waits for MCLR low, takes the 32-bit "MCHP" key and the 33rd clock, then
+; answers the 6-bit commands of the PIC12(L)F1501/PIC16(L)F150X programming
+; specification from a small memory: Load Configuration, Load Data, Read
+; Data, Increment Address, Reset Address, Begin Internally (or Externally)
+; Timed Programming, Row Erase and Bulk Erase, until MCLR is released.
+;
+; Written on 2026-12-28, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): nothing in Loom was built for
+; ICSP. It is the device side of icsp_prog.loom, as tpi_target is of
+; tpi_host. The program uses:
+;   - level waits on input pins (WAITP) and pin tests (JP), built for the
+;     clocked slaves (spi_slave): every bit is taken at an ICSPCLK level
+;     change, so no edge is missed whatever the dispatch costs;
+;   - the bit engine's SHI and SHO (SEMANTICS 6.9) with CNT as the bit
+;     counter, on ICSPDAT through BE_PINS;
+;   - a bidirectional pin whose output enable the program turns (OEP);
+;   - LD and ST (SEMANTICS 6.11) for the 16-word memory.
+; What the firmware does that no hardware does: the key check, the command
+; decoder, the address counter, the turn of ICSPDAT for a Read Data payload
+; and the flash rules (a write clears bits only; an erase sets them).
+;
+; Source: Microchip, "PIC12(L)F1501/PIC16(L)F150X Memory Programming
+; Specification", DS41573C (2011): 4.0 (p. 14) LSb first, data latched on
+; the falling edge; 4.2 (p. 14) the key 0x4D434850 LSb first with MCLR at
+; VIL, exit when MCLR is released; Figure 8-8 (p. 36) 33 clocks; Table 4-1
+; (p. 15) the command codes (bit 5 a don't-care); 4.3.1 Load Configuration
+; sets the address to 8000h; 4.3.3 (p. 16) Read Data drives ICSPDAT from the
+; payload's first falling edge (the Start bit) and puts the word out from
+; the second rising edge, the Stop bit at the 16th, released after the 16th
+; falling edge; 3.2 and Table 3-1 (pp. 8-9) the device ID at 8006h,
+; PIC16F1503 = 0x2CE0 | REV (REV 2 here); 4.3.6, 4.3.9, 4.3.10 programming
+; and erases.
+;
+; Memory: the first row of program memory (16 words, 0000h-000Fh, Table
+; 4-2's row of a PIC16F1503) in this thread's quarter, at `mem`; program
+; addresses alias it (address bits 3:0). In configuration space 8006h reads
+; the device ID and every other address 0x3FFF; writes there are ignored.
+; One data latch, not sixteen: each Begin Programming writes the last
+; loaded word at the address it is given (a programmer that loads one word
+; per Begin, as Figure 5-2's loop does for a single word, sees no
+; difference). The address does not wrap at 7FFFh (4.3.4): the memory is
+; too small for it to matter.
+;
+; Timing: ICSPCLK is followed by level waits, so the program has no tick
+; and no deadline pair. Measured on the model at 45.45 MHz (the tests):
+;   - a bit is taken by SHI about 10 clocks (220 ns) after the fall: the
+;     programmer must hold ICSPDAT that long, longer than TDH (100 ns, 4.5
+;     clocks); every programmer that changes data only after the rise, as
+;     4.0 says and icsp_prog does, holds it for the whole low phase;
+;   - a Read Data bit changes on the pin 10 clocks (220 ns) after the rise,
+;     against TCO 80 ns (3.6 clocks). That is a finding: firmware cannot
+;     answer an ICSPCLK edge within 80 ns, so the programmer must sample
+;     11 clocks (242 ns) or more after the rise; icsp_prog samples 23 to 26
+;     clocks after it;
+;   - the device keeps up with a programmer whose ICSPCLK is high 30 clocks
+;     and low 30 (758 kHz) and that rests 48 clocks (1.06 us, TDLY plus 2
+;     clocks) after a command: the key's two halves leave 40 clocks of work
+;     at bit 16, and a command's dispatch about 76 clocks before the next
+;     falling edge it must see. At 30 high and 20 low it loses the key; a
+;     faster programmer must slow down. icsp_prog (34 high, 17 low, rests
+;     of 119 clocks or more, the key in three calls) is inside that;
+;   - after Begin Programming or an erase the device spends up to 40 slots
+;     (160 clocks) writing and does not follow the clock meanwhile: the
+;     programmer's TPINT or TERAR wait, which the specification requires,
+;     covers it many times over.
+;
+; Pins: ICSPCLK = IN0, MCLR = IN1, ICSPDAT = BIDIR1 (driven only during a
+; Read Data payload; the board's pull-up holds it otherwise). Memory: the
+; quarter the program is assembled for (thread 1 beside icsp_prog).
+;
+; Registers: r0 the frame, r1 a count, r3 the data latch, r4 the address,
+; r5 the command, r6 scratch, r7 scratch.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   ICSPCLK = IN0, MCLR = IN1, ICSPDAT = BIDIR1
+        .equ    ID = 0x2CE2             ; Table 3-1: PIC16F1503, REV 2
+
+start:  .csr    BE_PINS, (1 << 5) | 1   ; SHI and SHO on BIDIR1, LSB first
+        MOV16   r6, mem                 ; the memory's base, kept in r6
+        LDI     r2, 0xFF
+        LDIH    r2, 0x3F                ; 0x3FFF, an erased word, kept in r2
+rst:    OEP     ICSPDAT, 0              ; Reset: the pin is an input
+        WAITP   MCLR, 1                 ; (a wrong key: until MCLR is released)
+        WAITP   MCLR, 0                 ; 4.2: MCLR to VIL
+; The key: two halves of 16 bits, each latched at a fall, LSb first.
+        LDI     r0, 0x50
+        LDIH    r0, 0x48
+        CALL    take16
+        LDI     r0, 0x43
+        LDIH    r0, 0x4D
+        CALL    take16
+        WAITP   ICSPCLK, 1              ; the 33rd clock (Figure 8-8)
+        WAITP   ICSPCLK, 0
+        LDI     r4, 0                   ; the address is cleared (4.0)
+        MOV     r3, r2                  ; the latch erased
+        JMP     idle
+
+; take16: 16 bits into SR; returns if they equal r0, else back to Reset.
+take16: LDI     r1, 16
+        CALL    bits
+        STSR    r7
+        CMP     r7, r0
+        BNZ     rst
+        RET
+
+; bits: r1 bits latched at the falls (4.0) into SR, LSb first.
+bits:   CSRW    CNT, r1
+b_l:    WAITP   ICSPCLK, 1
+        WAITP   ICSPCLK, 0              ; the fall
+        SHI
+        BNZ     b_l
+        RET
+
+; Program/Verify mode: wait for a command's first rise, or MCLR's release.
+idle:   JP      MCLR, 1, rst            ; 4.2: exit, back to Reset
+        JP      ICSPCLK, 0, idle
+        LDI     r1, 6
+        CALL    bits
+        STSR    r5
+        SHRI    r5, 10
+        ANDI    r5, 0x1F                ; Table 4-1: bit 5 is a don't-care
+        CMPI    r5, 0x04
+        BZ      c_read                  ; first: its payload is the soonest due
+        CMPI    r5, 0x00
+        BZ      c_lcfg
+        CMPI    r5, 0x02
+        BZ      c_load
+        CMPI    r5, 0x06
+        BZ      c_inc
+        CMPI    r5, 0x16
+        BZ      c_rst
+        CMPI    r5, 0x08
+        BZ      c_prog
+        CMPI    r5, 0x18
+        BZ      c_prog
+        CMPI    r5, 0x09
+        BZ      c_bulk
+        CMPI    r5, 0x11
+        BZ      c_row
+        JMP     idle                    ; End Externally Timed and the rest
+
+c_lcfg: LDI     r4, 0
+        LDIH    r4, 0x80                ; 4.3.1: address 8000h
+c_load: LDI     r1, 16                  ; Start, 14 bits, Stop
+        CALL    bits
+        STSR    r3
+        SHLI    r3, 1
+        SHRI    r3, 2                   ; the latch: bits 14:1 of the payload
+        JMP     idle
+
+; Read Data (4.3.3): the word at the address, as Start 0, 14 bits, Stop 0.
+c_read: MOV     r7, r4
+        SHRI    r7, 15
+        BZ      rd_m
+        MOV     r0, r2                  ; configuration space: 0x3FFF ...
+        LDI     r7, 0x06
+        LDIH    r7, 0x80
+        CMP     r4, r7
+        BNZ     rd_go
+        LDI     r0, ID & 0xFF           ; ... but the device ID at 8006h
+        LDIH    r0, ID >> 8
+        JMP     rd_go
+rd_m:   MOV     r7, r4
+        ANDI    r7, 7
+        ADD     r7, r7, r6
+        LD      r0, r7, 0
+rd_go:  SHLI    r0, 1                   ; Start at bit 0, Stop (0) at bit 15
+        LDSR    r0
+        LDI     r1, 16
+        CSRW    CNT, r1
+        WAITP   ICSPCLK, 1
+        WAITP   ICSPCLK, 0              ; the payload's first fall
+        SHO                             ; the Start bit ...
+        OEP     ICSPDAT, 1              ; ... and ICSPDAT is the device's
+rd_b:   WAITP   ICSPCLK, 0
+        WAITP   ICSPCLK, 1              ; rises 2 .. 16
+        SHO                             ; the word LSb first, then Stop
+        BNZ     rd_b
+        WAITP   ICSPCLK, 0              ; the 16th fall
+        OEP     ICSPDAT, 0              ; released
+        JMP     idle
+
+c_inc:  ADDI    r4, 1                   ; 4.3.4
+        JMP     idle
+c_rst:  LDI     r4, 0                   ; 4.3.5
+        JMP     idle
+
+; Begin Programming (4.3.6): the latch into the word, clearing bits only.
+c_prog: MOV     r7, r4
+        SHRI    r7, 15
+        BNZ     p_done                  ; configuration space: ignored
+        MOV     r7, r4
+        ANDI    r7, 7
+        ADD     r7, r7, r6
+        LD      r0, r7, 0
+        AND     r0, r0, r3
+        ST      r0, r7, 0
+p_done: MOV     r3, r2                  ; the latch is used up
+        JMP     idle
+
+; Row Erase (4.3.10) in program space and Bulk Erase (4.3.9): all 8 words.
+c_row:  MOV     r7, r4
+        SHRI    r7, 15
+        BNZ     idle
+c_bulk: LDI     r1, 8
+        MOV     r7, r6
+e_l:    ST      r2, r7, 0
+        ADDI    r7, 1
+        DJNZ    r1, e_l
+        JMP     idle
+
+; Program memory 0000h-0007h (an image for the tests to read).
+mem:    .word   0x3001, 0x0123, 0x2ABC, 0x3FFE, 0x0F0F, 0x3FFF, 0x3FFF, 0x3FFF
