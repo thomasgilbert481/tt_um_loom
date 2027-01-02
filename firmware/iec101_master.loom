@@ -1,0 +1,372 @@
+; iec101_master.loom
+;
+; The primary station of the IEC 60870-5-101 link layer in unbalanced mode
+; (frame format FT 1.2 on an asynchronous line), the serial telecontrol
+; link of European power grids and the serial sibling of IEC 104. On the
+; host's word it sends RESET OF REMOTE LINK, REQUEST STATUS OF LINK, REQUEST
+; CLASS 1 or CLASS 2 DATA (fixed frames) or USER DATA, CONFIRM EXPECTED with
+; the host's bytes (a variable frame), waits for the outstation's answer
+; with a time-out, checks it, and reports it to the host: its control field
+; (the function, ACD and DFC), the single character 0xE5, or the user data
+; of a variable frame. It keeps the frame count bit: 1 at start and after an
+; answered RESET OF REMOTE LINK, toggled by every answered frame with FCV,
+; unchanged after a time-out or a spoilt answer, so that the host's request
+; sent again goes out as a repeat (the same FCB), which the outstation
+; answers with its last reply. Link layer only: the ASDU bytes are carried,
+; not interpreted.
+;
+; Written on 2027-01-01, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses the M2 core (pins,
+; deadlines, timed waits, the FIFOs), LD/ST of slice B (SEMANTICS 6.11,
+; built for the I2C EEPROM's array) for the frame buffer, the PAR
+; instruction for the parity bit, and the bit engine in manual mode
+; (SEMANTICS 6.9, built as the shift register under every serial program):
+; nine SHIs take a character's byte and parity bit, and eleven SHOs send a
+; whole character (start bit, byte, parity bit, stop bit) built in SR. No
+; hardware knows IEC 101 or a UART: the 11-bit characters with even parity,
+; the three frame kinds, the repeated length, the checksum, the address,
+; the FCB and the time-out are all firmware. The bit engine's CRC unit is
+; not used: FT 1.2 has an arithmetic checksum.
+;
+; Sources: IEC 60870-5-1, -2 and -101 are not free and were not read, so no
+; clause is cited. The rules follow lib60870 (MZ Automation,
+; lib60870-C/src/iec60870/link_layer/link_layer.c and
+; serial_transceiver_ft_1_2.c), Wireshark's packet-iec104.c and the
+; telegrams of Beckhoff's TF6500 manual, cited by file and function in
+; tools/protomodels/iec101.py, the reference model. The line idle of 33 bit
+; times before each frame is in none of them (unchecked).
+;
+; Pins: RX = IN0, TX = OUT0 (idle high: mark). Both move with --pin.
+; Character: a start bit, 8 data bits LSB first, even parity, a stop bit
+; (lib60870's example port: 9600 baud, 8 data bits, 'E', 1 stop bit).
+; Rate: eight ticks a bit; the host sets TICK_INT and TICK_FRAC to one
+; eighth of a bit before RUN: at 45.45 MHz, 9600 baud is TICK_INT 591,
+; TICK_FRAC 204 (591.797 clocks, under 0.001 % off). The pairs are proved
+; for ticks of 32 clocks or more (.tick below): up to 177 kbaud.
+; Link address: 2 octets, low byte first (the program's choice; the
+; standard allows 0, 1 or 2 as a system parameter; 2 lets Beckhoff's
+; published telegrams be checked byte for byte).
+;
+; Host words (INQ), one request at a time:
+;     0x0000 | f      a fixed frame with function f: 0 RESET OF REMOTE LINK,
+;                     9 REQUEST STATUS OF LINK (FCV 0), 10 REQUEST CLASS 1
+;                     DATA, 11 REQUEST CLASS 2 DATA (FCV 1 and the FCB:
+;                     every f of 10 or more)
+;     0x8000 | n      USER DATA, CONFIRM EXPECTED (function 3, FCV 1 and the
+;                     FCB), then n words (1 .. 8), one byte each (bits 7:0,
+;                     bits 15:8 zero)
+; Report (OUTQ), PUSH, which waits for room:
+;     0xB0E5          the single character 0xE5 (ACK)
+;     0xC000 | c      a fixed frame's control field c: function bits 3:0
+;                     (0 ACK, 1 NACK busy, 9 NACK no data, 11 STATUS OF
+;                     LINK), DFC bit 4, ACD bit 5
+;     0x8000 | n << 8 | c, then n words    a variable frame: its control
+;                     field c (function 8, USER DATA) and its n user data
+;                     bytes (0 .. 8)
+;     0xD000          no good answer within the time-out
+; An answer counts when every character has even parity and a high stop
+; bit, a variable frame's two lengths agree with 3 .. 11 and its fourth
+; byte is 0x68, its checksum (the sum of C, A and the user data, modulo
+; 256) and its end byte 0x16 are right, it is from a secondary (PRM 0) and
+; its address is the outstation's. Anything else (0xA2 included, which
+; lib60870 never sends) gives 0xD000 at once; sending the request again is
+; the host's choice.
+;
+; Timing: before each frame the line is left idle for 33 bit times from
+; the moment the request is ready (from the end of the last answer or
+; later); a frame's characters follow each other with no idle bit.
+;
+; Memory: 217 words of code, 0x000 .. 0x0D8, spilling into thread 1's
+; quarter, and B = data = 0x1E9, 23 words at the top of the memory.
+; Threads 1 and 3 must not run; iec101_outstation.loom runs beside it on
+; thread 2 (its code 0x100 .. 0x1E7, its data 0x0DC .. 0x0FF): 510 of the
+; 512 words. The host loads the settings with the image, before RUN:
+;     B + 0    the outstation's link address (16 bits)
+;     B + 1    answer time-out, in units of 64 ticks (eight bit times),
+;              1 .. 65535, from the end of the frame to the answer's first
+;              start bit and between its characters (one budget for the
+;              whole answer)
+; and the program keeps B + 2 the FCB (0x20 or 0), B + 3 and B + 4 the
+; address bytes, B + 5 the request's control field and B + 6 .. B + 22 the
+; frame being sent, then the answer as it came (17 bytes: a variable frame
+; with 8 user data bytes).
+;
+; Weaker than a dedicated IEC 101 interface, to fit beside the outstation:
+; one thread sends and receives, so it does not listen while it sends; it
+; holds at most 8 user data bytes each way (FT 1.2 allows 252); it does not
+; send a request again by itself; USER DATA, NO REPLY (function 4) and
+; balanced mode are not sent; any good answer toggles the FCB, a NACK
+; included (what to do after a NACK is left to the host).
+;
+; Registers: r0 the byte, r1 counts and scratch, r2 a buffer pointer, r3
+; the user data count, then the frame length, r4 the start byte, then the
+; checksum, then the report's kind, r5 the control field, r6 the time-out
+; left in 64-tick units (a pointer while the request is built), r7 B.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0, TX = OUT0
+        .tick   32                      ; the shortest tick the pairs are proved for
+        .equ    OVS = 8                 ; ticks per bit
+        .equ    CHUNK = 64              ; the time-out unit, in ticks
+        .equ    MAXUD = 8               ; user data bytes, either way
+        .equ    OADDR = 0               ; B + 0 .. 5: settings and state
+        .equ    TOUT = 1
+        .equ    FCBS = 2                ; the FCB: 0x20 or 0
+        .equ    A0 = 3                  ; the address bytes
+        .equ    A1 = 4
+        .equ    CTL = 5                 ; the request's control field
+        .equ    FB = 6                  ; the frame sent, then the answer (17 bytes)
+        .equ    RB = FB                 ; (the same buffer: no frame is sent twice)
+        .equ    DWORDS = FB + MAXUD + 9 ; 23 words of settings and buffer
+        .equ    data = 512 - DWORDS     ; B: the top of the memory, 0x1E9
+
+; Both buffers hold a frame in one layout: 68 L L 68 C A0 A1 data CS 16 for
+; a variable frame, and from byte 3 on, 10 C A0 A1 CS 16, for a fixed one.
+
+start:  SETP    TX, 1                   ; mark
+        .csr    BE_PINS, (pin(RX) << 5) | pin(TX)
+        MOV16   r7, data                ; B (BE_CFG 0 from reset: NRZ, LSB first)
+        LDI     r0, 0x20                ; the FCB: 1 at start
+        ST      r0, r7, FCBS
+        LD      r0, r7, OADDR           ; the address, low byte first
+        MOV     r1, r0
+        SHLI    r1, 8
+        SHRI    r1, 8
+        ST      r1, r7, A0
+        SHRI    r0, 8
+        ST      r0, r7, A1
+
+; ------------------------------------------------------------ a request
+; Build it in FB: r5 the control field, r3 the user data count, r2 FB.
+main:   POP     r0
+        MOV     r2, r7
+        ADDI    r2, FB
+        LD      r5, r7, FCBS
+        ORI     r5, 0x10                ; FCV and the FCB
+        LDI     r3, 0
+        LDI     r4, 0x10                ; a fixed frame
+        MOV     r1, r0
+        SHLI    r1, 1                   ; C = bit 15: user data
+        BC      udata
+        CMPI    r0, 10                  ; C = 1: function 10 or more, FCV 1
+        BC      fcv
+        LDI     r5, 0
+        JMP     fcv
+udata:  SHLI    r0, 8
+        SHRI    r0, 8
+        MOV     r3, r0                  ; n, 1 .. 12
+        MOV     r1, r0
+        MOV     r6, r2
+        ADDI    r6, 7
+ubyte:  POP     r0
+        ST      r0, r6, 0
+        INC     r6
+        DJNZ    r1, ubyte
+        MOV     r0, r3
+        ADDI    r0, 3                   ; L = n + 3
+        ST      r0, r2, 1
+        ST      r0, r2, 2
+        LDI     r0, 3                   ; function 3
+        LDI     r4, 0x68                ; a variable frame
+fcv:    OR      r5, r5, r0
+        LDI     r1, 0x40                ; PRM
+        OR      r5, r5, r1
+        ST      r5, r2, 4
+        ST      r5, r7, CTL
+        ST      r4, r2, 3
+        LDI     r0, 0x68
+        ST      r0, r2, 0
+        LD      r0, r7, A0
+        ST      r0, r2, 5
+        LD      r0, r7, A1
+        ST      r0, r2, 6
+        LDI     r4, 0                   ; the checksum of C, A, data
+        MOV     r1, r3
+        ADDI    r1, 3
+        ADDI    r2, 4
+msum:   LD      r0, r2, 0
+        ADD     r4, r4, r0
+        INC     r2
+        DJNZ    r1, msum
+        ST      r4, r2, 0               ; CS (txbyte takes bits 7:0)
+        LDI     r0, 0x16
+        ST      r0, r2, 1
+        ADDI    r3, 6                   ; fixed: from byte 3, 6 bytes
+        MOV     r2, r7
+        ADDI    r2, FB + 3
+        LD      r0, r2, 0
+        CMPI    r0, 0x10
+        BZ      send
+        SUBI    r2, 3                   ; variable: from byte 0, n + 9
+        ADDI    r3, 3
+
+; Send it after 33 bit times of idle line; then listen.
+send:   SETD    0
+        WAITD   132
+        WAITD   132                     ; 264 ticks: 33 bit times
+sbyte:  LD      r0, r2, 0
+        INC     r2
+        CALL    txbyte
+        DJNZ    r3, sbyte
+        LD      r6, r7, TOUT
+
+; ------------------------------------------------------------ the answer
+; rxbyte returns a good character in r0; a time-out goes to tmo, a bad
+; character (parity, stop bit) to bad. The answer goes into RB from byte 3
+; (its start byte), then is checked: checksum, end byte, PRM 0, address.
+hunt:   CALL    rxbyte
+        LDI     r1, 0xE5                ; a single character: ACK
+        CMP     r0, r1
+        BZ      single
+        LDI     r3, 0                   ; a fixed frame: no user data
+        CMPI    r0, 0x10
+        BZ      rgo
+        LDI     r1, 0x68
+        CMP     r0, r1
+        BNZ     hunt                    ; nothing starts: hunt on
+        CALL    rxbyte                  ; L
+        MOV     r3, r0
+        CALL    rxbyte                  ; L again
+        CMP     r0, r3
+        BNZ     bad
+        CALL    rxbyte                  ; 68 again
+        CMP     r0, r1
+        BNZ     bad
+        SUBI    r3, 3                   ; n; C = 1: L >= 3
+        BNC     bad
+        CMPI    r3, MAXUD + 1
+        BC      bad                     ; more than the buffer holds
+rgo:    ST      r0, r7, RB + 3          ; 10 or 68
+        LDI     r4, 0                   ; the sum of every byte from C
+        MOV     r1, r3
+        ADDI    r1, 5                   ; C, A0, A1, the data, CS, 16
+        MOV     r2, r7
+        ADDI    r2, RB + 4
+rbyte:  CALL    rxbyte
+        ST      r0, r2, 0
+        INC     r2
+        ADD     r4, r4, r0
+        DJNZ    r1, rbyte
+        SUBI    r2, 2
+        LD      r0, r2, 0               ; CS
+        ADD     r0, r0, r0
+        ADDI    r0, 0x16
+        SUB     r4, r4, r0              ; (C + A + data) - CS, if the end is 16
+        SHLI    r4, 8                   ; Z = 1: the checksum is right
+        BNZ     bad
+        LD      r0, r2, 1               ; the end byte
+        CMPI    r0, 0x16
+        BNZ     bad
+        LD      r5, r7, RB + 4          ; C
+        LDI     r1, 0x40
+        TEST    r5, r1
+        BNZ     bad                     ; PRM 1: not an answer
+        LD      r0, r7, RB + 5
+        LD      r1, r7, A0
+        CMP     r0, r1
+        BNZ     bad
+        LD      r0, r7, RB + 6
+        LD      r1, r7, A1
+        CMP     r0, r1
+        BNZ     bad                     ; another address
+        LDI     r4, 0x80                ; the report's kind: variable
+        LD      r0, r7, RB + 3
+        CMPI    r0, 0x10
+        BNZ     good
+        LDI     r4, 0xC0                ; fixed
+        JMP     good
+single: MOV     r5, r0
+        LDI     r3, 0
+        LDI     r4, 0xB0
+
+; A good answer: the FCB toggles after a frame with FCV, is 1 after RESET
+; OF REMOTE LINK; then the report: (r4 | n) << 8 | c, then the data.
+good:   LD      r0, r7, CTL             ; the request's control field
+        LDI     r1, 0x10
+        TEST    r0, r1
+        BZ      nofcv
+        LD      r1, r7, FCBS
+        XORI    r1, 0x20
+        ST      r1, r7, FCBS
+        JMP     report
+nofcv:  ANDI    r0, 0x0F
+        BNZ     report
+        LDI     r1, 0x20                ; RESET OF REMOTE LINK answered
+        ST      r1, r7, FCBS
+report: OR      r0, r4, r3
+        SHLI    r0, 8
+        OR      r0, r0, r5
+        PUSH    r0
+        TEST    r3, r3
+        BNZ     rdata
+        JMP     main
+rdata:  MOV     r2, r7
+        ADDI    r2, RB + 7
+rloop:  LD      r0, r2, 0
+        INC     r2
+        PUSH    r0
+        DJNZ    r3, rloop
+        JMP     main
+
+; A spoilt answer or none: reported at once (the host sends the request
+; again; the FCB is unchanged, so the outstation takes it as a repeat).
+bad:
+tmo:    LDI     r0, 0
+        LDIH    r0, 0xD0
+        PUSH    r0
+        JMP     main
+
+; ------------------------------------------------------------ characters
+; rxbyte: wait up to r6 periods of CHUNK ticks for a start bit, then
+; receive one character. It returns only a good one, the byte in r0 (bits
+; 15:8 zero); when none came it jumps to tmo, and for a bad character (odd
+; parity or a low stop bit) to bad, so that no subroutine calls another
+; (the deadline checker lets every RET return after every CALL). WAITP finds the start
+; bit (a level, so one that came while the last byte was being handled is
+; not lost), SETD 0 anchors on it and SHI samples each of the nine bits
+; (the byte, then the parity bit) OVS / 2 ticks into it. Clobbers r0.
+rxbyte: SETD    CHUNK
+        WAITP   RX, 0, T
+        BNT     rxgo
+        DJNZ    r6, rxbyte
+        JMP     tmo                     ; timed out
+rxgo:   SETD    0                       ; anchor on the start edge
+        WAITD   OVS / 2                 ; the middle of the start bit
+        JP      RX, 1, rxbyte           ; high again: not a start bit
+        LDI     r0, 9
+        CSRW    CNT, r0
+rxbit:  WAITD   OVS
+        SHI                             ; a data bit or the parity bit
+        BNZ     rxbit
+        STSR    r0
+        SHRI    r0, 7                   ; the byte, the parity bit at bit 8
+        WAITD   OVS                     ; the middle of the stop bit
+        JP      RX, 0, rxbad
+        PAR     r0, r0                  ; C = 1: an odd count of ones
+        BC      rxbad
+        SHLI    r0, 8
+        SHRI    r0, 8
+        RET
+rxbad:  JMP     bad
+
+; txbyte: one character of the byte in bits 7:0 of r0, its start bit OVS
+; ticks after TD: the whole character (start bit, the byte LSB first, the
+; parity bit PAR gives, the stop bit) goes out of SR through 11 SHOs, so
+; the line stays at mark after it. Clobbers r0 and r1.
+txbyte: SHLI    r0, 8
+        SHRI    r0, 8
+        PAR     r0, r0                  ; C = the even parity bit
+        LDI     r1, 0
+        LDIH    r1, 0x04                ; the stop bit (bit 10)
+        BNC     tx1
+        LDIH    r1, 0x06                ; and the parity bit (bit 9)
+tx1:    SHLI    r0, 1                   ; the start bit (bit 0)
+        OR      r0, r0, r1
+        LDSR    r0
+        LDI     r0, 11
+        CSRW    CNT, r0
+tbit:   WAITD   OVS
+        SHO                             ; start, data, parity, stop
+        BNZ     tbit
+        RET
