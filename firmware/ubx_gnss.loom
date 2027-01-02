@@ -1,0 +1,288 @@
+; ubx_gnss.loom
+; A stand-in for a u-blox GNSS receiver's serial port, on two threads, so
+; ubx_host.loom has something to talk to on the same chip. Thread 2
+; sends, once an epoch, a UBX-NAV-PVT frame and an NMEA $GNTXT sentence
+; on the one line (UBX and NMEA share the port, as on a real receiver by
+; default), and answers requests from thread 3 between messages. Thread 3
+; parses the UBX frames the host sends on RX: a NAV-PVT poll (the message
+; with an empty payload) is answered with a NAV-PVT; a message of class
+; CFG is acknowledged with UBX-ACK-ACK; a message of any other class gets
+; UBX-ACK-NAK.
+;
+; Written on 2027-01-01, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): UBX is in no design
+; document. It uses the same hardware as ubx_host.loom (pins, deadlines,
+; timed flag waits, shared flags between its two threads, the bit
+; engine's SHO and SHI, built for the synchronous serial programs, and
+; LD/ST, built for device emulators' register files). No hardware knows
+; UBX, NMEA or a UART: the 8N1 framing, the frames, the Fletcher checksum,
+; the parser and the answers are firmware.
+;
+; The protocol is ubx_host.loom's (tools/protomodels/ubx.py cites u-blox
+; UBX-13003221 R28 and pyubx2). The NAV-PVT payload sent is a template in
+; data memory, two bytes a word, low byte first; at load it holds the
+; first NAV-PVT of pyubx2's mixed capture (tests/pygpsdata-MIXED3.log:
+; 2022-01-18 08:02:47, 3D fix, 7 satellites, lon -2.2402308, lat
+; 53.4507167), so the stand-in's NAV-PVT is that capture's frame byte for
+; byte. The sentence is a u-blox M8030's start-up text as pyubx2's
+; tests/pygpsdata-MIXED.log records it, $GNTXT,01,01,02,GPS;GLO;GAL;BDS*77
+; (a short whole sentence from those captures: the words are short).
+; Thread 2 computes the UBX checksum as it sends; the sentence is sent as
+; stored.
+;
+; What a real receiver does that the stand-in does not: it computes a
+; new solution every epoch (the template does not change unless the host
+; rewrites it); it sends many more messages and sentences, at rates that
+; UBX-CFG-MSG sets (the stand-in acknowledges every CFG message but
+; applies none, and keeps its baud rate); it answers polls of every
+; periodic and Get/Set message (the stand-in answers only the NAV-PVT
+; poll, takes any NAV-PVT it receives for a poll, and NAKs messages of
+; other classes, the program's choice for an unsupported class); it
+; checks a CFG message's id, length and contents before acknowledging it
+; (ACK-NAK when it is not processed); it keeps its epochs on a fixed one-second grid
+; (the stand-in waits a fixed time after each epoch's messages, so an
+; answer sent in the wait lengthens that epoch); and it queues answers
+; (the stand-in holds one: a second request that comes before thread 2
+; has sent the first replaces it). A message with a bad checksum is
+; ignored, as a real receiver ignores it; a low stop bit drops the frame
+; in progress. The sentence's words and the epoch are fixed.
+;
+; Rates: the host sets TICK_INT/TICK_FRAC before RUN: thread 2 to one bit,
+; thread 3 to a quarter bit (9600 baud at 45.45 MHz: 4734 + 217/256 and
+; 1183 + 182/256). Thread 3's pairs are proved for ticks of 48 clocks or
+; more, thread 2's for 16.
+;
+; Epoch: NAV-PVT (100 bytes), the sentence (36 bytes), then PER units of
+; 64 bit times (PER is a data word, 128 at load: each byte takes 11 bit
+; times, as thread 2 sends it, so the epoch is 1496 + 8192 = 9688 bit
+; times plus a few slots a byte, about one second at 9600 baud).
+; Requests arrive in the wait and are answered at once; a request that
+; comes while thread 2 sends waits for the end of the message.
+;
+; Data memory:
+;     PVTB 0x14A .. 0x179  the NAV-PVT block: 0x0701 (class, id), 92
+;                          (length), then the payload, 46 words, byte 2k
+;                          in bits 7:0 and byte 2k + 1 in bits 15:8
+;     ACKB 0x17A .. 0x17C  the answer's block (ACK-ACK or ACK-NAK)
+;     REQ  0x17D  the request's class << 8 | id
+;     REQK 0x17E  0 ACK-NAK, 1 ACK-ACK, 2 send a NAV-PVT (a poll)
+;     NMEA 0x1DC .. 0x1ED  the sentence, 18 words, two characters a word
+;                          (first in bits 7:0), CR LF included
+;     PER  0x1EE  the wait after an epoch's messages, units of 64 bit times
+; Pins: TX = OUT1 (to the host's RX), RX = IN1 (from the host's TX).
+; With ubx_host.loom: OUT0 wired to IN1 and OUT1 to IN0 on the board, and
+; all four threads run; ubx_host's words at 0x1F0 .. 0x1FF are left free.
+; Words: 238 (166 code, 72 data): thread 2's quarter (its code, PVTB ..
+; REQK) and thread 3's up to 0x1EE (its code, NMEA, PER); threads 0 and
+; 1 are left for ubx_host.loom (the two take 506 of the 512 words).
+
+        .imem   512
+        .pins   TX = OUT1, RX = IN1
+        .equ    NOPIN = 31
+        .equ    OVS = 4
+        .equ    SYNC1 = 0xB5
+        .equ    SYNC2 = 0x62
+        .equ    UNIT = 64
+        .equ    FL_REQ = 2              ; shared flag: a request is stored
+        .equ    NMEAW = 18
+
+; Thread 2: registers r0 a pointer, r1 a count, r2 the wait's units,
+; r3 and r4 the Fletcher sums, r5 the request, r6 scratch, r7 the byte.
+        .thread 2
+        .tick   16
+        .csr    BE_PINS, (pin(RX) << 5) | pin(TX)
+        SETP    TX, 1                   ; the line idles high
+epoch:  CALL    pvt                     ; the NAV-PVT
+        MOV16   r0, NMEA                ; the sentence
+        LDI     r1, NMEAW
+nchar:  LD      r7, r0, 0               ; two characters a word
+        CALL    txb
+        LD      r7, r0, 0
+        SHRI    r7, 8
+        CALL    txb
+        INC     r0
+        DJNZ    r1, nchar
+        LD      r2, r0, 0               ; PER, the word after the sentence
+gunit:  SETD    UNIT
+gwait:  WAITS   FL_REQ, T               ; a request, or the unit ends
+        BT      gnext
+        MOV16   r0, ACKB                ; answer it now
+        LD      r5, r0, REQ - ACKB
+        LD      r1, r0, REQK - ACKB
+        CMPI    r1, 2
+        BZ      poll                    ; a poll: the NAV-PVT
+ackf:   SWAP    r1, r1                  ; ACK-ACK (id 1) or ACK-NAK (id 0)
+        ORI     r1, 5
+        ST      r1, r0, 0
+        SWAP    r5, r5                  ; the class and id answered
+        ST      r5, r0, 2
+        LDI     r1, 3
+        CALL    frame
+        JMP     gunit                   ; the unit starts again
+poll:   CALL    pvt
+        JMP     gunit
+gnext:  DJNZ    r2, gunit
+        JMP     epoch
+
+pvt:    MOV16   r0, PVTB
+        LDI     r1, 48
+; A UBX frame from a block of r1 words at r0, two bytes a word, low byte
+; first: class and id, the length, the payload. The sums are taken here.
+frame:  LDI     r3, 0
+        LDI     r4, 0
+        LDI     r7, SYNC1
+        CALL    txb
+        LDI     r7, SYNC2
+        CALL    txb
+fword:  LD      r7, r0, 0
+        SHLI    r7, 8
+        SHRI    r7, 8                   ; the low byte
+        CALL    txc
+        LD      r7, r0, 0
+        SHRI    r7, 8                   ; the high byte
+        CALL    txc
+        INC     r0
+        DJNZ    r1, fword
+        MOV     r7, r3                  ; CK_A, CK_B: SHO sends bits 7:0 only
+        CALL    txb
+        MOV     r7, r4
+        JMP     txb                     ; its RET returns from frame
+
+; Send r7 bits 7:0 as one 8N1 frame; txc adds it to the checksum first.
+txc:    ADD     r3, r3, r7
+        ADD     r4, r4, r3
+txb:    LDSR    r7
+        LDI     r6, 8
+        CSRW    CNT, r6
+        SETD    0
+        WAITD   1                       ; on the tick
+        SETP    TX, 0                   ; start bit
+txbit:  WAITD   1
+        SHO                             ; data bits, LSB first; Z on the eighth
+        BNZ     txbit
+        WAITD   1
+        SETP    TX, 1                   ; stop bit
+        WAITD   1
+        RET
+
+; Thread 2's data: the NAV-PVT block (pyubx2's capture at load), the
+; answer's block and the request (REQ, REQK).
+PVTB:   .word   0x0701, 92              ; NAV-PVT, length 92
+TPL:    .word   0xFEA8, 0x0C06, 0x07E6, 0x1201, 0x0208, 0x372F, 0x0025, 0x0000  ; bytes 0, 1 .. 90, 91
+        .word   0x52EF, 0xFFFD, 0x0103, 0x07EA, 0x2AFC, 0xFEAA, 0xEE9F, 0x1FDB
+        .word   0x4CAA, 0x0001, 0x8F46, 0x0000, 0x22DF, 0x0000, 0x1C5D, 0x0000
+        .word   0xFF93, 0xFFFF, 0xFFFC, 0xFFFF, 0x0007, 0x0000, 0x006D, 0x0000
+        .word   0x0000, 0x0000, 0x0368, 0x0000, 0x6CDC, 0x009E, 0x00F4, 0x0000
+        .word   0x13EE, 0x2F4F, 0x0000, 0x0000, 0x0000, 0x0000
+ACKB:   .word   0, 2, 0                 ; the answer's block
+REQ:    .word   0
+REQK:   .word   0
+
+
+; Thread 3: ubx_host.loom's parser without the payload store. Registers
+; r0 the frame's class << 8 | id, r1 the byte's index in the frame, r2
+; the index of CK_A (0xFFxx until the length is known), r3 and r4 the
+; Fletcher sums (then the checksum differences), r6 scratch, r7 the byte.
+        .thread 3
+        .tick   48
+        .csr    BE_PINS, (pin(RX) << 5) | NOPIN   ; (r1 = 0 from reset: SEMANTICS 5)
+        WAITP   RX, 1                   ; the line idle first
+hunt:   WAITP   RX, 0                   ; a start bit (low)
+        SETD    0                       ; anchor on the start edge
+        WAITD   OVS / 2                 ; the middle of the start bit
+        JP      RX, 1, hunt             ; high again: a glitch
+        LDI     r6, 8
+        CSRW    CNT, r6
+rbit:   WAITD   OVS                     ; the middle of the next data bit
+        SHI                             ; LSB first into SR 15:8; Z on the eighth
+        BNZ     rbit
+
+; The stop window.
+        STSR    r7
+        SHRI    r7, 8
+        CMPI    r1, 2
+        BC      body                    ; inside a frame
+        LDI     r6, SYNC1
+        CMP     r7, r6
+        BZ      s1                      ; 0xB5: index 1
+        TEST    r1, r1
+        BZ      stop                    ; skipped
+        LDI     r6, SYNC2
+        CMP     r7, r6
+        LDI     r1, 0                   ; (LDI keeps Z)
+        BNZ     stop                    ; not 0x62: back to the search
+        LDI     r1, 2                   ; a frame: the class is next
+        LDI     r3, 0
+        LDI     r4, 0
+        NOT     r2, r3
+        JMP     stop
+s1:     LDI     r1, 1
+        JMP     stop
+body:   CMP     r1, r2
+        BC      tail                    ; a checksum byte
+        ADD     r3, r3, r7              ; Fletcher, unmasked
+        ADD     r4, r4, r3
+        CMPI    r1, 6
+        BNC     head                    ; payload bytes are only summed
+next:   INC     r1
+stop:   WAITD   OVS                     ; the middle of the stop bit
+        JP      RX, 0, ferr
+        JMP     hunt
+ferr:   LDI     r1, 0                   ; a framing error: the frame is dropped
+        WAITP   RX, 1
+        JMP     hunt
+
+head:   CMPI    r1, 4
+        BC      hlen
+        CMPI    r1, 3
+        BZ      hid
+        SWAP    r0, r7                  ; the class, in bits 15:8
+        JMP     next
+hid:    OR      r0, r0, r7              ; the id
+        JMP     next
+hlen:   BNZ     hlenh                   ; (flags of CMPI r1, 4)
+        MOV     r2, r7
+        LDIH    r2, 0xFF
+        JMP     next
+hlenh:  TEST    r7, r7
+        LDI     r1, 0                   ; (LDI keeps Z)
+        BNZ     stop                    ; a length above 255: dropped
+        SHLI    r2, 8
+        SHRI    r2, 8
+        ADDI    r2, 6                   ; CK_A's index
+        LDI     r1, 6
+        JMP     stop
+
+; The checksum bytes, then the answer.
+tail:   BNZ     ckb                     ; (flags of CMP r1, r2)
+        SUB     r3, r3, r7
+        SHLI    r3, 8
+        JMP     next
+ckb:    SUB     r4, r4, r7
+        SHLI    r4, 8
+        OR      r4, r4, r3              ; zero iff both bytes agree
+        LDI     r1, 0
+        BNZ     stop                    ; a bad checksum: ignored
+        LDI     r4, 2                   ; a NAV-PVT poll (0x01 0x07, length 0)
+        LDI     r6, 0x07
+        LDIH    r6, 0x01
+        CMP     r0, r6
+        BZ      req                     ; (any NAV-PVT input is taken as a poll)
+        MOV     r6, r0
+        SHRI    r6, 8
+        CMPI    r6, 6                   ; class CFG: ACK-ACK, others ACK-NAK
+        LDI     r4, 0
+        BNZ     req
+        LDI     r4, 1
+req:    MOV16   r6, REQ
+        ST      r0, r6, 0
+        ST      r4, r6, REQK - REQ
+        SIG     FL_REQ
+        JMP     stop
+
+; Thread 3's data: the sentence, two characters a word, then PER.
+        .thread 3
+NMEA:   .word   0x4724, 0x544E, 0x5458, 0x302C, 0x2C31, 0x3130, 0x302C, 0x2C32  ; $GNTXT,01,01,02,GPS;GLO;GAL;BDS*77 CR LF
+        .word   0x5047, 0x3B53, 0x4C47, 0x3B4F, 0x4147, 0x3B4C, 0x4442, 0x2A53
+        .word   0x3737, 0x0A0D
+PER:    .word   128                     ; 128 x 64 bit times after the messages
