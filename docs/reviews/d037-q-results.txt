@@ -87,8 +87,8 @@
 #   sg13cmos5l_udp.v 5491a3edf7468792b5222e7abe057e0583a407c01b2086d4fd44a55b6cf88055,
 #   sg13cmos5l_io.v ae986803821a9d6c3af9c221c33c3aa58ca23c283d3ad93ed4b3a2c45d6ccb4d.
 #
-# Totals: 99 groups (q1 to q99), all 99 PASS, 0 FAIL. 100 result lines below, all PASS: q55 has two
-#   lines. Scenarios: 100 run (q55 twice, on the first and on the fixed USB PD program), 100 passed,
+# Totals: 102 groups (q1 to q102), all 102 PASS, 0 FAIL. 103 result lines below, all PASS: q55 has two
+#   lines. Scenarios: 103 run (q55 twice, on the first and on the fixed USB PD program), 103 passed,
 #   0 failed, 0 skipped.
 # Group q23 re-runs a gate 7 scenario (group a6) on the corrected MBP firmware (7e69c73).
 # q31 to q33 are the PDM microphone, the Sega 6-button pad and HP-IL; q34 to q37 are the four
@@ -208,6 +208,9 @@ q96   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 1146  real_s 1005.90 
 q97   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2977  real_s 1386.09  exit 0  2026-12-28  test_bdm_host_and_target_together
 q98   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2941  real_s 1839.30  exit 0  2026-12-28  test_g3ruh_rx_locks_from_wrong_state
 q99   PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2171  real_s 1401.53  exit 0  2026-12-28  test_dnp3_master_link_status
+q100  PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2697  real_s 4436.17  exit 0  2027-01-02  test_ubx_host_cfg_msg_acked
+q101  PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 3815  real_s 4365.73  exit 0  2027-01-02  test_osdp_cp_retry_keeps_the_sqn
+q102  PASS test_fw   scenarios 1 passed 1 failed 0  sim_us 2177  real_s 3022.77  exit 0  2027-01-02  test_iec101_outstation_status
 
 # Earlier runs, other cell-model files (2026-12-18 and 2026-12-19). Superseded by the runs above;
 # kept so nothing is lost.

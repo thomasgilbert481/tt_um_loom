@@ -1,6 +1,6 @@
 # Protocol families: what kinds of line discipline Loom was reprogrammed for
 
-`firmware/` holds 345 programs: the 341 counted on this page, and
+`firmware/` holds 351 programs: the 347 counted on this page, and
 `eth_tx`, `eth_rx`, `eth_echo` and `hc595_seg7`, which are outside the count (see the end of the page). A count of programs says little on its own:
 a transmitter and its receiver are two programs, and many protocols share
 their bit-level discipline with an earlier one. This page groups the
@@ -14,11 +14,11 @@ program that needed a new idiom and what the later members reused.
   (America/New_York) at commit `15c77bd` of branch `win`, from the
   files in `firmware/*.loom`, not from memory, and checked again at
   `9c5b468` (no change under `firmware/` between the two).
-- The counts in the summary and the family tables are from 2026-12-28.
-  The last entry under [Recounting](#recounting), at `e0226c0`
-  and `505ae91`, brings them to 345 files, 341 of them in
-  exactly one row. `python -m tools.counts` at `a54a5b0` (2026-12-28)
-  also counts 345 programs.
+- The counts in the summary and the family tables are from 2027-01-02.
+  The last entry under [Recounting](#recounting), at `009df60`,
+  `27b175c` and `4c6ee4e`, brings them to 351 files, 347 of them in
+  exactly one row. `python -m tools.counts` at `86ce33c` (2027-01-02)
+  also counts 351 programs.
 - The date of a program is the author date of the commit that added the
   file: `git log --diff-filter=A --format=%aI -- firmware/<p>.loom`. A
   header's "Written on" date can be earlier, because programs were written
@@ -62,12 +62,13 @@ commits are under [Recounting](#recounting).
 | 2026-12-25 | two CCSDS CLTU, two JJY, two SMBus; then two Bluetooth LE advertising, two IEEE 802.15.4 O-QPSK; then two Arm ITM trace (SWO); then the CAN FD receiver; then late, two AIS, two SSR Mode A/C, two VHF DSC | 6 + 4 + 2 + 1 + 6 | 3 + 2 + 1 + 0 + 3 | 291 | 158 |
 | 2026-12-26 | two SGPIO, two eBUS; then two FlySky i-BUS, two INSTEON, two ACARS; then two Toyota TPMS, two Daikin infrared | 4 + 6 + 4 | 2 + 3 + 2 | 305 | 165 |
 | 2026-12-28 | two COSPAS-SARSAT, two FLEX, two DisplayPort AUX; then the Wake-on-LAN listener, two EnOcean, two MAVLink; then two Philips RC-MM, two PIC ICSP, two HCS08 BDM; then two G3RUH packet radio, two DNP3 | 6 + 5 + 6 + 4 | 3 + 3 + 3 + 2 | 326 | 176 |
+| 2027-01-02 | two u-blox UBX, two IEC 60870-5-101, two OSDP | 6 | 3 | 332 | 179 |
 
 ## Summary
 
 | # | Family | Programs (design / post) | Protocols (design / post) | First post-hardware program | Added |
 |---|---|---|---|---|---|
-| F1 | Async start-stop character serial | 57 (4 / 53) | 29 (1 / 28) | `lin_master`, `lin_slave` | 2026-10-25 |
+| F1 | Async start-stop character serial | 63 (4 / 59) | 32 (1 / 31) | `lin_master`, `lin_slave` | 2026-10-25 |
 | F2 | Synchronous serial with a separate clock line | 38 (4 / 34) | 22 (3 / 19) | `mdio_manager`, `mdio_phy` | 2026-11-03 |
 | F3 | Open-drain two-wire clocked bus | 19 (3 / 16) | 10 (2 / 8) | `tm1637_controller`, `tm1637_device` | 2026-11-05 |
 | F4 | Single-wire open-drain time slots | 16 (0 / 16) | 8 (0 / 8) | `onewire_master`, `onewire_device` | 2026-10-25 |
@@ -79,9 +80,9 @@ commits are under [Recounting](#recounting).
 | F10 | Multi-phase motion signals | 4 (0 / 4) | 3 (0 / 3) | `quad_decoder`, `quad_generator` | 2026-11-03 |
 | F11 | Shared bus with arbitration, collision or token | 19 (1 / 18) | 14 (1 / 13) | `knx_device` | 2026-11-05 |
 | F12 | Two-thread bridges and live reprogramming | 10 (0 / 10) | none new | `bridge_uart_dmx` | 2026-11-03 |
-| | **Total** | **341 (15 / 326)** | **186 (10 / 176)** | | |
+| | **Total** | **347 (15 / 332)** | **189 (10 / 179)** | | |
 
-In one line: **12 families, 186 protocols (176 of them post-hardware), 341
+In one line: **12 families, 189 protocols (179 of them post-hardware), 347
 programs.** Five families (F4, F7, F8, F9, F10) have no design target in
 them at all: every program there is a kind of line Loom was not built for.
 The bridges add no protocol; they show two protocols running on two threads
@@ -123,6 +124,9 @@ receiver times every bit from that edge. No clock line.
 | FlySky i-BUS (115200 baud 8N1): the servo stream and the half-duplex sensor bus | `ibus_servo_rx`, `ibus_sensor` | 2026-12-26 |
 | MAVLink 2 over a UART (8N1; CRC-16/MCRF4XX with CRC_EXTRA), a flight-controller node and a ground-station parser | `mavlink_node`, `mavlink_gcs` | 2026-12-28 |
 | DNP3 serial data link layer (8N1; a CRC after the header and after every 16-byte block), master and outstation | `dnp3_master`, `dnp3_outstation` | 2026-12-28 |
+| u-blox UBX binary GNSS protocol over a UART (8N1; an 8-bit Fletcher checksum), a host and a receiver stand-in | `ubx_host`, `ubx_gnss` | 2027-01-02 |
+| IEC 60870-5-101 link layer, FT 1.2 (8E1; an arithmetic checksum), master and outstation | `iec101_master`, `iec101_outstation` | 2027-01-02 |
+| OSDP over RS-485 (8N1; CRC-16/AUG-CCITT), control panel and reader | `osdp_cp`, `osdp_pd` | 2027-01-02 |
 
 - **First post-hardware:** `lin_master` and `lin_slave` (2026-10-25).
 - **Idiom it needed first:** clock recovery in firmware. Loom has no
@@ -326,6 +330,45 @@ receiver times every bit from that edge. No clock line.
   bytes of user data and the master 32; together they fill 499 of the
   512 words, with threads 1 and 3 stopped (headers of
   `dnp3_master.loom` and `dnp3_outstation.loom`).
+- `ubx_host` and `ubx_gnss` (the u-blox UBX binary protocol of GNSS
+  receivers, 2027-01-02) are the binary partner of `bridge_nmea_lcd`
+  (F12), which reads the NMEA text that shares the receiver's port, and
+  sit beside `mavlink_node` and `mavlink_gcs`: 8N1 frames with a sync and
+  a check. New: binary frames picked out of a text stream (everything but
+  0xB5 between frames is skipped), and a Fletcher checksum kept in
+  firmware as two 16-bit sums, because the CRC unit computes CRCs only.
+  A length over 255 is dropped by the program's choice. The host runs on
+  threads 0 and 1, the stand-in for a receiver on threads 2 and 3; it
+  sends one fixed epoch and answers three kinds of message. From u-blox
+  document UBX-13003221 R28; pyubx2's CFG-MSG, ACK-ACK and a captured
+  NAV-PVT match byte for byte. Together 506 of the 512 words (headers of
+  `ubx_host.loom` and `ubx_gnss.loom`).
+- `iec101_master` and `iec101_outstation` (the IEC 60870-5-101 link
+  layer, FT 1.2, the serial telecontrol link of European grids,
+  2027-01-02) read as a pair with `dnp3_master` and `dnp3_outstation`: a
+  primary polls, a secondary answers, the FCB marks a repeat. New: 8E1
+  characters, even parity by `PAR` and each character moved whole
+  through SR by `SHI` and `SHO`; three frame kinds and an arithmetic
+  checksum checked in one pass. Link layer only: the ASDU bytes are
+  carried, not interpreted. The IEC parts were not read; the rules follow
+  lib60870, read by file and function, and Wireshark's `packet-iec104.c`
+  agrees; three of Beckhoff's TF6500 telegrams match byte for byte. To
+  fit 510 of the 512 words, user data is cut to 8 bytes each way, the
+  master has no retries (the host resends, and the FCB makes it a
+  repeat), and the outstation has one queue, ACD and DFC 0 and no error
+  reports (headers of `iec101_master.loom` and `iec101_outstation.loom`).
+- `osdp_cp` and `osdp_pd` (OSDP on RS-485, 2027-01-02) are the successors
+  of `wiegand_panel` and `wiegand_reader` (F6): the same card read in a
+  packet with an address, a sequence number and a CRC. They are here, not
+  in F6, because the line is 8N1 characters on a half-duplex bus, each
+  program driving the transceiver's DE pin two idle characters after the
+  last byte on the line. New: OSDP's CRC runs MSB first over bytes sent
+  LSB first, so the CRC unit cannot follow the wire; the programs feed it
+  from the packet buffer with `SHO` aimed at index 31, which is no pin.
+  No secure channel. The SIA specification was not read; the figures
+  follow LibOSDP 862e6b9, and its five test packets match byte for byte.
+  Together 508 of the 512 words (headers of `osdp_cp.loom` and
+  `osdp_pd.loom`).
 
 ## F2. Synchronous serial with a separate clock line
 
@@ -2045,7 +2088,7 @@ carrier and differ in the code they key. `dshot_bidir` extends `dshot_tx`,
 `hot_swap_dshot` reuses it, and `rdm_responder` extends `dmx_fixture`.
 `bridge_uart_lcd` and `bridge_nmea_lcd` share the LCD thread. Among the
 design targets, `uart_hello` is the M1 acceptance program and repeats
-`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus, PROFIBUS DP, UPDI, DF1, DNP3)
+`uart_tx`'s framing. Much of F1 (Modbus RTU, IEC 62056-21, MDB, SDI-12, CRSF, MIDI, S.Port, ccTalk, SIO, M-Bus, PROFIBUS DP, UPDI, DF1, DNP3, UBX, IEC 101, OSDP)
 is the same UART bit timing with a different frame and link layer above
 it: real protocols with their own timing rules (silences, breaks, a
 ninth bit), but not a new line discipline.
@@ -2528,3 +2571,14 @@ submission, 033939f (`src/` unchanged at a54a5b0, which holds all
 four), under the same rules as the 157, so they count: 326
 post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 159
 on 033939f's. 345 files, 341 of them in exactly one row.
+
+Added 2027-01-02 at 009df60, 27b175c and 4c6ee4e (six programs, three
+new protocols, in the count): `ubx_host` and `ubx_gnss` (F1: a u-blox
+UBX host and a receiver stand-in), `iec101_master` and
+`iec101_outstation` (F1: an IEC 60870-5-101 link layer master and
+outstation) and `osdp_cp` and `osdp_pd` (F1: an OSDP control panel and
+reader on RS-485). Written on 2027-01-01 and 2027-01-02 on the RTL of
+the submission, 033939f (`src/` unchanged at 86ce33c, which holds all
+six), under the same rules as the 157, so they count: 332
+post-hardware programs, 157 on fdd16ef's RTL, ten on 19a5513's and 165
+on 033939f's. 351 files, 347 of them in exactly one row.

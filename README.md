@@ -18,14 +18,14 @@ and receive 10 Mbit Ethernet (10BASE-T).
 
 - **It speaks wire protocols in software.** You load a short program over
   SPI and the chip becomes a UART, an I2C device, a USB mouse or a DMX
-  lighting controller. It has been shown on 186 protocols.
+  lighting controller. It has been shown on 189 protocols.
 - **It sends and receives 10 Mbit Ethernet.** A serializer sends; on
   receive the chip's phase-tracking loop recovers the clock, and the chip
   decodes the Manchester code, finds the frame start and checks the CRC-32.
   The board adds magnetics, two comparators and a delay line whose three
   taps only give the loop finer samples ([docs/ETHERNET.md](docs/ETHERNET.md)).
 - **It handles protocols nobody planned for.** After the hardware was
-  finished, programs for 176 protocols that Loom was not designed for were
+  finished, programs for 179 protocols that Loom was not designed for were
   written and tested. None of them needed a change to the hardware.
 - **Its timing can be read off the listing.** Four threads take turns on
   one pipeline, a turn every four clocks, each with a deadline timer that
@@ -36,7 +36,7 @@ and receive 10 Mbit Ethernet (10BASE-T).
   is compared with the RTL on every clock of random programs. Formal
   proofs cover the scheduler, thread isolation and both Ethernet blocks,
   and mutation testing scores the tests. On the submitted gate-level
-  netlist with typical-corner cell delays, all 237 firmware scenario runs
+  netlist with typical-corner cell delays, all 240 firmware scenario runs
   passed.
 - **It has not met silicon yet.** Nothing has run on hardware, and no
   Ethernet board front end was built. The chip is signed off at every
@@ -192,19 +192,19 @@ and waiting included, is longer: median 78 minutes an item, measured on
 [FLEXIBILITY](docs/FLEXIBILITY.md#three-time-measures) sets the three
 measures side by side.
 
-After the 157, 169 more programs were written the same way, with no RTL
+After the 157, 175 more programs were written the same way, with no RTL
 change: 10, five pairs, on the RTL of 19a5513 (the submission until
 2026-12-15, with the Ethernet serializer and no receiver) from 2026-11-24
-to 2026-11-27, and 159 on the submitted RTL (`src/` as at 033939f) from
-2026-12-15 to 2026-12-28, for 87 more protocols. Three of the five pairs
+to 2026-11-27, and 165 on the submitted RTL (`src/` as at 033939f) from
+2026-12-15 to 2027-01-02, for 90 more protocols. Three of the five pairs
 needed idioms no earlier program had: direct-sequence spreading with
 despreading by correlation (IEEE 802.15.4 868 MHz), block sync by
 syndrome with no sync word (RDS), and a collision seen inside a bit,
 resolved by splitting the cards bit by bit (NFC-A). Each has a row in
 [Every post-hardware protocol](#every-post-hardware-protocol). That
-makes 326 programs written after the hardware froze (325 for protocols
+makes 332 programs written after the hardware froze (331 for protocols
 Loom was not designed for, plus `ps2_device`, the device side of PS/2,
-whose host side is a design target) and 176 protocols.
+whose host side is a design target) and 179 protocols.
 
 The HP-IL program (`hpil_device`, a device in the Hewlett-Packard
 Interface Loop) shows the checking at work. It was first written on
@@ -312,10 +312,10 @@ build it.
 | What | Result | Where |
 |---|---|---|
 | Hardened, 8x4 tiles | the hardware of `main` 033939f, Hazel job 2790134 (LibreLane 3.1.0.dev8, the IHP cmos5l PDK with Tiny Tapeout's configuration, a 22 ns clock, 19.7 h on 20 CPUs): 50,136 standard cells and the SRAM macro, 57.7 % utilisation; LVS 0 errors, routing DRC 0, antenna 0; setup and hold met at all three corners with no violation (sign-off also lists 4 max-slew and 1 max-fanout design-rule violations, not fixed; `docs/VERIFICATION.md` L5); the hosted precheck on the packaged GDS passed (`gds` run 49629084110) | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
-| Firmware scenarios with cell delays | every one of the 186 rows of [Every post-hardware protocol](#every-post-hardware-protocol) has a gate-level scenario that passed with typical-corner cell delays on the submitted netlist (SHA-256 9dcb8c94...d143). 173 groups and 237 runs (235 distinct), none failing: gate 7 on Hazel (job 2790176, 2026-12-14/15), 74 groups and 137 scenarios, the receiver's included; then q1 to q99 (99 groups and 100 runs), on the author's laptop (WSL, Icarus Verilog) from 2026-12-20 to 2026-12-28, with the same netlist, the submitted build's typical-corner SDF (cells only) and gate 7's cell-model files. This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [reviews/d037-gate7-results.txt](docs/reviews/d037-gate7-results.txt), [reviews/d037-q-results.txt](docs/reviews/d037-q-results.txt), and row by row [reviews/gl-coverage.md](docs/reviews/gl-coverage.md); [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list and [the night-by-night log](docs/VERIFICATION.md#gate-level-runs-q1-to-q99-night-by-night-2026-12-20-to-2026-12-28) |
+| Firmware scenarios with cell delays | every one of the 189 rows of [Every post-hardware protocol](#every-post-hardware-protocol) has a gate-level scenario that passed with typical-corner cell delays on the submitted netlist (SHA-256 9dcb8c94...d143). 176 groups and 240 runs (238 distinct), none failing: gate 7 on Hazel (job 2790176, 2026-12-14/15), 74 groups and 137 scenarios, the receiver's included; then q1 to q102 (102 groups and 103 runs), on the author's laptop (WSL, Icarus Verilog) from 2026-12-20 to 2027-01-02, with the same netlist, the submitted build's typical-corner SDF (cells only) and gate 7's cell-model files. This replaces CI gl_test, which the packaging-only `gds` workflow no longer runs | [reviews/d037-gate7-results.txt](docs/reviews/d037-gate7-results.txt), [reviews/d037-q-results.txt](docs/reviews/d037-q-results.txt), and row by row [reviews/gl-coverage.md](docs/reviews/gl-coverage.md); [docs/VERIFICATION.md](docs/VERIFICATION.md) L5 has the list and [the night-by-night log](docs/VERIFICATION.md#gate-level-runs-q1-to-q102-night-by-night-2026-12-20-to-2027-01-02) |
 | Earlier hardenings | 19a5513 (the serializer, no receiver, built in CI), 060094f and the fallback fdd16ef: every row, with its run, cells, slack and gate-level results | `docs/AREA.md`, [VERIFICATION_REPORT section 6](docs/VERIFICATION_REPORT.md#6-physical-results) |
 | Clock | Signed off at every corner at 45 MHz (22 ns): setup at the slow corner (1.08 V, 125 C) has +0.363 ns; typical +6.679 ns, fast +6.574 ns. The sign-off timing file `src/loom.sdc` declares one path false for setup, from the instruction memory's output to the host's debug-read register (16 flops), and a formal proof on the whole chip shows that path cannot carry a value in one cycle (`formal/dbgfp.sby`, explained in `docs/AREA.md`). 50 MHz (`info.yaml`) holds at the typical corner with about 4.7 ns to spare. Ethernet's 40 MHz is slower than the signed-off clock | [hardening/README.md](hardening/README.md), `docs/AREA.md` |
-| Protocols | 345 programs in `firmware/`: 15 written with the hardware; 326 after it (325 for protocols Loom was not designed for, plus `ps2_device`, the device side of a design target), 157 on fdd16ef's RTL, 10 on 19a5513's and 159 on the submitted RTL; 3 that drive the Ethernet blocks, written with them (`eth_tx`, `eth_rx`, `eth_echo`); and 1, the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
+| Protocols | 351 programs in `firmware/`: 15 written with the hardware; 332 after it (331 for protocols Loom was not designed for, plus `ps2_device`, the device side of a design target), 157 on fdd16ef's RTL, 10 on 19a5513's and 165 on the submitted RTL; 3 that drive the Ethernet blocks, written with them (`eth_tx`, `eth_rx`, `eth_echo`); and 1, the `hc595_seg7` trial. Each runs the same test bodies on the golden model and on the RTL through the SPI pads | `firmware/README.md`, `test/test_fw.py`, scenario counts in [Counts](docs/VERIFICATION_REPORT.md#counts) |
 | RTL against an independent golden model | lockstep co-simulation compared on every clock cycle, on constrained-random programs with the host port driven during the run, in every CI run; with the receiver's line driven, 200 seeds and no divergence | `test/test_cosim.py` |
 | Formal (SymbiYosys) | properties of the scheduler, FIFOs, timer, pins, SPI port, decoder and wait rule, proved for every depth (PDR or k-induction) apart from one bound checked to depth 40; thread isolation (a thread's state does not depend on what the other three run) proved for each of the four threads on a two-copy miter, with the receiver as a split proof; the serializer's and the receiver's properties (ERX-1 to ERX-14); the debug-read false path (DBG-FP). Four properties were false as first worded; each is a recorded finding, one of them a real bug | `formal/README.md` |
 | Mutation testing | the receiver: 1,363 one-line faults in `loom_erx.v`, 1,191 killed and 172 documented equivalents, none open; its wiring in the rest of the chip, 71 faults, 65 killed and 6 equivalent. On 19a5513's RTL, the two modules changed since the freeze-time run: 385 faults, none open. The freeze-time run (d1ea0ac, 2026-09-29, 911 faults) found eleven test holes (closed) and one real bug (BUGS 11, fixed) | `docs/VERIFICATION.md` L7 |
@@ -329,8 +329,8 @@ The measured counts in this README (programs, test modules, scenarios,
 `.bounded` lines and BUGS rows) come from `python -m tools.counts`.
 Protocol, family, gate-level and CI counts are counted by hand or given
 by the run they cite, and so is the split of the programs written after
-the hardware: the script counts 330 `.loom` files that are not design
-targets, and the 326 leave out `eth_tx`, `eth_rx`, `eth_echo` and
+the hardware: the script counts 336 `.loom` files that are not design
+targets, and the 332 leave out `eth_tx`, `eth_rx`, `eth_echo` and
 `hc595_seg7`. The table, with the source of each figure, is in
 [docs/VERIFICATION_REPORT.md, Counts](docs/VERIFICATION_REPORT.md#counts).
 
@@ -493,7 +493,7 @@ which also gives the other two time measures and how they nest).
   engine's NRZI decoder (built for USB) and a 5b/4b table read with `LD`
   (built for device emulation).
 
-Every post-hardware protocol and bridge, 176 protocols and 10 bridges in
+Every post-hardware protocol and bridge, 179 protocols and 10 bridges in
 12 families, has a row in
 [the full table](#every-post-hardware-protocol) after the limitations.
 
@@ -594,8 +594,8 @@ follow.
 - "Every deadline proved" has two kinds of exception, both declared in
   the program and both read by `--strict`:
   - `.bounded`: the checker accepts a stated bound instead of proving
-    it. There are 213 in 129 programs (`python -m tools.counts` at
-    a54a5b0, which
+    it. There are 215 in 131 programs (`python -m tools.counts` at
+    86ce33c, which
     also counts a declaration after a label, as in `cmd: .bounded`);
     `eth_rx` has 2 and `eth_echo` 5. Most are a `POP` just after a wait
     that found the FIFO not empty. Each is justified in its program's
@@ -639,17 +639,17 @@ follow.
 One row for each protocol and bridge written after the hardware was
 complete, grouped by line discipline in the order of
 [docs/FAMILIES.md](docs/FAMILIES.md), which has the first program of
-each family and what the later ones reused. The table has 186 rows: 176
+each family and what the later ones reused. The table has 189 rows: 179
 protocols, and 10 rows of family F12 (bridges and live reprogramming).
-Together they use 325 of the 326 post-hardware programs, all in
+Together they use 331 of the 332 post-hardware programs, all in
 `firmware/`, each with a row (time to green, words and commit) in
 [docs/FLEXIBILITY.md](docs/FLEXIBILITY.md). The one left out, `ps2_device`,
 is the device side of PS/2, a design-target protocol, so it has no row
 here; FAMILIES.md places it in the PS/2 row of F3.
 
 FAMILIES.md counts more because it also places the 15 programs written
-with the hardware, for 10 design-target protocols: 176 + 10 = 186
-protocols and 326 + 15 = 341 programs.
+with the hardware, for 10 design-target protocols: 179 + 10 = 189
+protocols and 332 + 15 = 347 programs.
 
 Families: F1 async start-stop serial, F2 synchronous serial with a
 clock line, F3 open-drain two-wire bus, F4 single-wire open-drain time
@@ -688,6 +688,9 @@ token, F12 bridges and live reprogramming.
 | F1 | FlySky i-BUS (115200 baud 8N1): servo receiver and sensor | `ibus_servo_rx`, `ibus_sensor` | 32-byte servo frames (14 slots and a checksum) found by the 500 us gap, the slot table published only for a good frame, lost frames counted at a 7 ms period; two sensors on the half-duplex sensor wire answering discover, type and value polls 11.5 bits (about 100 us) after the poll, `OEP` turning the wire round; no formal standard: from Betaflight, IBusBM and ArduPilot, file by file, IBusBM's captured servo frame and ArduPilot's four worked sensor packets reproduced byte for byte; the 7 ms period, the 100 us answer delay and the frame gap unchecked; a low stop bit stalls reception; the sensor answers the host's base address and the next, not the next free one; RTL servo frames 0.6 ms apart; no servo transmitter; the two run together on threads 0 and 1 |
 | F1 | MAVLink 2 (UART 8N1), a flight-controller node and a ground-station parser | `mavlink_node`, `mavlink_gcs` | the CRC-16/MCRF4XX on the CRC unit fed LSB first and turned round by `REV`, CRC_EXTRA folded in by `SHO` to pin 31; truncated payloads filled with zeros, the C library's drop rules, sequence gaps counted, a double buffer; the node uses the GCS program as its receiver, together 500 of 512 words; HEARTBEAT and ARM_DISARM only; no signing; CRC_EXTRA computed from the XML and checked against the C headers; pymavlink not installed, so HEARTBEAT checked against the model; 230400 and 57600 baud are common settings no document fixes; the GCS's longest path proved with zero slack |
 | F1 | DNP3 serial data link layer (8N1; the SCADA link of utilities), master and outstation | `dnp3_master`, `dnp3_outstation` | frames from 05 64 with a header CRC and a CRC after every 16-byte block; the CRC unit (built for USB's CRC16) loaded with DNP3's 0x3D65, every CRC checked by the catalogue residue 0x66C5 without keeping the received bytes; the FCB, time-out and retries on the master, opendnp3's secondary rules on the outstation; link layer only, no transport or application layer; RevEng CRC-16/DNP check value and residue tested; opendnp3 read by file and function, no line numbers, Wireshark `packet-dnp.c` agrees; IEEE 1815 could not be read; opendnp3's published reset, user-data and ACK frames matched byte for byte; before a reset CONFIRMED USER DATA is ignored, not NACKed, as opendnp3 does; outstation buffer 20 bytes; together 499 of 512 words; one outstation scenario moved to model-only to keep the CI budget |
+| F1 | u-blox UBX binary GNSS protocol (UART 8N1, shared with NMEA text), a host and a receiver stand-in | `ubx_host`, `ubx_gnss` | binary frames picked out of a mixed NMEA and UBX stream (everything but 0xB5 between frames skipped); the 8-bit Fletcher checksum in firmware as two 16-bit sums, because the CRC unit computes CRCs only; lengths over 255 dropped, the program's choice; the host frames a CFG message and waits for ACK-ACK or ACK-NAK with a one-second time-out, and reports NAV-PVT fields from a double buffer; the stand-in sends one fixed epoch (NAV-PVT, then $GNTXT), ACKs every CFG message, answers a NAV-PVT poll and NAKs other classes, applying nothing; from u-blox UBX-13003221 R28; pyubx2's CFG-MSG, ACK-ACK and captured NAV-PVT byte for byte; samples on a quarter-bit grid, receivers to about 236000 baud; together 506 of 512 words; the RTL ran a scaled 200-clock bit, 9600 baud on the model |
+| F1 | IEC 60870-5-101 link layer, FT 1.2 (8E1; the serial telecontrol link of European grids), master and outstation | `iec101_master`, `iec101_outstation` | unbalanced mode, the pair read beside DNP3's; each 11-bit character moved whole through SR, even parity by `PAR`; three frame kinds and an arithmetic checksum checked in one pass; link layer only, ASDU bytes carried, not interpreted; the IEC parts not read: lib60870 by file and function, Wireshark `packet-iec104.c` agrees, three Beckhoff TF6500 telegrams byte for byte; user data cut to 8 bytes each way to fit, so Beckhoff's 12-byte ASDU does not fit; the master has no retries: the host resends, and the unchanged FCB makes it a repeat; one queue for both classes, ACD and DFC always 0; no error reports; the 33-bit idle is stated by no source read, kept and measured; 0xA2 not accepted, as lib60870; together 510 of 512 words, threads 1 and 3 stop; the RTL ran a scaled 256-clock bit, 9600 baud on the model |
+| F1 | OSDP over RS-485 (8N1; Wiegand's successor between door controller and card reader), control panel and reader | `osdp_cp`, `osdp_pd` | packets with the mark byte, address, sequence number and CRC on a half-duplex bus, each program driving DE two idle characters after the line's last byte; OSDP's CRC runs MSB first on an LSB-first UART, so the CRC unit is fed from the buffer by `SHO` to pin 31, which is no pin; no secure channel; SIA specification not read: LibOSDP 862e6b9 by file, CRC-16/SPI-FUJITSU check value 0xE5CC tested, five LibOSDP packets byte for byte; the PD answers its own address only, in CRC mode only, one LED record, cards up to 40 bits, no NAK 2; the turnaround gained one tick after a 9600-baud run found it 99 clocks short; the 200 ms reply limit reached only at 9600 and 19200 baud; after a NAK 4 (SQN out of turn) the PD takes only SQN 0, the model's reading; together 508 of 512 words; both backends at 230400 baud, 9600 on the model |
 | F2 | MDIO, clauses 22 and 45 | `mdio_manager`, `mdio_phy` | the data line changes direction inside a frame on an open-drain pin; the PHY keeps 32 registers with `LD`/`ST` |
 | F2 | I2S | `i2s_tx` | data and word select staged on the bit clock's edges; the late staged edge met with short fractional ticks |
 | F2 | PDM microphone | `pdm_rx` | a one-bit oversampled stream turned into samples by a CIC2 decimator in firmware |
@@ -860,7 +863,7 @@ token, F12 bridges and live reprogramming.
 | `docs/demo/WAVES.md` | pin traces of the four-at-once demo, the hot swap (with and without, edge for edge) and the IR-to-LED bridge |
 | `docs/FLEXIBILITY.md` | every post-hardware program: time from a blank file to green, words, commit |
 | `docs/FLEXIBILITY_SOURCES.md` | the agents' log line behind each of those times |
-| `docs/FAMILIES.md` | 341 of the 345 programs (all but `eth_tx`, `eth_rx` and `eth_echo`, which were written with the hardware added for Ethernet, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
+| `docs/FAMILIES.md` | 347 of the 351 programs (all but `eth_tx`, `eth_rx` and `eth_echo`, which were written with the hardware added for Ethernet, and the `hc595_seg7` trial) in 12 line-discipline families: protocols per family, the first post-hardware program and the idiom it needed, near-duplicates stated |
 | `docs/CAPABILITY.md` | rate limits, and what is out of reach and why |
 | `docs/ETHERNET.md` | 10BASE-T send and receive: why hardware, what the chip, firmware and board each do, the receiver's design, its limits and how it was checked |
 | `docs/TRY_IT.md` | one command from a fresh clone to a passing example, then your own protocol: the scaffold, the host API, and a worked example |

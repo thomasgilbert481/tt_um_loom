@@ -1902,3 +1902,22 @@ Newest at the bottom. One line per session: date, model, what changed, next step
   2 of 2 passed: with gate 7, 173 groups and 237 scenario runs, and all
   186 protocol rows covered. Counts at a54a5b0: 345 programs, 326
   written after the hardware, 186 protocols. The chip was not touched.
+- 2027-01-01/02 (night): three more protocols Loom was not designed
+  for, one batch. The IEC 60870-5-101 link layer (FT 1.2), master and
+  outstation: the serial telecontrol link of European grids, beside
+  DNP3; the IEC parts were not read, so it follows lib60870, Wireshark
+  and Beckhoff's TF6500 telegrams (three checked byte for byte), and to
+  fit 510 of 512 words user data is cut to 8 bytes each way. OSDP, the
+  RS-485 successor to Wiegand, control panel and reader: the SIA
+  specification was not read, so it follows LibOSDP (five of its test
+  packets reproduced byte for byte); a finding: OSDP's CRC runs most
+  significant bit first on a UART that sends least significant bit
+  first, so both programs compute it from the packet buffer; no secure
+  channel. The u-blox UBX GNSS protocol, host and receiver stand-in
+  (u-blox UBX-13003221 R28, pyubx2's frames byte for byte): the host
+  picks UBX frames out of a mixed NMEA stream and keeps the Fletcher
+  checksum in firmware, because the CRC unit computes CRCs only. Gate
+  level q100 to q102, 3 of 3 passed: with gate 7, 176 groups and 240
+  scenario runs, and all 189 protocol rows covered. Counts at 86ce33c:
+  351 programs, 332 written after the hardware, 189 protocols. The chip
+  was not touched.

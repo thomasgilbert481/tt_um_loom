@@ -239,6 +239,9 @@
 - [HCS08 background debug (BDM/BDC): bdm_host.loom and bdm_target.loom](#hcs08-background-debug-bdmbdc-bdm_hostloom-and-bdm_targetloom)
 - [9600 baud packet radio (G3RUH): g3ruh_tx.loom and g3ruh_rx.loom](#9600-baud-packet-radio-g3ruh-g3ruh_txloom-and-g3ruh_rxloom)
 - [DNP3 serial data link layer: dnp3_master.loom and dnp3_outstation.loom](#dnp3-serial-data-link-layer-dnp3_masterloom-and-dnp3_outstationloom)
+- [u-blox UBX: ubx_host.loom and ubx_gnss.loom](#u-blox-ubx-ubx_hostloom-and-ubx_gnssloom)
+- [IEC 60870-5-101 link layer (FT 1.2): iec101_master.loom and iec101_outstation.loom](#iec-60870-5-101-link-layer-ft-12-iec101_masterloom-and-iec101_outstationloom)
+- [OSDP over RS-485: osdp_cp.loom and osdp_pd.loom](#osdp-over-rs-485-osdp_cploom-and-osdp_pdloom)
 
 </details>
 
@@ -625,6 +628,12 @@ own from the bit rate it measures on every sync byte.
 | `g3ruh_rx.loom` | RX = IN0 (sliced baseband, high = 1), RXD = OUT2 (each data bit, debug) | 116: thread 3, 0x180-0x1F3 | 1/16 bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz); the bit must be over 464 clocks (hand count) | no deadline pair (`WAITP ... T` times the samples) | 512-clock bit: locks from a random sender scrambler state within four flags (RTL and model); 9600 bit/s at 45.45 MHz, sender 1 % fast and slow with 5 % edge jitter; bad FCS with a shared flag; abort (model) |
 | `dnp3_master.loom` | RX = IN0, TX = OUT0 (8N1, idle high) | 243: code 0x000-0x0BA (187 words), settings and buffers 0x0BB-0x0F2 (56 words); thread 1's quarter, so thread 1 must not run | an eighth of a bit, from the host (TICK_INT 295, TICK_FRAC 230 at 45.45 MHz for 19200 baud: 295.90 clocks, 0.002 % slow); proved down to 32 clocks | 96 clocks (11 pairs); no `.bounded`; no late staged edge | 19200 baud at 45.45 MHz: a reset and opendnp3's published CONFIRMED USER DATA frame byte for byte, every edge on the 19200 grid (model); a scaled bit of 256 clocks: REQUEST LINK STATUS alone (the gate-level scenario); REQUEST LINK STATUS, RESET LINK STATES and CONFIRMED USER DATA (opendnp3's frames byte for byte), LINK STATUS and ACK reported; a lost ACK, the repeat with the same FCB (RTL and model); two blocks, the FCB alternating, a NACK reported and the FCB kept, the retries given up, the time-out against the header (model) |
 | `dnp3_outstation.loom` | RX = IN1, TX = OUT1 (8N1, idle high) | 256: code 0x100-0x1D3 (212 words), settings and buffers 0x1D4-0x1FF (44 words); thread 3's quarter, so thread 3 must not run | as the master's; proved down to 32 clocks | 96 clocks (11 pairs); no `.bounded`; no late staged edge | a scaled bit of 256 clocks: a bad second-block CRC dropped and reported, the good frame then delivered; master and outstation on threads 0 and 2 (RTL and model); LINK STATUS, ACK for a reset (opendnp3's ACK frame byte for byte), the published CONFIRMED USER DATA frame delivered, the same frame again ACKed as a repeat and not delivered; the rules before a reset, another address, a bad header CRC, TEST LINK STATES, UNCONFIRMED USER DATA, a frame too long for the buffer; 19200 baud (model) |
+| `ubx_host.loom` | TX = OUT0, RX = IN0 (UART 8N1, idle high) | 268: threads 0 and 1, 231 code and 37 data; thread 0's code 0x000-0x069 and data 0x06A-0x07E (BUFA, TMO, CUR, ACKW, ACKK, BADCK), thread 1's code 0x080-0x0FC, BUFB 0x1F0-0x1FF; with `ubx_gnss` 506 of 512 | thread 0 one bit, thread 1 a quarter bit, from the host (9600 baud at 45.45 MHz: TICK_INT 4734, TICK_FRAC 217 and 1183, 182); proved down to 16 and 48 clocks | thread 0: 0 clocks at the 16-clock floor (5 pairs; 1 `.bounded`); thread 1: 16 clocks at the 48-clock floor (4 pairs); no late staged edge | a scaled bit of 200 clocks: pyubx2's CFG-MSG sent byte for byte and pyubx2's ACK-ACK reported; a bad checksum dropped, another id's ACK ignored, ACK-NAK reported; with `ubx_gnss`, its first epoch (pyubx2's NAV-PVT byte for byte, then $GNTXT) and the host's five-word report (RTL and model); a false 0xB5 and $GPGSA before pyubx2's NAV-PVT; an ACK time-out; an oversize length and a report with negative fields; CFG ACK, MON NAK and a NAV-PVT poll against the stand-in; 9600 baud with every edge on its grid (model) |
+| `ubx_gnss.loom` | TX = OUT1, RX = IN1 (UART 8N1, idle high) | 238: threads 2 and 3, 166 code and 72 data; thread 2's code 0x100-0x149 and data 0x14A-0x17E (the NAV-PVT block, the answer's block, REQ, REQK), thread 3's code 0x180-0x1DB and data 0x1DC-0x1EE (the sentence, PER); leaves 0x1F0-0x1FF to `ubx_host` | as the host's; proved down to 16 and 48 clocks | thread 2: 0 clocks at the 16-clock floor (5 pairs); thread 3: 48 clocks at the 48-clock floor (4 pairs); no `.bounded`; no late staged edge | with `ubx_host` as above (RTL and model) |
+| `iec101_master.loom` | RX = IN0, TX = OUT0 (8E1, idle high) | 240: code 0x000-0x0D8 (217 words), settings and buffer 0x1E9-0x1FF (23 words); thread 1's quarter, so thread 1 must not run | an eighth of a bit, from the host (TICK_INT 591, TICK_FRAC 204 at 45.45 MHz for 9600 baud: 591.80 clocks, under 0.001 % off); proved down to 32 clocks | 96 clocks (9 pairs); no `.bounded`; no late staged edge | 9600 baud at 45.45 MHz: Beckhoff's REQUEST STATUS OF LINK telegram byte for byte, every edge on the 9600 grid (model); a scaled bit of 256 clocks: REQUEST STATUS OF LINK, RESET OF REMOTE LINK, USER DATA (8 bytes, FCB 1) and REQUEST CLASS 2 DATA (FCB 0) byte for byte, the 33-bit idle before each, the answers reported (model; passed on the RTL while written, kept off the CI RTL set for time); with `iec101_outstation`: STATUS OF LINK, USER DATA and its ACK, REQUEST CLASS 2 DATA and the user data reported (RTL and model); a lost answer, 0xD000, the request sent again with the same FCB answered by the last reply (model); seven kinds of spoilt answer refused, 0xE5 reported (model) |
+| `iec101_outstation.loom` | RX = IN1, TX = OUT1 (8E1, idle high) | 268: code 0x100-0x1E7 (232 words), settings and buffers 0x0DC-0x0FF (36 words); thread 3's quarter, so thread 3 must not run | as the master | 96 clocks (9 pairs); no `.bounded`; no late staged edge | 9600 baud: Beckhoff's STATUS OF LINK telegram byte for byte, every edge on the 9600 grid (model); a scaled bit of 256 clocks: STATUS OF LINK and Beckhoff's user data telegram (68 0B 0B 68 08 0C 00 65 01 0A 0C 00 00 00 05 95 16) byte for byte, USER DATA ACKed and reported, its repeat answered with the last reply (RTL and model); a bad checksum, a bad parity bit and differing lengths refused (model; passed on the RTL while written); reset, NACK with an empty queue, USER DATA NO REPLY, FCV 0, PRM 0, another address, a bad end byte, a long frame (model); with `iec101_master` on threads 0 and 2 (RTL and model) |
+| `osdp_cp.loom` | RX = IN1, TX = OUT2 (idle high: mark), DE = OUT3 (the RS-485 driver enable, 1 = drive) | 253: code 0x100-0x1CC (205 words), thread 2's quarter spilling into thread 3's, and data 0x1D0-0x1FF (48 words); thread 3 must not run | an eighth of a bit, from the host (TICK_INT 24, TICK_FRAC 168 at 45.45 MHz for 230400 baud: 24.66 clocks); proved down to 24 clocks | 13 pairs, worst slack 72 clocks at the 24-clock floor (the worst of the two programs); no `.bounded` | 230400 baud at 45.45 MHz, no scaled bit: a poll, a missing reply and the same packet again with its SQN, the mark byte, bit edges, DE lead and fall checked on every packet (RTL and model); with `osdp_pd` on one RS-485 bus model: the ID and a 24-bit card read reported, every CRC good, no two drivers at once (RTL and model); the full session (SQN 0, 1, 2, 3, 1, ...), the retry after a bad CRC, the failure report after two missing replies (model); 9600 baud with every bit time checked (model) |
+| `osdp_pd.loom` | RX = IN0, TX = OUT0 (idle high: mark), DE = OUT1 | 255: code 0x000-0x0C1 (194 words), thread 0's quarter spilling into thread 1's, and data 0x0C3-0x0FF (61 words); thread 1 must not run | as the CP's; proved down to 24 clocks | 13 pairs, worst slack 72 clocks (the worst of the two programs); 1 `.bounded` (the POP of a card's bit count after its INQ test) | 230400 baud: LibOSDP's osdp_ID test packet answered with the PDID, a bad CRC met with silence, a POLL with a card queued answered with osdp_RAW and the same SQN answered with the same bytes, each reply byte for byte and timed (RTL and model); with `osdp_cp` as above (RTL and model); ID, POLL, card and LED; silence for another address and checksum mode; NAK 3, NAK 4 and then only SQN 0 (model); 9600 baud (model) |
 | `eth_tx.loom` | TD+ = OUT0, TD- = OUT1 (through the Ethernet serializer while a frame is on the line) | 125, and the frame buffer 0x080-0x1FF (runs alone) | 1 clock (set by the program); a 40 MHz board clock | 112 clocks (10 pairs, 3 `.bounded`) | 10 Mbit/s; frames of 60, 64, 128 and 301 bytes (RTL) and 768 (model); link pulses at P = 10 (RTL) and 16 ms (model); an underrun |
 | `eth_rx.loom` | RXD = IN0, RXC = IN1, RXD delayed on IN2, IN3, IN4 (`ui[7]`) (into the Ethernet receiver) | 59, and the frame buffer 0x080-0x1FF (runs alone) | none: it waits on the receiver's FIFO | no deadline pairs (2 `.bounded` PUSHes) | 10 Mbit/s at 40 MHz; frames of 64 to 768 bytes at +-13.5 ns of jitter, a sender 100 ppm fast, an 800-byte frame truncated (RTL) |
 | `eth_echo.loom` | as `eth_rx` and `eth_tx` together | 233: 105 at 0x000 (thread 0), 128 at 0x080 (thread 1); buffer 0x100-0x1FF | thread 1: 1 clock | 104 clocks (thread 1, 10 pairs; 5 `.bounded` in all) | 10 Mbit/s at 40 MHz; frames of 64 to 512 bytes echoed (RTL) |
@@ -25237,3 +25246,439 @@ Not done: no DNP3 master, outstation, RS-485 transceiver or utility
 equipment was used; no transport or application layer; IEEE 1815 was
 not read; frames are cut to 32 user data bytes (master) and 20
 (outstation); 19200 baud ran on the model only.
+
+## u-blox UBX: ubx_host.loom and ubx_gnss.loom
+
+Written on 2027-01-01, after the hardware was complete (D-032), as a
+protocol Loom was not designed for (D-035). UBX is the binary protocol of
+u-blox GNSS receivers, the usual GPS modules on drones and boards. It
+shares the receiver's serial port with NMEA sentences, so a host has to
+pick binary frames out of a text stream: `ubx_host` is the binary partner
+of `bridge_nmea_lcd`, which reads the text. `ubx_host` runs on threads 0
+and 1; `ubx_gnss`, a stand-in for the receiver's port, runs on threads 2
+and 3, so the two talk over two board wires (OUT0 to IN1, OUT1 to IN0)
+on one chip.
+
+- **Sources**: u-blox, "u-blox 8 / u-blox M8 Receiver description,
+  Including protocol specification", document UBX-13003221, revision R28
+  (30 January 2023): 32.2 frame structure, 32.4 checksum (8-bit
+  Fletcher), 32.5.1 acknowledgement of CFG messages, 32.5.2 polling (the
+  message with an empty payload), 32.6 class ids, 32.8.1 and 32.8.2
+  ACK-ACK and ACK-NAK (an answer within one second), 32.10.18 CFG-MSG,
+  32.17.17 NAV-PVT (92 bytes; fixType at 20, flags at 21, numSV at 23,
+  lon and lat at 24 and 28 in 1e-7 degrees), 11.3 and Appendix C.15.1
+  (8N1; 9600 baud, UBX and NMEA in and out by default). Test vectors from
+  pyubx2 (semuconsulting/pyubx2, master): `tests/test_parse.py` `testAck`
+  (ACK-ACK for CFG-MSG, `b5 62 05 01 02 00 06 01 0f 38`) and `testCfg*`
+  (an 8-byte CFG-MSG ending `03 36`); `tests/pygpsdata-MIXED3.log` with
+  its expected parse in `tests/test_stream.py` `testMIXED` (a NAV-PVT:
+  fixType 3, gnssFixOk 1, numSV 7, lon -2.2402308, lat 53.4507167, then
+  $GPGGA and $GPGSA); `tests/pygpsdata-MIXED.log` for the u-blox start-up
+  sentence `$GNTXT,01,01,02,GPS;GLO;GAL;BDS*77`. Every figure of the work
+  order was checked against these, and all agreed.
+- **Published frames, byte for byte** (tests in the repository): the
+  host sends pyubx2's CFG-MSG and takes pyubx2's ACK-ACK; the stand-in
+  sends pyubx2's captured NAV-PVT, its checksum computed by the firmware,
+  and the host reports pyubx2's decoded values. The frames are replayed
+  from their bytes in the test; the capture files are not copied.
+- **Hardware reused**: pins, the deadline schedule, timed waits, the
+  FIFOs to and from the host, shared flags between threads, each
+  thread's bit engine in manual mode (`SHO` sends, `SHI` samples: built
+  for the synchronous serial programs) and `LD`/`ST` to data memory
+  (built for device emulators' register files). The CRC unit is not
+  used: it computes CRCs, and UBX uses a Fletcher sum. The firmware keeps
+  it as two unmasked 16-bit sums whose low bytes are the checksum; only
+  the comparison masks.
+- **What the firmware does that no hardware does**: the 8N1 framing, the
+  sync search, the Fletcher checksum, the parsers, the acknowledgement
+  match and time-out, the double buffer and the stand-in's answers.
+- **The host**: the host pushes a message into INQ[0] (class << 8 | id,
+  the payload length, one word a payload byte). Thread 0 frames and sends
+  it, computing the checksum as it goes. It then waits for an ACK-ACK or
+  ACK-NAK naming that class and id, ignoring answers to anything else,
+  for TMO units of 64 bit times (150 at load: one second at 9600 baud,
+  the document's limit), and pushes `0x4000 | code` (1 ACK, 2 NAK, 3
+  time-out, 0 for a poll, which awaits no answer). Thread 1 parses the
+  stream in the stop window of each byte: everything but 0xB5 between
+  frames is skipped (NMEA is ASCII), 0xB5 0x62 starts a frame, and a
+  repeated 0xB5 stays in sync. Payload bytes 0, 1 and 20 to 31 are kept.
+  After CK_B a bad checksum is counted and dropped, a good ACK is stored
+  and signalled, and a good 92-byte NAV-PVT is published by switching
+  buffers. Thread 0 then pushes five words:
+  `0x8000 | gnssFixOK << 12 | fixType << 8 | numSV`, then lon and lat,
+  low half first.
+- **Finding: lengths over 255 are dropped, by choice.** A length field
+  above 255 is dropped at the length field. The document sets no limit;
+  the limit is the program's, so that a false sync in junk cannot swallow
+  a long stretch of the stream. The bytes are then searched for a sync.
+- **The stand-in**: each epoch thread 2 sends a NAV-PVT from a template
+  in data memory (pyubx2's captured frame at load), then the $GNTXT
+  sentence, then waits PER units of 64 bit times (128 at load: about one
+  second an epoch at 9600 baud). Thread 3 parses what the host sends with
+  the host's parser, without the payload store: a NAV-PVT poll is
+  answered with a NAV-PVT, a CFG message with ACK-ACK, any other class
+  with ACK-NAK.
+- **What a real receiver does that the stand-in does not**: a new
+  solution every epoch on a fixed one-second grid (the template does not
+  change, and an answer sent in the wait lengthens that epoch); many more
+  messages and sentences at rates CFG-MSG sets (the stand-in acknowledges
+  every CFG message but applies none, and never changes its baud rate);
+  answers to polls of every periodic and Get/Set message (the stand-in
+  answers only NAV-PVT, takes any NAV-PVT input for a poll, and NAKs
+  other classes); checks of a CFG message's id, length and contents
+  before acknowledging it; a queue of answers (the stand-in holds one
+  request).
+- **Weaker than a dedicated UART and a C parser**: start edges are found
+  within a slot, but samples sit on a quarter-bit grid, not a UART's
+  sixteenth; only payload bytes 0 to 31 are kept; the host's report is
+  read from the published buffer as it is pushed, so a host that leaves
+  OUTQ[0] full for longer than a navigation period can see fields of two
+  epochs; each byte sent is followed by at least one idle bit time (11
+  bit times a byte), which a UART allows. The receivers work up to about
+  236000 baud at 45.45 MHz (the 48-clock tick floor of the parsers' stop
+  window).
+- **Words**: `ubx_host` 268 (231 code, 37 data), `ubx_gnss` 238 (166
+  code, 72 data): 506 of 512 together, no word shared. The first design
+  of the stand-in was 282 words and did not fit beside the host. It fits
+  after one generic frame sender, ACK for every CFG message and a shorter
+  real sentence.
+- **`--strict`**: both with no diagnostic. `ubx_host` thread 0 5 pairs,
+  worst slack 0 clocks at the 16-clock tick (1 `.bounded` POP), thread 1
+  4 pairs, 16 clocks at 48; `ubx_gnss` thread 2 5 pairs, 0 clocks at 16,
+  thread 3 4 pairs, 48 clocks at 48; no late staged edge.
+- **Tests** (`tools/tests/test_fw_ubx.py`, 45.45 MHz throughout). The
+  RTL runs three scenarios on a scaled bit of 200 clocks (227273 baud;
+  9600 baud is 4734.8 clocks a bit and would make a NAV-PVT frame 24
+  times as long in Icarus): `test_ubx_host_cfg_msg_acked` (pyubx2's
+  CFG-MSG sent byte for byte, every edge within 4 clocks of the grid,
+  pyubx2's ACK-ACK reported), `test_ubx_host_bad_checksum_and_nak` (an
+  ACK-ACK with a bad CK_B dropped and counted, another id's ACK ignored,
+  ACK-NAK reported) and `test_ubx_host_and_gnss_epoch` (the stand-in's
+  first epoch on the wire, pyubx2's NAV-PVT byte for byte and then
+  $GNTXT, every edge on the grid, and the host's five-word report):
+  8.835, 3.190 and 2.697 ms simulated, 14.72 ms in all. The model alone
+  also runs junk with a false 0xB5 and pyubx2's $GPGSA before the
+  NAV-PVT; an acknowledgement time-out, reported no sooner than 64 bit
+  times after the frame; an oversize length dropped so that pyubx2's ACK
+  right after it is found, and a report with no fix and negative lon and
+  lat; CFG-MSG acknowledged, a MON message NAKed and a NAV-PVT poll
+  answered by the stand-in; and 9600 baud, the default, with a CFG-PRT
+  poll's every edge within 4 clocks of the 9600-baud grid while pyubx2's
+  ACK comes in. All of these are repository tests.
+- **Gate-level (PHY-GL-SDF)**: `test_ubx_host_cfg_msg_acked`, `ubx_host`
+  alone (pyubx2's CFG-MSG out byte for byte, pyubx2's ACK-ACK in,
+  outcome ACK): 2,697,165 ns simulated on the RTL. Gate-level run: group
+  q100 in `scripts/gl/sdf_groups.txt`, passed (2,697,165 ns simulated, 4,436.17 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (268 and 238 words), 32 Python tests passed, the three
+  import checks pass, and the RTL 3 of 3 (22 minutes).
+- **Timestamps** (Eastern): `ubx_host` first line 23:45 on 2027-01-01,
+  green on the model 23:59 (14 minutes); `ubx_gnss` first line 00:00 on
+  2027-01-02, its first scenario green on the model 00:15 and the whole
+  module 00:42 (42 minutes, with the word cuts); both green on the RTL at
+  01:05 (the RTL run alone took 44 minutes of wall time).
+
+Not done: no u-blox receiver or GPS module was used; the stand-in sends
+one fixed epoch and answers three kinds of message; frames over 255
+payload bytes are skipped; 9600 baud ran on the model only.
+
+## IEC 60870-5-101 link layer (FT 1.2): iec101_master.loom and iec101_outstation.loom
+
+Written on 2027-01-01 (the master) and 2027-01-02 (the outstation), after
+the hardware was complete (D-032), as a protocol Loom was not designed
+for (D-035). IEC 60870-5-101 is the serial telecontrol protocol of
+European power grids, the serial sibling of IEC 104 and the European
+counterpart of DNP3, whose link layer Loom already ships (`dnp3_master`,
+`dnp3_outstation`): the two SCADA link layers read as a pair. Its link
+layer uses the FT 1.2 frame format on an asynchronous line with even
+parity, in unbalanced mode: a primary station (the master, the control
+centre) polls, and a secondary station (the outstation, a substation's
+remote terminal unit) answers only when asked. `iec101_master` is the
+primary; `iec101_outstation` the secondary.
+
+This is the link layer only. The ASDU bytes (type, cause, addresses,
+information objects) are carried, not interpreted.
+
+- **Sources**: IEC 60870-5-1 (frame formats), -2 (link procedures) and
+  -101 are not free and were not read; no clause is cited. The rules
+  follow lib60870 by MZ Automation (github.com/mz-automation/lib60870,
+  branch master), read by function, not line: `link_layer.c`
+  (`ParserHeaderSecondaryUnbalanced`: 0x68 and the two length bytes that
+  must agree, 0x10, the checksum as the sum of the bytes from C to the
+  checksum; `checkFCB`: a frame with FCV whose FCB is not the one
+  expected is a repeat, else the expected value toggles;
+  `LinkLayerSecondaryUnbalanced_create` and the RESET REMOTE LINK case:
+  FCB 1 expected at start and after a reset; the REQ UD1 / UD2 cases: a
+  repeat sends the stored reply again, no data gives NACK 9;
+  `SendFixedFrame`, `SendVariableLengthFrame`: PRM 0x40, ACD 0x20, DFC
+  0x10, address low byte first, END 0x16),
+  `serial_transceiver_ft_1_2.c` (`SerialTransceiverFT12_readNextMessage`:
+  frame lengths) and `examples/cs101_master_unbalanced/master_example.c`
+  (9600 baud, 8 data bits, even parity, 1 stop bit). Wireshark's
+  `epan/dissectors/packet-iec104.c` gives the same constants, masks and
+  function tables (primary 0 reset of remote link, 3 and 4 user data, 9
+  request status of link, 10 and 11 request class 1 and 2 data;
+  secondary 0 ACK, 1 NACK, 8 user data, 9 NACK requested data not
+  available, 11 status of link): two independent sources for every code.
+  Beckhoff's TF6500 manual ("IEC 60870-5-101 telegram structure") gives
+  four telegrams with a 2-octet link address and lists 0xE5 and 0xA2 as
+  single characters.
+- **Finding against the work order**: its figures from memory agreed
+  with these sources except two that no source read confirms. The line
+  idle of 33 bit times between frames is stated by no source read; it
+  was kept, and both programs leave at least that much idle line before
+  every frame (measured in the tests). 0xA2 is listed only by Beckhoff,
+  and lib60870 never uses it; the master does not accept it, as
+  lib60870 does not.
+- **Published frames, byte for byte** (tests in the repository), with
+  the link address 12 of Beckhoff's telegrams: the master's REQUEST
+  STATUS OF LINK is Beckhoff's `10 49 0C 00 55 16`; the outstation
+  answers it with Beckhoff's `10 0B 0C 00 17 16`, and sends the 8-byte
+  counter interrogation ASDU queued by its host as Beckhoff's
+  `68 0B 0B 68 08 0C 00 65 01 0A 0C 00 00 00 05 95 16`: three of
+  Beckhoff's telegrams, checked byte for byte in the tests. The model
+  also builds Beckhoff's 12-byte integrated totals telegram byte for
+  byte.
+- **Hardware reused**: the M2 core (pins, the deadline grid, timed
+  waits, the FIFOs); `LD`/`ST` (built for the I2C EEPROM's array) for the
+  frame buffers; `PAR` for the even parity bit; and the bit engine in
+  manual mode: nine `SHI`s take each received character's byte and
+  parity bit into SR, and eleven `SHO`s send a whole character (start
+  bit, byte, parity bit, stop bit) built in SR, so no `SETP` is needed on
+  send. The CRC unit is not used: FT 1.2 protects a frame with parity on
+  every character and an arithmetic checksum, which the receivers check
+  in one pass (the sum of every byte from C to the end byte, less twice
+  the checksum and 0x16, is 0 modulo 256 when the checksum is right).
+- **What the firmware does that no hardware does**: the 11-bit
+  characters with even parity, the three frame kinds (single character,
+  fixed, variable with its repeated length and second 0x68), the
+  checksum, the 2-octet address, the functions, the FCB on both sides,
+  the stored last reply, the host queue, the master's time-out and the
+  33 bit times of idle line before every frame.
+- **The master**: on the host's word it sends RESET OF REMOTE LINK,
+  REQUEST STATUS OF LINK, REQUEST CLASS 1 or 2 DATA (FCV 1 and the FCB)
+  or USER DATA, CONFIRM EXPECTED with up to 8 bytes. It checks the answer
+  (parity, stop bits, lengths, checksum, end byte, PRM 0, the address)
+  and reports its control field (0xC000 | c: the function, DFC, ACD),
+  0xB0E5, or a variable frame's control field and user data
+  (0x8000 | n << 8 | c, then the bytes); 0xD000 when no good answer comes
+  within the time-out. Its FCB is 1 at start and after an answered
+  reset, toggles with each answered frame with FCV, and stays after
+  0xD000. The master has no retries: the host sends the request again,
+  and the unchanged FCB makes it a repeat.
+- **The outstation** follows lib60870's secondary rules: ACK for RESET
+  OF REMOTE LINK (FCB 1 expected next), STATUS OF LINK for REQUEST STATUS
+  OF LINK, and for USER DATA, CONFIRM EXPECTED and the class requests
+  with FCV: when the FCB is the one expected, a toggle and the answer
+  (ACK and the data reported to the host, 0x8000 | n; or the first ASDU
+  the host queued, as USER DATA; or NACK 9 with nothing queued); when it
+  is not, the last reply again, byte for byte, and 0xA000. USER DATA, NO
+  REPLY is reported (0x9000 | n) with no answer. Spoilt frames, frames
+  for another address, from a secondary, of other functions, or with FCV
+  0 where it is needed get no answer and no report.
+- **Finding: the pair does not fit 512 words with the features first
+  written.** The first master (retries, 24-byte buffers) took 242 words
+  of code and the first outstation (class 1 and class 2 matched against
+  the queued data, ACD, error reports, 16-byte buffers) 304, about 600
+  words with their data against 512. To run the two side by side, as the
+  tests do, the programs were cut to 217 and 232 words of code and 59
+  words of data, 510 of the 512 words: 8 user data bytes each way
+  (Beckhoff's counter interrogation ASDU is 8 bytes; its 12-byte
+  integrated totals ASDU does not fit); no retries in the master; one
+  host queue for both classes, and ACD and DFC always 0, in the
+  outstation; no error reports from the outstation. FT 1.2's parity and
+  three frame kinds cost words DNP3 does not need (the DNP3 pair takes
+  499 words with 20 and 32-byte buffers).
+- **Not built, said plainly**: frames over 8 user data bytes (FT 1.2
+  allows 252) are refused; class matching and ACD (see above); DFC is
+  always 0; balanced mode, USER DATA NO REPLY from the master, RESET OF
+  USER PROCESS, the single characters from the outstation, broadcast
+  addresses. Each program sends and receives on one thread, so it does
+  not listen while it sends. After a spoilt frame the outstation hunts a
+  start again in the bytes that follow (a false start fails its
+  checksum). A fixed frame is taken as a frame with no user data, the
+  function alone deciding. Gaps between the characters of a received
+  frame are accepted up to the time-out (FT 1.2 is said to allow none;
+  unchecked).
+- **Words**: `iec101_master` 217 words of code, 0x000-0x0D8 on thread 0
+  spilling into thread 1's quarter, and 23 of data at 0x1E9-0x1FF (240);
+  `iec101_outstation` 232 words of code, 0x100-0x1E7 on thread 2
+  spilling into thread 3's quarter, and 36 of data at 0x0DC-0x0FF (268).
+  Together 510 of 512; threads 1 and 3 must stay stopped.
+- **`--strict`**: both with no diagnostic; 9 deadline pairs each, worst
+  slack 96 clocks, 0 unbounded, no `.bounded`, no late staged edge.
+- **Timing** (tests): every scenario runs at the signed-off 45.45 MHz.
+  9600 baud (4734.375 clocks a bit) runs on the model only, one exchange
+  a program, every edge of every character within 7 clocks and 1 % of a
+  bit of its place on the grid of the character's start edge. The RTL
+  scenarios use a scaled bit of 256 clocks (a tick of 32 clocks, 177.5
+  kbaud), because a 9600-baud exchange would cost the RTL minutes. Each
+  frame a program sends starts at least 33 bit times after the stop bit
+  of the last character on the line (measured in the tests).
+- **Tests** (`tools/tests/test_fw_iec101.py`): 11 on the model. On the
+  RTL too, at the scaled bit: `test_iec101_outstation_status`
+  (2,177,165 ns), `test_iec101_outstation_link_rules` (6,126,285 ns) and
+  `test_iec101_master_and_outstation_together` (6,947,405 ns): 15.25 ms
+  simulated. `test_iec101_master_requests` (6,809,485 ns) and
+  `test_iec101_outstation_refuses_bad_frames` (5,062,605 ns) also passed
+  on the RTL while the programs were written, and are marked model_only
+  to keep the RTL set near 15 ms. All the byte-for-byte telegram checks,
+  the edge and idle measurements and the FCB repeat are repository
+  tests; the checksums of Beckhoff's telegrams were also added up by
+  hand while writing.
+- **Gate-level (PHY-GL-SDF)**: `test_iec101_outstation_status`
+  (Beckhoff's REQUEST STATUS OF LINK in, Beckhoff's STATUS OF LINK out,
+  byte for byte): 2,177,165 ns simulated on the RTL. Gate-level run:
+  group q102 in `scripts/gl/sdf_groups.txt`, passed (2,177,165 ns simulated, 3,022.77 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (217 and 232 words of code), 34 Python tests passed,
+  the three import checks pass, and the RTL 3 of 3 (23 minutes).
+- **Timestamps** (Eastern): `iec101_master` first line 23:43 on
+  2027-01-01, assembled clean 23:55 (the first design) and 00:20 (the
+  design that fits), green on the model 00:22 and on the RTL about 01:01
+  (78 minutes, about 20 of them the redesign to fit 512 words and most of
+  the rest the RTL on a shared machine); `iec101_outstation` first line
+  about 00:05 on 2027-01-02, assembled clean 00:20, green on the model
+  00:33 and on the RTL about 01:12 (67 minutes).
+
+Not done: no IEC 101 master, remote terminal unit or utility equipment
+was used; no ASDU is interpreted; the IEC parts were not read; frames are
+cut to 8 user data bytes each way; 9600 baud ran on the model only, and
+the RTL ran a scaled bit time.
+
+## OSDP over RS-485: osdp_cp.loom and osdp_pd.loom
+
+Written on 2027-01-01 (`osdp_cp`) and 2027-01-02 (`osdp_pd`), after the
+hardware was complete (D-032), as a protocol Loom was not designed for
+(D-035). OSDP (Open Supervised Device Protocol, SIA, also IEC
+60839-11-5) is the RS-485 protocol that is replacing Wiegand between
+door controllers and card readers, so these two are the successors of
+`wiegand_panel` and `wiegand_reader`: the same card read, now in a
+packet with an address, a sequence number (SQN) and a CRC, answered on a
+shared half-duplex bus. `osdp_cp` is the control panel (CP); `osdp_pd`
+is the reader, a peripheral device (PD). Each drives the RS-485
+transceiver's driver enable (DE) itself.
+
+- **Sources**: the SIA specification is sold and was not read, in any
+  version. Every figure comes from the open LibOSDP (Apache-2.0,
+  github.com/goToMain/libosdp, master 862e6b9), which follows OSDP v2.2
+  and quotes the specification in its protocol pages, read by file:
+  `doc/pages/protocol/introduction.md` (8N1 at 9600 to 230400 baud; two
+  idle character times before a transmitter drives; the reply within 200
+  ms, typically under 3 ms; a 20 ms nominal inter-character timeout),
+  `packet-structure.md` (mark byte, SOM 0x53, ADDR with bit 7 in
+  replies, LEN low byte first, CTRL bits, CRC low byte first),
+  `src/osdp_phy.c` (LEN counts the whole packet; SQN 1, 2, 3 and 0 to
+  restart; a repeated SQN gets the last reply), `src/osdp_common.c` and
+  c-utils `crc16.c` (the CRC), `src/osdp_pd.c` (silence on a bad CRC,
+  NAK codes, the PDID and RAW layouts), `src/osdp_cp.c` (a retry keeps
+  its SQN). The CRC is the RevEng catalogue's CRC-16/SPI-FUJITSU (alias
+  CRC-16/AUG-CCITT, poly 0x1021, init 0x1D0F, not reflected), tested
+  against its check value 0xE5CC. Figures that are LibOSDP's behaviour
+  and not quoted from the specification are said to be.
+- **Finding against the work order**: its one figure that the sources
+  did not confirm was a reply "within a few ms". The limit is 200 ms, and
+  3 ms is typical.
+- **Published packets, byte for byte** (tests in the repository): the
+  model reproduces LibOSDP's five test packets (`tests/unit-tests/
+  test-cp-phy.c`) byte for byte, and on the chip the PD answers
+  LibOSDP's osdp_ID test packet `53 65 09 00 04 61 00 D9 7A` with its
+  PDID.
+- **Hardware reused**: the bit engine in manual mode. `SHI` samples the
+  received bits, and its CRC unit, built for USB's CRC5 and CRC16 and
+  CAN's CRC15, computes OSDP's CRC-16. Transmit is `OUT` through a
+  one-pin `OUTGRP` from a word that holds the start bit, the byte and the
+  stop bit, so the character loop needs no pin name. `LD`/`ST` hold the
+  packets, the FIFOs the host words, the deadlines the bit times and the
+  timeouts.
+- **Finding: the CRC is computed from the buffer, not from the wire.**
+  OSDP's CRC runs MSB first over each byte while the UART sends the byte
+  LSB first, so the CRC unit cannot follow the wire as it does for USB
+  and CAN. The programs compute it from the packet buffer instead: the
+  engine set MSB first, the byte loaded into SR, and eight `SHO`s with
+  the engine's output pin set to index 31, which is no pin (writes to it
+  are ignored, SEMANTICS 6.3). A CRC unit that follows the wire so serves
+  a CRC of the other bit order, at about 25 slots a byte.
+- **What the firmware does that no hardware does**: the characters, the
+  packets, LEN, the CRC feed, the SQN rules, the retry, the replies, the
+  card queue and the DE turnaround.
+- **The CP** polls one PD at the address the host sets, sends the
+  osdp_ID, osdp_LED or other commands the host gives it, each after the
+  mark byte 0xFF, and keeps the SQN: 0 on the first command and after a
+  failure, then 1, 2, 3, 1, and so on. It repeats a command once, SQN
+  included, when its reply is missing or bad, and reports the replies,
+  card reads (osdp_RAW) included; an osdp_ACK to its own poll is not
+  reported, and two missing replies give 0xC000 | code.
+- **The PD** answers osdp_POLL with ACK or a queued card (osdp_RAW),
+  osdp_ID with osdp_PDID, osdp_LED with ACK, other commands with NAK 3
+  and an SQN out of turn with NAK 4. It stays silent on a bad CRC, and
+  repeats its last reply on a repeated SQN, so a card is not read twice.
+- **Not built, said plainly**: no secure channel (the CP never asks for
+  one; the PD does not answer a packet with a security block). Packets
+  use the 16-bit CRC only; the PD does not answer checksum-mode
+  commands. The PD answers only its own address (not the broadcast
+  0x7F), takes one LED record a command (a 22-byte buffer), queues cards
+  of up to 40 bits, and does not send LibOSDP's NAK 2 for a wrong command
+  length. After a NAK 4 and at power-up the PD takes only SQN 0: the
+  model's reading, the safe one on the wire. The CP's longest timeouts
+  are 32767 ticks, which reach the 200 ms reply limit only at 9600 and
+  19200 baud (17.7 ms at 230400). These cuts were made to fit both
+  programs and their buffers in the 512 words.
+- **Finding: the turnaround needed one more tick.** DE must rise at
+  least two character times (20 bit times) after the last stop bit
+  before it. A first 9600-baud run found the PD 99 clocks short of that:
+  a receiver anchors its bit timing on the tick before the start edge,
+  up to a tick early. The turnaround now adds one tick (GAP in both
+  headers).
+- **Words**: `osdp_cp` 205 words of code and 48 of data (0x100-0x1CC on
+  thread 2, spilling into thread 3's quarter, data 0x1D0-0x1FF);
+  `osdp_pd` 194 and 61 (0x000-0x0C1 on thread 0, spilling into thread
+  1's quarter, data 0x0C3-0x0FF). Together 508 of 512; threads 1 and 3
+  must not be started.
+- **`--strict`**: both with no diagnostic; 13 deadline pairs in each,
+  worst slack 72 clocks at the 24-clock tick floor; the PD's one
+  `.bounded` is the POP of a card's bit count after its INQ test.
+- **Timing, measured on the pins**: eight ticks a bit, proved for ticks
+  of 24 clocks or more (230400 baud at 45.45 MHz is 24.66). DE rises at
+  least two character times after the last stop bit before it, on both
+  programs, at both rates. The DE lead before the first start bit is one
+  bit, between a bit less a tick and a bit plus 12 clocks. DE falls at
+  the end of the last stop bit. Bit edges are within 3 clocks and 1 % of
+  a bit of their places. The PD's reply starts inside the typical 3 ms.
+- **Tests** (`tools/tests/test_fw_osdp.py`; expected values from the
+  model, the program headers and the LibOSDP sources). Both backends run
+  at 230400 baud, OSDP's fastest rate, at the signed-off 45.45 MHz: no
+  scaled bit time. On the RTL, three scenarios, 15.08 ms simulated in
+  all: `test_osdp_cp_and_pd_on_one_bus` (CP on thread 2 and PD on thread
+  0 on one RS-485 bus model; the CP reports the PDID and a 24-bit card's
+  osdp_RAW, the polls' ACKs stay unreported, every CRC is good, reply
+  SQNs echo the commands', no two drivers at once; 5.471 ms),
+  `test_osdp_cp_retry_keeps_the_sqn` (a poll, then a missing reply: the
+  same packet again with its SQN, the mark byte, bit edges, DE lead and
+  fall and the idle line checked on every packet; 3.815 ms) and
+  `test_osdp_pd_vector_crc_and_repeat` (LibOSDP's osdp_ID packet gets the
+  PDID, a bad CRC gets silence, a POLL with a card queued gets osdp_RAW
+  and the same SQN again gets the same bytes, each reply byte for byte
+  and timed; 5.796 ms). On the model only, each with its reason: the
+  CP's full session, its retry after a bad CRC and its failure report
+  after two missing replies, the PD's answers, silences and NAKs, and one
+  CP and one PD scenario at 9600 baud with every bit time checked. A test
+  without a backend checks the CRC against 0xE5CC and the model against
+  LibOSDP's five packets.
+- **Gate-level (PHY-GL-SDF)**: `test_osdp_cp_retry_keeps_the_sqn`, the
+  shortest of the three: 3,815,085 ns simulated on the RTL. Gate-level
+  run: group q101 in `scripts/gl/sdf_groups.txt`,
+  passed (3,815,085 ns simulated, 4,365.73 s).
+- **Director's check** after the merge: both programs assemble clean
+  under `--strict` (205 and 194 words of code), 33 Python tests passed,
+  the three import checks pass, and the RTL 3 of 3 (23 minutes).
+- **Timestamps** (Eastern): `osdp_cp` first line 23:47 on 2027-01-01,
+  assembled clean 00:05, green on the model 00:45 (and again with the
+  final code 01:10), green on the RTL 01:17 (90 minutes); `osdp_pd` first
+  line 00:06 on 2027-01-02, assembled clean 00:40 (after the cuts to
+  fit), green on the model 01:11 and on the RTL 01:26 (80 minutes).
+
+Not done: no OSDP reader, control panel or RS-485 transceiver was used;
+no secure channel; the SIA specification was not read; the 200 ms reply
+limit is reachable only at 9600 and 19200 baud; 9600 baud ran on the
+model only.

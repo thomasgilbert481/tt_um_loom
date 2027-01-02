@@ -653,6 +653,25 @@ sources. Five pushes went to `main`, ending
 at 17ad38c: 345 programs for 186 protocols. Thomas was not involved
 that night.
 
+## The night of 2027-01-01/02
+
+No director run happened on the four nights before. This night one
+director session ran one batch of three protocol agents, each in its
+own worktree: the IEC 60870-5-101 link layer, OSDP between a door
+controller and a card reader, and the u-blox UBX GNSS protocol. Before
+writing the briefs the director searched the shipped programs and the
+family tree for each name. All three agents finished both programs,
+green on the model and the RTL, in 80 to 100 minutes per agent; every pair
+had to be cut down to fit beside its partner in 512 words, and the
+cuts are stated in the headers. One constant in the director's OSDP
+brief, written from memory, was wrong (the reply limit is 200 ms, not
+a few ms), and the agent followed LibOSDP. The director checked each
+program the same way as on the nights above, ran gate-level groups
+q100 to q102 on the laptop, ran an integration check after the
+merges, and had one write-up agent fill the documents. WSL failed to
+start once at the beginning of the night and was restarted. Thomas was
+not involved that night.
+
 ## Reprogramming for protocols it was not designed for
 
 After the hardware was complete (D-032), D-035 asked AI agents to write
