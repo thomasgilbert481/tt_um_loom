@@ -1,0 +1,328 @@
+; osdp_pd.loom
+;
+; An OSDP peripheral device (PD), a card reader at the address the host
+; sets, on an RS-485 half-duplex bus: it answers osdp_POLL with osdp_ACK, or
+; with a card read (osdp_RAW) when the host has queued one, osdp_ID with
+; osdp_PDID, osdp_LED with osdp_ACK, and anything else with osdp_NAK; it
+; checks each command's CRC, keeps the sequence number (SQN) rules, and
+; repeats its last reply, unchanged, when a command comes again with the
+; same SQN. RX comes from the RO output of an RS-485 transceiver, TX goes to
+; its DI input and DE to its driver enable. OSDP is replacing Wiegand
+; between door controllers and card readers: this is the successor of
+; wiegand_reader.loom, and osdp_cp.loom is its partner.
+;
+; Written on 2027-01-02, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035). It uses what osdp_cp.loom
+; uses (its header explains the CRC: the bit engine's CRC unit, built for
+; USB and CAN, run MSB first from the buffer with SHO writing no pin, since
+; the UART sends each byte LSB first) and no more. No hardware knows OSDP or
+; a UART: the characters, the packet, the CRC check, the SQN rules, the
+; replies, the card queue and the DE turnaround are all firmware.
+;
+; Specification: SIA OSDP (IEC 60839-11-5). The SIA document is sold and was
+; not read. The figures come from the open LibOSDP (which follows v2.2) and
+; are listed with file and function in tools/protomodels/osdp.py, the model.
+;
+; What it does not do, plainly (each cut made to fit both programs and
+; their buffers in the 512 words):
+; - No secure channel: a command with a security block is not answered
+;   (LibOSDP's PD would NAK it with code 5).
+; - 16-bit CRC only: a command in checksum mode (CTRL bit 2 clear) is not
+;   answered, as a command with a bad CRC is not (LibOSDP's PD sends
+;   nothing on a bad CRC, osdp_pd.c osdp_pd_update).
+; - Only its own address: the broadcast 0x7F is not answered.
+; - No NAK 2: the command's length is not checked against its code.
+; - One osdp_LED record per command (the buffer holds 22 bytes); a longer
+;   packet is not answered. The PD answers ACK and does nothing else with
+;   it: the record stays in the command buffer, at 0x0DC .. 0x0E9, until the
+;   next command arrives.
+; - Cards of up to 40 bits.
+; NAKs: code 3 for an unknown command; code 4 for an SQN that is neither 0,
+; nor the last one, nor the next, after which the PD takes only SQN 0 (a
+; restart) until the CP sends one. At power-up too it takes only SQN 0.
+;
+; Pins: RX = IN0, TX = OUT0 (idle high: mark), DE = OUT1 (1 = drive the bus).
+; TX must be an OUT pin or a BIDIR pin the host has enabled; all three move
+; with the assembler's --pin.
+;
+; Data, 61 words at 0x0C3 .. 0x0FF (PB = 0x0C3) the host loads with the
+; image (the buffers need only the constants named):
+;     PB + 0    ADDR, the PD's address, 0x00 .. 0x7E
+;     PB + 1    ICT, the inter-character timeout in ticks, 1 .. 32767 (20 ms
+;               nominal; at 230400 baud 32767 ticks are 17.7 ms), from the
+;               middle of a stop bit to the next start bit
+;     PB + 2    the reply buffer, 17 bytes: 0x53, ADDR | 0x80, -, 0 first
+;     PB + 19   the command buffer, 22 bytes
+;     PB + 41   the osdp_PDID reply, 20 bytes: 0x53, ADDR | 0x80, 20, 0, -,
+;               0x45, then the 12 bytes of PDID (vendor code, model,
+;               version, serial number, firmware), then two for the CRC
+; Rate: eight ticks a bit, TICK_INT/TICK_FRAC set by the host, as for
+; osdp_cp; the pairs are proved for ticks of 24 clocks or more.
+;
+; Card queue (INQ[0]): one word, the bit count (1 .. 40), then one word per
+; card byte (ceil(count / 8) of them), in bits 7:0, the first bit in bit 7
+; of the first byte. The PD takes the count on a poll, then the bytes,
+; waiting for them: push all of a card's words together. The reply is
+; osdp_RAW: reader 0, format 1 (Wiegand), the bit count, the bytes.
+;
+; Timing: the reply's DE rises two character times after the command's last
+; stop bit (the idle line a transmitter must leave), or later if checking
+; and building took longer; its start bit follows one bit later; the
+; bytes go back to back; DE falls at the end of the last stop bit. The
+; reply starts well inside the typical 3 ms REPLY_DELAY at any OSDP rate.
+;
+; Memory: thread 0's quarter 0x000 .. 0x07F, spilling into thread 1's at
+; 0x080 .. 0x0C1, then the data. Thread 1 must not be started with this
+; program. With osdp_cp.loom (0x100 .. 0x1FF) it fills the 512 words.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .thread 0
+        .pins   RX = IN0, TX = OUT0, DE = OUT1
+        .tick   24                      ; 230400 baud at 45.45 MHz is a tick of 24.66
+        .equ    OVS = 8                 ; ticks per bit
+        .equ    GAP = 2 * 10 * OVS + OVS / 2 + 1    ; mid stop bit to DE: 2 characters, and
+                                        ; a tick: the receiver anchors up to a tick early
+        .equ    PB = 0x0C3              ; the data; r1 holds this address
+        .equ    ADDRW = 0
+        .equ    ICTW = 1
+
+        .equ    TXO = 2                 ; the reply buffer, 17 bytes
+        .equ    RXO = 19                ; the command buffer, 22 bytes
+        .equ    RXMAX = 22
+        .equ    IDB = PB + 41           ; the osdp_PDID reply, 20 bytes
+        .equ    SOM = 0x53
+        .equ    POLL = 0x60
+        .equ    ID = 0x61
+        .equ    LED = 0x69
+        .equ    ACK = 0x40
+        .equ    NAK = 0x41
+        .equ    RAW = 0x50
+        .equ    NOSQN = 7               ; r6 when only SQN 0 is taken
+
+; Registers: r0 a byte or scratch, r1 PB, r2 a pointer, r3 a count, r4 ICT
+; (the turnaround deadline while replying),
+; r5 the last reply's buffer, r6 its SQN (or NOSQN), r7 scratch.
+
+start:  SETP    TX, 1                   ; mark
+        SETP    DE, 0                   ; listen
+        .csr    OUTGRP, (1 << 5) | pin(TX)      ; OUT writes bit 0 to TX
+        .csr    BE_PINS, (pin(RX) << 5) | 31    ; SHI reads RX; SHO writes no pin
+        .csr    BE_CFG, 0x202           ; NRZ, MSB first, CRC_EN
+        .csr    CRC_POLY, 0x1021        ; CRC-16/SPI-FUJITSU (AUG-CCITT)
+        .csr    CRC_INIT, 0x1D0F
+        MOV16   r1, PB
+        LDI     r6, NOSQN
+
+; ----------------------------------------------------------------- command
+; Hunt for a SOM (a mark byte or anything else before it is skipped), then
+; the header and the rest of LEN, each start bit within ICT of the stop bit
+; before it; a timeout or a bad character drops the packet.
+hunt:   LD      r4, r1, ICTW            ; (r4 holds the turnaround while replying)
+        SETD    255
+        CALL    rxbyte
+        BT      hunt
+        LDI     r7, SOM
+        CMP     r0, r7
+        BNZ     hunt
+        MOV     r2, r1
+        ADDI    r2, RXO
+        LDI     r3, 5                   ; SOM, ADDR, LEN, CTRL
+hdr:    ST      r0, r2, 0
+        INC     r2
+        DEC     r3
+        BZ      len
+        CALL    rxbyte
+        BT      hunt
+        JMP     hdr
+len:    LD      r3, r1, RXO + 2               ; LEN (a high byte fails the CRC)
+        CMPI    r3, RXMAX + 1
+        BC      hunt                    ; longer than the buffer
+        SUBI    r3, 5
+        BNC     hunt
+        BZ      got
+body:   CALL    rxbyte
+        BT      hunt
+        ST      r0, r2, 0
+        INC     r2
+        DJNZ    r3, body
+got:    SETD    GAP                     ; the reply's DE: 2 characters and a
+        CSRR    r4, TD                  ; little from the middle of the last
+                                        ; stop bit, kept in r4
+; Addressed to this PD, in CRC mode with no security block, with a good CRC.
+        LD      r0, r1, RXO + 1
+        LD      r7, r1, ADDRW
+        CMP     r0, r7
+        BNZ     hunt                    ; another PD's (or the broadcast)
+        LD      r0, r1, RXO + 4
+        ANDI    r0, 12
+        CMPI    r0, 4                   ; checksum mode or a security block:
+        BNZ     hunt                    ; not answered
+        MOV     r2, r1
+        ADDI    r2, RXO
+        LD      r3, r1, RXO + 2
+        SUBI    r3, 2
+        CALL    crc
+        LD      r7, r2, 1
+        SWAP    r7, r7
+        LD      r3, r2, 0
+        OR      r7, r7, r3
+        CMP     r0, r7
+        BNZ     hunt
+; SQN: 0 restarts; the last one again gets the last reply; only the next
+; one is taken, that is SQN - last = 1 (or -2: 3 then 1). NOSQN = 7 is
+; at least 4 above every SQN, so after it nothing but 0 passes.
+        LD      r0, r1, RXO + 4
+        ANDI    r0, 3
+        BZ      disp
+        CMP     r0, r6
+        BZ      send                    ; a repeat: the last reply, unchanged
+        SUB     r7, r0, r6
+        CMPI    r7, 1
+        BZ      disp
+        ADDI    r7, 2
+        BNZ     seqnak
+disp:   MOV     r6, r0
+        LD      r0, r1, RXO + 5         ; the command code
+        LDI     r7, POLL
+        SUB     r0, r0, r7
+        BZ      poll                    ; 0x60
+        CMPI    r0, ID - POLL
+        BZ      id                      ; 0x61
+        CMPI    r0, LED - POLL
+        BZ      ack                     ; 0x69
+        LDI     r0, 3                   ; NAK: unknown command
+        JMP     nak
+
+; ----------------------------------------------------------------- replies
+id:     MOV16   r5, IDB                 ; the PDID reply, built by the image
+        JMP     fin
+seqnak: LDI     r6, NOSQN
+        LDI     r0, 4                   ; NAK: sequence number error
+nak:    ST      r0, r1, TXO + 6
+        LDI     r0, NAK
+        LDI     r3, 9
+        JMP     short
+; The crc call above ended with SETD 0, so TD is reached and the timed
+; WAITB is a test.
+poll:   WAITB   INQ_NE, T
+        BNT     raw                     ; a card is queued
+ack:    LDI     r0, ACK
+        LDI     r3, 8
+short:  ST      r3, r1, TXO + 2         ; LEN
+code:   ST      r0, r1, TXO + 5         ; the reply code
+        MOV     r5, r1
+        ADDI    r5, TXO
+; CTRL echoes the command's SQN with the CRC bit; then the CRC.
+fin:    LD      r0, r1, RXO + 4
+        ANDI    r0, 3
+        ORI     r0, 4
+        ST      r0, r5, 4
+        MOV     r2, r5
+        LD      r3, r5, 2
+        SUBI    r3, 2
+        CALL    crc                     ; r0 = CRC, r2 at its place
+        ST      r0, r2, 0               ; low byte first
+        SWAP    r0, r0
+        ST      r0, r2, 1
+
+; -------------------------------------------------------------------- send
+; The reply in r5's buffer: DE at the turnaround deadline, the start bit one
+; bit later, the bytes back to back, DE off at the end of the last stop bit.
+send:   CSRW    TD, r4
+        WAITD   0
+        SETP    DE, 1
+        SETD    0
+        MOV     r2, r5
+        LD      r3, r5, 2
+tx:     LD      r0, r2, 0
+        INC     r2
+        CALL    txbyte
+        DJNZ    r3, tx
+        WAITD   OVS                     ; the end of the last stop bit
+        SETP    DE, 0
+        JMP     hunt
+
+; osdp_RAW: reader 0, format 1, the bit count, the card bytes from INQ.
+raw:    .bounded "the WAITB INQ_NE, T before the branch here completed by its condition"
+        POP     r0                      ; the bit count
+        ST      r0, r1, TXO + 8
+        LDI     r7, 0
+        ST      r7, r1, TXO + 6         ; reader 0
+        ST      r7, r1, TXO + 9         ; the count's high byte
+        LDI     r7, 1
+        ST      r7, r1, TXO + 7         ; format: Wiegand
+        MOV     r3, r0
+        ADDI    r3, 7
+        SHRI    r3, 3                   ; the card bytes
+        MOV     r0, r3
+        ADDI    r0, 12
+        ST      r0, r1, TXO + 2         ; LEN
+        MOV     r2, r1
+        ADDI    r2, TXO + 10
+rbyte:  POP     r0                      ; the host pushes a card's words together
+        ST      r0, r2, 0
+        INC     r2
+        DJNZ    r3, rbyte
+        LDI     r0, RAW
+        JMP     code
+
+; ------------------------------------------------------------- subroutines
+; txbyte: one 8N1 character of the byte in r0 bits 7:0 (bits 15:8 are
+; replaced), its start bit OVS ticks after TD. The word becomes 1s, the
+; byte, a 0: OUT writes its bit 0 to TX ten times, shifting right, so the
+; start bit, the data LSB first and the stop bit go out, and the stop bit
+; lasts until the next character's start or the caller's last WAITD.
+txbyte: LDIH    r0, 0xFF
+        SHLI    r0, 1
+        LDI     r7, 10
+tbit:   WAITD   OVS
+        OUT     r0
+        SHRI    r0, 1
+        DJNZ    r7, tbit
+        RET
+
+; rxbyte: one character into r0, its start bit due by TD. Returns T = 1 on
+; a timeout, a start bit that does not last to its middle, or a low stop
+; bit; else T = 0 and TD set to the middle of the stop bit plus ICT, the
+; deadline of the next start bit. SHI shifts MSB first (the CRC needs that
+; setting), so the byte arrives reversed and REV turns it round.
+rxbyte: WAITP   RX, 0, T
+        BT      rxto                    ; no start bit in time
+        SETD    0                       ; re-anchor on the start edge
+        WAITD   OVS / 2                 ; the middle of the start bit
+        JP      RX, 1, rxerr
+        LDI     r7, 8
+        CSRW    CNT, r7
+rbit:   WAITD   OVS
+        SHI
+        BNZ     rbit
+        WAITD   OVS                     ; the middle of the stop bit
+        JP      RX, 0, rxerr
+        STSR    r0
+        REV     r0, r0
+        SHRI    r0, 8
+        CSRR    r7, TD
+        ADD     r7, r7, r4
+        CSRW    TD, r7
+        RET
+rxerr:  LDI     r7, 4
+        CSRW    FLAGS, r7               ; T = 1
+rxto:   SETD    0                       ; T kept; an anchor for the checker
+        RET
+
+; crc: the CRC of the r3 bytes from r2 into r0; r2 ends past them. The
+; engine runs MSB first with SHO's pin write going nowhere, eight SHO a
+; byte. It ends with a SETD, so TD is not kept across it.
+crc:    CRCI
+cbyte:  LD      r0, r2, 0
+        INC     r2
+        SWAP    r0, r0                  ; the byte in SR 15:8
+        LDSR    r0
+        LDI     r7, 8
+        CSRW    CNT, r7
+cbit:   SHO
+        BNZ     cbit
+        DJNZ    r3, cbyte
+        STCRC   r0
+        SETD    0
+        RET
