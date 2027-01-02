@@ -1,0 +1,381 @@
+; ubx_host.loom
+; The host side of the u-blox UBX binary protocol, on two threads. Thread
+; 0 takes a UBX message from the host through INQ[0], frames it (sync
+; characters, class, id, length, payload, checksum) and sends it on TX,
+; then waits for the UBX-ACK-ACK or UBX-ACK-NAK that names its class and
+; id, with a time-out, and reports the outcome through OUTQ[0]. Thread 1
+; reads the receiver's stream on RX, which mixes UBX frames with NMEA
+; sentences: it skips text and junk, finds UBX frames by their two sync
+; characters, checks the checksum, and keeps the acknowledgements and the
+; chosen fields of the navigation solution, UBX-NAV-PVT (fix type, fix
+; flags, satellites, longitude, latitude). Thread 0 reports each good
+; NAV-PVT to the host through OUTQ[0]. It is the binary partner of
+; bridge_nmea_lcd.loom, which reads the same receivers' NMEA text.
+;
+; Written on 2027-01-01, after the hardware was complete (D-032), as a
+; protocol Loom was not designed for (D-035): UBX is in no design
+; document. It uses the M2 core (pins, deadlines, timed waits, the FIFOs
+; to and from the host, shared flags between the two threads), each
+; thread's bit engine in manual mode (SHO to send and SHI to sample, 6.9,
+; built for the synchronous serial programs) and LD/ST to data memory
+; (6.11, built so device emulators can keep a register file). No hardware
+; knows UBX or a UART: the 8N1 framing, the sync search, the Fletcher
+; checksum (the CRC unit computes CRCs, not Fletcher sums, so it is not
+; used), the frame parser, the acknowledgement match and time-out and the
+; double buffer are firmware.
+;
+; The protocol (tools/protomodels/ubx.py cites the sources: u-blox
+; UBX-13003221 R28, sections 32.2 to 32.17.17, and pyubx2's test vectors):
+; UART 8N1, idle high, 9600 baud by default (Appendix C.15.1). A frame is
+; 0xB5 0x62, class, id, a 16-bit little-endian payload length, the
+; payload, and CK_A CK_B, the 8-bit Fletcher checksum over class to the
+; end of the payload: CK_A += byte, CK_B += CK_A, both mod 256. Messages
+; of class CFG are answered with ACK-ACK (0x05 0x01) or ACK-NAK (0x05
+; 0x00), payload the class and id answered, "at least within one second"
+; (32.8.1). A message sent with an empty payload is a poll: the receiver
+; answers with that message. NAV-PVT (0x01 0x07) has a 92-byte payload:
+; fixType at byte 20, flags at 21 (bit 0 gnssFixOK), numSV at 23, lon and
+; lat at 24 and 28 (signed 32-bit, 1e-7 degrees).
+;
+; Host interface. INQ[0]: the host pushes class << 8 | id, then the
+; payload length n, then n words each holding one payload byte in bits
+; 7:0. Thread 0 sends each byte as it comes (a blocking POP between
+; bytes lengthens the idle time before a start bit, which UART allows;
+; every byte is followed by at least one idle bit time).
+; OUTQ[0], two kinds of entry, told apart by bits 15:14:
+;     0x4000 | code   the outcome of a message sent: code 1 ACK-ACK,
+;                     2 ACK-NAK, 3 time-out (no answer naming its class
+;                     and id), 0 a poll (n = 0: no answer is awaited;
+;                     the polled NAV-PVT comes as a report)
+;     0x8000 | gnssFixOK << 12 | fixType << 8 | numSV, then lon bits
+;                     15:0, lon bits 31:16, lat bits 15:0, lat bits 31:16:
+;                     a good NAV-PVT, five words
+; Thread 0 pushes with a blocking PUSH: the host must pop. The fields are
+; read from the published buffer as they are pushed, and thread 1 reuses
+; that buffer two NAV-PVT frames later, so a host that leaves OUTQ full
+; for longer than a navigation period can see a report with fields of
+; two epochs.
+;
+; Time-out: the wait ends after TMO units of 64 bit times (TMO is a data
+; word, 150 at load: 9600 bit times, one second at 9600 baud, the
+; document's limit; the tests lower it). An answer for another class or
+; id is ignored and the wait goes on. Thread 0 clears the answer flag
+; before sending, so an answer to an earlier message cannot end the wait.
+;
+; The parser (thread 1), one byte at a time in the stop window (the last
+; data bit's middle to the stop bit's middle, 4 ticks). r1 is the byte's
+; index in the frame: 0 is "between frames", where every byte but 0xB5
+; is skipped (NMEA text is ASCII and never 0xB5); at 1 a 0x62 starts a
+; frame, another 0xB5 stays at 1, anything else goes back to 0. From the
+; class on, every byte until the checksum goes into the Fletcher sums,
+; kept unmasked in 16 bits (their low bytes are the mod-256 sums, so
+; only the comparison masks). A length field above 255 drops the frame
+; at its high byte (the program's choice: the document sets no limit,
+; but a false 0xB5 0x62 in junk must not swallow a long stretch of the
+; stream; NAV-PVT and the ACKs are 92 and 2 bytes). Payload bytes 0 to
+; 31 are stored in the staging buffer at (index & 15): bytes 0, 1 (an
+; ACK's class and id) and 20 to 31 (the NAV-PVT fields) land on slots 0,
+; 1 and 4 to 15. After the second checksum byte the frame is decided:
+; a bad checksum is counted (BADCK) and dropped; a good ACK-ACK or
+; ACK-NAK with length 2 stores the answered class and id (ACKW) and which
+; answer it was (ACKK), and raises flag 0; a good NAV-PVT with length 92
+; is published (CUR takes the staging buffer, the other buffer becomes
+; the staging one) and raises flag 1; any other good frame is ignored.
+; The search resumes at the byte after the frame. A low stop bit drops
+; the frame in progress.
+;
+; Rates: the host sets TICK_INT/TICK_FRAC before RUN: thread 0 to one bit
+; (9600 baud at 45.45 MHz, the signed-off clock: 4734 + 217/256), thread
+; 1 to a quarter bit (1183 + 182/256). Thread 1's deadline pairs are
+; proved for ticks of 48 clocks or more (.tick below), so the receiver
+; works at 9600 baud and up to about 236000 baud at 45.45 MHz; thread 0's
+; for ticks of 16 clocks or more.
+;
+; Data memory (the host may read it through IMEM space with the threads
+; halted; the program needs none of it read):
+;     BUFA 0x06A .. 0x079  a staging/published buffer (16 words)
+;     TMO  0x07A  the acknowledgement time-out, units of 64 bit times
+;     CUR  0x07B  the published buffer's address (BUFA at load)
+;     ACKW 0x07C  the last answer's class << 8 | id
+;     ACKK 0x07D  1 ACK-ACK, 0 ACK-NAK
+;     BADCK 0x07E frames dropped on their checksum (16 bits, 0 at load)
+;     BUFB 0x1F0 .. 0x1FF  the other buffer, at the top of thread 3's
+;                          quarter (ubx_gnss.loom leaves it free)
+; Pins: TX = OUT0 (to the receiver's RX), RX = IN0 (from its TX), 3.3 V
+; logic, idle high.
+; Words: 268 (231 code, 37 data): thread 0's quarter (its code and
+; BUFA .. BADCK), thread 1's (its code), and BUFB. Threads 2 and 3 are
+; left for ubx_gnss.loom; the two programs together take 506 of the 512
+; words.
+
+        .imem   512                     ; the macro build: quarters of 128 words
+        .pins   TX = OUT0, RX = IN0
+        .equ    NOPIN = 31              ; SHI's thread writes no pin
+        .equ    OVS = 4                 ; thread 1: ticks a bit
+        .equ    SYNC1 = 0xB5
+        .equ    SYNC2 = 0x62
+        .equ    PVT_END = 6 + 92        ; index of NAV-PVT's CK_A
+        .equ    ACK_END = 6 + 2
+        .equ    FL_ACK = 0              ; shared flags: an answer is stored
+        .equ    FL_PVT = 1              ;   a NAV-PVT is published
+        .equ    UNIT = 64               ; time-out unit, bit times
+
+; Thread 0: registers r0 the message's class << 8 | id, r1 its length,
+; r2 a count, r3 and r4 the Fletcher sums, r5 a pointer, r6 scratch,
+; r7 the byte to send.
+        .thread 0
+        .tick   16
+        .csr    BE_PINS, (pin(RX) << 5) | pin(TX)
+        SETP    TX, 1                   ; the line idles high
+idle:   SETD    0
+        WAITB   INQ_NE, T               ; TD reached: a test, not a wait
+        BNT     send
+        SETD    1
+        WAITS   FL_PVT, T               ; a NAV-PVT, or a bit time passes
+        BT      idle
+
+; A good NAV-PVT: five words from the published buffer.
+        MOV16   r5, CUR
+        LD      r5, r5, 0
+        LD      r1, r5, 5               ; flags (payload byte 21)
+        ANDI    r1, 1                   ; gnssFixOK
+        ORI     r1, 8                   ; (bit 15 of the word)
+        SHLI    r1, 4
+        LD      r2, r5, 4               ; fixType (byte 20)
+        OR      r1, r1, r2
+        SWAP    r1, r1
+        LD      r2, r5, 7               ; numSV (byte 23)
+        OR      r1, r1, r2
+        PUSH    r1
+        ADDI    r5, 8                   ; lon (bytes 24..27), lat (28..31)
+        LDI     r3, 4
+rword:  LD      r1, r5, 0
+        LD      r2, r5, 1
+        SWAP    r2, r2
+        OR      r1, r1, r2
+        PUSH    r1
+        ADDI    r5, 2
+        DJNZ    r3, rword
+        JMP     idle
+
+; A message from the host: frame it and send it.
+send:   .bounded "guarded by the WAITB above; only this thread pops INQ[0]"
+        POP     r0                      ; class << 8 | id
+        POP     r1                      ; payload length
+        CLR     FL_ACK                  ; no earlier answer ends the wait
+        LDI     r3, 0
+        LDI     r4, 0
+        LDI     r7, SYNC1
+        CALL    txb
+        LDI     r7, SYNC2
+        CALL    txb
+        MOV     r7, r0
+        SHRI    r7, 8                   ; class
+        CALL    txc
+        MOV     r7, r0
+        SHLI    r7, 8
+        SHRI    r7, 8                   ; id
+        CALL    txc
+        MOV     r7, r1
+        SHLI    r7, 8
+        SHRI    r7, 8                   ; length, low byte
+        CALL    txc
+        MOV     r7, r1
+        SHRI    r7, 8                   ; high byte
+        CALL    txc
+        MOV     r2, r1
+pay:    TEST    r2, r2
+        BZ      cks
+        POP     r7                      ; a payload byte (blocks until pushed)
+        CALL    txc
+        DEC     r2
+        JMP     pay
+cks:    MOV     r7, r3                  ; CK_A, CK_B: SHO sends bits 7:0 only
+        CALL    txb
+        MOV     r7, r4
+        CALL    txb
+        LDI     r2, 0x40
+        SWAP    r2, r2                  ; 0x4000
+        TEST    r1, r1
+        BZ      res                     ; a poll: no answer awaited (code 0)
+
+; The answer: ACK-ACK or ACK-NAK naming this class and id, or a time-out.
+        MOV16   r5, TMO
+        LD      r1, r5, 0               ; units of 64 bit times
+wunit:  SETD    UNIT
+wait:   WAITS   FL_ACK, T
+        BT      wnext
+        MOV16   r5, ACKW
+        LD      r6, r5, 0
+        CMP     r6, r0
+        BNZ     wait                    ; another message's answer
+        LD      r6, r5, 1               ; 1 ACK, 0 NAK
+        LDI     r7, 2
+        SUB     r7, r7, r6              ; code 1 ACK, 2 NAK
+        OR      r2, r2, r7
+        JMP     res
+wnext:  DJNZ    r1, wunit
+        ORI     r2, 3                   ; time-out
+res:    PUSH    r2
+        JMP     idle
+
+; Send r7 bits 7:0 as one 8N1 frame; txc adds it to the checksum first.
+txc:    ADD     r3, r3, r7
+        ADD     r4, r4, r3
+txb:    LDSR    r7
+        LDI     r6, 8
+        CSRW    CNT, r6
+        SETD    0
+        WAITD   1                       ; on the tick
+        SETP    TX, 0                   ; start bit
+txbit:  WAITD   1
+        SHO                             ; data bits, LSB first; Z on the eighth
+        BNZ     txbit
+        WAITD   1
+        SETP    TX, 1                   ; stop bit
+        WAITD   1
+        RET
+
+; Thread 1: registers r0 the frame's class << 8 | id, r1 the byte's index
+; in the frame, r2 the index of CK_A (0xFFxx until the length is known),
+; r3 and r4 the Fletcher sums (then the checksum differences), r5 the
+; staging buffer, r6 scratch, r7 the byte.
+        .thread 1
+        .tick   48                      ; proved from here up
+        .csr    BE_PINS, (pin(RX) << 5) | NOPIN
+        MOV16   r5, BUFB                ; staging: not the buffer CUR publishes
+                                        ; (r1 = 0 from reset: SEMANTICS 5)
+        WAITP   RX, 1                   ; the line idle first
+hunt:   WAITP   RX, 0                   ; a start bit (low)
+        SETD    0                       ; anchor on the start edge
+        WAITD   OVS / 2                 ; the middle of the start bit
+        JP      RX, 1, hunt             ; high again: a glitch
+        LDI     r6, 8
+        CSRW    CNT, r6
+rbit:   WAITD   OVS                     ; the middle of the next data bit
+        SHI                             ; LSB first into SR 15:8; Z on the eighth
+        BNZ     rbit
+
+; The stop window: the byte is acted on before the stop bit's middle.
+        STSR    r7
+        SHRI    r7, 8
+        CMPI    r1, 2
+        BC      body                    ; inside a frame
+        LDI     r6, SYNC1
+        CMP     r7, r6
+        BZ      s1                      ; 0xB5: index 1 (from 0 or from 1)
+        TEST    r1, r1
+        BZ      stop                    ; skipped
+        LDI     r6, SYNC2
+        CMP     r7, r6
+        LDI     r1, 0                   ; (LDI keeps Z)
+        BNZ     stop                    ; not 0x62: back to the search
+        LDI     r1, 2                   ; a frame: the class is next
+        LDI     r3, 0
+        LDI     r4, 0
+        NOT     r2, r3                  ; CK_A's index unknown
+        JMP     stop
+s1:     LDI     r1, 1
+        JMP     stop
+body:   CMP     r1, r2
+        BC      tail                    ; a checksum byte
+        ADD     r3, r3, r7              ; Fletcher, unmasked
+        ADD     r4, r4, r3
+        CMPI    r1, 6
+        BNC     head
+        MOV     r6, r1
+        SUBI    r6, 6                   ; the payload offset
+        CMPI    r6, 32
+        BC      next                    ; past byte 31: not kept
+        ANDI    r6, 15
+        ADD     r6, r6, r5
+        ST      r7, r6, 0
+next:   INC     r1
+stop:   WAITD   OVS                     ; the middle of the stop bit
+        JP      RX, 0, ferr
+        JMP     hunt
+ferr:   LDI     r1, 0                   ; a framing error: the frame is dropped
+        WAITP   RX, 1
+        JMP     hunt
+
+; Header bytes 2 .. 5: class, id, length.
+head:   CMPI    r1, 4
+        BC      hlen
+        CMPI    r1, 3
+        BZ      hid
+        SWAP    r0, r7                  ; the class, in bits 15:8
+        JMP     next
+hid:    OR      r0, r0, r7              ; the id
+        JMP     next
+hlen:   BNZ     hlenh                   ; (flags of CMPI r1, 4)
+        MOV     r2, r7                  ; the low byte, 0xFF above it so
+        LDIH    r2, 0xFF                ; index 5 is not taken for CK_A
+        JMP     next
+hlenh:  TEST    r7, r7
+        LDI     r1, 0                   ; (LDI keeps Z)
+        BNZ     stop                    ; a length above 255: dropped
+        SHLI    r2, 8
+        SHRI    r2, 8
+        ADDI    r2, 6                   ; CK_A's index
+        LDI     r1, 6
+        JMP     stop
+
+; The checksum bytes, then the frame is decided.
+tail:   BNZ     ckb                     ; (flags of CMP r1, r2)
+        SUB     r3, r3, r7              ; CK_A: the difference, low byte
+        SHLI    r3, 8
+        JMP     next
+ckb:    SUB     r4, r4, r7
+        SHLI    r4, 8
+        OR      r4, r4, r3              ; zero iff both bytes agree
+        LDI     r1, 0                   ; the search resumes
+        BNZ     bad
+        LDI     r6, 0x07                ; NAV-PVT, 0x01 0x07
+        LDIH    r6, 0x01
+        CMP     r0, r6
+        BZ      pvt
+        MOV     r6, r0
+        SHRI    r6, 8
+        CMPI    r6, 5                   ; class ACK
+        BNZ     stop
+        CMPI    r2, ACK_END
+        BNZ     stop                    ; length 2 only
+        MOV     r4, r0
+        SHLI    r4, 8
+        SHRI    r4, 8
+        CMPI    r4, 2
+        BC      stop                    ; id 0 NAK, 1 ACK only
+        LD      r7, r5, 0               ; the answered class
+        SWAP    r7, r7
+        LD      r3, r5, 1               ; and id
+        OR      r7, r7, r3
+        MOV16   r6, ACKW
+        ST      r7, r6, 0
+        ST      r4, r6, ACKK - ACKW
+        SIG     FL_ACK
+        JMP     stop
+pvt:    LDI     r6, PVT_END
+        CMP     r2, r6
+        BNZ     stop                    ; length 92 only
+        MOV16   r6, CUR
+        LD      r3, r6, 0               ; publish the staging buffer
+        ST      r5, r6, 0
+        MOV     r5, r3                  ; and stage in the other one
+        SIG     FL_PVT
+        JMP     stop
+bad:    MOV16   r6, BADCK
+        LD      r3, r6, 0
+        INC     r3
+        ST      r3, r6, 0
+        JMP     stop
+
+; The buffers and words, as the header lays them out.
+        .org    0x1F0                   ; the top of thread 3's quarter
+BUFB:   .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        .thread 0
+BUFA:   .word   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+TMO:    .word   150                     ; 150 x 64 = 9600 bit times
+CUR:    .word   BUFA
+ACKW:   .word   0
+ACKK:   .word   0
+BADCK:  .word   0
