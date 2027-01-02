@@ -251,6 +251,7 @@ from tools.tests import test_fw_bdm                               # noqa: E402
 from tools.tests import test_fw_g3ruh                             # noqa: E402
 from tools.tests import test_fw_dnp3                              # noqa: E402
 from tools.tests import test_fw_ubx                               # noqa: E402
+from tools.tests import test_fw_iec101                            # noqa: E402
 from tools.tests.fw_backend import scenarios                      # noqa: E402
 
 MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
@@ -341,7 +342,8 @@ MODULES = (test_fw_uart, test_fw_spi, test_fw_spi_slave, test_fw_i2c,
            test_fw_bdm,
            test_fw_g3ruh,
            test_fw_dnp3,
-           test_fw_ubx)
+           test_fw_ubx,
+           test_fw_iec101)
 
 
 def _make(scenario):

@@ -176,3 +176,4 @@ q97	test_fw	test_fw_bdm	test_bdm_host_and_target_together$
 q98	test_fw	test_fw_g3ruh	test_g3ruh_rx_locks_from_wrong_state$
 q99	test_fw	test_fw_dnp3	test_dnp3_master_link_status$
 q100	test_fw	test_fw_ubx	test_ubx_host_cfg_msg_acked$
+q102	test_fw	test_fw_iec101	test_iec101_outstation_status$
